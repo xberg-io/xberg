@@ -22,13 +22,16 @@ const MIN_ROW_WIDTH_IN_HEIGHTS: f32 = 12.0;
 const BODY_CONTOUR_WIDTH_PT: std::ops::RangeInclusive<f32> = 1.0..=18.0;
 const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
 
-/// Whether this run looks for outlined pages at all, before any page is read.
-pub(super) fn requested(config: &ExtractionConfig, text: &str) -> bool {
+/// Whether this run looks for outlined pages at all, before any page is read. The search does not wait
+/// for an empty text layer: a scan with a thin layer is the page it looks for, and a default config
+/// reads it when an automatic OCR backend is registered. ~keep
+pub(super) fn requested(config: &ExtractionConfig) -> bool {
     !(config.effective_disable_ocr()
         || config.ocr_strategy != OcrStrategy::Auto
         || config.force_ocr
         || config.force_ocr_pages.is_some()
-        || !super::near_empty_ocr_fallback_applies(config, text))
+        || config.ocr_near_empty_fallback == Some(false))
+        && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered())
 }
 
 pub(super) fn candidates(
@@ -37,12 +40,12 @@ pub(super) fn candidates(
     text: &str,
     boundaries: &[PageBoundary],
 ) -> OutlinedPages {
-    if !requested(config, text) {
+    if !requested(config) {
         return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let mut pages = OutlinedPages::default();
-    for (page, margin_only) in boundaries
+    for (page, margin_only, hidden) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
         .filter_map(|boundary| {
@@ -61,20 +64,25 @@ pub(super) fn candidates(
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
             let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-            // A page of one picture of prose whose text layer holds only margin text has no native text to
-            // lose. The raster proof refuses the running header as text it has not audited, so for such a
-            // page only the picture itself is judged. An outlined page qualifies without the picture, so it
-            // does not spend the pixel budget that the raster proof shares between the pages. ~keep
-            let scan =
-                !outlined && margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
-            (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
-                .then_some((page, margin_only))
+            // A page of one picture of prose under a thin text layer, whether that layer is a running header,
+            // a footer or a hidden sidecar, keeps its prose only if OCR reads the picture. The raster proof
+            // judges the picture and refuses it when text that paints lies on its ink. An outlined page
+            // qualifies without the picture, so it does not spend the pixel budget that the raster proof
+            // shares between the pages. ~keep
+            // A layer that paints nothing is judged first by the hidden-layer probe; the band rule reads
+            // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
+            let scan = !outlined && raster.has_prose_picture(doc, index);
+            let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
+            (outlined || scan).then_some((page, margin_only || hidden, hidden))
         })
     {
         if margin_only {
             pages.margin_only.push(page);
         } else {
             pages.sparse_body.push(page);
+        }
+        if hidden {
+            pages.hidden_layer.push(page);
         }
     }
     pages
@@ -569,10 +577,16 @@ mod tests {
     /// The one-picture page of prose, with its header and page number positioned by `Td`, which the stub audit
     /// of the raster proof refuses, and `extra` drawn after them.
     fn scanned_page(extra: &str) -> PdfDocument {
+        scanned_page_edited(|content| content, extra)
+    }
+
+    /// The page of [`scanned_page`] with its content stream changed by `edit` before the header and page number
+    /// are positioned.
+    fn scanned_page_edited(edit: impl FnOnce(String) -> String, extra: &str) -> PdfDocument {
         let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
         let page = pdf.get_pages()[&1];
         let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
-        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let content = edit(String::from_utf8(pdf.get_page_content(page)).unwrap());
         let content = content
             .replace("1 0 0 1 72 740 Tm", "72 740 Td")
             .replace("1 0 0 1 280 40 Tm", "280 40 Td");
@@ -731,21 +745,227 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_prose_with_body_text_is_not_a_candidate() {
+    fn a_picture_of_prose_with_painted_body_text_is_a_sparse_body_candidate() {
         let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
         let pages = pages_of(&scanned_page(body), "Body line of the page");
-        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+        assert!(pages.margin_only.is_empty());
+        assert_eq!(pages.sparse_body, vec![1]);
     }
 
     #[test]
-    fn a_picture_of_prose_with_hidden_margin_text_is_not_a_candidate() {
+    fn a_picture_of_prose_with_hidden_margin_text_is_a_candidate() {
         for hide in ["1 g ", "3 Tr "] {
             let hidden = format!("BT /F1 12 Tf {hide}72 780 Td (Hidden heading) Tj ET\n");
             let pages = pages_of(&scanned_page(&hidden), "Hidden heading");
-            assert!(
-                pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
-                "text drawn with `{hide}`"
-            );
+            let mut listed = pages.margin_only.clone();
+            listed.extend(&pages.sparse_body);
+            assert_eq!(listed, vec![1], "text drawn with `{hide}`");
         }
+    }
+
+    #[test]
+    fn a_page_with_painted_text_is_not_a_page_that_paints_nothing() {
+        let doc = scanned_page("");
+        assert!(!crate::extractors::pdf::ocr::VisibleRasterProof::paints_no_text(
+            &doc, 0
+        ));
+    }
+
+    fn with_block(edit: impl FnOnce(&mut ExtractionConfig)) -> bool {
+        let mut config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        edit(&mut config);
+        requested(&config)
+    }
+
+    #[test]
+    fn the_search_stops_at_each_refusal_of_the_automatic_route() {
+        assert!(with_block(|_| {}));
+        assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
+        assert!(!with_block(|config| config.force_ocr = true));
+        assert!(!with_block(|config| config.force_ocr_pages = Some(vec![1])));
+        assert!(!with_block(|config| config.disable_ocr = true));
+        assert!(!with_block(
+            |config| config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.5 }
+        ));
+    }
+
+    #[test]
+    fn hidden_text_on_a_page_with_painted_text_keeps_the_native_line_check() {
+        let hidden = "BT /F1 12 Tf 3 Tr 72 400 Td (Hidden body line of the page) Tj ET\n";
+        let pages = pages_of(&scanned_page(hidden), "Hidden body line of the page");
+        assert!(pages.margin_only.is_empty());
+        assert_eq!(pages.sparse_body, vec![1]);
+    }
+
+    #[test]
+    fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
+        crate::plugins::ensure_ocr_backends_initialized();
+        let without_block = ExtractionConfig::default();
+        let with_block = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
+        assert!(requested(&without_block), "an automatic backend is registered");
+
+        crate::plugins::registry::without_test_ocr_backends(|| {
+            assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
+            assert!(!requested(&without_block), "no OCR block and no automatic backend");
+            assert!(requested(&with_block), "an OCR block names its own backend");
+        });
+    }
+
+    #[test]
+    fn a_page_that_paints_no_text_is_found_whatever_text_it_holds_that_does_not_paint() {
+        use crate::extractors::pdf::ocr::VisibleRasterProof;
+        let paints_no_text = |content: &str| VisibleRasterProof::paints_no_text(&page_with_content(content), 0);
+        assert!(paints_no_text("q Q"), "no text at all");
+        assert!(paints_no_text("BT /F1 12 Tf 72 400 Td (   ) Tj ET\n"), "blank text");
+        assert!(
+            paints_no_text("BT /F1 12 Tf 3 Tr 72 400 Td (Hidden) Tj ET\n"),
+            "render mode 3"
+        );
+        assert!(!paints_no_text("BT /F1 12 Tf 72 400 Td (Shown) Tj ET\n"));
+        let unreadable = VisibleRasterProof::paints_no_text(&page_with_content("q Q"), 5);
+        assert!(!unreadable, "a page that cannot be read counts as painting");
+    }
+
+    #[test]
+    fn a_picture_of_prose_whose_text_layer_paints_nothing_goes_to_the_probe_then_the_band_rule() {
+        let hidden = |content: String| content.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr");
+        let pages = pages_of(&scanned_page_edited(hidden, ""), SCAN_TEXT);
+        assert_eq!(pages.margin_only, vec![1], "{:?}", pages.sparse_body);
+        assert_eq!(
+            pages.hidden_layer,
+            vec![1],
+            "the hidden-layer probe judges the page first"
+        );
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    fn nonspace_count(text: &str) -> usize {
+        text.chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    /// The scan page whose text layer holds `total` non-space characters, and that layer. The layer is the
+    /// header and page number of the scan, then margin lines of 8 pt text that lie over blank paper.
+    fn scan_with_layer_of(total: usize) -> (PdfDocument, String) {
+        let mut pad = total - nonspace_count(SCAN_TEXT);
+        let (mut ops, mut text) = (String::new(), SCAN_TEXT.to_owned());
+        for y in [780, 770, 760, 750] {
+            let part = pad.min(60);
+            if part == 0 {
+                break;
+            }
+            let word = "x".repeat(part);
+            ops += &format!("BT /F1 8 Tf 72 {y} Td ({word}) Tj ET\n");
+            text += &format!("\n{word}");
+            pad -= part;
+        }
+        assert_eq!(pad, 0, "the layer fits the margin lines");
+        assert_eq!(nonspace_count(&text), total);
+        (scanned_page(&ops), text)
+    }
+
+    #[test]
+    fn a_layer_of_200_characters_is_a_candidate_and_one_of_201_is_not() {
+        for (total, listed) in [(200, vec![1]), (201, vec![])] {
+            let (page, text) = scan_with_layer_of(total);
+            let pages = pages_of(&page, &text);
+            assert_eq!(pages.margin_only, listed, "a layer of {total} characters");
+            assert!(pages.hidden_layer.is_empty(), "a painted layer is not a hidden one");
+            assert!(pages.sparse_body.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_picture_with_no_text_layer_is_left_to_the_empty_page_route() {
+        let without_text = |content: String| {
+            content
+                .lines()
+                .filter(|line| !line.contains("Tj"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let page = scanned_page_edited(without_text, "");
+        assert!(page.extract_spans(0).unwrap().is_empty(), "the page holds no text");
+        let pages = pages_of(&page, "");
+        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    /// Margin lines of `total` non-space characters over three rows of outlines.
+    fn outlined_rows_under_layer_of(total: usize) -> PdfDocument {
+        let mut ops = String::new();
+        for (line, y) in [780, 770, 760, 750].into_iter().enumerate() {
+            let part = total.saturating_sub(line * 60).min(60);
+            if part > 0 {
+                ops += &text_at(y, &"x".repeat(part));
+            }
+        }
+        page_with_content(&(ops + &outlined_rows_ops()))
+    }
+
+    #[test]
+    fn outlined_rows_count_under_a_layer_of_200_characters_and_not_under_one_of_201() {
+        assert_eq!(outline_rows(&outlined_rows_under_layer_of(200), 0, 0, false), Some(3));
+        assert_eq!(outline_rows(&outlined_rows_under_layer_of(201), 0, 0, false), None);
+    }
+
+    #[test]
+    fn outlined_rows_with_no_glyph_of_native_text_are_not_read() {
+        let page = page_with_content(&outlined_rows_ops());
+        assert!(page.extract_chars(0).unwrap().is_empty());
+        assert_eq!(outline_rows(&page, 0, 0, false), None);
+    }
+
+    /// `count` pages that each hold the scan under its header and page number.
+    fn scan_pages(count: usize) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let scan = pdf.get_pages()[&1];
+        let page = pdf.get_object(scan).unwrap().as_dict().unwrap().clone();
+        let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+        let mut kids = vec![lopdf::Object::Reference(scan)];
+        for _ in 1..count {
+            kids.push(lopdf::Object::Reference(pdf.add_object(page.clone())));
+        }
+        let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages.set("Count", i64::try_from(count).unwrap());
+        pages.set("Kids", lopdf::Object::Array(kids));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn the_pictures_of_a_document_share_one_pixel_budget() {
+        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document, a fifth does not.
+        let doc = scan_pages(5);
+        let text = [SCAN_TEXT; 5].join("\n");
+        let boundaries: Vec<PageBoundary> = (0..5)
+            .map(|page| PageBoundary {
+                byte_start: page * (SCAN_TEXT.len() + 1),
+                byte_end: page * (SCAN_TEXT.len() + 1) + SCAN_TEXT.len(),
+                page_number: page as u32 + 1,
+            })
+            .collect();
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        let pages = candidates(&doc, &config, &text, &boundaries);
+        assert_eq!(pages.margin_only, vec![1, 2, 3, 4]);
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn an_outlined_page_with_hidden_body_text_keeps_the_native_line_check() {
+        let hidden = "BT /F1 12 Tf 3 Tr 72 500 Td (Hidden body line of the page) Tj ET\n";
+        let page = page_with_content(&(hidden.to_owned() + &outlined_rows_ops()));
+        let pages = pages_of(&page, "Hidden body line of the page");
+        assert_eq!(pages.sparse_body, vec![1], "{:?}", pages.margin_only);
+        assert!(pages.margin_only.is_empty());
     }
 }

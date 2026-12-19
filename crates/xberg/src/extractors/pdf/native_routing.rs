@@ -127,7 +127,10 @@ pub(super) async fn route_native_text(
     {
         route_scanned_pages(route, routing, native_text, scanned_pages).await
     } else if near_empty_ocr_fallback_applies(config, &native_text) {
-        native_auto_route::route_auto_fallback(route, routing, native_text).await
+        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::Full).await
+    } else if route.outlined_ocr_pages.has_pages() {
+        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::ProsePictures)
+            .await
     } else {
         Ok((native_text, ExtractionMethod::Native))
     }

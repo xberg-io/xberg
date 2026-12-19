@@ -1,8 +1,7 @@
 use super::{
-    BandCoverage, ImageEncoding, ImageSource, MAX_CONTENT_BYTES, MAX_OPERATORS, StreamFilters, band_coverage, bands,
-    decode_probe_stream, gray_preview, image_source, native_boxes, page_frame_and_contents, positive_axis_matrix,
-    preview_byte_limit, preview_page_limit, preview_size, simple_font_resources, stock_backend, stream_filters,
-    text_like_band,
+    BandCoverage, ImageEncoding, ImageSource, MAX_CONTENT_BYTES, StreamFilters, band_coverage, bands,
+    decode_probe_stream, finite_box, gray_preview, image_source, page_frame_and_contents, positive_axis_matrix,
+    preview_byte_limit, preview_page_limit, preview_size, stream_filters, text_like_band,
 };
 use crate::core::config::ExtractionConfig;
 use crate::ocr::processor::light_page_foreground_mode;
@@ -12,10 +11,10 @@ use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::color::IccHeader;
 use xberg_native_pdf::content::{Operator, parser::visit_complete_content_stream};
 use xberg_native_pdf::geometry::Rect;
+use xberg_native_pdf::layout::TextSpan;
 use xberg_native_pdf::object::Object;
 
-const MAX_SOURCE_PIXELS: usize = 2 * 1024 * 1024;
-// A letter page scanned at 150 dpi holds 2.1 million pixels, above the cap for a page with audited stubs.
+// A letter page scanned at 150 dpi holds 2.1 million pixels.
 const MAX_SCANNED_PICTURE_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_GRAY_PROFILE_BYTES: usize = 16 * 1024;
 const MAX_DOCUMENT_PIXELS: usize = 8 * 1024 * 1024;
@@ -31,93 +30,87 @@ pub(in crate::extractors::pdf) struct VisibleRasterProof {
 }
 
 impl VisibleRasterProof {
-    pub(in crate::extractors::pdf) fn new(config: &ExtractionConfig) -> Option<Self> {
-        stock_backend(config)?;
-        Some(Self {
+    /// The proof judges the page pixels and the text drawn on the page. It needs no stock OCR backend:
+    /// the read that follows uses the backend of the config, or the default one. ~keep
+    pub(in crate::extractors::pdf) fn new(config: &ExtractionConfig) -> Self {
+        Self {
             // Reserve half the caller limit for Native decoder stream copies.
             byte_limit: preview_byte_limit(config) / 2,
             work_left: preview_page_limit(config),
             pixels_left: MAX_DOCUMENT_PIXELS,
-        })
+        }
     }
 
-    pub(in crate::extractors::pdf) fn has_prose(&mut self, doc: &PdfDocument, index: usize) -> bool {
-        self.inspect(doc, index, PageText::AuditedStubs).unwrap_or(false)
+    /// Whether no text of the page paints, so that its text layer is hidden or empty. A page whose spans
+    /// cannot be read counts as painting. ~keep
+    pub(in crate::extractors::pdf) fn paints_no_text(doc: &PdfDocument, index: usize) -> bool {
+        doc.extract_painting_spans(index)
+            .is_ok_and(|spans| spans.iter().all(|span| span.text.trim().is_empty()))
     }
 
-    /// Whether the page is one picture over the whole page that holds prose, by the same colour, size and
-    /// pixel checks as [`Self::has_prose`], with any text drawn after the picture. The text is not audited
-    /// here: the caller has judged that the page has no body text, and the pixel check still refuses a
-    /// picture whose ink lies under a native glyph. ~keep
+    /// Whether the page is one picture of prose over at least half of the page, gray or RGB, with any text
+    /// drawn after the picture. The text is not audited: the pixel check refuses a picture whose ink lies
+    /// under text that paints, and text that paints nothing, such as a scanner's hidden layer, is no
+    /// reason to refuse. ~keep
     pub(in crate::extractors::pdf) fn has_prose_picture(&mut self, doc: &PdfDocument, index: usize) -> bool {
-        self.inspect(doc, index, PageText::AnyAfterPicture).unwrap_or(false)
+        self.inspect(doc, index).unwrap_or(false)
     }
 
-    fn inspect(&mut self, doc: &PdfDocument, index: usize, text: PageText) -> Option<bool> {
-        self.work_left = self.work_left.checked_sub(1)?;
+    fn inspect(&mut self, doc: &PdfDocument, index: usize) -> Option<bool> {
+        // A budget under CONTENT_PASSES refuses the content read below, so this charge needs no refusal. ~keep
+        self.work_left = self.work_left.saturating_sub(1);
         let (frame, content) = page_frame_and_contents(doc, index)?;
-        let (name, paint, audited) = match text {
-            PageText::AuditedStubs => audited_stub_image(doc, index, &content, self.byte_limit, &mut self.work_left)?,
-            PageText::AnyAfterPicture => leading_picture_image(&content, self.byte_limit, &mut self.work_left)?,
-        };
-        if paint != frame {
+        let (name, paint) = leading_picture_image(&content, self.byte_limit, &mut self.work_left)?;
+        if !(frame.contains_rect(&paint) && 2.0 * paint.area() >= frame.area()) {
             return None;
         }
         let (source, icc) = match image_source(doc, index, &name) {
             Some(source) => (source, false),
             None => (icc_gray_image_source(doc, index, &name, self.byte_limit)?, true),
         };
-        if source.channels != 1
-            || !matches!(
-                source.encoding,
-                ImageEncoding::Stream {
-                    filters: StreamFilters::Flate,
-                    predictor: None
-                }
-            )
-        {
+        if !matches!(
+            source.encoding,
+            ImageEncoding::Stream {
+                filters: StreamFilters::Flate,
+                predictor: None
+            }
+        ) {
             return None;
         }
-        let pixels = source.decoded_size()?;
-        if pixels > text.pixel_cap() {
+        // The caps count pixels, not bytes, so that an RGB picture weighs what a gray one of its size does. ~keep
+        let pixels = (source.width as usize).checked_mul(source.height as usize)?;
+        if pixels > MAX_SCANNED_PICTURE_PIXELS {
             return None;
         }
 
-        let size = preview_size(frame, &source, self.byte_limit)?;
+        let size = preview_size(paint, &source, self.byte_limit)?;
         self.pixels_left = self.pixels_left.checked_sub(pixels)?;
-        if doc.get_page_content_data(index).ok()? != audited {
-            return None;
-        }
-        drop(audited);
         let handles = doc.page_image_handles(index).ok()?;
         // A scan with a running header may also hold a small picture there, such as a logo. ~keep
         let margin = frame.height * RUNNING_MARGIN_BAND_FRACTION;
         let in_margin =
             |bbox: &Rect| bbox.y + bbox.height <= frame.y + margin || bbox.y >= frame.y + frame.height - margin;
-        let mut pictures = handles.iter().filter(|handle| handle.bbox == frame);
-        let (Some(image), None) = (pictures.next(), pictures.next()) else {
+        let mut pictures = handles.iter().filter(|handle| handle.bbox == paint);
+        let (Some(_), None) = (pictures.next(), pictures.next()) else {
             return None;
         };
         let others_in_margin = handles
             .iter()
-            .filter(|handle| handle.bbox != frame)
+            .filter(|handle| handle.bbox != paint)
             .all(|handle| !handle.is_inline && handle.rotation_degrees == 0.0 && in_margin(&handle.bbox));
-        if !others_in_margin
-            || image.is_inline
-            || image.rotation_degrees != 0.0
-            || image.bbox != frame
-            || (image.width, image.height) != (source.width, source.height)
-        {
+        if !others_in_margin {
             return None;
         }
-        let boxes = native_boxes(doc, index, frame)?;
+        // Text beside the picture covers none of its ink, whatever rows it shares with it. ~keep
+        let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
+        boxes.retain(|b| b.intersects(&paint));
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
         } else {
             source.decode_samples(self.byte_limit)?
         };
         let preview = gray_preview(&samples, &source, size)?;
-        Some(disjoint_prose_bands(&preview, frame, &boxes))
+        Some(disjoint_prose_bands(&preview, paint, &boxes))
     }
 }
 
@@ -247,20 +240,20 @@ fn icc_u32(bytes: &[u8]) -> Option<usize> {
     usize::try_from(u32::from_be_bytes(bytes.try_into().ok()?)).ok()
 }
 
-/// What the proof requires of the text drawn after the picture.
-#[derive(Clone, Copy)]
-enum PageText {
-    AuditedStubs,
-    AnyAfterPicture,
-}
-
-impl PageText {
-    fn pixel_cap(self) -> usize {
-        match self {
-            Self::AuditedStubs => MAX_SOURCE_PIXELS,
-            Self::AnyAfterPicture => MAX_SCANNED_PICTURE_PIXELS,
+/// The boxes of the text that paints, which is the text a reader sees over the picture. Text in render
+/// mode 3 or 7 paints nothing and is left out, so a page with no text that paints has no box.
+/// Spans that cannot be read are no proof that the page holds no text, so they give no boxes. ~keep
+fn painted_boxes<E>(spans: Result<Vec<TextSpan>, E>) -> Option<Vec<Rect>> {
+    let spans = spans.ok()?;
+    let mut boxes = Vec::new();
+    for span in spans.into_iter().filter(|span| !span.text.trim().is_empty()) {
+        let b = span.bbox;
+        if span.rotation_degrees != 0.0 || !finite_box(b) {
+            return None;
         }
+        boxes.push(b);
     }
+    Some(boxes)
 }
 
 // The operators of `q cm Do Q`, the picture draw that opens the page.
@@ -278,28 +271,10 @@ fn page_content_bytes(content: &Object, byte_limit: usize, work_left: usize) -> 
     decode_probe_stream(data, filters, MAX_CONTENT_BYTES.min(byte_limit / 4), byte_limit)
 }
 
-fn audited_stub_image(
-    doc: &PdfDocument,
-    index: usize,
-    content: &Object,
-    byte_limit: usize,
-    work_left: &mut usize,
-) -> Option<(String, Rect, Vec<u8>)> {
-    let bytes = page_content_bytes(content, byte_limit, *work_left)?;
-    let fonts = simple_font_resources(doc, index)?;
-    let (name, bounds) = visible_stub_image(&bytes, |font| fonts.contains_key(font), work_left)?;
-    Some((name, bounds, bytes))
-}
-
-fn leading_picture_image(
-    content: &Object,
-    byte_limit: usize,
-    work_left: &mut usize,
-) -> Option<(String, Rect, Vec<u8>)> {
+fn leading_picture_image(content: &Object, byte_limit: usize, work_left: &mut usize) -> Option<(String, Rect)> {
     let bytes = page_content_bytes(content, byte_limit, *work_left)?;
     *work_left = work_left.saturating_sub(LEADING_PICTURE_OPERATORS * CONTENT_PASSES);
-    let (name, bounds) = leading_picture(&bytes)?;
-    Some((name, bounds, bytes))
+    leading_picture(&bytes)
 }
 
 #[derive(Clone, Copy)]
@@ -309,59 +284,6 @@ enum Paint {
     Transformed,
     Image,
     BetweenLines,
-    Text,
-    Font,
-    Positioned,
-    Shown,
-}
-
-fn visible_stub_image(
-    bytes: &[u8],
-    font_is_known: impl Fn(&str) -> bool,
-    work_left: &mut usize,
-) -> Option<(String, Rect)> {
-    let mut state = Paint::Start;
-    let mut image = None;
-    let mut bounds = None;
-    let mut saw_line = false;
-    let mut visited = 0;
-    // Reserve the image-only and native glyph passes over these audited operators.
-    let limit = (*work_left / CONTENT_PASSES).min(MAX_OPERATORS);
-    let complete = visit_complete_content_stream(bytes, limit, |operator| {
-        visited += 1;
-        state = match (state, operator) {
-            (Paint::Start, Operator::SaveState) => Paint::Saved,
-            (Paint::Saved, Operator::Cm { a, b, c, d, e, f }) if positive_axis_matrix(a, b, c, d, e, f) => {
-                bounds = Some(Rect::new(e, f, a, d));
-                Paint::Transformed
-            }
-            (Paint::Transformed, Operator::Do { name }) => {
-                image = Some(name);
-                Paint::Image
-            }
-            (Paint::Image, Operator::RestoreState) => Paint::BetweenLines,
-            (Paint::BetweenLines, Operator::BeginText) => Paint::Text,
-            (Paint::Text, Operator::Tf { font, size }) if size.is_finite() && size > 0.0 && font_is_known(&font) => {
-                Paint::Font
-            }
-            (Paint::Font, Operator::Tm { a, b, c, d, e, f }) if positive_axis_matrix(a, b, c, d, e, f) => {
-                Paint::Positioned
-            }
-            (Paint::Positioned, Operator::Tj { text }) if !text.is_empty() => Paint::Shown,
-            (Paint::Shown, Operator::EndText) => {
-                saw_line = true;
-                Paint::BetweenLines
-            }
-            _ => return false,
-        };
-        true
-    });
-    *work_left = work_left.saturating_sub(visited * CONTENT_PASSES);
-    if complete.ok()? && saw_line && matches!(state, Paint::BetweenLines) {
-        image.zip(bounds)
-    } else {
-        None
-    }
 }
 
 /// The name and bounds of the picture that `q cm Do Q` opens the page with.
@@ -473,7 +395,7 @@ mod tests {
         let document = PdfDocument::from_bytes(bytes).unwrap();
         let source = icc_gray_image_source(&document, 0, "Panel", usize::MAX).unwrap();
         assert!(super::super::decode_exact_flate(&source.data, source.decoded_size().unwrap()).is_none());
-        assert!(!proof(1224 * 1584, usize::MAX).has_prose(&document, 0));
+        assert!(!proof(1224 * 1584, usize::MAX).has_prose_picture(&document, 0));
     }
 
     fn icc_source_after(edit: impl FnOnce(&mut lopdf::Dictionary)) -> Option<ImageSource> {
@@ -612,20 +534,20 @@ mod tests {
         let caption = PdfDocument::from_bytes(CAPTION.to_vec()).unwrap();
         let pixels = 1224 * 1584;
         let mut exact = proof(pixels, usize::MAX);
-        assert!(exact.has_prose(&prose, 0));
+        assert!(exact.has_prose_picture(&prose, 0));
         assert_eq!(exact.pixels_left, 0);
-        assert!(!exact.has_prose(&prose, 0));
-        assert!(!proof(pixels - 1, usize::MAX).has_prose(&prose, 0));
-        assert!(!proof(pixels, 1024).has_prose(&prose, 0));
+        assert!(!exact.has_prose_picture(&prose, 0));
+        assert!(!proof(pixels - 1, usize::MAX).has_prose_picture(&prose, 0));
+        assert!(!proof(pixels, 1024).has_prose_picture(&prose, 0));
         let mut low_work = proof(pixels, usize::MAX);
-        low_work.work_left = 12;
-        assert!(!low_work.has_prose(&prose, 0));
+        low_work.work_left = 3;
+        assert!(!low_work.has_prose_picture(&prose, 0));
         assert_eq!(low_work.pixels_left, pixels);
-        assert!(!proof(pixels, usize::MAX).has_prose(&caption, 0));
+        assert!(!proof(pixels, usize::MAX).has_prose_picture(&caption, 0));
     }
 
     #[test]
-    fn visible_stubs_overlapping_raster_ink_do_not_supply_a_disjoint_prose_proof() {
+    fn text_overlapping_raster_ink_does_not_supply_a_disjoint_prose_proof() {
         let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
         let page = pdf.get_pages()[&1];
         let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
@@ -640,7 +562,7 @@ mod tests {
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
         let overlap = PdfDocument::from_bytes(bytes).unwrap();
-        assert!(!proof(MAX_SOURCE_PIXELS, usize::MAX).has_prose(&overlap, 0));
+        assert!(!proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX).has_prose_picture(&overlap, 0));
     }
 
     fn prose_after(edit: impl FnOnce(String) -> String, picture_draw: Option<&str>) -> PdfDocument {
@@ -702,7 +624,6 @@ mod tests {
         let prose = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
         assert!(picture_proof(&prose));
         let by_td = prose_after(header_by_td, None);
-        assert!(!proof(MAX_SOURCE_PIXELS, usize::MAX).has_prose(&by_td, 0));
         assert!(picture_proof(&by_td));
     }
 
@@ -730,10 +651,6 @@ mod tests {
             header_by_td,
             Some("q 40 0 0 14 430 400 cm /Lg Do Q")
         )));
-        assert!(
-            !proof(MAX_SOURCE_PIXELS, usize::MAX)
-                .has_prose(&prose_after(|c| c, Some("q 40 0 0 14 430 750 cm /Lg Do Q")), 0)
-        );
     }
 
     /// The prose fixture with its picture repeated `columns` times across and `rows` times down.
@@ -811,29 +728,336 @@ mod tests {
     }
 
     #[test]
-    fn picture_proof_has_a_larger_pixel_cap_than_the_stub_proof() {
-        let scan_at_150_dpi = 1275 * 1650;
-        assert!(MAX_SOURCE_PIXELS < scan_at_150_dpi);
-        assert!(PageText::AnyAfterPicture.pixel_cap() >= scan_at_150_dpi);
-        assert_eq!(PageText::AuditedStubs.pixel_cap(), MAX_SOURCE_PIXELS);
+    fn picture_proof_needs_the_work_of_one_page_and_one_content_read() {
+        let prose = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
+        for (work_left, accepted) in [
+            (0, false),
+            (1, false),
+            (CONTENT_PASSES, false),
+            (CONTENT_PASSES + 1, true),
+        ] {
+            let mut limited = proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX);
+            limited.work_left = work_left;
+            assert_eq!(limited.has_prose_picture(&prose, 0), accepted, "{work_left} units left");
+        }
     }
 
     #[test]
-    fn visible_stub_audit_refuses_unproven_paint_order_or_modes() {
-        let parse = |bytes: &[u8]| {
-            let mut work = usize::MAX;
-            visible_stub_image(bytes, |font| font == "F1", &mut work).map(|(name, _)| name)
-        };
-        let literal = "BT /F1 12 Tf 1 0 0 1 1 1 Tm (Visible) Tj ET";
-        let image = "q 612 0 0 792 0 0 cm /Panel Do Q";
-        assert_eq!(parse(format!("{image} {literal}").as_bytes()).as_deref(), Some("Panel"));
-        for input in [
-            format!("{literal} {image}"),
-            format!("{image} {image} {literal}"),
-            format!("{image} {}", literal.replace("(Visible)", "3 Tr (Visible)")),
-            format!("{image} {}", literal.replace("/F1", "/Custom")),
-        ] {
-            assert_eq!(parse(input.as_bytes()), None, "{input}");
+    fn spans_that_cannot_be_read_give_no_boxes_and_a_page_without_spans_gives_an_empty_list() {
+        assert!(painted_boxes(Err::<Vec<TextSpan>, ()>(())).is_none());
+        assert_eq!(painted_boxes(Ok::<_, ()>(Vec::new())), Some(Vec::new()));
+    }
+
+    /// The prose page with its picture drawn by `matrix`, no page number under it and `extra` drawn after it.
+    fn picture_drawn_by(matrix: &str, extra: &str) -> PdfDocument {
+        prose_after(
+            |content| {
+                let content = content
+                    .replace("612 0 0 792 0 0 cm", &format!("{matrix} cm"))
+                    .replace("(Page 7) Tj", "");
+                format!("{content}\n{extra}")
+            },
+            None,
+        )
+    }
+
+    fn prose_with(extra: &str) -> PdfDocument {
+        prose_after(|content| format!("{content}\n{extra}"), None)
+    }
+
+    #[test]
+    fn picture_proof_reads_a_picture_over_most_of_the_page_and_judges_the_text_by_that_picture() {
+        assert!(picture_proof(&picture_drawn_by("612 0 0 600 0 0", "")));
+        // The heading lies over the blank page above the picture, so it covers none of the picture's ink. The same
+        // heading read against the whole page would lie over the first lines of the picture.
+        let heading = "BT /F1 150 Tf 1 0 0 1 72 640 Tm (Heading) Tj ET";
+        assert!(picture_proof(&picture_drawn_by("612 0 0 600 0 0", heading)));
+        // The same holds for a picture at the top of the page and text over the blank page below it.
+        let footer = "BT /F1 150 Tf 1 0 0 1 72 10 Tm (Footer) Tj ET";
+        assert!(picture_proof(&picture_drawn_by("612 0 0 600 0 192", footer)));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_picture_under_half_of_the_page() {
+        assert!(!picture_proof(&picture_drawn_by("612 0 0 390 0 0", "")));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_picture_that_leaves_the_page() {
+        assert!(!picture_proof(&picture_drawn_by("612 0 0 792 100 0", "")));
+    }
+
+    fn least_byte_limit(doc: &PdfDocument) -> usize {
+        let accepts = |limit: usize| proof(MAX_DOCUMENT_PIXELS, limit).has_prose_picture(doc, 0);
+        let (mut refused, mut accepted) = (0_usize, 1_usize << 30);
+        assert!(accepts(accepted) && !accepts(refused));
+        while accepted - refused > 1 {
+            let middle = refused + (accepted - refused) / 2;
+            if accepts(middle) {
+                accepted = middle;
+            } else {
+                refused = middle;
+            }
         }
+        accepted
+    }
+
+    #[test]
+    fn picture_proof_sizes_its_preview_by_the_picture_and_not_the_page() {
+        let whole = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
+        let smaller = picture_drawn_by("612 0 0 600 0 0", "");
+        assert!(least_byte_limit(&smaller) < least_byte_limit(&whole));
+    }
+
+    #[test]
+    fn picture_proof_reads_a_color_picture() {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let image = pdf.get_object_mut((6, 0)).unwrap().as_stream_mut().unwrap();
+        let samples = image.decompressed_content().unwrap();
+        let color: Vec<u8> = samples.iter().flat_map(|sample| [*sample; 3]).collect();
+        image.dict.set("ColorSpace", lopdf::Object::Name("DeviceRGB".into()));
+        image.set_plain_content(color);
+        image.compress().unwrap();
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        assert!(picture_proof(&PdfDocument::from_bytes(bytes).unwrap()));
+    }
+
+    #[test]
+    fn picture_proof_ignores_text_that_is_only_blank() {
+        assert!(picture_proof(&prose_with(
+            "BT /F1 12 Tf 1 0 0 1 300 400 Tm (   ) Tj ET"
+        )));
+        // Blank text that is large or turned covers no ink and bars no proof.
+        assert!(picture_proof(&prose_with(
+            "BT /F1 400 Tf 1 0 0 1 100 100 Tm (   ) Tj ET"
+        )));
+        assert!(picture_proof(&prose_with(
+            "BT /F1 12 Tf 0 1 -1 0 590 400 Tm (   ) Tj ET"
+        )));
+    }
+
+    #[test]
+    fn picture_proof_refuses_turned_text_and_reads_the_same_text_upright() {
+        assert!(picture_proof(&prose_with(
+            "BT /F1 12 Tf 1 0 0 1 570 400 Tm (Side) Tj ET"
+        )));
+        assert!(!picture_proof(&prose_with(
+            "BT /F1 12 Tf 0 1 -1 0 590 400 Tm (Side) Tj ET"
+        )));
+    }
+
+    #[test]
+    fn text_off_the_page_is_no_text_that_paints() {
+        let painted = |doc: &PdfDocument| doc.extract_painting_spans(0).unwrap().len();
+        let page = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
+        for (x, y) in [(72, 2000), (700, 400), (-50, 400), (72, -50)] {
+            let off = prose_with(&format!("BT /F1 12 Tf 1 0 0 1 {x} {y} Tm (Far) Tj ET"));
+            assert_eq!(painted(&off), painted(&page), "text at {x} {y}");
+            assert!(picture_proof(&off));
+        }
+    }
+
+    #[test]
+    fn picture_proof_refuses_text_of_no_usable_size() {
+        let huge = "1000000000000000000000000000000";
+        let text = format!("BT /F1 {huge} Tf {huge} 0 0 1 72 400 Tm (Big) Tj ET");
+        assert!(!picture_proof(&prose_with(&text)));
+        assert!(!picture_proof(&prose_with(
+            "BT /F1 0 Tf 1 0 0 1 300 400 Tm (Flat) Tj ET"
+        )));
+    }
+
+    fn zlib(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn ascii85(bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in bytes.chunks(4) {
+            let mut group = [0_u8; 4];
+            group[..chunk.len()].copy_from_slice(chunk);
+            let mut value = u32::from_be_bytes(group);
+            if chunk.len() == 4 && value == 0 {
+                out.push(b'z');
+                continue;
+            }
+            let mut digits = [0_u8; 5];
+            for digit in digits.iter_mut().rev() {
+                *digit = b'!' + u8::try_from(value % 85).unwrap();
+                value /= 85;
+            }
+            out.extend_from_slice(&digits[..chunk.len() + 1]);
+        }
+        out.extend_from_slice(b"~>");
+        out
+    }
+
+    /// The prose page with its picture stored by `encode`, which gets the samples and the image dictionary.
+    fn prose_picture_stored(encode: impl FnOnce(&[u8], &mut lopdf::Dictionary) -> Vec<u8>) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let image = pdf.get_object_mut((6, 0)).unwrap().as_stream_mut().unwrap();
+        let samples = image.decompressed_content().unwrap();
+        let mut dict = image.dict.clone();
+        let data = encode(&samples, &mut dict);
+        image.dict = dict;
+        image.set_content(data);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    /// The prose page with its page content stored by `encode`, which gets the content and an empty dictionary.
+    fn prose_content_stored(encode: impl FnOnce(&[u8], &mut lopdf::Dictionary) -> Vec<u8>) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = pdf.get_page_content(page);
+        let mut dict = lopdf::Dictionary::new();
+        let data = encode(&content, &mut dict);
+        let stream = pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap();
+        stream.dict = dict;
+        stream.set_content(data);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn picture_proof_reads_a_plain_flate_picture_and_not_a_predictor_picture() {
+        let width = 1224;
+        assert!(picture_proof(&prose_picture_stored(|samples, _| zlib(samples))));
+        let predicted = prose_picture_stored(|samples, dict| {
+            let mut rows = Vec::with_capacity(samples.len() + samples.len() / width);
+            for row in samples.chunks(width) {
+                rows.push(0);
+                rows.extend_from_slice(row);
+            }
+            let mut params = lopdf::Dictionary::new();
+            params.set("Predictor", 15);
+            params.set("Columns", i64::try_from(width).unwrap());
+            params.set("Colors", 1);
+            params.set("BitsPerComponent", 8);
+            dict.set("DecodeParms", lopdf::Object::Dictionary(params));
+            zlib(&rows)
+        });
+        assert!(
+            !picture_proof(&predicted),
+            "a picture with a predictor keeps the native route"
+        );
+    }
+
+    #[test]
+    fn picture_proof_leaves_an_unfiltered_picture_to_the_native_route() {
+        let unfiltered = prose_picture_stored(|samples, dict| {
+            dict.remove(b"Filter");
+            samples.to_vec()
+        });
+        assert!(
+            !picture_proof(&unfiltered),
+            "an unfiltered picture keeps the native route"
+        );
+    }
+
+    #[test]
+    fn picture_proof_leaves_a_jpeg_picture_to_the_native_route() {
+        let jpeg = prose_picture_stored(|samples, dict| {
+            let image = image::GrayImage::from_raw(1224, 1584, samples.to_vec()).unwrap();
+            let mut encoded = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 90)
+                .encode_image(&image)
+                .unwrap();
+            dict.set("Filter", lopdf::Object::Name(b"DCTDecode".to_vec()));
+            encoded
+        });
+        assert!(!picture_proof(&jpeg), "a JPEG picture keeps the native route");
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_small_inline_picture_in_a_margin() {
+        let inline = "q 40 0 0 14 430 750 cm BI /W 2 /H 2 /CS /G /BPC 8 ID abcd EI Q";
+        assert!(!picture_proof(&prose_after(header_by_td, Some(inline))));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_small_turned_picture_in_a_margin() {
+        assert!(picture_proof(&prose_after(
+            header_by_td,
+            Some("q 40 0 0 14 430 750 cm /Lg Do Q")
+        )));
+        assert!(!picture_proof(&prose_after(
+            header_by_td,
+            Some("q 0 14 -40 0 470 750 cm /Lg Do Q")
+        )));
+    }
+
+    #[test]
+    fn picture_proof_refuses_an_inline_picture_drawn_on_the_scan() {
+        let inline = "q 612 0 0 792 0 0 cm BI /W 2 /H 2 /CS /G /BPC 8 ID abcd EI Q";
+        assert!(!picture_proof(&prose_after(|c| c, Some(inline))));
+    }
+
+    #[test]
+    fn picture_proof_reads_plain_flate_page_content_and_not_ascii85_content() {
+        let flate = prose_content_stored(|content, dict| {
+            dict.set("Filter", lopdf::Object::Name(b"FlateDecode".to_vec()));
+            zlib(content)
+        });
+        assert!(picture_proof(&flate), "Flate page content is read");
+        let wrapped = prose_content_stored(|content, dict| {
+            dict.set(
+                "Filter",
+                lopdf::Object::Array(vec![
+                    lopdf::Object::Name(b"ASCII85Decode".to_vec()),
+                    lopdf::Object::Name(b"FlateDecode".to_vec()),
+                ]),
+            );
+            ascii85(&zlib(content))
+        });
+        assert!(!picture_proof(&wrapped), "ASCII85 page content keeps the native route");
+    }
+
+    #[test]
+    fn picture_proof_leaves_page_content_with_decode_parameters_to_the_native_route() {
+        let with_parameters = prose_content_stored(|content, dict| {
+            dict.set("Filter", lopdf::Object::Name(b"FlateDecode".to_vec()));
+            let mut params = lopdf::Dictionary::new();
+            params.set("Predictor", 1);
+            dict.set("DecodeParms", lopdf::Object::Dictionary(params));
+            zlib(content)
+        });
+        assert!(!picture_proof(&with_parameters));
+    }
+
+    // The 1224 x 1584 picture at its own aspect over the left of the page, leaving a column at x 500 to 612. A
+    // narrower picture gives a preview too coarse to read even alone, so it would prove nothing about the column. ~keep
+    const BESIDE_COLUMN: &str = "500 0 0 647 0 72";
+
+    fn text_column(x: u32, size: u32) -> String {
+        (0..40)
+            .map(|row| format!("BT /F1 {size} Tf 1 0 0 1 {x} {} Tm (Side note) Tj ET\n", 60 + 17 * row))
+            .collect()
+    }
+
+    #[test]
+    fn picture_proof_reads_a_picture_beside_a_text_column() {
+        assert!(picture_proof(&picture_drawn_by(BESIDE_COLUMN, "")), "the picture alone");
+        assert!(
+            picture_proof(&picture_drawn_by(BESIDE_COLUMN, &text_column(510, 9))),
+            "text beside the picture at its row heights covers none of its ink"
+        );
+        let tall = "BT /F1 40 Tf 1 0 0 1 510 380 Tm (Si) Tj ET";
+        assert!(
+            picture_proof(&picture_drawn_by(BESIDE_COLUMN, tall)),
+            "a tall line beside the picture"
+        );
+    }
+
+    #[test]
+    fn picture_proof_refuses_text_over_the_ink_of_a_picture_beside_a_column() {
+        assert!(!picture_proof(&picture_drawn_by(BESIDE_COLUMN, &text_column(60, 9))));
     }
 }
