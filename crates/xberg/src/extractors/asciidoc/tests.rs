@@ -494,3 +494,150 @@ fn should_keep_an_escaped_pipe_inside_a_table_cell() {
     let doc = parse("|===\n|a \\| b |c\n|`x \\| y` |d\n|===\n");
     assert_eq!(doc.tables[0].cells, vec![vec!["a | b", "c"], vec!["x | y", "d"]]);
 }
+
+/// A row line may open with a cell specifier (`3+|`, `h|`, `a|`) instead of a bare `|`.
+/// Such a line starts new cells; it is not more text for the previous cell.
+#[test]
+fn should_start_cells_at_a_row_line_that_opens_with_a_cell_specifier() {
+    let doc = parse(
+        "[cols=\"1,1,1\"]\n|===\n|Model |CPU |RAM\n\n|Basic |2 cores |4 GB\n\
+         |Pro |8 cores |32 GB\n3+|Prices include VAT\nh|Max |64 cores |1 TB\n|===\n",
+    );
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![
+            vec!["Model", "CPU", "RAM"],
+            vec!["Basic", "2 cores", "4 GB"],
+            vec!["Pro", "8 cores", "32 GB"],
+            vec!["Prices include VAT", "", ""],
+            vec!["Max", "64 cores", "1 TB"],
+        ]
+    );
+}
+
+/// A specifier before a `|` mid-line belongs to the next cell, and the positions a
+/// column or row span covers stay empty so later cells keep their columns.
+#[test]
+fn should_keep_columns_aligned_across_column_and_row_spans() {
+    let doc = parse("|===\n|Region |Q1 |Q2\n\n.2+|North |10 |11\n|12 |13\n|South 2+|n/a\n|===\n");
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![
+            vec!["Region", "Q1", "Q2"],
+            vec!["North", "10", "11"],
+            vec!["", "12", "13"],
+            vec!["South", "n/a", ""],
+        ]
+    );
+
+    let doc = parse("[cols=2]\n|===\n2*|same\n|a |b\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["same", "same"], vec!["a", "b"]]);
+
+    // A row span that runs past the last row adds no empty rows.
+    let doc = parse("|===\n|a\n.3+|b\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a"], vec!["b"]]);
+}
+
+/// Cell text that merely ends in something specifier-like stays text: a specifier must
+/// follow whitespace, touch the `|`, use valid alignment tokens, and end with a known style letter.
+#[test]
+fn should_keep_cell_text_that_only_looks_like_a_cell_specifier() {
+    let doc = parse("|===\n|Plan a |Size 3\n|x2+|y\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Plan a", "Size 3"], vec!["x2+", "y"]]);
+
+    // Guard on the last cell of a line: a trailing style letter with no following `|` stays text.
+    let doc = parse("|===\n|Plan a\n|Next\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Plan a"], vec!["Next"]]);
+
+    // Unknown style letter is rejected: not a specifier at line start or mid-line.
+    let doc = parse("|===\n|Label z|value\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Label z", "value"]]);
+    let doc = parse("|===\n|first\nz|continuation\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["first z|continuation"]]);
+
+    // Valid alignments (`^`, `.>`, `<.>`) are recognised as specifiers; malformed ones are rejected.
+    let doc = parse("|===\n^|centered .>|bottom-right <.>h|both\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["centered", "bottom-right", "both"]]);
+    for bad in [".", "<<", ".>.", ".>>"] {
+        let doc = parse(&format!("|===\n|first\n{bad}|tail\n|===\n"));
+        assert_eq!(
+            doc.tables[0].cells,
+            vec![vec![format!("first {bad}|tail")]],
+            "invalid alignment {bad:?} should not start a row"
+        );
+    }
+}
+
+/// An oversized first-row span falls back to width 1 so later cells stay in separate rows
+/// and emits a processing warning.
+#[test]
+fn should_bound_the_grid_a_huge_cell_span_asks_for() {
+    let doc = parse("|===\n100002+|x\n|y\n|z\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["x"], vec!["y"], vec!["z"]]);
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|w| w.source == "asciidoc" && w.message.contains("security_limits.max_table_cells")),
+        "expected span budget warning, got {:?}",
+        doc.processing_warnings
+    );
+
+    for spec in ["999999999999+", ".999999999999+", "999999999999*", "1000.1000+"] {
+        let doc = AsciiDocParser::with_table_span_budget(&format!("|===\n{spec}|x\n|y\n|===\n"), 6)
+            .parse()
+            .document;
+        let cells: usize = doc.tables[0].cells.iter().map(Vec::len).sum();
+        assert!(cells <= 8, "{spec}: {cells} cells");
+        assert!(doc.tables[0].cells.concat().contains(&"y".to_string()), "{spec}");
+        assert!(!doc.processing_warnings.is_empty(), "{spec}: expected warning");
+    }
+}
+
+/// Two spans in the same table share the configured budget; once spent, later spans fall back to 1x1.
+#[test]
+fn should_enforce_cumulative_span_budget_across_spans_and_tables() {
+    // Budget 4: `3+|a` spends 2 (remaining 2), then `4+|b` needs 3 > 2 so it falls back to 1x1.
+    let doc = AsciiDocParser::with_table_span_budget("[cols=4]\n|===\n3+|a |end\n4+|b |c |d |e\n|===\n", 4)
+        .parse()
+        .document;
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![vec!["a", "", "", "end"], vec!["b", "c", "d", "e"]]
+    );
+    assert_eq!(doc.processing_warnings.len(), 1);
+
+    // Document-wide budget: table 1 spends all 4 via `3*|x` (2 extra copies * cost 2 = 4),
+    // leaving 0 for table 2 so its `3*|y` stays a single cell.
+    let doc = AsciiDocParser::with_table_span_budget("|===\n3*|x\n|===\n\n|===\n3*|y\n|===\n", 4)
+        .parse()
+        .document;
+    assert_eq!(doc.tables[0].cells, vec![vec!["x", "x", "x"]]);
+    assert_eq!(doc.tables[1].cells, vec![vec!["y"]]);
+    assert_eq!(doc.processing_warnings.len(), 1);
+}
+
+/// `AsciiDocExtractor::extract_content` passes `config.security_limits.max_table_cells`
+/// to the document-wide span/duplication budget.
+#[tokio::test]
+async fn should_use_configured_max_table_cells_for_asciidoc_spans() {
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_table_cells: 4,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let input = b"|===\n999999*|x\n|===\n\n|===\n999999*|y\n|===\n";
+    let doc = AsciiDocExtractor::new()
+        .extract_content(input, "text/asciidoc", &config)
+        .await
+        .expect("extract");
+    assert_eq!(doc.tables[0].cells, vec![vec!["x", "x", "x"]]);
+    assert_eq!(doc.tables[1].cells, vec![vec!["y"]]);
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|w| w.source == "asciidoc" && w.message.contains("security_limits.max_table_cells"))
+    );
+}
