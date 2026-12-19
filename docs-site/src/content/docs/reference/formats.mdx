@@ -39,6 +39,8 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | ESRI Shapefile           | `.shp`                                                                      | `application/vnd.shp`                                                       | Native Rust             | No                        | Geometry type, feature count, bounding box, feature table   |
 | Zipped Shapefile         | `.shz`                                                                      | `application/vnd.shp+zip`                                                   | Native Rust (zip)       | No                        | Every layer's geometry, CRS and `.dbf` rows, plus members   |
 | ASCII DXF                | `.dxf`                                                                      | `image/vnd.dxf`                                                             | Native Rust             | No                        | Text, MTEXT, attributes, layers, block references, header metadata |
+| IFC                      | `.ifc`                                                                      | `application/x-ifc`                                                         | Native Rust             | No                        | Header, spatial structure, element names, units, property sets |
+| STEP                     | `.stp`, `.step`                                                             | `model/step`                                                                | Native Rust             | No                        | Header, product names, assembly relations                   |
 | Hangul Word Processor    | `.hwp`, `.hwpx`                                                             | `application/x-hwp`                                                         | Native Rust (hwpers)    | No                        | Korean document format, text extraction                     |
 | Apple Pages              | `.pages`                                                                    | `application/x-iwork-pages-sffpages`                                        | Native Rust             | No                        | Modern iWork format support                                 |
 | Apple Numbers            | `.numbers`                                                                  | `application/x-iwork-numbers-sffnumbers`                                    | Native Rust             | No                        | Spreadsheet extraction                                      |
@@ -60,6 +62,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | KML              | `.kml`             | `application/vnd.google-earth.kml+xml` | Native Rust (quick-xml streaming)                                              | No          | Geographic feature and metadata extraction                                       |
 | KMZ              | `.kmz`             | `application/vnd.google-earth.kmz` | Native Rust (zip + quick-xml streaming)                                          | No          | Zipped KML: the root `doc.kml` is extracted like a standalone KML, with ZIP bomb limits |
 | GPX              | `.gpx`             | `application/gpx+xml`                | Native Rust (roxmltree)                                                          | No          | GPX 1.0/1.1 waypoints table plus route and track summaries (points, bounds, length, elevation, time span) |
+| GML              | `.gml`             | `application/gml+xml`                | Native Rust (roxmltree)                                                          | No          | GML 2/3.1/3.2 reference systems, envelope, feature types and counts, geometry types, feature table with properties |
 | SVG              | `.svg`             | `image/svg+xml`                      | Native Rust (XML parser)                                                         | No          | Treated as XML document                                                          |
 | reStructuredText | `.rst`             | `text/prs.fallenstein.rst`           | Native (rst-parser)                                                              | No          | Full reST syntax support                                                         |
 | Org Mode         | `.org`             | `text/org`                           | Native (org)                                                                     | No          | Emacs Org mode support                                                           |
@@ -609,7 +612,7 @@ for result in output.results:
 
 - Video containers outside MP4/WebM transcription support (AVI, MOV, MKV, etc.)
 - Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, and WebM audio (FLAC, OGG, etc.)
-- CAD formats other than ASCII DXF (DWG, binary DXF, STEP, IFC, IGES)
+- CAD formats other than ASCII DXF, IFC and STEP (DWG, binary DXF, IGES)
 - Database files (MDB, ACCDB, etc.)
 - Compressed Office formats without proper headers
 
