@@ -272,12 +272,14 @@ pub(super) fn recover_trailing_continuation_rows(
     let x_lo = (bbox.x0 - TABLE_STITCH_X_TOLERANCE_PTS) as f32;
     let x_hi = (bbox.x1 + TABLE_STITCH_X_TOLERANCE_PTS) as f32;
     let mut search_floor = bbox.y0 as f32;
+    let overlay = crate::pdf::hierarchy::has_oblique_overlay(page_segments);
 
     for _ in 0..TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS {
         let band_words: Vec<crate::pdf::table_reconstruct::HocrWord> = page_segments
             .iter()
             .filter(|seg| {
                 !seg.text.trim().is_empty()
+                    && !(overlay && seg.is_oblique())
                     && seg.y + seg.height <= search_floor + TABLE_STITCH_Y_GAP_TOLERANCE_PTS as f32
                     && seg.x + seg.width >= x_lo
                     && seg.x <= x_hi

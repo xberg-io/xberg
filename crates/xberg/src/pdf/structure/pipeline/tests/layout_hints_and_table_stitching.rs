@@ -432,6 +432,33 @@ fn does_not_mix_words_from_both_sides_of_a_completed_table() {
 }
 
 #[test]
+fn trailing_recovery_appends_no_words_of_a_diagonal_watermark() {
+    let top = cell_table(1, (0.0, 90.0, 150.0, 110.0), &[&["H1", "H2", "H3"], &["a", "b", "c"]]);
+    let bottom = cell_table(1, (0.0, 70.0, 150.0, 90.0), &[&["d", "e", "f"], &["g", "h", "i"]]);
+    let stitch_over = |rotation_degrees: f32, origins: [(f32, f32); 3]| {
+        let mut body = printed_at("Upright body text that outweighs the mark", 10.0, 700.0);
+        body.width = 140.0;
+        let mut page = vec![body];
+        for (text, (x, y)) in ["SYNTHETIC", "NOT", "REAL"].into_iter().zip(origins) {
+            let mut word = printed_at(text, x, y);
+            word.width = 15.0;
+            word.height = 10.0;
+            word.rotation_degrees = rotation_degrees;
+            page.push(word);
+        }
+        stitch_fragmented_tables(&[top.clone(), bottom.clone()], &[page], 0, &[false, false])
+    };
+
+    let upright = stitch_over(0.0, [(5.0, 58.0), (65.0, 58.0), (125.0, 58.0)]);
+    assert_eq!(upright[0].cells.last().unwrap(), &["SYNTHETIC", "NOT", "REAL"]);
+
+    // Origins on one 45-degree baseline below the table. ~keep
+    let marked = stitch_over(45.0, [(5.0, 5.0), (30.0, 30.0), (55.0, 55.0)]);
+    assert_eq!(marked[0].cells, [["H1 a", "H2 b", "H3 c"], ["d g", "e h", "f i"]]);
+    assert_eq!(marked[0].bounding_box.map(|bbox| bbox.y0), Some(70.0));
+}
+
+#[test]
 fn ruled_fragments_with_a_small_gap_still_stitch() {
     let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["H1", "H2"], &["H3", "H4"]]);
     let bottom = cell_table(1, (0.0, 70.0, 100.0, 89.0), &[&["a", "b"], &["c", "d"]]);
