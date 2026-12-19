@@ -294,8 +294,9 @@ pub(super) fn text_starts_lowercase(text: &str) -> bool {
 }
 
 /// Whether the line `text` holds a mark of running text: a comma, a semicolon or a sentence stop with
-/// more text after it on the line, a CJK mark, or a line that ends a sentence. A colon ends a label and
-/// does not count. A list of words holds none. No letter case takes part.
+/// more text after it on the line, a CJK mark, a line that ends a sentence, or a line that ends in a
+/// hyphen after a letter, which is a word broken across the line. A colon ends a label and does not
+/// count. A list of words holds none. No letter case takes part.
 pub(super) fn text_holds_running_text_mark(text: &str) -> bool {
     const STOPS: &str = ",;.!?\u{60C}\u{61B}\u{61F}";
     const CJK_MARKS: &str = "\u{3001}\u{3002}\u{FF0C}\u{FF1B}\u{FF01}\u{FF1F}";
@@ -304,7 +305,13 @@ pub(super) fn text_holds_running_text_mark(text: &str) -> bool {
     let mark_inside = text.char_indices().any(|(index, c)| {
         CJK_MARKS.contains(c) || (STOPS.contains(c) && text[index + c.len_utf8()..].starts_with(char::is_whitespace))
     });
-    mark_inside || (text.chars().count() > 1 && text.chars().last().is_some_and(|c| SENTENCE_ENDS.contains(c)))
+    let broken_word = text
+        .strip_suffix('-')
+        .and_then(|head| head.chars().last())
+        .is_some_and(char::is_alphabetic);
+    mark_inside
+        || broken_word
+        || (text.chars().count() > 1 && text.chars().last().is_some_and(|c| SENTENCE_ENDS.contains(c)))
 }
 
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
@@ -840,6 +847,10 @@ mod tests {
             ("a stop then text", "of the bridge. Work on the"),
             ("a line that ends a sentence", "the road is shut."),
             ("a line that ends in a question mark", "is the road shut?"),
+            (
+                "a word broken by a hyphen at the line end",
+                "map a new example to a cor-",
+            ),
             ("a CJK comma with no space after it", "\u{4e2d}\u{6587}\u{ff0c}\u{5b57}"),
             ("a CJK full stop that ends the line", "\u{4e2d}\u{6587}\u{3002}"),
             (
@@ -858,6 +869,8 @@ mod tests {
             ("a decimal point", "3.5 mm bore"),
             ("a comma with no space after it", "a,b c"),
             ("a lone stop", "."),
+            ("a lone hyphen", "-"),
+            ("a hyphen after a digit", "item 4-"),
             ("an empty line", "  "),
         ];
         for (what, text) in unmarked {
