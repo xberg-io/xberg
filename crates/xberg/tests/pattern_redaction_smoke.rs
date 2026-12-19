@@ -373,7 +373,7 @@ fn country_without_detectors_fails_validation_and_lists_supported_codes() {
     let err = redaction.validate().expect_err("IS has no detectors yet");
     assert!(
         err.to_string()
-            .contains("supported: AR, AT, AU, BE, BG, BR, CA, CL, CN, CO, CY, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HK, HR, HU, IE, IL, IN, IT, JP, KR, LT, LU, LV, MT, MX, NL, NZ, PL, PT, RO, SE, SG, SI, SK, TR, TW, US, ZA"),
+            .contains("`IS` has no country-specific detectors; supported: AR, AT, AU, BE, BG, BR, CA, CH, CL, CN, CO, CY, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HK, HR, HU, IE, IL, IN, IT, JP, KR, LT, LU, LV, MT, MX, NL, NO, NZ, PL, PT, RO, RU, SE, SG, SI, SK, TR, TW, US, ZA"),
         "{err}"
     );
 }
