@@ -456,8 +456,10 @@ fn the_page_keeps_the_glyph_row_beside_its_ocr_copy() {
     }
 }
 
+/// The bound is for the debug test profile: the check takes 0.5 to 1 second here, and the check that
+/// compares each row with every OCR word takes about 9 seconds. ~keep
 #[test]
-fn a_page_of_thousands_of_rows_is_checked_in_a_fraction_of_a_second() {
+fn a_page_of_thousands_of_rows_is_checked_in_under_two_seconds() {
     let rows = 3_000;
     let layer: Vec<String> = (0..rows)
         .map(|row| {
