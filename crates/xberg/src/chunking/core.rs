@@ -20,7 +20,7 @@ use super::builder::{
 };
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
-use super::headings::{build_foreign_heading_map, build_heading_map, resolve_heading_context};
+use super::headings::{HeadingAlignment, build_foreign_heading_map, build_heading_map, resolve_heading_context};
 use super::validation::validate_utf8_boundaries;
 
 /// Split text into chunks with optional page boundary tracking.
@@ -95,6 +95,7 @@ pub(crate) fn chunk_text_lenient(
         &resolved_config,
         page_boundaries,
         None,
+        None,
         HeadingScope::Page,
         &|| false,
         &Default::default(),
@@ -118,6 +119,9 @@ pub(crate) enum HeadingScope {
 /// heading map. This is needed when `text` is plain text (no markdown headings) but
 /// the original document had headings that were stripped during rendering.
 ///
+/// `heading_source_boundaries` cut `heading_source` into the pages `page_boundaries` cut `text`
+/// into; chunk offsets are mapped into it page by page (#4452).
+///
 /// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
 /// its boundaries are the character-sizing ones and no chunk carries a token count.
 pub(crate) fn chunk_text_with_heading_source(
@@ -125,13 +129,22 @@ pub(crate) fn chunk_text_with_heading_source(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
+    heading_source_boundaries: Option<&[PageBoundary]>,
     heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
     memo: &super::vectors::EmbeddingMemo,
 ) -> Result<ChunkingResult> {
     let mark = tokenizer_failure_mark();
-    let result =
-        chunk_with_configured_sizing(text, config, page_boundaries, heading_source, heading_scope, stop, memo)?;
+    let result = chunk_with_configured_sizing(
+        text,
+        config,
+        page_boundaries,
+        heading_source,
+        heading_source_boundaries,
+        heading_scope,
+        stop,
+        memo,
+    )?;
     if tokenizer_failure_since(mark).is_none() {
         return Ok(result);
     }
@@ -144,6 +157,7 @@ pub(crate) fn chunk_text_with_heading_source(
         &by_characters,
         page_boundaries,
         heading_source,
+        heading_source_boundaries,
         heading_scope,
         stop,
         memo,
@@ -155,6 +169,7 @@ fn chunk_with_configured_sizing(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
+    heading_source_boundaries: Option<&[PageBoundary]>,
     heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
     memo: &super::vectors::EmbeddingMemo,
@@ -186,15 +201,31 @@ fn chunk_with_configured_sizing(
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
     if config.chunker_type == ChunkerType::Markdown {
-        let heading_map = heading_source.map_or_else(|| build_heading_map(text), build_foreign_heading_map);
+        // A heading source apart from the chunked text has its own offsets; chunks are mapped into
+        // it by page. Cut into other pages than the text, it cannot be mapped, so the headings
+        // come from the text itself.
+        let mut alignment = heading_source
+            .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, heading_source_boundaries));
+        let heading_map = match (&alignment, heading_source) {
+            (Some(_), Some(source)) => build_foreign_heading_map(source),
+            _ => build_heading_map(text),
+        };
         if !heading_map.is_empty() {
-            let page_index = page_boundaries
+            let scoping_boundaries = if alignment.is_some() {
+                heading_source_boundaries
+            } else {
+                page_boundaries
+            };
+            let page_index = scoping_boundaries
                 .filter(|_| heading_scope == HeadingScope::Page)
                 .map(PageIndex::new)
                 .transpose()?;
             for chunk in &mut chunks {
-                chunk.metadata.heading_context =
-                    resolve_heading_context(chunk.metadata.byte_start, &heading_map, page_index.as_ref());
+                let offset = match alignment.as_mut() {
+                    Some(alignment) => alignment.markdown_offset(chunk.metadata.byte_start, &chunk.content),
+                    None => chunk.metadata.byte_start,
+                };
+                chunk.metadata.heading_context = resolve_heading_context(offset, &heading_map, page_index.as_ref());
                 // Reclassify now that heading context is known: heading-context-aware
                 // rules (e.g. `is_schedule`) are dead at construction time, where
                 // `build_chunks` always classifies with `heading_context = None` (#211).
