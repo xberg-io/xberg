@@ -747,11 +747,18 @@ fn execute_chunking_with_memo(
             effective_page_boundaries.map(|boundaries| clamp_boundaries_to_text(boundaries, chunk_input));
         let effective_page_boundaries = clamped_boundaries.as_deref();
 
+        // The pages of the heading source, to map plain-text chunk offsets into it (#4452).
+        let heading_source_boundaries: Option<Vec<PageBoundary>> = heading_source
+            .zip(result.pages.as_deref())
+            .map(|(source, pages)| clamp_boundaries_to_text(&recompute_boundaries_from_pages(source, pages), source))
+            .filter(|boundaries| !boundaries.is_empty());
+
         let chunked = crate::chunking::chunk_text_with_heading_source(
             chunk_input,
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            heading_source_boundaries.as_deref(),
             heading_scope(result),
             &|| time_limit_reached(config),
             memo,
