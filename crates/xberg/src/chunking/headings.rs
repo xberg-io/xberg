@@ -16,6 +16,7 @@ type HeadingEntry = (usize, u8, String);
 pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
     let parser = Parser::new_ext(markdown, Options::all());
     let mut headings = Vec::new();
+    let mut line_ends = Vec::new();
     let mut current_heading: Option<(usize, u8)> = None;
     let mut heading_text = String::new();
 
@@ -34,12 +35,23 @@ pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((offset, level)) = current_heading.take() {
                     headings.push((offset, level, heading_text.clone()));
+                    line_ends.push(range.end);
                 }
             }
             _ => {}
         }
     }
-    HeadingMap::new(headings)
+    HeadingMap {
+        ends: line_ends,
+        ..HeadingMap::new(headings)
+    }
+}
+
+/// Build a heading map from a rendering other than the chunked text. Its offsets are not
+/// comparable with page boundaries beyond where each heading starts.
+pub(crate) fn build_foreign_heading_map(markdown: &str) -> HeadingMap {
+    let map = build_heading_map(markdown);
+    HeadingMap::new(map.entries)
 }
 
 /// Heading entries plus, for each, the index of its nearest preceding heading of a strictly
@@ -49,6 +61,8 @@ pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
 pub(crate) struct HeadingMap {
     entries: Vec<HeadingEntry>,
     parents: Vec<Option<usize>>,
+    /// Byte offset where each heading ends.
+    ends: Vec<usize>,
 }
 
 impl HeadingMap {
@@ -62,7 +76,8 @@ impl HeadingMap {
             parents.push(open.last().copied());
             open.push(index);
         }
-        Self { entries, parents }
+        let ends = entries.iter().map(|&(offset, _, _)| offset).collect();
+        Self { entries, parents, ends }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -96,17 +111,28 @@ pub(crate) fn resolve_heading_context(
     heading_map: &HeadingMap,
     pages: Option<&PageIndex<'_>>,
 ) -> Option<HeadingContext> {
-    let page_start = pages.and_then(|pages| pages.page_start(byte_start));
     let entries = &heading_map.entries;
 
     let preceding = entries.partition_point(|&(offset, _, _)| offset <= byte_start);
+    // A chunk that starts in a heading line holding the start of the next page, as when the page
+    // was located by the heading's text behind its `# `, opens that page (#4359). ~keep
+    let page_start = pages.and_then(|pages| {
+        preceding
+            .checked_sub(1)
+            .map(|index| heading_map.ends[index])
+            .filter(|&line_end| byte_start < line_end)
+            .and_then(|line_end| pages.page_start_inside(byte_start, line_end))
+            .or_else(|| pages.page_start(byte_start))
+    });
     let mut cursor = preceding.checked_sub(1);
     let mut stack: Vec<HeadingLevel> = Vec::new();
     while let Some(index) = cursor {
         #[cfg(test)]
         HEADING_ENTRIES_VISITED.set(HEADING_ENTRIES_VISITED.get() + 1);
         let (offset, level, ref text) = entries[index];
-        if page_start.is_some_and(|page_start| offset < page_start) {
+        // A page that starts inside a heading line, as when the page was located by the heading's
+        // text behind its `# ` marker, holds that heading (#4359). ~keep
+        if page_start.is_some_and(|page_start| offset < page_start && heading_map.ends[index] <= page_start) {
             break;
         }
         stack.push(HeadingLevel {
@@ -152,6 +178,98 @@ mod tests {
             .find(|b| byte_start >= b.byte_start && byte_start < b.byte_end)
             .or_else(|| page_boundaries.iter().rev().find(|b| b.byte_start <= byte_start))
             .map(|b| b.byte_start)
+    }
+
+    /// A page located by its plain text starts behind the `# ` of the rendered heading (#4359).
+    #[test]
+    fn should_keep_a_heading_whose_line_holds_the_page_start() {
+        let md = "# Alpha\n\nx\n\n## Beta\n\n### Gamma\n\ny";
+        let body = md.len() - 1;
+        let path = |map: &HeadingMap, page_start: usize| -> Vec<String> {
+            let pages = [PageBoundary {
+                byte_start: page_start,
+                byte_end: md.len(),
+                page_number: 1,
+            }];
+            let context = resolve(body, map, Some(&pages)).expect("heading context");
+            context.headings.into_iter().map(|h| h.text).collect()
+        };
+
+        let map = build_heading_map(md);
+        assert_eq!(path(&map, 2), ["Alpha", "Beta", "Gamma"]);
+        // A page starting behind the marker of `## Beta` leaves `# Alpha` on the previous page.
+        let beta = md.find("Beta").expect("heading");
+        assert_eq!(path(&map, beta), ["Beta", "Gamma"]);
+        // A page starting where the heading line ends leaves `# Alpha` on the previous page.
+        assert_eq!(path(&map, map.ends[0]), ["Beta", "Gamma"]);
+        // A chunk that starts at `## Beta` with the page starting behind its marker opens that page.
+        let beta_line = md.find("## Beta").expect("heading");
+        let two_pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: beta_line - 2,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: beta_line + 3,
+                byte_end: md.len(),
+                page_number: 2,
+            },
+        ];
+        let opening = resolve(beta_line, &build_heading_map(md), Some(&two_pages)).expect("heading context");
+        let opening: Vec<String> = opening.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(opening, ["Beta"]);
+        // Offsets of another rendering only say where a heading starts.
+        assert_eq!(path(&build_foreign_heading_map(md), 2), ["Beta", "Gamma"]);
+    }
+
+    /// With a heading source apart from the chunked text, its heading offsets and ends belong to
+    /// another rendering, so a heading from a previous page stays out of a later page (#1289)
+    /// even when its end in that rendering lies past the page start.
+    #[test]
+    fn should_scope_a_separate_heading_source_by_where_its_headings_start() {
+        use crate::chunking::{HeadingScope, chunk_text_with_heading_source};
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let text = "Intro paragraph one.\n\nSecond page body text.";
+        let page_start = text.find("Second").expect("second paragraph");
+        let pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: page_start,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: page_start,
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let source = "# A heading line that runs on far beyond the end of the first page\n\nBody.";
+        let config = ChunkingConfig {
+            max_characters: 25,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+
+        let result = chunk_text_with_heading_source(
+            text,
+            &config,
+            Some(&pages),
+            Some(source),
+            HeadingScope::Page,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+
+        let on_page_two = result
+            .chunks
+            .iter()
+            .find(|chunk| chunk.metadata.byte_start >= page_start)
+            .expect("a chunk on page 2");
+        assert!(on_page_two.metadata.heading_context.is_none(), "{on_page_two:#?}");
     }
 
     #[test]
@@ -316,16 +434,33 @@ mod tests {
     /// The pre-index algorithm: replay every earlier heading through a stack.
     fn resolve_by_replay(
         byte_start: usize,
-        entries: &[HeadingEntry],
+        map: &HeadingMap,
         page_boundaries: Option<&[PageBoundary]>,
     ) -> Option<HeadingContext> {
-        let page_start = page_boundaries.and_then(|boundaries| page_start_for_offset(byte_start, boundaries));
+        let page_start = page_boundaries.and_then(|boundaries| {
+            let line_end = map
+                .entries
+                .iter()
+                .zip(&map.ends)
+                .rev()
+                .find(|((offset, _, _), _)| *offset <= byte_start)
+                .map(|(_, &end)| end)
+                .filter(|&end| byte_start < end);
+            line_end
+                .and_then(|end| {
+                    boundaries
+                        .iter()
+                        .map(|b| b.byte_start)
+                        .find(|&start| start > byte_start && start < end)
+                })
+                .or_else(|| page_start_for_offset(byte_start, boundaries))
+        });
         let mut stack: Vec<HeadingLevel> = Vec::new();
-        for &(offset, level, ref text) in entries {
+        for (&(offset, level, ref text), &end) in map.entries.iter().zip(&map.ends) {
             if offset > byte_start {
                 break;
             }
-            if page_start.is_some_and(|page_start| offset < page_start) {
+            if page_start.is_some_and(|page_start| offset < page_start && end <= page_start) {
                 continue;
             }
             while stack.last().is_some_and(|h| h.level >= level) {
@@ -367,7 +502,7 @@ mod tests {
             for pages in [None, Some(boundaries.as_slice())] {
                 assert_eq!(
                     format!("{:?}", resolve(byte_start, &map, pages)),
-                    format!("{:?}", resolve_by_replay(byte_start, &map.entries, pages)),
+                    format!("{:?}", resolve_by_replay(byte_start, &map, pages)),
                     "mismatch at byte {byte_start}, paged={}",
                     pages.is_some()
                 );
@@ -415,13 +550,13 @@ mod tests {
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
         };
-        let entries = build_heading_map(&md).entries;
+        let map = build_heading_map(&md);
         let result = chunk_text(&md, &config, None).unwrap();
         assert!(result.chunks.len() > 50);
         for chunk in &result.chunks {
             assert_eq!(
                 format!("{:?}", chunk.metadata.heading_context),
-                format!("{:?}", resolve_by_replay(chunk.metadata.byte_start, &entries, None)),
+                format!("{:?}", resolve_by_replay(chunk.metadata.byte_start, &map, None)),
                 "chunk at byte {}",
                 chunk.metadata.byte_start
             );

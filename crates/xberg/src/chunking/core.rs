@@ -18,7 +18,7 @@ use super::builder::TokenizerBackendSizer;
 use super::builder::{build_chunk_config, build_chunks, resolve_token_counter};
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
-use super::headings::{build_heading_map, resolve_heading_context};
+use super::headings::{build_foreign_heading_map, build_heading_map, resolve_heading_context};
 use super::validation::validate_utf8_boundaries;
 
 /// Split text into chunks with optional page boundary tracking.
@@ -66,9 +66,21 @@ pub fn chunk_text(
         &resolved_config,
         page_boundaries,
         None,
+        HeadingScope::Page,
         &|| false,
         &Default::default(),
     )
+}
+
+/// How far a heading reaches in `heading_context`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadingScope {
+    /// Up to the end of its page, so concatenated documents do not share headings (#1289).
+    Page,
+    /// Across pages, for formats whose page breaks record a layout rather than a document
+    /// boundary, such as DOCX (#4357).
+    #[cfg(feature = "office")]
+    Document,
 }
 
 /// Chunk text with an optional separate markdown source for heading context resolution.
@@ -81,6 +93,7 @@ pub(crate) fn chunk_text_with_heading_source(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
+    heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
     memo: &super::vectors::EmbeddingMemo,
 ) -> Result<ChunkingResult> {
@@ -100,7 +113,7 @@ pub(crate) fn chunk_text_with_heading_source(
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop, memo);
+        return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
     let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
@@ -108,9 +121,12 @@ pub(crate) fn chunk_text_with_heading_source(
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
     if config.chunker_type == ChunkerType::Markdown {
-        let heading_map = build_heading_map(heading_source.unwrap_or(text));
+        let heading_map = heading_source.map_or_else(|| build_heading_map(text), build_foreign_heading_map);
         if !heading_map.is_empty() {
-            let page_index = page_boundaries.map(PageIndex::new).transpose()?;
+            let page_index = page_boundaries
+                .filter(|_| heading_scope == HeadingScope::Page)
+                .map(PageIndex::new)
+                .transpose()?;
             for chunk in &mut chunks {
                 chunk.metadata.heading_context =
                     resolve_heading_context(chunk.metadata.byte_start, &heading_map, page_index.as_ref());
