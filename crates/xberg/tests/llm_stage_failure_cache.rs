@@ -9,9 +9,9 @@
 #![cfg(all(feature = "liter-llm", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Once;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -50,6 +50,7 @@ struct Rejection {
 }
 
 impl Rejection {
+    #[cfg(feature = "summarization-llm")]
     const fn new(status: u16) -> Self {
         Self {
             status,
@@ -64,6 +65,7 @@ impl StubProvider {
         Self::serve(reply, None).await
     }
 
+    #[cfg(feature = "summarization-llm")]
     async fn rejecting(reply: &'static str, rejection: Rejection) -> Self {
         Self::serve(reply, Some(rejection)).await
     }
@@ -171,6 +173,7 @@ fn error_response(status: u16, body: &str) -> String {
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         413 => "Payload Too Large",
         422 => "Unprocessable Entity",
         429 => "Too Many Requests",
@@ -351,7 +354,7 @@ async fn a_failed_batch_item_does_not_keep_the_other_item_out_of_the_cache() {
 async fn a_batch_with_a_failed_item_is_not_stored_as_a_whole() {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use xberg::engine::{Engine, seams::CacheBackend};
+    use xberg::engine::{seams::CacheBackend, Engine};
 
     #[derive(Default)]
     struct MemoryCache(Mutex<HashMap<String, Vec<u8>>>);
@@ -681,7 +684,7 @@ async fn requests_over_three_runs(rejection: Rejection) -> [usize; 3] {
 #[cfg(feature = "summarization-llm")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_permanent_provider_rejection_is_cached() {
-    for status in [400, 404, 413, 422] {
+    for status in [400, 404, 405, 413, 422] {
         let counts = requests_over_three_runs(Rejection::new(status)).await;
         assert_eq!(
             counts,

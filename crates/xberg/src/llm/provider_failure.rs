@@ -30,18 +30,36 @@ impl ProviderCallFailure {
     }
 }
 
-/// Variants the provider answers identically on every retry of the same request. `Authentication`
+/// Rejections the provider answers identically on every retry of the same request. `Authentication`
 /// is excluded: Google reports an invalid key as a 400 that is fixed by changing the credential,
-/// and a rotated key must not be served from a cached failure. The enum is `#[non_exhaustive]`, so
-/// a new variant is transient until it is listed here.
+/// and a rotated key must not be served from a cached failure. liter-llm maps every 4xx it has no
+/// variant for (402 billing, 409, 423, 451, ...) to `BadRequest`, so that variant is permanent only
+/// for the statuses that reject the request itself, and not when the provider's structured error
+/// code or type names a credential problem. The enum is `#[non_exhaustive]`, so a new variant is
+/// transient until it is listed here.
 fn is_permanent(error: &LiterLlmError) -> bool {
-    matches!(
-        error,
-        LiterLlmError::BadRequest { .. }
-            | LiterLlmError::ContextWindowExceeded { .. }
-            | LiterLlmError::ContentPolicy { .. }
-            | LiterLlmError::NotFound { .. }
-    )
+    match error {
+        LiterLlmError::BadRequest { status, .. } => {
+            matches!(status, 400 | 405 | 413 | 422) && !names_credential_problem(error)
+        }
+        LiterLlmError::ContextWindowExceeded { .. }
+        | LiterLlmError::ContentPolicy { .. }
+        | LiterLlmError::NotFound { .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether the provider's own error `code` or `type` reports an invalid or unauthorized credential,
+/// as gateways that answer a bad key with a plain 400 do.
+fn names_credential_problem(error: &LiterLlmError) -> bool {
+    const MARKERS: [&str; 4] = ["api_key", "apikey", "authentication", "permission"];
+    error.upstream().is_some_and(|upstream| {
+        [upstream.code.as_deref(), upstream.error_type.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::to_ascii_lowercase)
+            .any(|field| MARKERS.iter().any(|marker| field.contains(marker)))
+    })
 }
 
 /// Whether any error in the source chain is a permanent provider rejection.
@@ -64,6 +82,15 @@ mod tests {
         "m".to_string()
     }
 
+    #[allow(clippy::field_reassign_with_default)]
+    fn upstream(code: Option<&str>, error_type: Option<&str>) -> liter_llm::UpstreamError {
+        let mut detail = liter_llm::UpstreamError::default();
+        detail.status = 400;
+        detail.code = code.map(str::to_string);
+        detail.error_type = error_type.map(str::to_string);
+        detail
+    }
+
     #[test]
     fn classifies_every_variant() {
         let cases: Vec<(LiterLlmError, bool)> = vec![
@@ -80,6 +107,70 @@ mod tests {
                     message: m(),
                     status: 422,
                     upstream: None,
+                },
+                true,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 405,
+                    upstream: None,
+                },
+                true,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 413,
+                    upstream: None,
+                },
+                true,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 402,
+                    upstream: None,
+                },
+                false,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 409,
+                    upstream: None,
+                },
+                false,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 451,
+                    upstream: None,
+                },
+                false,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 400,
+                    upstream: Some(Box::new(upstream(Some("invalid_api_key"), None))),
+                },
+                false,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 400,
+                    upstream: Some(Box::new(upstream(None, Some("authentication_error")))),
+                },
+                false,
+            ),
+            (
+                LiterLlmError::BadRequest {
+                    message: m(),
+                    status: 400,
+                    upstream: Some(Box::new(upstream(None, Some("invalid_request_error")))),
                 },
                 true,
             ),
