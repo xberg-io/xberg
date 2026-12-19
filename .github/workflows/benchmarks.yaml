@@ -2191,6 +2191,25 @@ jobs:
           echo "validate-artifacts=${{ steps.validate-artifacts.outcome }}"
           echo "validate-aggregates=${{ steps.validate-aggregates.outcome }}"
           echo "prepare-release-assets=${{ steps.prepare-release-assets.outcome }}"
+          {
+            echo "### Benchmark aggregation (profile: ${MATRIX_PROFILE})"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            for job in setup bench-rust bench-pdfium bench-docling bench-markitdown bench-unstructured bench-tika bench-pymupdf4llm bench-mineru bench-liteparse; do
+              result="$(jq -r --arg j "$job" '.[$j].result // "n/a"' <<<'${{ toJSON(needs) }}')"
+              echo "| ${job} | ${result} |"
+            done
+            echo
+            echo "validate-artifacts: ${{ steps.validate-artifacts.outcome }}, validate-aggregates: ${{ steps.validate-aggregates.outcome }}, prepare-release-assets: ${{ steps.prepare-release-assets.outcome }}"
+            if [ "${{ steps.prepare-release-assets.outcome }}" = "success" ] && [ "$MATRIX_PROFILE" != "smoke" ]; then
+              echo
+              echo "Release assets validated; the release step below publishes them. A failed upstream job listed above was an optional cell, since validate-artifacts enforces every required cell."
+            else
+              echo
+              echo "No release is published: a validation step did not succeed (or this is a smoke run). Failed upstream jobs are not necessarily the cause; read the first failed validation step."
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release with benchmark results
         # Publication gates on setup and on validate-artifacts, which enforces the full contract:
@@ -2217,17 +2236,19 @@ jobs:
           echo "=== Creating GitHub Release with benchmark results ==="
 
           SOURCE_SHA="${{ needs.setup.outputs.source-sha }}"
-          SHORT_SHA="${SOURCE_SHA}"
-          SHORT_SHA="${SHORT_SHA:0:7}"
+          SHORT_SHA="${SOURCE_SHA:0:7}"
           TAG="benchmark-run-${{ github.run_id }}"
           DATE=$(date -u +"%Y-%m-%d")
+
+          # Run date, hardware and per-tool versions come from the validated aggregates. ~keep
+          RUN_ID="${{ github.run_id }}" \
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+          SOURCE_SHA="${SOURCE_SHA}" \
+            scripts/benchmarks/release-notes.sh >release-notes.md
 
           gh release create "$TAG" \
             --prerelease \
             --target "${SOURCE_SHA}" \
             --title "Benchmark Results ${DATE} (${SHORT_SHA})" \
-            --notes "Comparative benchmark results from workflow run [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-
-          **Commit:** ${SOURCE_SHA}
-          **Date:** ${DATE}" \
+            --notes-file release-notes.md \
             release-assets/*.json

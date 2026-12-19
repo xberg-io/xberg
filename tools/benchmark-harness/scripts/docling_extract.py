@@ -91,9 +91,21 @@ def extract_sync(file_path: str, converter: DocumentConverter, output_format: st
     content = _render(result.document, output_format)
     duration_ms = (time.perf_counter() - start) * 1000.0
 
+    metadata: dict[str, Any] = {"framework": "docling", "output_format": output_format}
+    if not content.strip():
+        # An empty render is otherwise indistinguishable from a conversion that never ran OCR;
+        # record docling's own verdict so the failed row says why. ~keep
+        metadata["status"] = result.status.name
+        if result.errors:
+            metadata["partial_errors"] = str(result.errors)
+        print(
+            f"docling returned empty content for {file_path}: status={result.status.name} errors={result.errors}",
+            file=sys.stderr,
+        )
+
     return {
         "content": content,
-        "metadata": {"framework": "docling", "output_format": output_format},
+        "metadata": metadata,
         "_extraction_time_ms": duration_ms,
         "_peak_memory_bytes": _get_peak_memory_bytes(),
     }
