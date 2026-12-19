@@ -131,6 +131,20 @@ fn segments_to_paragraphs_welds_an_unwitnessed_ligature_space_boundary() {
     assert_eq!(paragraph_segment_text(&paragraphs[0]), "bedrijfis gesloten");
 }
 
+/// A monospace face spaces every glyph alike, so `bedrijf is` is two words even when nothing in
+/// the document witnesses either; the same text in a proportional face still welds.
+#[test]
+fn segments_to_paragraphs_keeps_a_space_after_f_in_monospace_text() {
+    for (monospace, expected) in [(true, "bedrijf is gesloten"), (false, "bedrijfis gesloten")] {
+        let mut segment = seg("bedrijf is gesloten", 0.0, 200.0);
+        segment.is_monospace = monospace;
+
+        let paragraphs = segments_to_paragraphs(vec![segment], &[(11.0, None)], &[], &TextRepairWitnesses::default());
+
+        assert_eq!(paragraph_segment_text(&paragraphs[0]), expected);
+    }
+}
+
 #[test]
 fn test_has_font_size_variation_empty() {
     assert!(!has_font_size_variation(&[]));
