@@ -2397,6 +2397,10 @@ def test_mcp_registry_publish_follows_the_npm_proxy_and_never_runs_on_dry_runs()
     for step in ("Install cosign", "Validate server.json", "Authenticate to the MCP Registry"):
         assert re.search(rf"name: {step}\n\s+if: \$\{{\{{ steps.registry.outputs.exists != 'true' \}}\}}", block), step
     assert "mcp-publisher publish server.json" in block
+    # The entry advances only once the wrapper and its platform packages resolve at this version. ~keep
+    wait = block.index("bash scripts/release/wait_npm_packages.sh")
+    assert wait < block.index("name: Check the registry for this version")
+    assert wait < block.index("./mcp-publisher publish server.json")
 
 
 def test_macos_elixir_nif_archive_stages_notices_and_runs_load_smoke() -> None:
