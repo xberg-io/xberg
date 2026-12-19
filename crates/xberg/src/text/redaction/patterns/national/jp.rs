@@ -1,9 +1,8 @@
 //! Japanese identifier detectors.
 //!
 //! - `jp.my_number`: Individual Number (My Number), twelve digits with a modulo 11 check.
-//!   Contextual: one random twelve-digit run in eleven passes the check. Keywords are matched
-//!   as whole words, so a keyword set directly against other Japanese text without a separator
-//!   (`私のマイナンバー`) is not recognised, while `マイナンバー：` and `マイナンバー 1234…` are.
+//!   Contextual: one random twelve-digit run in eleven passes the check. Japanese keywords need no
+//!   separator from the surrounding text (`私のマイナンバーは123456789018`).
 //!
 //! Test numbers carry check digits computed with the published rule; none belongs to a real person.
 
@@ -47,6 +46,7 @@ mod tests {
     fn my_number_matches_beside_a_japanese_keyword() {
         assert_eq!(texts("マイナンバー：1234 5678 9018"), vec!["1234 5678 9018"]);
         assert_eq!(texts("マイナンバー：123456789018です"), vec!["123456789018"]);
+        assert_eq!(texts("私のマイナンバーは123456789018です"), vec!["123456789018"]);
         assert_eq!(texts("1234-5678-9018 （個人番号）"), vec!["1234-5678-9018"]);
     }
 

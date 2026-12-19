@@ -1,8 +1,8 @@
 //! Israeli identifier detectors.
 //!
 //! - `il.teudat_zehut`: the nine-digit identity number with its check digit. Contextual: one
-//!   random nine-digit run in ten passes the check. Hebrew keywords are matched as whole words,
-//!   so a prefix letter attached to the keyword (`בתעודת זהות`) is not recognised.
+//!   random nine-digit run in ten passes the check. A Hebrew keyword may carry an attached
+//!   prefix letter (`בתעודת זהות`).
 //!
 //! Test numbers carry check digits computed with the published rule; none belongs to a real person.
 
@@ -46,6 +46,7 @@ mod tests {
     fn teudat_zehut_matches_beside_a_hebrew_or_latin_keyword() {
         assert_eq!(texts("תעודת זהות: 123456782"), vec!["123456782"]);
         assert_eq!(texts("123456782 :ת.ז."), vec!["123456782"]);
+        assert_eq!(texts("בתעודת זהות 123456782"), vec!["123456782"]);
         assert_eq!(texts("Teudat Zehut 123456782"), vec!["123456782"]);
     }
 
