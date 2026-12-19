@@ -367,13 +367,13 @@ fn country_without_detectors_fails_validation_and_lists_supported_codes() {
     let redaction = RedactionConfig {
         strategy: RedactionStrategy::Mask,
         categories: std::iter::once(PiiCategory::TaxId).collect(),
-        countries: vec!["US".to_string()],
+        countries: vec!["NO".to_string()],
         ..RedactionConfig::default()
     };
-    let err = redaction.validate().expect_err("US has no detectors yet");
+    let err = redaction.validate().expect_err("NO has no detectors yet");
     assert!(
         err.to_string()
-            .contains("supported: AT, BE, DE, ES, FI, FR, IT, NL, PL, SE"),
+            .contains("supported: AR, AT, AU, BE, BG, BR, CA, CL, CN, CO, CY, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HK, HR, HU, IE, IL, IN, IT, JP, KR, LT, LU, LV, MT, MX, NL, NZ, PL, PT, RO, SE, SG, SI, SK, TR, TW, US, ZA"),
         "{err}"
     );
 }

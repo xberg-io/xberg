@@ -8,18 +8,56 @@
 //! or within [`KEYWORD_WINDOW`] bytes after it on the same line. The national
 //! categories are opt-in and never part of the default category set.
 
+pub(crate) mod ar;
 pub(crate) mod at;
+pub(crate) mod au;
 pub(crate) mod be;
+pub(crate) mod bg;
+pub(crate) mod br;
+pub(crate) mod ca;
+pub(crate) mod cl;
+pub(crate) mod cn;
+pub(crate) mod co;
 mod context;
+pub(crate) mod cy;
+pub(crate) mod cz;
 pub(crate) mod de;
+pub(crate) mod dk;
+pub(crate) mod ee;
 pub(crate) mod es;
 pub(crate) mod fi;
 pub(crate) mod fr;
+pub(crate) mod gb;
+pub(crate) mod gr;
+pub(crate) mod hk;
+pub(crate) mod hr;
+pub(crate) mod hu;
+pub(crate) mod ie;
+pub(crate) mod il;
+pub(crate) mod in_;
 pub(crate) mod it;
+pub(crate) mod jp;
+pub(crate) mod kr;
+pub(crate) mod lt;
+pub(crate) mod lu;
+pub(crate) mod lv;
+pub(crate) mod mt;
+pub(crate) mod mx;
 pub(crate) mod nl;
+pub(crate) mod nz;
 pub(crate) mod pl;
+pub(crate) mod pt;
+pub(crate) mod ro;
 pub(crate) mod se;
+pub(crate) mod sg;
+pub(crate) mod si;
+pub(crate) mod sk;
+pub(crate) mod tr;
+pub(crate) mod tw;
+pub(crate) mod us;
 pub(crate) mod validate;
+pub(crate) mod vat;
+pub(crate) mod za;
 
 use super::BorrowedMatch;
 use crate::types::redaction::PiiCategory;
@@ -76,6 +114,44 @@ static REGISTRY: &[&[Detector]] = &[
     &be::DETECTORS,
     &fi::DETECTORS,
     &se::DETECTORS,
+    &gb::DETECTORS,
+    &pt::DETECTORS,
+    &ie::DETECTORS,
+    &dk::DETECTORS,
+    &cz::DETECTORS,
+    &sk::DETECTORS,
+    &hu::DETECTORS,
+    &ro::DETECTORS,
+    &bg::DETECTORS,
+    &gr::DETECTORS,
+    &hr::DETECTORS,
+    &si::DETECTORS,
+    &lt::DETECTORS,
+    &lv::DETECTORS,
+    &ee::DETECTORS,
+    &lu::DETECTORS,
+    &mt::DETECTORS,
+    &cy::DETECTORS,
+    &vat::DETECTORS,
+    &us::DETECTORS,
+    &ca::DETECTORS,
+    &mx::DETECTORS,
+    &br::DETECTORS,
+    &ar::DETECTORS,
+    &cl::DETECTORS,
+    &co::DETECTORS,
+    &au::DETECTORS,
+    &nz::DETECTORS,
+    &in_::DETECTORS,
+    &cn::DETECTORS,
+    &hk::DETECTORS,
+    &tw::DETECTORS,
+    &jp::DETECTORS,
+    &kr::DETECTORS,
+    &sg::DETECTORS,
+    &za::DETECTORS,
+    &il::DETECTORS,
+    &tr::DETECTORS,
 ];
 
 /// Every detector with its registry position.
@@ -360,7 +436,11 @@ mod tests {
     fn supported_countries_lists_every_country_with_detectors() {
         assert_eq!(
             supported_countries(),
-            vec!["AT", "BE", "DE", "ES", "FI", "FR", "IT", "NL", "PL", "SE"]
+            vec![
+                "AR", "AT", "AU", "BE", "BG", "BR", "CA", "CL", "CN", "CO", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
+                "FR", "GB", "GR", "HK", "HR", "HU", "IE", "IL", "IN", "IT", "JP", "KR", "LT", "LU", "LV", "MT", "MX",
+                "NL", "NZ", "PL", "PT", "RO", "SE", "SG", "SI", "SK", "TR", "TW", "US", "ZA"
+            ]
         );
     }
 }
