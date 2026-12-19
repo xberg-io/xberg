@@ -13,7 +13,8 @@
 //! check digit.
 //!
 //! The country is `XX` ([`super::ANY_COUNTRY`]) because a detector carries one static country and a
-//! zone names its state in the data; it runs under every `countries` filter. Each zone line must start its own line; trailing blanks and `\r` are allowed.
+//! zone names its state in the data; it runs under every `countries` filter. Each zone line must
+//! start its own line; trailing blanks and `\r` are allowed.
 //!
 //! Not detected:
 //! - visa zones (MRV-A and MRV-B): their second line has no composite digit and the layout is
@@ -126,6 +127,9 @@ mod tests {
     const TD3_LINE_1: &str = "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<";
     const TD3_LINE_2: &str = "L898902C36UTO7408122F1204159ZE184226B<<<<<10";
     const TD3_EMPTY_PERSONAL: &str = "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<<0";
+    const TD3_PERSONAL_ZERO: &str = "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<00";
+    const TD1_OPT: &str =
+        "I<UTOD231458907ABC123456789012\n7408122F1204159UTOXYZ987654323\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
     const TD2_LINE_2: &str = "D231458907UTO7408122F1204159<<<<<<<6";
     const TD1: &str = "I<UTOD231458907<<<<<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<6\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
 
@@ -134,6 +138,8 @@ mod tests {
         assert_eq!(TD3_LINE_1.len(), 44);
         assert_eq!(TD3_LINE_2.len(), 44);
         assert_eq!(TD3_EMPTY_PERSONAL.len(), 44);
+        assert_eq!(TD3_PERSONAL_ZERO.len(), 44);
+        assert!(TD1_OPT.split('\n').all(|line| line.len() == 30));
         assert_eq!(TD2_LINE_2.len(), 36);
         assert!(TD1.split('\n').all(|line| line.len() == 30));
     }
@@ -262,6 +268,80 @@ mod tests {
     fn td1_with_a_missing_third_line_does_not_match() {
         let two_lines = TD1.rsplit_once('\n').expect("three lines").0;
         assert_eq!(found(two_lines, PiiCategory::IdentityDocument), none());
+    }
+
+    // Each variant changes one field's check digit and recomputes the composite over the changed
+    // line, so only that single check fails. Vectors computed with an independent 7-3-1 script. ~keep
+    #[test]
+    fn td3_single_failing_check_digit_per_field_does_not_match() {
+        for (line, field) in [
+            ("L898902C37UTO7408122F1204159ZE184226B<<<<<17", "document number"),
+            ("L898902C36UTO7408123F1204159ZE184226B<<<<<13", "birth date"),
+            ("L898902C36UTO7408122F1204150ZE184226B<<<<<11", "expiry date"),
+            ("L898902C36UTO7408122F1204159ZE184226B<<<<<21", "personal number"),
+        ] {
+            assert_eq!(line.len(), 44, "{field}");
+            assert_eq!(found(line, PiiCategory::PassportNumber), none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn td3_empty_personal_number_accepts_a_zero_check_digit_and_rejects_a_digit() {
+        assert_eq!(
+            found(TD3_PERSONAL_ZERO, PiiCategory::PassportNumber),
+            vec![xx(0, 9, "AB1234567", "xx.mrz_td3")]
+        );
+        // Check digit 5 with the composite recomputed: only the personal number check fails. ~keep
+        assert_eq!(
+            found(
+                "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<55",
+                PiiCategory::PassportNumber
+            ),
+            none()
+        );
+    }
+
+    #[test]
+    fn td1_with_optional_data_in_both_lines_reports_the_document_number() {
+        assert_eq!(
+            found(TD1_OPT, PiiCategory::IdentityDocument),
+            vec![xx(5, 14, "D23145890", "xx.mrz_td1")]
+        );
+        for (from, to) in [("ABC1234", "ABD1234"), ("XYZ9876", "XYZ9877")] {
+            assert_eq!(
+                found(&TD1_OPT.replacen(from, to, 1), PiiCategory::IdentityDocument),
+                none(),
+                "{from}"
+            );
+        }
+    }
+
+    #[test]
+    fn td1_with_an_impossible_expiry_date_does_not_match() {
+        // Month 13 with a valid expiry check digit 3 and a valid composite. ~keep
+        let line = "I<UTOD231458907<<<<<<<<<<<<<<<\n7408122F1213153UTO<<<<<<<<<<<2\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
+        assert_eq!(found(line, PiiCategory::IdentityDocument), none());
+    }
+
+    #[test]
+    fn country_filter_keeps_the_country_independent_zone_and_rejects_xx() {
+        let text = format!("{TD3_LINE_1}\n{TD3_LINE_2}\n");
+        let start = TD3_LINE_1.len() + 1;
+        let countries = vec!["FR".to_string()];
+        let matches = scan_text_in(&text, &[PiiCategory::PassportNumber], &countries).expect("FR is supported");
+        let got: Vec<_> = matches
+            .into_iter()
+            .map(|m| (m.start, m.end, m.country, m.identifier))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(start, start + 9, Some("XX".to_string()), Some("xx.mrz_td3".to_string()))]
+        );
+        // `XX` is the marker of country-independent detectors, not a selectable country. ~keep
+        let error = scan_text_in(&text, &[PiiCategory::PassportNumber], &["XX".to_string()])
+            .expect_err("XX is not a supported country")
+            .to_string();
+        assert!(error.contains("`XX` has no country-specific detectors"), "{error}");
     }
 
     #[test]

@@ -94,6 +94,9 @@ mod tests {
 
     const SPECIMEN_TD3: &str = "L898902C36UTO7408122F1204159ZE184226B<<<<<10";
     const TD3_EMPTY_PERSONAL: &str = "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<<0";
+    const TD3_PERSONAL_ZERO: &str = "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<00";
+    const TD1_OPT: &str =
+        "I<UTOD231458907ABC123456789012\n7408122F1204159UTOXYZ987654323\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
     const TD2: &str = "D231458907UTO7408122F1204159<<<<<<<6";
     const TD1: &str = "I<UTOD231458907<<<<<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<6\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
 
@@ -135,6 +138,39 @@ mod tests {
             "<<<<<<<<<<<<<<5<",
             1
         )));
+    }
+
+    // Each variant changes one field's check digit and recomputes the composite over the changed
+    // line, so only that single check fails. Vectors computed with an independent 7-3-1 script. ~keep
+    #[test]
+    fn td3_rejects_a_single_wrong_check_digit_with_a_matching_composite() {
+        for line in [
+            "L898902C37UTO7408122F1204159ZE184226B<<<<<17",
+            "L898902C36UTO7408123F1204159ZE184226B<<<<<13",
+            "L898902C36UTO7408122F1204150ZE184226B<<<<<11",
+            "L898902C36UTO7408122F1204159ZE184226B<<<<<21",
+            "AB12345671UTO8501019M3001019<<<<<<<<<<<<<<55",
+        ] {
+            assert!(!td3_line_2(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn td3_empty_personal_number_accepts_a_zero_check_digit() {
+        assert!(td3_line_2(TD3_PERSONAL_ZERO));
+    }
+
+    #[test]
+    fn td1_with_optional_data_in_both_lines_is_checked_by_the_composite() {
+        assert!(td1(TD1_OPT));
+        assert!(!td1(&TD1_OPT.replacen("ABC1234", "ABD1234", 1)));
+        assert!(!td1(&TD1_OPT.replacen("XYZ9876", "XYZ9877", 1)));
+    }
+
+    #[test]
+    fn td1_rejects_an_impossible_expiry_date_despite_valid_check_digits() {
+        let line = "I<UTOD231458907<<<<<<<<<<<<<<<\n7408122F1213153UTO<<<<<<<<<<<2\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
+        assert!(!td1(line));
     }
 
     #[test]

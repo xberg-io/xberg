@@ -11,9 +11,9 @@
 //!   are matched; the serial alone has no check digit and is validated by
 //!   alphabet and issuing letter only.
 //! - `de.passport_mrz`: the document-number field of the second line of a
-//!   passport machine-readable zone (ICAO 9303 TD3 and TD2 layouts), where the
-//!   check digit and the nationality code follow the number without a word
-//!   boundary. Only the nine-character number is reported, not its check digit.
+//!   passport machine-readable zone (ICAO 9303 TD3 layout, 44 characters; the TD2 layout is
+//!   `xx.mrz_td2`), where the check digit and the nationality code follow the number without a
+//!   word boundary. Only the nine-character number is reported, not its check digit.
 //!
 //! Not detected:
 //! - the Steuernummer: its layout differs per Bundesland and no checksum is
@@ -58,12 +58,16 @@ static RE_PASSPORT: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("passport regex compiles"));
 
 // Document number, its check digit, the nationality `D<<`, the birth date and its check digit,
-// the sex marker and the expiry date and its check digit, as laid out in the second line of a
-// TD3 passport zone and a TD2 zone. The date fields admit letters and filler so that OCR noise
-// there does not hide the number. ~keep
+// the sex marker and the expiry date and its check digit, then the personal number, its check
+// digit and the composite digit, as laid out in the second line of a TD3 passport zone. The line
+// must end after 44 characters so a 36-character TD2 line is left to `xx.mrz_td2`. The date
+// fields admit letters and filler so that OCR noise there does not hide the number. ~keep
 static RE_PASSPORT_MRZ: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]D<<[0-9A-Z<]{7}[MFX<][0-9A-Z<]{7}")
-        .expect("passport mrz regex compiles")
+    Regex::new(concat!(
+        r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]D<<[0-9A-Z<]{7}[MFX<][0-9A-Z<]{7}",
+        r"[0-9A-Z<]{14}[0-9<][0-9][ \t]*\r?(?m:$)",
+    ))
+    .expect("passport mrz regex compiles")
 });
 
 const TAX_ID_KEYWORDS: &[&str] = &[
@@ -647,10 +651,20 @@ mod tests {
     }
 
     #[test]
-    fn mrz_td2_second_line_matches() {
+    fn mrz_td2_second_line_is_an_identity_document_never_a_german_passport() {
         let line = "CZ6311T472D<<6408125F2702283<<<<<<<6";
         assert_eq!(line.len(), 36);
-        assert_eq!(texts(line, PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+        assert_eq!(texts(line, PiiCategory::PassportNumber), none());
+        assert_eq!(
+            found(line, PiiCategory::IdentityDocument),
+            vec![(
+                0,
+                9,
+                "CZ6311T47".to_string(),
+                Some("XX".to_string()),
+                Some("xx.mrz_td2".to_string())
+            )]
+        );
     }
 
     #[test]
@@ -666,15 +680,19 @@ mod tests {
     }
 
     #[test]
-    fn mrz_line_cut_before_the_expiry_date_does_not_match() {
-        for length in [10, 13, 20, 27] {
+    fn mrz_line_cut_before_the_44th_character_does_not_match() {
+        for length in [10, 13, 20, 27, 28, 36, 43] {
             assert_eq!(
                 texts(&MRZ_LINE_2[..length], PiiCategory::PassportNumber),
                 none(),
                 "{length}"
             );
         }
-        assert_eq!(texts(&MRZ_LINE_2[..28], PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+        assert_eq!(texts(&format!("{MRZ_LINE_2}0"), PiiCategory::PassportNumber), none());
+        assert_eq!(
+            texts(&format!("{MRZ_LINE_2}  "), PiiCategory::PassportNumber),
+            vec!["CZ6311T47"]
+        );
     }
 
     #[test]

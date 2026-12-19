@@ -382,6 +382,27 @@ mod tests {
         }
     }
 
+    fn ranked(keyword: bool, language_rank: u8, country_rank: usize, index: usize) -> Hit {
+        Hit {
+            language_rank,
+            ..hit(keyword, country_rank, index)
+        }
+    }
+
+    #[test]
+    fn same_span_precedence_is_keyword_then_language_then_country_then_registry() {
+        let order = |hits: Vec<Hit>| {
+            let kept = winners(hits);
+            assert_eq!(kept.len(), 1);
+            kept[0].index
+        };
+        assert_eq!(order(vec![ranked(false, 0, 0, 0), ranked(true, 1, 1, 3)]), 3);
+        assert_eq!(order(vec![ranked(false, 0, 1, 2), ranked(false, 1, 0, 1)]), 2);
+        assert_eq!(order(vec![ranked(false, 1, 0, 1), ranked(false, 0, 1, 2)]), 2);
+        assert_eq!(order(vec![ranked(false, 0, 1, 1), ranked(false, 0, 0, 2)]), 2);
+        assert_eq!(order(vec![ranked(false, 0, 0, 2), ranked(false, 0, 0, 1)]), 1);
+    }
+
     fn winner(hits: Vec<Hit>) -> (bool, usize, usize) {
         let kept = winners(hits);
         assert_eq!(kept.len(), 1);
