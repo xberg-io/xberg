@@ -3124,6 +3124,7 @@ mod tests {
                 ocr_heading_spans: None,
                 heading_text: None,
                 ink_extent: None,
+                text_style: None,
             })
             .collect();
 
@@ -3794,6 +3795,7 @@ mod tests {
                 ocr_heading_spans: None,
                 heading_text: None,
                 ink_extent: None,
+                text_style: None,
             })
             .collect();
 
@@ -4600,6 +4602,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }];
         let lines = vec![super::super::types::PdfLine {
             native_scripts: Vec::new(),
@@ -5795,6 +5798,7 @@ mod tests {
                     ocr_heading_spans: None,
                     heading_text: None,
                     ink_extent: None,
+                    text_style: None,
                 }],
                 baseline_y: Some(700.0 - i as f32 * 12.0),
                 dominant_font_size: 10.0,

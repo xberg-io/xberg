@@ -73,6 +73,10 @@ const GAPS: &[Gap] = &[
         message: "the pdfium backend cannot apply pdf_options.extract_vector_geometry; no geometry was extracted",
     },
     Gap {
+        requested: |config| pdf_option(config, |pdf| pdf.extract_text_style),
+        message: "the pdfium backend cannot apply pdf_options.extract_text_style; no colour or font was reported",
+    },
+    Gap {
         requested: |config| {
             pdf_option(config, |pdf| {
                 pdf.plan_regions.as_ref().is_some_and(|regions| regions.enabled)
@@ -202,7 +206,7 @@ mod tests {
     #[test]
     fn should_warn_for_exactly_the_option_that_is_requested() {
         type Mutate = fn(&mut ExtractionConfig);
-        let cases: [(&str, Mutate); 15] = [
+        let cases: [(&str, Mutate); 16] = [
             ("force_ocr;", |c| c.force_ocr = true),
             ("force_ocr_pages", |c| c.force_ocr_pages = Some(vec![1])),
             ("scanned_pages", |c| {
@@ -232,6 +236,9 @@ mod tests {
             ("extract_vector_geometry", |c| {
                 c.pdf_options.as_mut().unwrap().extract_vector_geometry = true
             }),
+            ("extract_text_style", |c| {
+                c.pdf_options.as_mut().unwrap().extract_text_style = true
+            }),
             ("include_document_structure", |c| c.include_document_structure = true),
             ("output_format", |c| c.output_format = OutputFormat::Markdown),
             ("strip_repeating_text", |c| {
@@ -256,6 +263,16 @@ mod tests {
             assert_eq!(warnings.len(), 1, "{needle}: {warnings:?}");
             assert!(warnings[0].contains(needle), "{needle}: {warnings:?}");
         }
+    }
+
+    #[test]
+    fn pdf_text_style_pdfium_backend_warns() {
+        let mut config = quiet_config();
+        config.pdf_options.as_mut().unwrap().extract_text_style = true;
+        let warnings = unsupported_option_warnings(&config);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].source, WARNING_SOURCE);
+        assert!(warnings[0].message.contains("extract_text_style"));
     }
 
     #[test]

@@ -783,6 +783,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     }];
 
     let line = super::types::PdfLine {
@@ -841,6 +842,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }];
 
         let lines = vec![super::super::types::PdfLine {
@@ -1407,6 +1409,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }];
         let lines = vec![super::super::types::PdfLine {
             native_scripts: Vec::new(),

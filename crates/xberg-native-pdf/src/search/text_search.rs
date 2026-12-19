@@ -359,6 +359,7 @@ mod tests {
                 mirrored: false,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style: None,
             },
             TextSpan {
                 provenance: None,
@@ -392,6 +393,7 @@ mod tests {
                 mirrored: false,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style: None,
             },
         ];
 

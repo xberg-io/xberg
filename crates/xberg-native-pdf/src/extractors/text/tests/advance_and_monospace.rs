@@ -40,6 +40,7 @@ fn test_deduplicate_content_not_overlapping() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
         TextSpan {
             provenance: None,
@@ -73,6 +74,7 @@ fn test_deduplicate_content_not_overlapping() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
     ];
 
@@ -250,6 +252,7 @@ fn test_sort_spans_by_columns() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
         TextSpan {
             provenance: None,
@@ -283,6 +286,7 @@ fn test_sort_spans_by_columns() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
     ];
 
@@ -359,6 +363,7 @@ fn test_merge_prevents_double_space() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
         TextSpan {
             provenance: None,
@@ -392,6 +397,7 @@ fn test_merge_prevents_double_space() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
     ];
 
@@ -621,6 +627,7 @@ fn test_sort_spans_single_column() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
         TextSpan {
             provenance: None,
@@ -654,6 +661,7 @@ fn test_sort_spans_single_column() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
     ];
 
@@ -846,6 +854,7 @@ fn test_merge_offset_semantic_space_suppression() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
         TextSpan {
             provenance: None,
@@ -879,6 +888,7 @@ fn test_merge_offset_semantic_space_suppression() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         },
     ];
 

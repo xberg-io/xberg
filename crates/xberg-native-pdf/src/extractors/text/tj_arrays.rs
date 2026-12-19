@@ -131,6 +131,7 @@ impl<'doc> TextExtractor<'doc> {
             mirrored: buffer.mirrored,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         };
         span.set_ink_x_range(buffer.user_ink_range());
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());

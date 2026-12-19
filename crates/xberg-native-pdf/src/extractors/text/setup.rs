@@ -47,6 +47,7 @@ impl<'doc> TextExtractor<'doc> {
             font_provenance_cache: Default::default(),
             spans: Vec::new(),
             preserve_script_baselines: false,
+            split_on_style: false,
             skip_nonpainting_text: false,
             invisible_text_page: None,
             invisible_spans: Vec::new(),

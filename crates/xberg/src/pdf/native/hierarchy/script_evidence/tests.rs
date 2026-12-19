@@ -775,6 +775,7 @@ fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let variants: Vec<SegmentData> = vec![
         base.clone(),

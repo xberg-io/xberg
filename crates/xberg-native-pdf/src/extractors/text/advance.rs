@@ -693,6 +693,7 @@ impl<'doc> TextExtractor<'doc> {
             mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         };
         self.span_sequence_counter += 1;
 
@@ -1088,6 +1089,7 @@ impl<'doc> TextExtractor<'doc> {
                 mirrored: buffer.mirrored,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style: None,
             };
             span.set_ink_x_range(buffer.user_ink_range());
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());

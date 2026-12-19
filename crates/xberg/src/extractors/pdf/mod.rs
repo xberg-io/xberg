@@ -322,6 +322,18 @@ fn failed_ocr_fallback_is_total_loss(native_text: &str) -> bool {
 #[cfg(feature = "ocr-pipeline")]
 use crate::plugins::registry::automatic_ocr_backend_is_registered;
 
+/// Whether `pdf_options.extract_text_style` asks for the colour and font of each text run. The
+/// annotations live on the document structure, so the option does nothing without it and the
+/// text of a flat extraction stays as it is.
+#[cfg(feature = "pdf")]
+fn extracts_text_style(config: &ExtractionConfig) -> bool {
+    config.include_document_structure
+        && config
+            .pdf_options
+            .as_ref()
+            .is_some_and(|options| options.extract_text_style)
+}
+
 /// Whether `pdf_options.keep_white_text` keeps white text that sits on no painted content.
 #[cfg(feature = "pdf")]
 fn keeps_white_text(config: &ExtractionConfig) -> bool {
@@ -681,6 +693,7 @@ fn extract_native_blocking(
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
+    native_document.doc.set_split_on_style(extracts_text_style(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
     source_mapping_tests::record_opened(&native_document.doc.source_bytes);
     let OutlineAndRevisionData {

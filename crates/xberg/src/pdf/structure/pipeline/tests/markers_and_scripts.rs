@@ -332,6 +332,7 @@ fn a_list_item_wraps_onto_later_lines_though_its_bullet_is_set_larger() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let segments = vec![
         line("\u{2022}", 60.0, 4.0, 12.0, 722.36),
@@ -379,6 +380,7 @@ fn a_bare_label_carries_a_script_run_but_a_bullet_glyph_does_not() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let label = run("(0)", 100.0, 14.0, 12.0, 500.0);
     let bullet = run("\u{2022}", 100.0, 14.0, 12.0, 500.0);
@@ -408,6 +410,7 @@ fn a_raised_mark_drawn_before_its_base_is_measured_by_its_own_advance() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     // Word's ordinal rise: 0.38em, past a lone mark's 0.35em reach and inside the row's 0.5em.
     let base = run("Item", 100.0, 30.0, 12.0, 700.0);
@@ -448,6 +451,7 @@ fn an_oversized_lone_bracket_does_not_base_a_body_size_script() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let body = run("when ", 10.92);
     let oversized = run("(", 15.29);
@@ -495,6 +499,7 @@ fn a_bracket_decides_oversized_by_the_five_percent_margin_over_the_body() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let body = run("when ", 12.0);
     let script = run("M", 12.0);
@@ -538,6 +543,7 @@ fn text_on_a_far_row_does_not_set_the_body_size_of_a_bracket() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let body = run("when ", 12.0, 700.0);
     let oversized = run("(", 15.0, 700.0);
@@ -570,6 +576,7 @@ fn lone_brackets_on_a_row_do_not_set_its_body_size() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let body = run("a", 12.0);
     let brackets = [run("(", 15.0), run("(", 15.0), run("(", 15.0)];
@@ -601,6 +608,7 @@ fn a_subscript_beside_a_bracket_does_not_make_it_oversized() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let open = run("(", 12.0, 700.0);
     let body = run("a", 12.0, 700.0);
@@ -635,6 +643,7 @@ fn an_exponent_does_not_define_its_own_brackets_body_size() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let open = run("(", 12.0, 700.0);
     let body = run("a", 12.0, 700.0);
@@ -676,6 +685,7 @@ fn a_bullet_drawn_after_its_body_still_leads_that_item() {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     };
     let segments = vec![
         line(

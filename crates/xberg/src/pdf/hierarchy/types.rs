@@ -105,6 +105,9 @@ pub struct SegmentData {
     pub(crate) heading_text: Option<Box<str>>,
     /// Where the segment's visible glyphs lie along x, read through [`Self::upright_ink_extent`].
     pub(crate) ink_extent: Option<InkExtent>,
+    /// The fill colour and font the segment's glyphs are drawn in, set only when the caller asked for
+    /// style annotations. Two segments with equal styles can share a run.
+    pub(crate) text_style: Option<xberg_native_pdf::layout::TextStyle>,
 }
 
 /// The x range of a segment's visible glyphs, without the character and word spacing and the padding
@@ -252,6 +255,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }
     }
 
