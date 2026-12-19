@@ -980,6 +980,8 @@ impl PathExtractor {
         }
 
         if let ClipRegion::Rect(clip) = active_clip {
+            // Fall back to `rendered_bbox()` only when a stroke's centerline misses `clip`
+            // but its stroke width reaches into it, preserving the visible clipped strip. ~keep
             let clipped = clip_bbox(raw_bbox, clip)
                 .or_else(|| path.has_stroke().then(|| clip_bbox(path.rendered_bbox(), clip)).flatten());
             let Some(bbox) = clipped else {

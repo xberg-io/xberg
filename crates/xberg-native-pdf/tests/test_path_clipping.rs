@@ -233,3 +233,12 @@ fn an_empty_clip_stays_empty_after_a_later_clip() {
     let paths = paths_of(b"0 0 50 50 re W n 100 100 50 50 re W n 0 0 300 300 re W n 0 0 300 300 re f\n");
     assert!(paths.is_empty(), "expected empty clip to remain empty, got {paths:?}");
 }
+
+#[test]
+fn malformed_re_with_missing_operands_produces_empty_clip() {
+    // `content/parser.rs` defaults missing `re` operands to 0.0, yielding a 0x0 rectangle
+    // identical to a valid zero-area `10 0 0 0 re`, which per ISO 32000 §8.5.4 clips
+    // subsequent paths to empty.
+    let paths = paths_of(b"10 re W n 0 0 100 100 re f\n");
+    assert!(paths.is_empty(), "expected zero-area clip from malformed `re` to hide fill, got {paths:?}");
+}
