@@ -345,6 +345,43 @@ async fn should_fail_when_builtin_redaction_is_unregistered() {
     );
 }
 
+struct CustomRedaction;
+
+impl Plugin for CustomRedaction {
+    fn name(&self) -> &str {
+        "redaction"
+    }
+}
+
+#[async_trait::async_trait]
+impl PostProcessor for CustomRedaction {
+    async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> xberg::Result<()> {
+        Ok(())
+    }
+
+    fn processing_stage(&self) -> ProcessingStage {
+        ProcessingStage::Late
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn should_accept_a_custom_processor_named_redaction_without_the_builtin() {
+    let source = b"<ol start='4'><li>First</li><li>Second</li></ol>";
+    xberg::unregister_post_processor("redaction").unwrap();
+    xberg::register_post_processor(Arc::new(CustomRedaction)).unwrap();
+    let response = extract(
+        ExtractInput::from_bytes(source, "text/html", None),
+        &config(OutputFormat::Djot, true, false),
+    )
+    .await;
+    xberg::clear_post_processors().unwrap();
+    assert!(
+        !matches!(response, Err(xberg::XbergError::Validation { .. })),
+        "a registered processor named redaction must not trip the fail-closed check: {response:?}"
+    );
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn should_reject_an_opaque_djot_prerender_from_a_public_document() {

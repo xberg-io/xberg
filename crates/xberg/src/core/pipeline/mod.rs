@@ -861,11 +861,10 @@ async fn run_pipeline_impl(
     if config.redaction.is_some() {
         let redaction_runs = execution::should_processor_run(&pp_config, "redaction")
             && processor_stages.as_ref().is_some_and(|snapshot| {
-                snapshot.builtin_redaction().is_some()
-                    || [&snapshot.early, &snapshot.middle, &snapshot.late]
-                        .into_iter()
-                        .flat_map(|stage| stage.iter())
-                        .any(|processor| crate::plugins::Plugin::name(processor.as_ref()) == "redaction")
+                [&snapshot.early, &snapshot.middle, &snapshot.late]
+                    .into_iter()
+                    .flat_map(|stage| stage.iter())
+                    .any(|processor| crate::plugins::Plugin::name(processor.as_ref()) == "redaction")
             });
         if !redaction_runs {
             return Err(redaction_will_not_run_error());
