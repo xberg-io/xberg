@@ -658,6 +658,13 @@ fn wrap_inline(span: &str, kind: &AnnotationKind, p: &str) -> String {
     }
 }
 
+/// Escape a table cell and write each of its line breaks as `<br>`.
+fn esc_cell(text: &str) -> String {
+    esc(text)
+        .replace("\r\n", "\n")
+        .replace(['\r', '\n'], crate::rendering::common::CELL_LINE_BREAK)
+}
+
 fn render_table(table: &crate::types::tables::Table, p: &str, buf: &mut String) {
     write!(buf, r#"<table class="{p}table">"#).unwrap();
     let mut rows = table.cells.iter().peekable();
@@ -665,7 +672,7 @@ fn render_table(table: &crate::types::tables::Table, p: &str, buf: &mut String) 
     if let Some(header_row) = rows.next() {
         write!(buf, r#"<thead class="{p}thead"><tr class="{p}tr">"#).unwrap();
         for cell in header_row {
-            write!(buf, r#"<th class="{p}th">{}</th>"#, esc(cell)).unwrap();
+            write!(buf, r#"<th class="{p}th">{}</th>"#, esc_cell(cell)).unwrap();
         }
         buf.push_str("</tr></thead>");
     }
@@ -675,7 +682,7 @@ fn render_table(table: &crate::types::tables::Table, p: &str, buf: &mut String) 
         for row in rows {
             write!(buf, r#"<tr class="{p}tr">"#).unwrap();
             for cell in row {
-                write!(buf, r#"<td class="{p}td">{}</td>"#, esc(cell)).unwrap();
+                write!(buf, r#"<td class="{p}td">{}</td>"#, esc_cell(cell)).unwrap();
             }
             buf.push_str("</tr>");
         }

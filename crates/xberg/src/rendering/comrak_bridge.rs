@@ -1414,32 +1414,50 @@ fn build_retained_grid_html<'a>(
 /// A source can declare header cells anywhere (a row header in a body row, several header tiers
 /// under a title), and a row group cannot express that shape.
 fn closed_header_rows(grid: &crate::types::TableGrid) -> u32 {
-    let mut header_rows = 0;
-    for row in 0..grid.rows {
-        let mut saw_cell = false;
-        let mut all_header = true;
-        for cell in grid
-            .cells
-            .iter()
-            .filter(|cell| cell.row <= row && row < cell.row + cell.row_span)
-        {
-            saw_cell = true;
-            all_header &= cell.is_header;
+    let rows = grid.rows as usize;
+    // Difference arrays over the rows: the cells covering each row, the data cells among them, and
+    // the header boundaries a header cell's span crosses. One pass over the cells, not one per row.
+    let mut covering = vec![0i64; rows + 1];
+    let mut data = vec![0i64; rows + 1];
+    let mut crossed = vec![0i64; rows + 2];
+    for cell in &grid.cells {
+        let start = cell.row as usize;
+        if start >= rows {
+            continue;
         }
-        if !saw_cell || !all_header {
+        let end = start.saturating_add(cell.row_span as usize);
+        covering[start] += 1;
+        covering[end.min(rows)] -= 1;
+        if cell.is_header {
+            if start + 1 < end {
+                crossed[start + 1] += 1;
+                crossed[end.min(rows + 1)] -= 1;
+            }
+        } else {
+            data[start] += 1;
+            data[end.min(rows)] -= 1;
+        }
+    }
+    let mut header_rows = 0;
+    let (mut covered, mut data_cells) = (0i64, 0i64);
+    for row in 0..rows {
+        covered += covering[row];
+        data_cells += data[row];
+        if covered == 0 || data_cells != 0 {
             break;
         }
         header_rows = row + 1;
     }
-    while header_rows > 0
-        && grid
-            .cells
-            .iter()
-            .any(|cell| cell.is_header && cell.row < header_rows && cell.row + cell.row_span > header_rows)
-    {
+    let mut crossing = vec![false; rows + 1];
+    let mut running = 0i64;
+    for (boundary, flag) in crossing.iter_mut().enumerate() {
+        running += crossed[boundary];
+        *flag = running > 0;
+    }
+    while header_rows > 0 && crossing[header_rows] {
         header_rows -= 1;
     }
-    header_rows
+    header_rows as u32
 }
 
 /// The retained-grid context a run of HTML table rows is written from.
@@ -2440,6 +2458,60 @@ mod tests {
         assert_eq!(two_groups(None, None), "one\n\ntwo\n");
         assert_eq!(two_groups(Some("record"), Some("record")), "one\n\ntwo\n");
         assert_eq!(two_groups(None, record), "one\n\ntwo\n");
+    }
+
+    /// The header group as a scan of every cell for each row, which `closed_header_rows` replaces.
+    fn closed_header_rows_by_scanning(grid: &crate::types::TableGrid) -> u32 {
+        let mut header_rows = 0;
+        for row in 0..grid.rows {
+            let mut saw_cell = false;
+            let mut all_header = true;
+            for cell in grid
+                .cells
+                .iter()
+                .filter(|cell| cell.row <= row && row < cell.row + cell.row_span)
+            {
+                saw_cell = true;
+                all_header &= cell.is_header;
+            }
+            if !saw_cell || !all_header {
+                break;
+            }
+            header_rows = row + 1;
+        }
+        while header_rows > 0
+            && grid
+                .cells
+                .iter()
+                .any(|cell| cell.is_header && cell.row < header_rows && cell.row + cell.row_span > header_rows)
+        {
+            header_rows -= 1;
+        }
+        header_rows
+    }
+
+    #[test]
+    fn header_group_agrees_with_a_scan_of_every_cell_for_each_row() {
+        let mut seed = 0x2545_f491_u64;
+        let mut next = move |bound: u32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as u32) % bound
+        };
+        for _ in 0..2000 {
+            let rows = 1 + next(6);
+            let cells = (0..next(9))
+                .map(|_| grid_cell(next(rows + 1), next(3), next(4), 1, next(3) != 0))
+                .collect();
+            let grid = crate::types::TableGrid { rows, cols: 3, cells };
+
+            assert_eq!(
+                closed_header_rows(&grid),
+                closed_header_rows_by_scanning(&grid),
+                "{grid:?}"
+            );
+        }
     }
 
     #[test]

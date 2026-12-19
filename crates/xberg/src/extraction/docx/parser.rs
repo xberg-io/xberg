@@ -4720,14 +4720,27 @@ impl<R: Read + Seek> DocxParser<R> {
             })
             .collect();
 
+        // The extractor writes parts with the same content once, so they are parsed, and charged
+        // against the table budget, once as well.
+        let mut parsed: AHashMap<(bool, String), HeaderFooter> = AHashMap::new();
         for (is_header, path, rel_id, header_type) in targets {
             match self.read_file(&path) {
                 Ok(xml) => {
-                    let mut header_footer = HeaderFooter {
-                        header_type,
-                        ..HeaderFooter::default()
+                    let key = (is_header, xml);
+                    let header_footer = if let Some(copy) = parsed.get(&key) {
+                        HeaderFooter {
+                            header_type,
+                            ..copy.clone()
+                        }
+                    } else {
+                        let mut header_footer = HeaderFooter {
+                            header_type,
+                            ..HeaderFooter::default()
+                        };
+                        self.parse_header_footer_content(&key.1, &mut header_footer, budget, &mut document.warnings)?;
+                        parsed.insert(key, header_footer.clone());
+                        header_footer
                     };
-                    self.parse_header_footer_content(&xml, &mut header_footer, budget, &mut document.warnings)?;
                     if is_header {
                         document.headers.push(header_footer);
                         document.header_rel_ids.push(rel_id);

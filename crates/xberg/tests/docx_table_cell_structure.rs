@@ -275,6 +275,28 @@ fn should_keep_a_line_break_between_the_paragraphs_of_a_cell() {
     }
 }
 
+/// Djot has no line break inside a pipe-table cell, so the paragraphs of a cell are written
+/// apart by a space rather than a literal `<br>`.
+#[test]
+fn should_write_a_cell_line_break_in_djot_as_a_space() {
+    let result = extract(&build_docx(&multi_paragraph_table(), None), OutputFormat::Djot);
+
+    assert!(
+        result
+            .content
+            .contains("| Daily One Morning Post Evening Star | Radio A |"),
+        "{}",
+        result.content
+    );
+    assert!(!result.content.contains("<br>"), "{}", result.content);
+
+    let power = r#"<w:tc><w:p><w:r><w:t>Count</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>6</w:t></w:r></w:p></w:tc>"#;
+    let body = table(&[vec![cell("", &["Head"])], vec![power.to_string()]]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Djot);
+
+    assert!(result.content.contains("| Count 10^6^ |"), "{}", result.content);
+}
+
 /// A cell with a script or an equation is rendered from its annotations, which must still point
 /// at their text after the paragraphs before it.
 #[test]
@@ -337,4 +359,67 @@ fn should_keep_the_spans_of_a_table_whose_rows_differ_in_width() {
         "{}",
         result.content
     );
+}
+
+/// A `.docx` whose first-page and default headers are two parts with the same XML.
+fn build_docx_with_identical_headers(header: &str) -> Vec<u8> {
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:headerReference w:type="first" r:id="h2"/><w:titlePg/></w:sectPr>"#;
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="h1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="h2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/></Relationships>"#;
+    let mut buffer = Vec::new();
+    let mut zip = ZipWriter::new(std::io::Cursor::new(&mut buffer));
+    for (name, xml) in [
+        ("[Content_Types].xml", content_types.to_string()),
+        (
+            "word/document.xml",
+            format!(
+                r#"<w:document {W} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+            ),
+        ),
+        ("word/header1.xml", format!("<w:hdr {W}>{header}</w:hdr>")),
+        ("word/header2.xml", format!("<w:hdr {W}>{header}</w:hdr>")),
+        ("word/_rels/document.xml.rels", rels.to_string()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    buffer
+}
+
+/// Two header parts with the same XML are written once, so they are charged once against
+/// `max_table_cells`: two cells and one padded position here, three in all.
+#[test]
+fn should_charge_identical_header_copies_once() {
+    let header = table(&[
+        vec![cell(r#"<w:gridSpan w:val="2"/>"#, &["Wide"])],
+        vec![cell("", &["Narrow"])],
+    ]);
+    let config = ExtractionConfig {
+        use_cache: false,
+        include_document_structure: true,
+        security_limits: Some(xberg::extractors::security::SecurityLimits {
+            max_table_cells: 5,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let result = extract_bytes_document_blocking(&build_docx_with_identical_headers(&header), WORD_MIME_TYPE, &config)
+        .expect("extraction must succeed");
+
+    assert!(
+        result.processing_warnings.is_empty(),
+        "{:?}",
+        result.processing_warnings
+    );
+    let tables = result
+        .document
+        .as_ref()
+        .expect("document structure")
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.content, NodeContent::Table { .. }))
+        .count();
+    assert_eq!(tables, 1);
 }
