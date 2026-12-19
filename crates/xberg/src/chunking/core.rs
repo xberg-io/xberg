@@ -206,8 +206,11 @@ fn chunk_with_configured_sizing(
         // resolved at the chunk's plain offsets, which is approximate but keeps the heading path.
         let mut alignment = heading_source
             .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, heading_source_boundaries));
+        // Aligned offsets are the rendering's own, so its headings keep their line ends and are
+        // scoped by the rendering's pages; only unaligned offsets need the offset-only map.
         let heading_map = match heading_source {
-            Some(source) => build_foreign_heading_map(source),
+            Some(source) if alignment.is_none() => build_foreign_heading_map(source),
+            Some(source) => build_heading_map(source),
             None => build_heading_map(text),
         };
         if !heading_map.is_empty() {

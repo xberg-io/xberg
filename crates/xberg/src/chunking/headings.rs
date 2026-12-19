@@ -131,7 +131,9 @@ impl<'a> HeadingAlignment<'a> {
             if let Some(found) = self.markdown.get(from..to).and_then(|window| window.find(lead)) {
                 let at = from + found;
                 if at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES {
-                    self.cursor = at;
+                    // Past the anchor's first character: a repeated first line is the next
+                    // occurrence, not this one again.
+                    self.cursor = at + self.markdown[at..].chars().next().map_or(0, char::len_utf8);
                     return at;
                 }
             }
@@ -524,6 +526,58 @@ mod tests {
         assert_eq!(alignment.cursor, 0);
         let want = markdown.find("some longer distinctive line").expect("line");
         assert_eq!(alignment.markdown_offset(want, "some longer distinctive line"), want);
+    }
+
+    #[test]
+    fn should_map_a_repeated_first_line_to_successive_occurrences() {
+        let markdown = "# Same heading line\n\none\n\n# Same heading line\n\ntwo\n\n# Same heading line\n\nthree\n";
+        let plain = markdown.replace("# ", "");
+        let mut alignment = HeadingAlignment::new(plain.len(), None, markdown, None).expect("no pages");
+        let wanted: Vec<usize> = markdown.match_indices("Same heading line").map(|(at, _)| at).collect();
+        let mapped: Vec<usize> = plain
+            .match_indices("Same heading line")
+            .map(|(at, _)| alignment.markdown_offset(at, "Same heading line\n\nbody"))
+            .collect();
+        assert_eq!(mapped, wanted);
+    }
+
+    /// A page located by its heading's text starts behind the `## ` marker, so the heading's own
+    /// line must still belong to that page (#4452).
+    #[test]
+    fn should_keep_the_heading_of_a_page_located_behind_its_marker() {
+        use crate::chunking::{HeadingScope, chunk_text_with_heading_source};
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let plain = "  Title Slide\nWith a subtitle\n\n  Things to think about\nHow much is enough?\n";
+        let markdown = "## Title Slide\n\nWith a subtitle\n\n## Things to think about\n\nHow much is enough?\n";
+        let at = |text: &str, needle: &str| text.find(needle).expect("needle");
+        let plain_pages = pages_at(&[at(plain, "Title"), at(plain, "Things")], plain.len());
+        let markdown_pages = pages_at(&[at(markdown, "Title"), at(markdown, "Things")], markdown.len());
+        let config = ChunkingConfig {
+            max_characters: 400,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+        let result = chunk_text_with_heading_source(
+            plain,
+            &config,
+            Some(&plain_pages),
+            Some(markdown),
+            Some(&markdown_pages),
+            HeadingScope::Page,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+        let first = result.chunks.first().expect("a chunk");
+        let path: Vec<String> = first
+            .metadata
+            .heading_context
+            .as_ref()
+            .map(|c| c.headings.iter().map(|h| h.text.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(path, ["Title Slide"], "{:?}", first.content);
     }
 
     #[test]
