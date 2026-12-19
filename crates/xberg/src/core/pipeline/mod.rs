@@ -639,6 +639,17 @@ fn config_without_chunk_vectors_after_time_limit(
     Some((trimmed, dropped))
 }
 
+/// Error for a configured redaction that no post-processor will apply; failing closed keeps
+/// unredacted text from being returned as if it had been redacted.
+#[cfg(feature = "redaction")]
+fn redaction_will_not_run_error() -> crate::XbergError {
+    crate::XbergError::validation(
+        "redaction is configured but the redaction post-processor will not run \
+         (post-processing disabled, `redaction` excluded by the postprocessor config, or the \
+         processor is unregistered); leave `redaction` unset to turn redaction off",
+    )
+}
+
 async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
@@ -857,12 +868,7 @@ async fn run_pipeline_impl(
                         .any(|processor| crate::plugins::Plugin::name(processor.as_ref()) == "redaction")
             });
         if !redaction_runs {
-            return Err(crate::XbergError::validation(
-                "redaction is configured but the redaction post-processor will not run \
-                 (post-processing disabled, `redaction` excluded by the postprocessor config, or the \
-                 processor is unregistered); leave `redaction` unset to turn redaction off"
-                    .to_string(),
-            ));
+            return Err(redaction_will_not_run_error());
         }
     }
 
@@ -1242,6 +1248,11 @@ fn chunk_readers_active(
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
+    // This path runs no post-processors, so configured redaction can never be applied.
+    #[cfg(feature = "redaction")]
+    if config.redaction.is_some() {
+        return Err(redaction_will_not_run_error());
+    }
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
     crate::rendering::table_math::follow_markdown_escaping(&mut doc);
@@ -2720,6 +2731,21 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             "sync pipeline must not leave the markdown image placeholder when ocr_text_only=true, got: {:?}",
             result.content
         );
+    }
+
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn configured_redaction_fails_closed_on_sync_pipeline() {
+        let mut doc = InternalDocument::new("pptx");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "secret@example.com", 0));
+        let config = ExtractionConfig {
+            redaction: Some(Default::default()),
+            ..Default::default()
+        };
+
+        let err = run_pipeline_sync(doc, &config).unwrap_err();
+
+        assert!(matches!(err, crate::XbergError::Validation { .. }), "got: {err:?}");
     }
 
     #[test]
