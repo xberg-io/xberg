@@ -300,7 +300,11 @@ impl<'a> OcrWords<'a> {
         };
         if after {
             let first = at.partition_point(|&place| place <= from);
-            at[first..].iter().copied().take_while(|&place| near(place)).find(|&place| fits(place))
+            at[first..]
+                .iter()
+                .copied()
+                .take_while(|&place| near(place))
+                .find(|&place| fits(place))
         } else {
             let end = at.partition_point(|&place| place < from);
             at[..end]
@@ -360,7 +364,11 @@ fn leader_gaps(row: &str, words: usize) -> Vec<bool> {
             gap[seen - 1] = true;
         }
     }
-    leader.iter().zip(&sign).map(|(leader, sign)| *leader && !*sign).collect()
+    leader
+        .iter()
+        .zip(&sign)
+        .map(|(leader, sign)| *leader && !*sign)
+        .collect()
 }
 
 fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {

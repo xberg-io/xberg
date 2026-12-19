@@ -143,7 +143,14 @@ fn f5_a_glyph_between_words_never_takes_a_foreign_word() {
         let w = d.row_words();
         let glyph_row = [&w[..2], &["×"], &w[2..]].concat().join(" ");
         let read = [&w[..2], &["x"], &w[2..]].concat().join(" ");
-        check(&d, "F5", &[&glyph_row], None, &format!("{read}\n{}", d.other), &[&glyph_row]);
+        check(
+            &d,
+            "F5",
+            &[&glyph_row],
+            None,
+            &format!("{read}\n{}", d.other),
+            &[&glyph_row],
+        );
     }
 }
 
@@ -218,15 +225,25 @@ fn k1_a_row_with_a_word_the_ocr_text_lacks_is_written() {
 fn k2_a_row_in_another_word_order_is_written() {
     for d in domains() {
         let reversed: Vec<&str> = d.row_words().into_iter().rev().collect();
-        check(&d, "K2", &[&d.row], None, &format!("{}\n{}", reversed.join(" "), d.other), &[&d.row]);
+        check(
+            &d,
+            "K2",
+            &[&d.row],
+            None,
+            &format!("{}\n{}", reversed.join(" "), d.other),
+            &[&d.row],
+        );
     }
 }
 
 #[test]
 fn k3_words_scattered_over_other_lines_keep_the_row() {
     for d in domains() {
-        let scattered: Vec<String> =
-            d.row_words().iter().map(|word| format!("{} {word} {}", d.caption, d.caption2)).collect();
+        let scattered: Vec<String> = d
+            .row_words()
+            .iter()
+            .map(|word| format!("{} {word} {}", d.caption, d.caption2))
+            .collect();
         check(&d, "K3", &[&d.row], None, &scattered.join("\n"), &[&d.row]);
     }
 }
@@ -234,7 +251,14 @@ fn k3_words_scattered_over_other_lines_keep_the_row() {
 #[test]
 fn k4_one_copy_serves_one_of_two_equal_rows() {
     for d in domains() {
-        check(&d, "K4", &[&d.row, &d.row], None, &format!("{}\n{}", d.row, d.other), &[&d.row]);
+        check(
+            &d,
+            "K4",
+            &[&d.row, &d.row],
+            None,
+            &format!("{}\n{}", d.row, d.other),
+            &[&d.row],
+        );
     }
 }
 
@@ -272,14 +296,29 @@ fn b3_a_run_over_two_lines_is_dropped() {
 #[test]
 fn b4_a_copy_in_another_case_misreads_the_row_and_the_row_is_written() {
     for d in domains() {
-        check(&d, "B4", &[&d.row], None, &format!("{}\n{}", d.row.to_uppercase(), d.other), &[&d.row]);
+        check(
+            &d,
+            "B4",
+            &[&d.row],
+            None,
+            &format!("{}\n{}", d.row.to_uppercase(), d.other),
+            &[&d.row],
+        );
     }
 }
 
 #[test]
 fn r1_a_copy_only_in_a_removed_line_is_no_copy() {
     for d in domains() {
-        check_removed(&d, "R1", &[&d.row], None, &format!("{}\n{}", d.row, d.other), &[0], &[&d.row]);
+        check_removed(
+            &d,
+            "R1",
+            &[&d.row],
+            None,
+            &format!("{}\n{}", d.row, d.other),
+            &[0],
+            &[&d.row],
+        );
     }
 }
 
@@ -314,7 +353,10 @@ struct Contest {
 
 fn contests() -> [Contest; 2] {
     let w = WORDS;
-    let build = |w: [String; 4]| Contest { short: format!("{} {} {}", w[1], w[2], w[3]), long: w.join(" ") };
+    let build = |w: [String; 4]| Contest {
+        short: format!("{} {} {}", w[1], w[2], w[3]),
+        long: w.join(" "),
+    };
     [
         build([w[0].into(), w[1].into(), w[2].into(), w[3].into()]),
         build([format!("{},", w[0]), w[1].into(), w[2].into(), w[3].into()]),
@@ -325,7 +367,12 @@ fn contests() -> [Contest; 2] {
 fn a1_a_short_row_inside_a_longer_ocr_row_does_not_take_its_words() {
     for c in contests() {
         let ocr = format!("{} 283\n{} 283", c.long, c.short);
-        assert_eq!(written(&[&c.short, &c.long], &format!("{}\n{}", c.short, c.long), &ocr, &[]), "", "{}", c.long);
+        assert_eq!(
+            written(&[&c.short, &c.long], &format!("{}\n{}", c.short, c.long), &ocr, &[]),
+            "",
+            "{}",
+            c.long
+        );
     }
 }
 
@@ -333,7 +380,12 @@ fn a1_a_short_row_inside_a_longer_ocr_row_does_not_take_its_words() {
 fn a2_the_same_rows_in_the_other_order_are_both_dropped() {
     for c in contests() {
         let ocr = format!("{} 283\n{} 283", c.long, c.short);
-        assert_eq!(written(&[&c.long, &c.short], &format!("{}\n{}", c.long, c.short), &ocr, &[]), "", "{}", c.long);
+        assert_eq!(
+            written(&[&c.long, &c.short], &format!("{}\n{}", c.long, c.short), &ocr, &[]),
+            "",
+            "{}",
+            c.long
+        );
     }
 }
 
@@ -365,7 +417,11 @@ fn product_pages(layer: &[&str], source: &str, ocr: &str) -> (String, Vec<String
     let mut flat = ocr.to_owned();
     let mut structured = flat_ocr_page_document(ocr);
     finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
-    let elements = structured.elements.iter().map(|element| element.text.to_string()).collect();
+    let elements = structured
+        .elements
+        .iter()
+        .map(|element| element.text.to_string())
+        .collect();
     (flat, elements)
 }
 
@@ -403,15 +459,24 @@ fn the_page_keeps_the_glyph_row_beside_its_ocr_copy() {
 #[test]
 fn a_page_of_thousands_of_rows_is_checked_in_a_fraction_of_a_second() {
     let rows = 3_000;
-    let layer: Vec<String> =
-        (0..rows).map(|row| (0..10).map(|at| format!("w{}", row * 10 + at)).collect::<Vec<_>>().join(" ")).collect();
+    let layer: Vec<String> = (0..rows)
+        .map(|row| {
+            (0..10)
+                .map(|at| format!("w{}", row * 10 + at))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
     let ocr: Vec<String> = layer.iter().rev().cloned().collect();
     let layer_rows: Vec<&str> = layer.iter().map(String::as_str).collect();
     let started = std::time::Instant::now();
     let kept = written(&layer_rows, &layer.join("\n"), &ocr.join("\n"), &[]);
     let took = started.elapsed();
     assert_eq!(kept, "", "every row has its copy");
-    assert!(took < std::time::Duration::from_millis(2_000), "3,000 rows over 30,000 words took {took:?}");
+    assert!(
+        took < std::time::Duration::from_millis(2_000),
+        "3,000 rows over 30,000 words took {took:?}"
+    );
 }
 
 #[test]
@@ -445,7 +510,11 @@ fn n4_a_run_in_another_case_split_by_a_line_is_no_misread_of_the_row() {
         let ocr = format!("{}\n{}\n{}", d.left.to_uppercase(), d.caption, d.right.to_uppercase());
         let page = without_covered_words(&first(&[&d.row], &d.row), &ocr, &ahash::AHashSet::new());
         assert_eq!(page.lines, d.row, "domain {}", d.tag);
-        assert!(page.misread_ocr_rows.is_empty(), "no OCR line is filled by a split run, domain {}", d.tag);
+        assert!(
+            page.misread_ocr_rows.is_empty(),
+            "no OCR line is filled by a split run, domain {}",
+            d.tag
+        );
     }
 }
 
@@ -470,6 +539,10 @@ fn n6_an_ocr_word_that_one_row_has_used_is_not_used_again() {
         let (first_row, second) = (format!("{} {}", w[a], w[b]), format!("{} {}", w[b], w[c]));
         let ocr = format!("{} {} {}\n{}", w[a], w[b], w[c], w[b]);
         let source = format!("{first_row}\n{second}");
-        assert_eq!(written(&[&first_row, &second], &source, &ocr, &[]), second, "{first_row}");
+        assert_eq!(
+            written(&[&first_row, &second], &source, &ocr, &[]),
+            second,
+            "{first_row}"
+        );
     }
 }
