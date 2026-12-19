@@ -331,7 +331,7 @@ pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
 pub(crate) const IFC_MIME_TYPE: &str = "application/x-ifc";
 pub(crate) const STEP_MIME_TYPE: &str = "model/step";
-const STEP_SNIFF_BYTES: usize = 4096;
+const STEP_SNIFF_BYTES: usize = 64 * 1024;
 const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
@@ -1600,6 +1600,8 @@ pub(crate) fn sniff_step_family(content: &[u8]) -> Option<&'static str> {
         return None;
     }
     let text = String::from_utf8_lossy(rest).to_ascii_uppercase();
+    // FILE_SCHEMA belongs to the HEADER section, which ends at the first ENDSEC.
+    let text = &text[..text.find("ENDSEC").unwrap_or(text.len())];
     let Some(schema) = text.find("FILE_SCHEMA").map(|at| &text[at..]) else {
         return Some(STEP_MIME_TYPE);
     };
@@ -2839,6 +2841,18 @@ mod tests {
             detect_mime_type_from_bytes(b"ISO-10303-21;\nHEADER;\n").unwrap(),
             STEP_MIME_TYPE
         );
+    }
+
+    #[test]
+    fn should_find_the_ifc_schema_past_a_long_header() {
+        let padding = "/* ".to_string() + &"x".repeat(8000) + " */\n";
+        let ifc = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{padding}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n"
+        );
+        assert!(ifc.find("FILE_SCHEMA").unwrap() > 4096);
+        assert_eq!(sniff_step_family(ifc.as_bytes()), Some(IFC_MIME_TYPE));
+        let data_schema = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=X('FILE_SCHEMA(('IFC4'))');\n";
+        assert_eq!(sniff_step_family(data_schema.as_bytes()), Some(STEP_MIME_TYPE));
     }
 
     #[test]

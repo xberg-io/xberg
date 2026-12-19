@@ -775,9 +775,21 @@ fn read_data(parser: &mut Parser<'_>, model: &mut Model, limits: &IfcLimits) {
 
 /// Reads one `= KEYWORD(...) ;` after its `#id`. Returns false at end of input.
 fn read_instance(parser: &mut Parser<'_>, model: &mut Model, limits: &IfcLimits, id: u64) -> bool {
+    // A `;` ends the statement and must not be consumed as part of the malformed one, or the
+    // statement after it is skipped too.
+    if *parser.lexer.peek() == Token::Semi {
+        parser.lexer.next();
+        model.malformed += 1;
+        return true;
+    }
     if parser.lexer.next() != Token::Eq {
         model.malformed += 1;
         return parser.lexer.skip_statement();
+    }
+    if *parser.lexer.peek() == Token::Semi {
+        parser.lexer.next();
+        model.malformed += 1;
+        return true;
     }
     let Token::Ident(keyword) = parser.lexer.next() else {
         // A complex instance `#1 = (A() B());` has no single keyword to read. ~keep
