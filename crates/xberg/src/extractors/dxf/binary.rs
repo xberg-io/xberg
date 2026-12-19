@@ -60,7 +60,8 @@ pub(super) struct BinaryReader<'a> {
 impl<'a> BinaryReader<'a> {
     pub(super) fn new(data: &'a [u8]) -> Self {
         let position = BINARY_DXF_PREAMBLE_BYTES.min(data.len());
-        let wide_codes = data.get(position) == Some(&0) && data.get(position + 1) == Some(&0);
+        // R13+ writes 16-bit codes: the first is 0 (`00 00`) or a leading 999 comment (`E7 03`).
+        let wide_codes = matches!(data.get(position..position + 2), Some([0, 0] | [0xE7, 0x03]));
         Self {
             data,
             position,

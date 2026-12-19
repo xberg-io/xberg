@@ -1578,15 +1578,35 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
     detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive)
 }
 
+/// The lines of an ASCII DXF head. Leading blank lines are skipped; a blank line after that is a
+/// real, empty group value (`999` with an empty comment), and CRLF is one break.
+fn ascii_dxf_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let head = head.trim_ascii_start();
+    let mut rest = Some(head);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        match text.iter().position(|byte| *byte == b'\n' || *byte == b'\r') {
+            Some(end) => {
+                let line = &text[..end];
+                let after = &text[end..];
+                let skip = if after.starts_with(b"\r\n") { 2 } else { 1 };
+                rest = Some(&after[skip..]);
+                Some(line.trim_ascii())
+            }
+            None => {
+                rest = None;
+                (!text.is_empty()).then(|| text.trim_ascii())
+            }
+        }
+    })
+}
+
 /// An ASCII DXF starts with the group-code pair `0` / `SECTION`, optionally after `999`
 /// comment pairs and a UTF-8 BOM. Lines end in LF, CRLF or a bare CR.
 pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
     let head = &content[..content.len().min(DXF_SNIFF_BYTES)];
     let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
-    let mut lines = head
-        .split(|byte| *byte == b'\n' || *byte == b'\r')
-        .map(<[u8]>::trim_ascii)
-        .filter(|line| !line.is_empty());
+    let mut lines = ascii_dxf_lines(head);
     loop {
         let (Some(code), Some(value)) = (lines.next(), lines.next()) else {
             return false;
@@ -1661,6 +1681,18 @@ pub(crate) fn looks_like_iges(content: &[u8]) -> bool {
         trimmed.rsplit(iges_is_break).next()
     };
     last.is_some_and(|record| record.len() > IGES_SECTION_COLUMN && record[IGES_SECTION_COLUMN] == b'T')
+}
+
+/// The lenient IGES check the extractor applies to input already typed as IGES: only a first
+/// record with `S` in column 73. Damage elsewhere (a missing terminate record, a partial last
+/// record, stray non-ASCII bytes) is left for the extractor to report as warnings.
+pub(crate) fn has_iges_start_record(content: &[u8]) -> bool {
+    let first = if iges_is_fixed_length(content) {
+        &content[..content.len().min(IGES_RECORD_BYTES)]
+    } else {
+        content.split(iges_is_break).next().unwrap_or_default()
+    };
+    first.len() > IGES_SECTION_COLUMN && first[IGES_SECTION_COLUMN] == b'S'
 }
 
 /// The IGES check for a truncated head, which holds no `T` terminate record: the first record

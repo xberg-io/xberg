@@ -15,7 +15,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::core::mime::{IGES_MIME_TYPE, looks_like_iges, trim_iges_tail};
+use crate::core::mime::{IGES_MIME_TYPE, has_iges_start_record, trim_iges_tail};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
@@ -430,6 +430,9 @@ struct Collected<'a> {
     parameter_overflow: usize,
     malformed: usize,
     unknown_sections: usize,
+    truncated_frame: bool,
+    oversized: usize,
+    non_ascii_start: bool,
     counts: SectionCounts,
     terminate: Option<SectionCounts>,
     pending_directory: Option<(&'a [u8], u32)>,
@@ -451,6 +454,9 @@ impl<'a> Collected<'a> {
             parameter_overflow: 0,
             malformed: 0,
             unknown_sections: 0,
+            truncated_frame: false,
+            oversized: 0,
+            non_ascii_start: false,
             counts: SectionCounts::default(),
             terminate: None,
             pending_directory: None,
@@ -520,10 +526,14 @@ impl<'a> Collected<'a> {
             self.malformed += 1;
             return;
         }
+        if record.len() > RECORD_BYTES {
+            self.oversized += 1;
+        }
         let payload = &record[..PAYLOAD_BYTES];
         match record[SECTION_COLUMN] {
             b'S' => {
                 self.counts.start += 1;
+                self.non_ascii_start |= !payload.is_ascii();
                 if self.section_bytes < MAX_SECTION_BYTES {
                     self.section_bytes += PAYLOAD_BYTES;
                     self.summary
@@ -612,7 +622,29 @@ impl<'a> Collected<'a> {
         }
     }
 
+    fn collect_frame_warnings(&mut self) {
+        let warnings = &mut self.summary.warnings;
+        if self.terminate.is_none() {
+            warnings.push("IGES has no Terminate record; the file may be truncated".to_string());
+        }
+        if self.truncated_frame {
+            warnings.push(format!(
+                "IGES data without line endings is not a whole number of {RECORD_BYTES}-byte records"
+            ));
+        }
+        if self.oversized > 0 {
+            warnings.push(format!(
+                "{} IGES records are longer than {RECORD_BYTES} bytes; the excess was ignored",
+                self.oversized
+            ));
+        }
+        if self.non_ascii_start {
+            warnings.push("IGES start section holds non-ASCII bytes; they were decoded lossily".to_string());
+        }
+    }
+
     fn collect_warnings(&mut self, limits: &IgesLimits) {
+        self.collect_frame_warnings();
         let warnings = &mut self.summary.warnings;
         if let Some(expected) = &self.terminate {
             let seen = &self.counts;
@@ -694,13 +726,16 @@ fn parse_iges(content: &[u8], limits: &IgesLimits) -> Result<IgesSummary> {
             limits.max_content_bytes
         )));
     }
-    if !looks_like_iges(content) {
+    if !has_iges_start_record(content) {
         return Err(parse_error(
-            "Not an IGES file: expected an `S` start record and a `T` terminate record",
+            "Not an IGES file: expected an `S` start record with the section letter in column 73",
         ));
     }
     let mut collected = Collected::new();
-    for record in Records::new(trim_iges_tail(content)) {
+    let body = trim_iges_tail(content);
+    let records = Records::new(body);
+    collected.truncated_frame = records.fixed && body.len() % RECORD_BYTES != 0;
+    for record in records {
         collected.add_record(record, limits);
     }
     Ok(collected.finish(limits))
@@ -737,7 +772,15 @@ fn iges_date(text: &str) -> Option<String> {
         _ => return None,
     };
     let (month, day) = (number(&rest[..2])?, number(&rest[2..4])?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    if !(1..=month_days).contains(&day) {
         return None;
     }
     let Some(time) = time.filter(|time| !time.is_empty()) else {

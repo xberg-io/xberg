@@ -1,4 +1,4 @@
-use super::binary::{BinaryValue, binary_value_kind};
+use super::binary::{binary_value_kind, BinaryValue};
 use super::*;
 
 const TAIL: &[u8] = b"0\nENDSEC\n0\nEOF\n";
@@ -194,6 +194,16 @@ fn a_utf8_bom_and_comment_pairs_before_the_first_section_are_accepted() {
     content.extend(drawing("\n"));
     let summary = parse_dxf(&content, &limits()).unwrap();
     assert_eq!(summary.texts, expected_texts());
+}
+
+#[test]
+fn an_empty_comment_value_before_the_first_section_is_accepted() {
+    let mut content = b"\n999\n\n".to_vec();
+    content.extend(drawing("\n"));
+    assert!(looks_like_ascii_dxf(&content));
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(summary.texts, expected_texts());
+    assert_eq!(summary.warnings, Vec::<String>::new());
 }
 
 #[test]
@@ -702,6 +712,25 @@ fn hand_encoded_r13_values_are_skipped_by_their_autodesk_widths() {
     assert_eq!(
         summary.texts,
         vec![text_entity("TEXT", "0", None, None, "After widths")]
+    );
+    assert_eq!(summary.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_leading_999_comment_does_not_hide_the_16_bit_codes_of_r13() {
+    let content = concat(&[
+        wide_text(999, b"exported by a test"),
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"ENTITIES"),
+        wide_text(0, b"TEXT"),
+        wide_text(1, b"After comment"),
+        wide_text(0, b"ENDSEC"),
+        wide_text(0, b"EOF"),
+    ]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![text_entity("TEXT", "0", None, None, "After comment")]
     );
     assert_eq!(summary.warnings, Vec::<String>::new());
 }

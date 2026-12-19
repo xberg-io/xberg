@@ -92,7 +92,7 @@ struct PairReader<'a> {
 impl<'a> PairReader<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self {
-            data: data.strip_prefix(UTF8_BOM).unwrap_or(data),
+            data: data.strip_prefix(UTF8_BOM).unwrap_or(data).trim_ascii_start(),
             position: 0,
         }
     }

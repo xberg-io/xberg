@@ -303,35 +303,95 @@ fn short_records_and_unknown_sections_are_skipped_with_warnings() {
 }
 
 #[test]
-fn every_truncation_of_an_iges_file_is_handled_without_panicking() {
-    let full = sample_bytes("\n");
-    for length in 0..full.len() {
-        let _ = parse_iges(&full[..length], &limits());
-    }
-    let fixed = sample_bytes("");
-    for length in 0..fixed.len() {
-        let _ = parse_iges(&fixed[..length], &limits());
+fn every_truncation_of_an_iges_file_keeps_a_partial_result_with_a_warning() {
+    for newline in ["\n", ""] {
+        let full = sample_bytes(newline);
+        let terminate_letter = full.trim_ascii_end().len() - RECORD_BYTES + SECTION_COLUMN;
+        for length in 0..full.len() {
+            let result = parse_iges(&full[..length], &limits());
+            if length <= SECTION_COLUMN {
+                assert!(result.is_err(), "{newline:?} {length}");
+                continue;
+            }
+            let summary = result.unwrap_or_else(|error| panic!("{newline:?} {length}: {error}"));
+            if length <= terminate_letter {
+                assert!(!summary.warnings.is_empty(), "{newline:?} {length}");
+            }
+        }
     }
 }
 
 #[test]
+fn a_non_ascii_byte_in_the_start_section_is_a_warning_not_an_error() {
+    let mut records = sample();
+    records[0] = record("Bracket \u{1}", 'S', 1);
+    let mut content = records.join("\n").into_bytes();
+    let at = content.iter().position(|byte| *byte == 0x01).unwrap();
+    content[at] = 0xE9;
+    let summary = parse_iges(&content, &limits()).unwrap();
+    assert_eq!(summary.texts.len(), 3);
+    assert!(
+        summary.warnings.iter().any(|warning| warning.contains("non-ASCII")),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn a_missing_terminate_record_and_nul_padding_are_warnings() {
+    let mut records = sample();
+    records.pop();
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert!(summary.warnings.iter().any(|warning| warning.contains("no Terminate")));
+
+    let mut padded = sample_bytes("");
+    padded.extend_from_slice(&[0; 16]);
+    let summary = parse_iges(&padded, &limits()).unwrap();
+    assert_eq!(summary.entity_total, 5);
+    assert!(
+        summary.warnings.iter().any(|warning| warning.contains("whole number")),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn a_long_first_record_is_read_with_a_warning() {
+    let mut records = sample();
+    records[0].push_str("trailing junk");
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_total, 5);
+    assert!(
+        summary.warnings.iter().any(|warning| warning.contains("longer than")),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
 fn arbitrary_bytes_in_a_valid_frame_never_panic() {
-    let head = record("start", 'S', 1);
-    let tail = record("S0000001G0000001D0000000P0000000", 'T', 1);
-    for seed in 0u32..200 {
+    let sections = [b'S', b'G', b'D', b'P'];
+    for seed in 0u32..300 {
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
-        let mut body = Vec::new();
-        for _ in 0..400 {
+        let mut next = move || {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let byte = (state >> 24) as u8;
-            body.push(if byte == b'\n' || byte == b'\r' { b' ' } else { byte });
+            (state >> 24) as u8
+        };
+        let mut content = Vec::new();
+        let mut counts = [0u32; 4];
+        for index in 0..60 {
+            let section = if index == 0 { 0 } else { usize::from(next() % 4) };
+            counts[section] += 1;
+            for _ in 0..PAYLOAD_BYTES {
+                let byte = next();
+                content.push(if byte == b'\n' || byte == b'\r' { b' ' } else { byte });
+            }
+            content.extend_from_slice(format!("{}{:>7}", sections[section] as char, counts[section]).as_bytes());
+            content.push(b'\n');
         }
-        let mut content = head.clone().into_bytes();
-        content.push(b'\n');
-        content.extend_from_slice(&body);
-        content.push(b'\n');
-        content.extend_from_slice(tail.as_bytes());
-        let _ = parse_iges(&content, &limits());
+        let terminate = format!("S{:07}G{:07}D{:07}P{:07}", counts[0], counts[1], counts[2], counts[3]);
+        content.extend_from_slice(record(&terminate, 'T', 1).as_bytes());
+        assert!(parse_iges(&content, &limits()).is_ok(), "seed {seed}");
     }
 }
 
@@ -674,12 +734,19 @@ fn iges_dates_become_iso_dates() {
     assert_eq!(iges_date("250101.090507").as_deref(), Some("2025-01-01T09:05:07"));
     assert_eq!(iges_date("851231.2359").as_deref(), Some("1985-12-31T23:59:00"));
     assert_eq!(iges_date("250101").as_deref(), Some("2025-01-01"));
+    assert_eq!(iges_date("20240229").as_deref(), Some("2024-02-29"));
+    assert_eq!(iges_date("20000229").as_deref(), Some("2000-02-29"));
+    assert_eq!(iges_date("20250430").as_deref(), Some("2025-04-30"));
     assert_eq!(iges_date("20250101.").as_deref(), Some("2025-01-01"));
     for invalid in [
         "",
         "garbage",
         "20251301.0900",
         "20250132",
+        "20250231.0900",
+        "20250431",
+        "250229",
+        "21000229",
         "20250101.2500",
         "20250101.09",
         "2025010.0900",
