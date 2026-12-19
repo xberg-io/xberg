@@ -13,8 +13,6 @@ pub(super) const KEYWORDS: &[&str] = &[
     "prawem jazdy",
     "prawu jazdy",
     "blankiet prawa jazdy",
-    "driving licence",
-    "driving license",
 ];
 
 pub(super) fn validate(raw: &str) -> bool {
@@ -55,5 +53,29 @@ mod tests {
         );
         assert_eq!(found("Sygnatura 01234/18/1425", "PL"), vec![]);
         assert_eq!(found("Prawo jazdy 01234/18/0000", "PL"), vec![]);
+    }
+
+    #[test]
+    fn each_polish_keyword_matches_in_either_case() {
+        for keyword in [
+            "prawo jazdy",
+            "PRAWO JAZDY",
+            "Prawa jazdy",
+            "Prawem jazdy",
+            "Prawu jazdy",
+            "Blankiet prawa jazdy",
+        ] {
+            assert_eq!(
+                found(&format!("{keyword}: 01234/18/1425"), "PL"),
+                one("01234/18/1425", "pl.driver_license"),
+                "{keyword}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_english_licence_words_do_not_match() {
+        assert_eq!(found("Driving licence 01234/18/1425", "PL"), vec![]);
+        assert_eq!(found("Driving license 01234/18/1425", "PL"), vec![]);
     }
 }

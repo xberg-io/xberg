@@ -8,16 +8,10 @@ use regex::Regex;
 pub(super) static CANDIDATE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{9}\b").expect("ie driver licence regex compiles"));
 
-pub(super) const KEYWORDS: &[&str] = &[
-    "driving licence",
-    "driving license",
-    "driver licence",
-    "driver number",
-    "driver licence number",
-    "licence number",
-    "NDLS",
-    "ceadúnas tiomána",
-];
+/// Local-language terms only: the English words `driving licence` and `licence number` also name
+/// firearms, TV and trading licences, and a nine-digit run beside them is not a driver number.
+/// The matcher folds ASCII case only, so the accented capitals are listed.
+pub(super) const KEYWORDS: &[&str] = &["NDLS", "ceadúnas tiomána", "CEADÚNAS TIOMÁNA", "ceadunas tiomana"];
 
 pub(super) fn validate(raw: &str) -> bool {
     raw.len() == 9 && raw.bytes().all(|b| b.is_ascii_digit()) && raw.bytes().any(|b| b != raw.as_bytes()[0])
@@ -38,11 +32,42 @@ mod tests {
     #[test]
     fn matches_only_after_a_keyword() {
         assert_eq!(
-            found("Driver number: 123456789", "IE"),
+            found("NDLS driver number: 123456789", "IE"),
             one("123456789", "ie.driver_license")
         );
         assert_eq!(found("Reference 123456789", "IE"), vec![]);
-        assert_eq!(found("Driving licence 999999999", "IE"), vec![]);
-        assert_eq!(found("Driving licence 12345678", "IE"), vec![]);
+        assert_eq!(found("NDLS 999999999", "IE"), vec![]);
+        assert_eq!(found("NDLS 12345678", "IE"), vec![]);
+    }
+
+    #[test]
+    fn each_irish_keyword_matches_in_either_case() {
+        for keyword in [
+            "NDLS",
+            "ndls",
+            "Ceadúnas tiomána",
+            "CEADÚNAS TIOMÁNA",
+            "ceadunas tiomana",
+            "CEADUNAS TIOMANA",
+        ] {
+            assert_eq!(
+                found(&format!("{keyword}: 123456789"), "IE"),
+                one("123456789", "ie.driver_license"),
+                "{keyword}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_english_licence_words_of_other_licences_do_not_match() {
+        for text in [
+            "Licence number: 123456789",
+            "Driver number: 123456789",
+            "Driving licence 123456789",
+            "Driving license 123456789",
+            "Firearms licence number 123456789",
+        ] {
+            assert_eq!(found(text, "IE"), vec![], "{text}");
+        }
     }
 }

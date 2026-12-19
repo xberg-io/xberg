@@ -2,6 +2,8 @@
 //!
 //! - `gb.driver_license`: the 16-character DVLA number derived from surname, birth date and
 //!   initials. Strong: the padding rules and the date fields leave few random matches.
+//!   The printed form that appends the two issue digits is a second detector that reports only the
+//!   sixteen characters.
 //! - `es.driver_license`: the DNI or NIE of the holder, mod-23 letter checked, behind a keyword.
 //! - `br.driver_license`: the CNH registration number, two modulo-11 check digits, behind a keyword.
 //! - `fr`, `it`, `nl`, `pl`, `ie`: structure only, no public check digit; always behind a keyword.
@@ -23,7 +25,7 @@ use super::{Detector, Tier};
 use crate::types::redaction::PiiCategory;
 
 /// Driver-licence detectors in registry order.
-pub(crate) static DETECTORS: [Detector; 8] = [
+pub(crate) static DETECTORS: [Detector; 9] = [
     Detector {
         id: "gb.driver_license",
         country: "GB",
@@ -32,6 +34,17 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         validate: gb::validate,
         report: None,
         // Padded surname, consistent decade and year digits, a real date and a letter-digit-letter tail. ~keep
+        tier: Tier::Strong,
+        keywords: gb::KEYWORDS,
+    },
+    Detector {
+        id: "gb.driver_license",
+        country: "GB",
+        category: PiiCategory::DriverLicense,
+        candidate: &gb::CANDIDATE_WITH_ISSUE,
+        validate: gb::validate_with_issue,
+        report: Some(0..16),
+        // Same sixteen characters as above followed by the two issue digits. ~keep
         tier: Tier::Strong,
         keywords: gb::KEYWORDS,
     },
