@@ -233,12 +233,17 @@ impl Route {
 
     /// The issue that keeps `name` out of this route's snapshots, if any.
     fn known_defect(self, name: &str) -> Option<&'static str> {
+        self.known_defects()
+            .iter()
+            .find_map(|&(page, issue)| (page == name).then_some(issue))
+    }
+
+    /// The pages of open defects on this route, each with its issue.
+    fn known_defects(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Route::Native => None,
+            Route::Native => &[],
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
-            Route::OcrLayout => OCR_KNOWN_DEFECTS
-                .iter()
-                .find_map(|&(page, issue)| (page == name).then_some(issue)),
+            Route::OcrLayout => OCR_KNOWN_DEFECTS,
         }
     }
 
