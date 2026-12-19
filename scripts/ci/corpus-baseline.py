@@ -659,6 +659,10 @@ KIND_PHRASE = {
     "removed": ("was removed", "were removed"),
 }
 EPIC_TITLE = "bug(ci): word regressions on main"
+# The labels of each issue kind, sent in the create call: the type and a severity (P1 wrong or degraded output,
+# P2 tests and metadata). ~keep
+FINDING_LABELS = ["bug", "testing", "P1"]
+EPIC_LABELS = ["bug", "testing", "epic", "P2"]
 # The title form of the validator of the issue template. A bot issue skips the validator, so `report` checks it. ~keep
 TITLE_FORM = re.compile(r"^(bug|fix|feat|docs|chore|refactor|test|ci|perf|build)(\([a-z0-9._-]+\))?: .{8,}$")
 # GitHub caps an issue body at 65,536 characters; the list of documents is cut to fit under this. ~keep
@@ -987,8 +991,7 @@ class Reporter:
 
     def need_epic(self) -> Record:
         if self.epic is None:
-            labels = ["bug", "testing", "epic"]
-            self.epic = self.call("POST", "issues", {"title": EPIC_TITLE, "body": "", "labels": labels})
+            self.epic = self.call("POST", "issues", {"title": EPIC_TITLE, "body": "", "labels": EPIC_LABELS})
         return self.epic
 
     def run_day(self) -> str:
@@ -1025,9 +1028,8 @@ class Reporter:
             mark = f"<!-- corpus-regression-night: {self.day} {self.a.commit}{run_id} -->"
             # the end of the run rewrites the body once the sub-issues and the reference exist
             body = self.night_body(self.night_head(self.day, [], mark), [], mark)
-            labels = ["bug", "testing", "epic"]
             self.tonight = {
-                **self.call("POST", "issues", {"title": title, "body": body, "labels": labels}),
+                **self.call("POST", "issues", {"title": title, "body": body, "labels": EPIC_LABELS}),
                 "body": body,
             }
             self.created = self.tonight
@@ -1059,7 +1061,7 @@ class Reporter:
         if not TITLE_FORM.match(title):
             sys.exit(f"the title does not follow the form of the issue template: {title}")
         parent = self.need_night()["number"]  # the parent exists before its first child
-        issue = self.call("POST", "issues", {"title": title, "body": body, "labels": ["bug", "testing"]})
+        issue = self.call("POST", "issues", {"title": title, "body": body, "labels": FINDING_LABELS})
         self.attach(issue, parent)
         return issue
 
