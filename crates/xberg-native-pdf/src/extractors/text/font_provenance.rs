@@ -227,4 +227,12 @@ mod tests {
         assert_eq!(extractor.font_provenance_cache.entries.lock().unwrap().len(), 1);
         assert_eq!(extractor.font_provenance_cache.computations.load(Ordering::Relaxed), 1);
     }
+
+    /// PostScript names drop the spaces of the family name.
+    #[test]
+    fn postscript_names_of_monospace_families_are_monospace() {
+        assert!(is_monospace_font("WZCQLL+SourceCodePro-Regular-Identity-H"));
+        assert!(is_monospace_font("ABCDEF+FiraCode-Bold"));
+        assert!(!is_monospace_font("ABCDEF+SourceSansPro-Regular"));
+    }
 }
