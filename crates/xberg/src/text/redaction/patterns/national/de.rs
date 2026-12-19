@@ -753,8 +753,8 @@ mod tests {
     fn scan_text_in_rejects_unsupported_and_malformed_country_codes() {
         for (countries, message) in [
             (
-                &["US"][..],
-                "RedactionConfig.countries[0]: `US` has no country-specific detectors; supported: ",
+                &["IS"][..],
+                "RedactionConfig.countries[0]: `IS` has no country-specific detectors; supported: ",
             ),
             (
                 &["DE", "zz"][..],

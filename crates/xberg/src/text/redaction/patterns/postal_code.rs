@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn fullwidth_colon_after_a_cjk_keyword_is_accepted() {
         assert_eq!(postal("郵便番号：123-4567", &["JP"]), one(15, 23, "123-4567"));
-        assert_eq!(postal("우편번호：123-4567", &["JP"]), one(16, 24, "123-4567"));
+        assert_eq!(postal("우편번호：123-4567", &["JP"]), one(15, 23, "123-4567"));
     }
 
     #[test]
