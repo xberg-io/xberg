@@ -68,17 +68,41 @@ mod tests {
         assert!(texts("RČ 850512/3452").is_empty(), "RČ 850512/3452");
     }
 
+    fn country_of(text: &str, countries: &[&str]) -> Option<String> {
+        let countries: Vec<String> = countries.iter().map(|c| (*c).to_string()).collect();
+        let all = scan_text_in(text, &[PiiCategory::NationalId], &countries).expect("countries are supported");
+        assert_eq!(all.len(), 1, "{text} {countries:?}");
+        all[0].country.clone()
+    }
+
     #[test]
-    fn a_slovak_context_reports_sk_when_both_countries_are_enabled() {
-        for countries in [vec![], vec!["CZ".to_string(), "SK".to_string()]] {
-            let all = scan_text_in(
+    fn a_slovak_context_reports_sk_whatever_the_country_order() {
+        let orders: [&[&str]; 3] = [&[], &["CZ", "SK"], &["SK", "CZ"]];
+        for countries in orders {
+            for text in [
                 "Priezvisko Novák, RČ 850512/3451",
-                &[PiiCategory::NationalId],
-                &countries,
-            )
-            .expect("countries are supported");
-            assert_eq!(all.len(), 1, "{countries:?}");
-            assert_eq!(all[0].country.as_deref(), Some("SK"), "{countries:?}");
+                "RČ 850512/3451 Priezvisko Novák",
+                "Priezvisko Novák 850512/3451 RČ",
+            ] {
+                assert_eq!(
+                    country_of(text, countries).as_deref(),
+                    Some("SK"),
+                    "{text} {countries:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn language_evidence_outranks_the_keyword_side_and_the_country_order() {
+        // The keyword hits both detectors alike, so only the surname label decides.
+        assert_eq!(
+            country_of("Příjmení Novák 850512/3451 RČ", &["SK", "CZ"]).as_deref(),
+            Some("CZ")
+        );
+        assert_eq!(
+            country_of("RČ 850512/3451 Priezvisko Novák", &["CZ", "SK"]).as_deref(),
+            Some("SK")
+        );
     }
 }
