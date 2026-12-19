@@ -94,8 +94,6 @@ pub fn scan_text_in(text: &str, categories: &[PiiCategory], countries: &[String]
     Ok(scan_text_normalized(text, categories, &countries))
 }
 
-/// [`scan_text_in`] for `countries` already normalised by
-/// `RedactionConfig::normalized_countries`.
 /// Country codes with at least one national, phone, postal-code or date-of-birth
 /// table, sorted and deduplicated.
 pub(crate) fn supported_countries() -> Vec<&'static str> {
@@ -108,6 +106,8 @@ pub(crate) fn supported_countries() -> Vec<&'static str> {
     codes
 }
 
+/// [`scan_text_in`] for `countries` already normalised by
+/// `RedactionConfig::normalized_countries`.
 pub(super) fn scan_text_normalized(text: &str, categories: &[PiiCategory], countries: &[String]) -> Vec<PatternMatch> {
     let active: Vec<PiiCategory> = if categories.is_empty() {
         default_pattern_categories()

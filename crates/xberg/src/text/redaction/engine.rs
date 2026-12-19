@@ -772,8 +772,7 @@ impl<'a> RedactionPass<'a> {
         let mut matches = Vec::new();
         if self.include_configured_sources {
             for category in self.categories {
-                let passes = literal_plan::streams(category, self.countries).max(1);
-                budget.charge(text.len().saturating_mul(passes).saturating_add(1))?;
+                budget.charge(text.len().saturating_add(1))?;
                 visit_category_in(
                     text,
                     category,
