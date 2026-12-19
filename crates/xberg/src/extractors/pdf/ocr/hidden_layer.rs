@@ -998,6 +998,12 @@ fn plain_table_transcript(text: &str, tables: &[crate::types::Table]) -> Option<
     })
 }
 
+/// The read with each native line that it does not hold as a run of its words added after it. Not yet read:
+/// no read has a union. ~keep
+pub(super) fn union_missing_native_lines(_native: &str, _candidate: &str) -> Option<String> {
+    None
+}
+
 pub(super) fn keeps_native_lines_in_order(native: &str, candidate: &str) -> bool {
     let Some(words) = bounded_words(candidate) else {
         return false;

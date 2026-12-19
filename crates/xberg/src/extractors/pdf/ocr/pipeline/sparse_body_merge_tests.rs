@@ -1,0 +1,137 @@
+//! A sparse-body page whose OCR read adds words but lacks a native line keeps the read and gains that line.
+
+use super::*;
+use crate::core::config::OcrConfig;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use std::sync::Arc;
+
+const BACKEND: &str = "sparse-body-merge-backend";
+const PAGE: &[u8] = include_bytes!("../../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
+static PAGE_BYTES: bytes::Bytes = bytes::Bytes::from_static(PAGE);
+/// Reads every page as the same fixed text.
+struct FixedRead(&'static str);
+
+impl Plugin for FixedRead {
+    fn name(&self) -> &str {
+        BACKEND
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for FixedRead {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        Ok(crate::ExtractedDocument {
+            content: self.0.to_owned(),
+            ..Default::default()
+        })
+    }
+}
+
+struct BackendGuard;
+impl Drop for BackendGuard {
+    fn drop(&mut self) {
+        let _ = unregister_ocr_backend(BACKEND);
+    }
+}
+
+/// The selected-page route of page 1 with `native` as its text layer, read as `read`, listed in `preserve`.
+async fn page(native: &str, read: &'static str, preserve: &[u32]) -> String {
+    register_ocr_backend(Arc::new(FixedRead(read))).unwrap();
+    let _guard = BackendGuard;
+    let boundaries = [crate::types::PageBoundary {
+        byte_start: 0,
+        byte_end: native.len(),
+        page_number: 1,
+    }];
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND.to_owned(),
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+    let run = extract_mixed_ocr_native_with_layout_inputs(
+        native,
+        &boundaries,
+        MixedOcrPageSelection {
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            probe_reads: None,
+            ocr: &[1],
+            single_block: &[],
+            preserve_native: preserve,
+            native_script: &[],
+            band_kept: &[],
+            native_layers: None,
+            hidden_layer_backend: None,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            single_native_type0_page: None,
+            raster_dpis: None,
+        },
+        &PAGE_BYTES,
+        &config,
+        AllPagesFailedPolicy::PreserveNative,
+        #[cfg(feature = "layout-detection")]
+        MixedLayoutInputs::Resolve(None),
+    )
+    .await
+    .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
+    run.output.0
+}
+
+const READ: &str = "Sheet title\nThe committee met on Tuesday to discuss the budget for the coming year.\n\
+                    Members agreed that the library needs new shelving before the spring.";
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_read_that_lacks_a_native_line_keeps_the_read_and_gains_the_line() {
+    let text = page("Sheet title\nDrawing number B12", READ, &[1]).await;
+    assert!(text.contains("committee met"), "the read is kept: {text:?}");
+    assert!(
+        text.contains("Drawing number B12"),
+        "the missing native line is added: {text:?}"
+    );
+    assert_eq!(
+        text.matches("Sheet title").count(),
+        1,
+        "a line the read holds is not added again: {text:?}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_read_that_holds_every_native_line_is_unchanged() {
+    let text = page("Sheet title", READ, &[1]).await;
+    assert_eq!(text.trim(), READ, "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_read_that_adds_no_word_leaves_the_native_page() {
+    let text = page("Sheet title\nDrawing number B12", "Sheet title", &[1]).await;
+    assert!(text.contains("Drawing number B12"), "{text:?}");
+    assert!(!text.contains("committee"), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_page_that_is_not_listed_takes_the_read_without_the_native_line() {
+    let text = page("Sheet title\nDrawing number B12", READ, &[]).await;
+    assert!(text.contains("committee met"), "{text:?}");
+    assert!(!text.contains("Drawing number B12"), "{text:?}");
+}
