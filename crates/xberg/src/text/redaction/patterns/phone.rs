@@ -17,6 +17,10 @@ use crate::types::redaction::PiiCategory;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+/// A trunk-prefixed span shaped like `dd.mm.yyyy` is a date, not a phone number.
+static RE_DATE_SHAPE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^\d{2}[./\-]\d{2}[./\-]\d{2,4}$").expect("date shape regex compiles"));
+
 static RE_PHONE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
         r"(?x)
@@ -190,6 +194,9 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
         return false;
     }
     let international = whole.as_str().starts_with('+') || whole.as_str().starts_with("00");
+    if !international && RE_DATE_SHAPE.is_match(whole.as_str()) {
+        return false;
+    }
     international || whole.as_str().contains([' ', '.', '-', '/'])
 }
 
@@ -218,6 +225,9 @@ pub(super) fn visit_matches<'s, E>(
             continue;
         }
         eligible(matched)?;
+    }
+    if countries.is_empty() {
+        return Ok(());
     }
     for (country, regex) in COUNTRIES.iter().zip(COUNTRY_REGEXES.iter()) {
         if !countries.iter().any(|c| c == country.code) {
@@ -248,6 +258,19 @@ pub(super) fn visit_matches<'s, E>(
     Ok(())
 }
 
+/// Full-text passes the requested countries add on top of the general pattern.
+pub(crate) fn extra_passes(countries: &[String]) -> usize {
+    COUNTRIES
+        .iter()
+        .filter(|country| countries.iter().any(|c| c == country.code))
+        .count()
+}
+
+/// Country codes that have a phone table.
+pub(crate) fn supported_countries() -> impl Iterator<Item = &'static str> {
+    COUNTRIES.iter().map(|c| c.code)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::text::redaction::patterns::{scan_text, scan_text_in};
@@ -270,9 +293,11 @@ mod tests {
         let found = phones("Tel: 01 23 45 67 89", &["FR"]);
         assert!(found.contains(&(5, 19, "01 23 45 67 89".to_string())), "{found:?}");
         assert!(!phones("Tel: 01 23 45 67 89", &[]).iter().any(|m| m.0 == 5 && m.1 == 19));
-        assert!(!phones("Tel: 01 23 45 67 89", &["ES"])
-            .iter()
-            .any(|m| m.0 == 5 && m.1 == 19));
+        assert!(
+            !phones("Tel: 01 23 45 67 89", &["ES"])
+                .iter()
+                .any(|m| m.0 == 5 && m.1 == 19)
+        );
     }
 
     #[test]
@@ -286,9 +311,11 @@ mod tests {
         let found = phones("Call +33 1 23 45 67 89 now", &["FR"]);
         assert!(found.contains(&(5, 22, "+33 1 23 45 67 89".to_string())), "{found:?}");
         // Eight national digits are not a French number.
-        assert!(!phones("Call +33 1 23 45 67 8 now", &["FR"])
-            .iter()
-            .any(|m| m.2.starts_with("+33")));
+        assert!(
+            !phones("Call +33 1 23 45 67 8 now", &["FR"])
+                .iter()
+                .any(|m| m.2.starts_with("+33"))
+        );
     }
 
     #[test]
@@ -309,6 +336,16 @@ mod tests {
         let plain = phones(text, &[]);
         assert_eq!(plain, vec![(5, 17, "555-123-4567".to_string())]);
         assert_eq!(phones(text, &["DE"]), plain);
+    }
+
+    #[test]
+    fn trunk_shaped_dates_are_not_phone_numbers() {
+        for date in ["01.02.2024", "03/04/2022", "01-01-2020", "01.02.24"] {
+            let text = format!("Signed {date} here");
+            for country in ["DE", "AT", "SE", "FI", "IE"] {
+                assert_eq!(phones(&text, &[country]), vec![], "{date} {country}");
+            }
+        }
     }
 
     #[test]

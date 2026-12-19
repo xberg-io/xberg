@@ -754,11 +754,11 @@ mod tests {
         for (countries, message) in [
             (
                 &["US"][..],
-                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: AT, BE, DE, ES, FI, FR, IT, NL, PL, SE",
+                "RedactionConfig.countries[0]: `US` has no country-specific detectors; supported: ",
             ),
             (
-                &["DE", "uk"][..],
-                "RedactionConfig.countries[1]: `GB` has no national identifier detectors",
+                &["DE", "zz"][..],
+                "RedactionConfig.countries[1]: `ZZ` has no country-specific detectors",
             ),
             (&["DEU"][..], "`DEU` is not an ISO 3166-1 alpha-2 code"),
         ] {

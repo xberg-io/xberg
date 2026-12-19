@@ -41,7 +41,9 @@ fn dutch(span: &str, _: &[String]) -> bool {
     let letters = &span[span.len() - 2..];
     let number: u32 = span[..4].parse().unwrap_or(0);
     // Letters the Dutch system never issues, and years written `1066 AD`.
-    !matches!(letters, "SA" | "SD" | "SS") && !(matches!(letters, "AD" | "BC" | "CE") && number <= 2100)
+    !letters.contains(['F', 'I', 'O', 'Q', 'U', 'Y'])
+        && !matches!(letters, "SA" | "SD" | "SS")
+        && !(matches!(letters, "AD" | "BC" | "CE") && number <= 2100)
 }
 
 fn prefixed(span: &str, countries: &[String]) -> bool {
@@ -138,7 +140,7 @@ static RE_KEYWORD: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
         r"(?i)(?:\b(?:postal\s+code|post\s+code|postcode|zip\s+code|zip|plz|postleitzahl|code\s+postal",
         r"|c[oó]digo\s+postal|codice\s+postale|kod\s+pocztowy|postnummer|postnr|postinumero|npa|cep",
-        r"|почтовый\s+индекс|индекс)|郵便番号|邮政编码|邮编|우편번호)[\s:.#\-–]{0,4}$"
+        r"|почтовый\s+индекс|индекс)|郵便番号|邮政编码|邮编|우편번호)[\s:：.#\-–、，,]{0,4}$"
     ))
     .expect("postal keyword regex compiles")
 });
@@ -165,6 +167,19 @@ fn standalone(text: &str, start: usize, end: usize) -> bool {
     let mut back = text[..start].chars().rev();
     let mut forward = text[end..].chars();
     !(joined(back.next(), back.next()) || joined(forward.next(), forward.next()))
+}
+
+/// Full-text passes the requested countries add on top of the general patterns.
+pub(crate) fn extra_passes(countries: &[String]) -> usize {
+    FORMATS
+        .iter()
+        .filter(|f| f.countries.iter().any(|code| countries.iter().any(|c| c == code)))
+        .count()
+}
+
+/// Country codes that have a postal-code table.
+pub(crate) fn supported_countries() -> impl Iterator<Item = &'static str> {
+    FORMATS.iter().flat_map(|f| f.countries.iter().copied())
 }
 
 /// Find all postal code spans in `text` (US ZIP, UK postcode, German PLZ, Canadian FSA, and more).
@@ -264,6 +279,15 @@ mod tests {
     fn dutch_postcode_rejects_unissued_letters_and_years() {
         assert_eq!(postal("code 1234 SS", &["NL"]), vec![]);
         assert_eq!(postal("in 1066 AD the", &["NL"]), vec![]);
+        for text in ["code 1999 UK", "code 2020 EU", "code 2020 FY"] {
+            assert_eq!(postal(text, &["NL"]), vec![], "{text}");
+        }
+    }
+
+    #[test]
+    fn fullwidth_colon_after_a_cjk_keyword_is_accepted() {
+        assert_eq!(postal("郵便番号：123-4567", &["JP"]), one(15, 23, "123-4567"));
+        assert_eq!(postal("우편번호：123-4567", &["JP"]), one(16, 24, "123-4567"));
     }
 
     #[test]
