@@ -64,7 +64,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { version = "0.11", optional = true }
 thiserror = { workspace = true }
-tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"], optional = true }
 tracing = { workspace = true }
 
 # hf-hub 1.0 uses its own reqwest/rustls stack, so a single non-wasm declaration covers every

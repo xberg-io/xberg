@@ -73,7 +73,7 @@ safetensors = { version = "0.8", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
-tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"] }
 
 # tokenizers pulls getrandom transitively (via ahash, rand); force-enable the
 # wasm_js backend for every getrandom major in the graph so wasm32 links.

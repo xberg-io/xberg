@@ -69,11 +69,11 @@ bytes = { version = "1", features = ["serde"] }
 candle-core = { version = "0.11.1", default-features = false }
 candle-nn = { version = "0.11.1", default-features = false }
 candle-transformers = { version = "0.11.1", default-features = false }
-cc = "1.14"
+cc = "1.15"
 cfb = "0.17"
 clap = { version = "4.6", features = ["derive", "color", "suggestions"] }
 comrak = { version = "1.4", default-features = false }
-crawlberg = { version = "2.0.1", default-features = false }
+crawlberg = { version = "2.1.1", default-features = false }
 criterion = { version = "0.8", features = ["html_reports"] }
 dbase = "0.8"
 flate2 = "1.1"
@@ -81,9 +81,9 @@ fs2 = "0.4.3"
 futures = "0.3"
 geo = { version = "0.34", default-features = false }
 hex = "0.4.3"
-html-to-markdown-rs = { version = "4.0.3", default-features = false }
+html-to-markdown-rs = { version = "4.1.0", default-features = false }
 image = { version = "0.25.10", default-features = false }
-itertools = "0.15"
+itertools = "0.16"
 jiff = "1"
 
 libc = "0.2.191"
@@ -120,7 +120,7 @@ reqwest = { version = "0.13.5", default-features = false }
 resvg = { version = "0.51", default-features = false }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
 same-file = "1.0.6"
-sceptre = { version = "0.10.5", default-features = false }
+sceptre = { version = "0.11.0", default-features = false }
 
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157" }
@@ -149,8 +149,8 @@ tracing = "0.1"
 # no-ORT targets (wasm32, x86_64-linux-android). The ONNX frontend crate is CPU-only
 # and WASM-safe; the top-level `tract` facade instead defaults to CUDA and bundles
 # GPU backends, so it is unusable here. See issue #1275.
-tract-onnx = { version = "0.23.11", default-features = false }
-tree-sitter-language-pack = { version = "2.1.1", default-features = false, features = ["serde"] }
+tract-onnx = { version = "0.23.12", default-features = false }
+tree-sitter-language-pack = { version = "2.2.0", default-features = false, features = ["serde"] }
 url = "2.5.9"
 # usvg (re-exported by resvg) with only the `writer` feature so `Tree::to_string`
 # / `WriteOptions` are available for SVG sanitize re-serialization. `writer` pulls
