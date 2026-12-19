@@ -1303,7 +1303,7 @@ class Reporter:
         except GhError:
             return "unknown", None
         total, commits = data["total_commits"], data.get("commits") or []
-        day = commits[-1]["commit"]["committer"]["date"][:10] if len(commits) == total else None
+        day = commits[-1]["commit"]["committer"]["date"][:10] if commits and len(commits) == total else None
         return total, day
 
     def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:

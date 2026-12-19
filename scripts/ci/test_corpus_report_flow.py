@@ -1825,6 +1825,14 @@ class ReadableTests(Base):
         self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
         assert "(17 Dec).**" in self.issue(n)["body"]
 
+    def test_should_date_a_group_with_no_day_in_its_state_by_the_run_when_the_compare_lists_zero_commits(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.seed(compare_total=0, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
     def test_should_keep_the_day_of_a_group_state_that_holds_one_when_the_compare_names_another(self) -> None:
         self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
         self.ok(part([row("books/b0.epub")]))
