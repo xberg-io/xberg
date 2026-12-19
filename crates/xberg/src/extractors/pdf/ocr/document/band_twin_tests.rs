@@ -284,9 +284,11 @@ fn boxrule_a_rule_of_dashes_read_as_letters_pairs() {
     let layer = format!("{ruled} Report {ruled}");
     let glyphs = native(&layer, 0.1);
     let head = extent(&glyphs[..16]);
+    let tail = extent(&glyphs[glyphs.len() - 16..]);
     let mut words = across(&["IIIIIIIIIII"], head);
     let report = glyphs[16].x0;
     words.push(word("Report", report, report + 6.0 * CHAR, BOTTOM, TOP));
+    words.extend(across(&["IIIIIIIIIII"], tail));
     let text = page_text(&layer, glyphs, words);
     assert_eq!(text.matches("Report").count(), 1, "{text:?}");
 }
@@ -314,6 +316,7 @@ fn boxrule_run_the_words_of_one_side_cover_the_run_together() {
     let read = |head: Vec<(String, [f32; 4])>| {
         let mut words = head;
         words.extend(frame.core.clone());
+        words.extend(across(&["IIIIIIII"], frame.tail));
         page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs.clone(), words)
     };
     let two = read(vec![
@@ -356,6 +359,7 @@ fn boxrule_frame_the_rule_of_a_frame_read_as_letters_still_pairs() {
     let frame = frame(12, "Report", 0.1);
     let mut words = across(&["Smith"], frame.head);
     words.extend(frame.core.clone());
+    words.extend(across(&["Jones"], frame.tail));
     let text = page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs, words);
     assert_eq!(text.matches("Report").count(), 1, "{text:?}");
 }
@@ -586,4 +590,307 @@ fn boxrule_a_read_with_no_rotation_gives_its_word_boxes_on_the_page_of_the_run()
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].page, Some(3));
     assert_eq!(&*lines[0].words[0].text, "Title");
+}
+
+/// The text of the band pass for a form row `text` whose last token is its rule: the read spells every token
+/// as it stands, and `written` lies over the rule in its place.
+fn form_row_text(text: &str, written: &[&str]) -> String {
+    let glyphs = native(text, 0.1);
+    let tokens: Vec<&str> = text.split(' ').collect();
+    let mut words = Vec::new();
+    let mut x = 0.1;
+    for (at, token) in tokens.iter().enumerate() {
+        let width = token.chars().count() as f32 * CHAR;
+        if at + 1 == tokens.len() {
+            words.extend(across(written, (x, x + width)));
+        } else {
+            words.push(word(token, x, x + width, BOTTOM, TOP));
+        }
+        x += width + SPACE;
+    }
+    page_text(text, glyphs, words)
+}
+
+fn assert_label_keeps_the_word_on_its_rule(text: &str, written: &[&str]) {
+    let kept = form_row_text(text, written);
+    for token in written {
+        assert!(kept.contains(token), "{text:?} loses {token:?}: {kept:?}");
+    }
+}
+
+/// The frame clause, label shapes: a mark before a label is part of the label. The read keeps it as a mark, so
+/// the read spells no mark of that end as letters, and the word on the rule stays.
+#[test]
+fn boxrule_label_a_star_before_the_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("* Signature: ____________", &["Smith"]);
+}
+
+#[test]
+fn boxrule_label_a_dash_before_the_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("- Name: ________________", &["Ann", "Lee"]);
+}
+
+#[test]
+fn boxrule_label_a_letter_in_brackets_before_the_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("(a) Initials ____________", &["JS"]);
+}
+
+#[test]
+fn boxrule_label_a_check_box_before_the_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("[ ] Approved by ............", &["Jones"]);
+}
+
+#[test]
+fn boxrule_label_a_bullet_before_the_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("\u{2022} Reviewed by: ------------", &["Madam", "Chair"]);
+}
+
+#[test]
+fn boxrule_label_a_quoted_label_keeps_the_word_on_the_rule() {
+    assert_label_keeps_the_word_on_its_rule("\"Signature\": ____________", &["Smith"]);
+}
+
+/// A frame read as letters at one end only is no frame, whichever end it is: the other end is read as marks
+/// and no extra word lies over it. Each test removes the check of one end.
+#[test]
+fn boxrule_end_the_head_marks_read_as_letters_alone_pair_no_row() {
+    let frame = frame(12, "Report", 0.1);
+    let mut words = across(&["IIIIIIII"], frame.head);
+    words.extend(frame.core.clone());
+    words.push(word("************", frame.tail.0, frame.tail.1, BOTTOM, TOP));
+    let text = page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs, words);
+    assert_eq!(text.matches("Report").count(), 2, "{text:?}");
+}
+
+#[test]
+fn boxrule_end_the_tail_marks_read_as_letters_alone_pair_no_row() {
+    let frame = frame(12, "Report", 0.1);
+    let mut words = vec![word("************", frame.head.0, frame.head.1, BOTTOM, TOP)];
+    words.extend(frame.core.clone());
+    words.extend(across(&["IIIIIIII"], frame.tail));
+    let text = page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs, words);
+    assert_eq!(text.matches("Report").count(), 2, "{text:?}");
+}
+
+/// A word that lies in the run of one side as `Smith` over `share` of it, centred, on the line of the row.
+fn written_over(run: (f32, f32), share: f32) -> (String, [f32; 4]) {
+    let span = share * (run.1 - run.0);
+    let left = (run.0 + run.1) / 2.0 - span / 2.0;
+    word("Smith", left, left + span, BOTTOM, TOP)
+}
+
+/// The named limit: when a frame has letters at both ends, a real word over 0.6 or more of one run is read as
+/// marks and lost. Under that share it stays. The other end is a read of marks, so only the share decides.
+#[test]
+fn boxrule_limit_a_real_word_over_most_of_one_run_of_a_frame_is_lost() {
+    let layer = format!("{0} Report {0}", "*".repeat(12));
+    for side in ["head", "tail"] {
+        for (share, lost) in [(0.58, false), (0.62, true)] {
+            let frame = frame(12, "Report", 0.1);
+            let (head_run, tail_run) = (frame.head, frame.tail);
+            let whole = |(x0, x1): (f32, f32)| word("IIIIIIII", x0, x1, BOTTOM, TOP);
+            let mut words = Vec::new();
+            words.push(if side == "head" {
+                written_over(head_run, share)
+            } else {
+                whole(head_run)
+            });
+            words.extend(frame.core.clone());
+            words.push(if side == "tail" {
+                written_over(tail_run, share)
+            } else {
+                whole(tail_run)
+            });
+            let text = page_text(&layer, frame.glyphs, words);
+            assert_eq!(text.contains("Smith"), !lost, "{side} {share}: {text:?}");
+            assert_eq!(
+                text.matches("Report").count(),
+                if lost { 1 } else { 2 },
+                "{side} {share}: {text:?}"
+            );
+        }
+    }
+}
+
+/// A frame of `marks` stars `pitch` marks apart on each side of `Report`, so that a word over a whole run
+/// covers `marks / (pitch * (marks - 1) + 1)` of its width with glyphs.
+fn sparse_frame(marks: usize, pitch: f32) -> Frame {
+    let star = |x: f32| NativeGlyph {
+        ch: '*',
+        x0: x,
+        x1: x + CHAR,
+        y0: BOTTOM,
+        y1: TOP,
+    };
+    let side = |left: f32| -> Vec<NativeGlyph> { (0..marks).map(|at| star(left + at as f32 * pitch * CHAR)).collect() };
+    let head = side(0.1);
+    let core_left = head[marks - 1].x1 + SPACE;
+    let mut glyphs = head;
+    let mut x = core_left;
+    for ch in "Report".chars() {
+        glyphs.push(NativeGlyph {
+            ch,
+            x0: x,
+            x1: x + CHAR,
+            y0: BOTTOM,
+            y1: TOP,
+        });
+        x += CHAR;
+    }
+    let tail = side(x + SPACE);
+    let extents = (extent(&glyphs[..marks]), extent(&tail));
+    glyphs.extend(tail);
+    Frame {
+        glyphs,
+        head: extents.0,
+        tail: extents.1,
+        core: vec![word("Report", core_left, x, BOTTOM, TOP)],
+    }
+}
+
+/// The coverage share: a word counts as a read of marks when half of its width lies over mark glyphs. A word
+/// over a whole run of marks that cover 0.46 of it stays; at 0.55 it pairs.
+#[test]
+fn boxrule_cover_share_half_of_the_width_over_glyphs_decides() {
+    for (pitch, pairs) in [(2.4, false), (2.0, true)] {
+        let frame = sparse_frame(6, pitch);
+        let mut words = vec![word("IIIIIIII", frame.head.0, frame.head.1, BOTTOM, TOP)];
+        words.extend(frame.core.clone());
+        words.push(word("IIIIIIII", frame.tail.0, frame.tail.1, BOTTOM, TOP));
+        let text = page_text(&format!("{0} Report {0}", "*".repeat(6)), frame.glyphs, words);
+        assert_eq!(
+            text.matches("Report").count(),
+            if pairs { 1 } else { 2 },
+            "pitch {pitch}: {text:?}"
+        );
+    }
+}
+
+/// The line share: a word of letters that shares 0.45 of its height with the row is on another line and
+/// stays; at 0.55 it is on the row and pairs.
+#[test]
+fn boxrule_line_share_half_of_the_height_on_the_row_decides() {
+    let height = TOP - BOTTOM;
+    for (raised, pairs) in [(0.55, false), (0.45, true)] {
+        let frame = frame(12, "Report", 0.1);
+        let mut words = vec![word(
+            "IIIIIIII",
+            frame.head.0,
+            frame.head.1,
+            BOTTOM + raised * height,
+            TOP + raised * height,
+        )];
+        words.extend(frame.core.clone());
+        words.extend(across(&["IIIIIIII"], frame.tail));
+        let text = page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs, words);
+        assert_eq!(
+            text.matches("Report").count(),
+            if pairs { 1 } else { 2 },
+            "raised {raised}: {text:?}"
+        );
+    }
+}
+
+/// The run slack: a word may reach half a mark past its run. At 0.45 of a mark it pairs; at 0.55 it stays.
+#[test]
+fn boxrule_run_slack_half_a_mark_past_the_run_decides() {
+    for (reach, pairs) in [(0.45, true), (0.55, false)] {
+        let frame = frame(12, "Report", 0.1);
+        let mut words = vec![word("IIIIIIII", frame.head.0 - reach * CHAR, frame.head.1, BOTTOM, TOP)];
+        words.extend(frame.core.clone());
+        words.extend(across(&["IIIIIIII"], frame.tail));
+        let text = page_text(&format!("{0} Report {0}", "*".repeat(12)), frame.glyphs, words);
+        assert_eq!(
+            text.matches("Report").count(),
+            if pairs { 1 } else { 2 },
+            "reach {reach}: {text:?}"
+        );
+    }
+}
+
+/// Two native rows with the same letters: the first one in reading order is the row of the key.
+#[test]
+fn boxrule_the_first_of_two_native_rows_with_the_same_letters_is_the_row_of_the_key() {
+    let first = native("*** Report ***", 0.1);
+    let second: Vec<NativeGlyph> = first
+        .iter()
+        .map(|glyph| NativeGlyph {
+            y0: glyph.y0 - 0.2,
+            y1: glyph.y1 - 0.2,
+            ..glyph.clone()
+        })
+        .collect();
+    let rows = NativeLine::rows_of(first.into_iter().chain(second).collect());
+    assert_eq!(rows.len(), 2);
+    let geometry = BandGeometry::new(rows, None, None);
+    let row = geometry.native_row("*** Report ***").expect("the page holds the row");
+    assert!((row.glyphs[0].y0 - BOTTOM).abs() < 1e-6, "{:?}", row.glyphs[0]);
+}
+
+/// Two read lines of a page with the same words: the first one in reading order gives the boxes of the key.
+#[test]
+fn boxrule_the_first_of_two_read_lines_with_the_same_words_gives_the_boxes_of_the_key() {
+    let (doc, _) = read_document(&[across(&["Title"], (0.1, 0.2)), across(&["Title"], (0.5, 0.6))]);
+    let geometry = BandGeometry::new(Vec::new(), Some(&doc), None);
+    let words = geometry
+        .ocr_words(&super::line_key("Title"))
+        .expect("the page holds the line");
+    assert!((words[0].x0 - 0.1).abs() < 1e-6, "{:?}", words[0]);
+}
+
+/// The whole-document route: two band pages read the same header text with different boxes. Each page pairs
+/// by the boxes of its own read, so page 1 (words off the row) keeps both rows and page 2 prints once.
+#[test]
+fn boxrule_the_whole_document_route_reads_the_boxes_of_each_page_alone() {
+    let frame = frame(12, "Report", 0.1);
+    let layer = format!("{0} Report {0}", "*".repeat(12));
+    let mut on_row = across(&["Smith"], frame.head);
+    on_row.extend(frame.core.clone());
+    on_row.extend(across(&["Jones"], frame.tail));
+    let off_row: Vec<(String, [f32; 4])> = on_row
+        .iter()
+        .map(|(text, [left, top, right, bottom])| (text.clone(), [*left, top - 0.05, *right, bottom - 0.05]))
+        .collect();
+    let line = "Smith Report Jones";
+    let mut doc = InternalDocument::new("pdf");
+    for (page, words) in [(1u32, &off_row), (2, &on_row)] {
+        let mut element = InternalElement::text(ElementKind::Paragraph, line, 0);
+        element.page = Some(page);
+        doc.push_element(element);
+        doc.ocr_word_lines.push(OcrWordLine {
+            page: Some(page),
+            words: words
+                .iter()
+                .map(|(text, bounds)| OcrWordBox {
+                    text: text.as_str().into(),
+                    bounds: *bounds,
+                })
+                .collect(),
+        });
+    }
+    let page_text = format!("{line}\n{BODY}");
+    let mut page_texts = vec![page_text.clone(), page_text];
+    let mut text = page_texts.join("\n\n");
+    let layers = ahash::AHashMap::from([(1, layer.clone()), (2, layer)]);
+    let native = ahash::AHashMap::from([
+        (1, NativeLine::rows_of(frame.glyphs.clone())),
+        (2, NativeLine::rows_of(frame.glyphs)),
+    ]);
+    super::put_layers_first_in_run_with_recovered_rows(
+        &mut text,
+        &mut page_texts,
+        Some(&mut doc),
+        super::PageLayers {
+            lines: &layers,
+            boxes: &ahash::AHashMap::default(),
+            band_kept: &[1, 2],
+        },
+        &[],
+        0,
+        &crate::core::config::ExtractionConfig::default(),
+        &native,
+        |_, _, _| super::NativePrepend::Original,
+    );
+    assert_eq!(page_texts[0].matches("Report").count(), 2, "{:?}", page_texts[0]);
+    assert_eq!(page_texts[1].matches("Report").count(), 1, "{:?}", page_texts[1]);
 }
