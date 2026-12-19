@@ -95,7 +95,7 @@ struct Records<'a> {
 
 impl<'a> Records<'a> {
     fn new(data: &'a [u8]) -> Self {
-        let fixed = !data.iter().any(|byte| *byte == b'\n' || *byte == b'\r');
+        let fixed = crate::core::mime::iges_is_fixed_length(data);
         Self {
             data,
             position: 0,

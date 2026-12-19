@@ -1621,8 +1621,8 @@ pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
 
 /// The record split of an IGES file: on line endings or, when the file has none at all,
 /// every 80 bytes.
-fn iges_is_fixed_length(content: &[u8]) -> bool {
-    !content.iter().any(iges_is_break)
+pub(crate) fn iges_is_fixed_length(content: &[u8]) -> bool {
+    !trim_iges_tail(content).iter().any(iges_is_break)
 }
 
 fn iges_is_break(byte: &u8) -> bool {
@@ -3387,6 +3387,7 @@ mod tests {
             ("\n", "\n\x1a"),
             ("\r\n", "\r\n\x1a"),
             ("", "\x1a"),
+            ("", "\n"),
             ("\n", "\x1a"),
             ("\n", "\n\x1a\n"),
             ("\r\n", "\r\n\x1a\r\n"),

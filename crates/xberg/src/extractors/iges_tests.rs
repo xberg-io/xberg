@@ -356,6 +356,15 @@ fn a_missing_terminate_record_and_nul_padding_are_warnings() {
 }
 
 #[test]
+fn a_fixed_layout_file_with_a_trailing_newline_is_read_as_fixed_layout() {
+    let mut bytes = sample_bytes("");
+    bytes.push(b'\n');
+    let summary = parse_iges(&bytes, &limits()).unwrap();
+    assert_eq!(summary.entity_total, 5);
+    assert!(summary.warnings.is_empty(), "{:?}", summary.warnings);
+}
+
+#[test]
 fn a_long_first_record_is_read_with_a_warning() {
     let mut records = sample();
     records[0].push_str("trailing junk");

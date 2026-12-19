@@ -51,29 +51,18 @@ fn any(_: &str, _: &[String]) -> bool {
 
 fn dutch(span: &str, _: &[String]) -> bool {
     let letters = &span[span.len() - 2..];
+    // Letters the Dutch system never issues.
+    !letters.contains(['F', 'I', 'O', 'Q', 'U', 'Y']) && !matches!(letters, "SA" | "SD" | "SS")
+}
+
+/// A Dutch span that cannot be read as a unit (`2048 MB`) or a year (`1066 AD`); those need a keyword.
+fn dutch_unmistakable(span: &str) -> bool {
+    let letters = &span[span.len() - 2..];
     let number: u32 = span[..4].parse().unwrap_or(0);
-    // Letters the Dutch system never issues, units (`2048 MB`) and years written `1066 AD`.
-    !letters.contains(['F', 'I', 'O', 'Q', 'U', 'Y'])
-        && !matches!(
-            letters,
-            "KB" | "MB"
-                | "GB"
-                | "TB"
-                | "PB"
-                | "HZ"
-                | "PX"
-                | "KG"
-                | "KM"
-                | "ML"
-                | "HP"
-                | "CM"
-                | "MM"
-                | "MG"
-                | "KW"
-                | "MW"
-        )
-        && !matches!(letters, "SA" | "SD" | "SS")
-        && !(matches!(letters, "AD" | "BC" | "CE") && number <= 2100)
+    !matches!(
+        letters,
+        "KB" | "MB" | "GB" | "TB" | "PB" | "HZ" | "PX" | "KG" | "KM" | "ML" | "HP" | "CM" | "MM" | "MG" | "KW" | "MW"
+    ) && !(matches!(letters, "AD" | "BC" | "CE") && number <= 2100)
 }
 
 /// Country prefixes that are the conventional postal form (`CH-8001`); `IN-`, `NO-`, `ES-`
@@ -142,7 +131,7 @@ static FORMATS: &[Format] = &[
     Format {
         countries: &["NL"],
         regex: &RE_NL,
-        gate: Gate::Never,
+        gate: Gate::Unless(dutch_unmistakable),
         accept: dutch,
     },
     Format {
@@ -652,6 +641,13 @@ mod tests {
             assert_eq!(postal(text, &["NL"]), vec![], "{text}");
         }
         assert_eq!(postal("Home: 1234 AB", &["NL"]), one(6, 13, "1234 AB"));
+    }
+
+    #[test]
+    fn dutch_codes_that_read_as_units_or_years_need_a_keyword() {
+        assert_eq!(postal("1012 KM Amsterdam", &["NL"]), vec![]);
+        assert_eq!(postal("Postcode: 1012 KM", &["NL"]), one(10, 17, "1012 KM"));
+        assert_eq!(postal("postcode 1011 CE", &["NL"]), one(9, 16, "1011 CE"));
     }
 
     #[test]
