@@ -32,6 +32,33 @@ impl PixelRect {
         }
     }
 
+    /// The pixels both rectangles hold, or `None` when they share none.
+    pub(super) fn intersect(self, other: Self) -> Option<Self> {
+        let rect = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+
+    /// The smallest rectangle holding both `held` and `rect`.
+    pub(super) fn including(held: Option<Self>, rect: tiny_skia::IntRect) -> Self {
+        let rect = Self {
+            left: rect.left().max(0) as usize,
+            top: rect.top().max(0) as usize,
+            right: rect.right().max(0) as usize,
+            bottom: rect.bottom().max(0) as usize,
+        };
+        held.map_or(rect, |held| Self {
+            left: held.left.min(rect.left),
+            top: held.top.min(rect.top),
+            right: held.right.max(rect.right),
+            bottom: held.bottom.max(rect.bottom),
+        })
+    }
+
     fn width(self) -> usize {
         self.right - self.left
     }
@@ -161,6 +188,31 @@ pub(super) fn clip_paint_bounds(pixmap: &Pixmap, clip: Option<&Mask>) -> Option<
         Some(mask) if mask.width() == pixmap.width() && mask.height() == pixmap.height() => mask_coverage_bounds(mask),
         _ => PixelRect::of(pixmap),
     }
+}
+
+/// The pixels a form XObject's content can change in `pixmap`: what the clip in force lets paint
+/// reach, within the form's `/BBox` (`bbox`, in form space under `transform`) when it has one that
+/// clips. A box too large to rasterise clips nothing, so it narrows nothing either.
+pub(super) fn form_paint_bounds(
+    pixmap: &Pixmap,
+    bbox: Option<tiny_skia::Rect>,
+    transform: tiny_skia::Transform,
+    clip: Option<&Mask>,
+) -> Option<PixelRect> {
+    let clipped = clip_paint_bounds(pixmap, clip)?;
+    let Some(bbox) = bbox else {
+        return Some(clipped);
+    };
+    let path = tiny_skia::PathBuilder::from_rect(bbox);
+    let (width, height) = (pixmap.width(), pixmap.height());
+    if !crate::rendering::device_bounds_rasterizable(&path, transform) {
+        let off_raster = crate::rendering::device_bounds_miss_pixmap(&path, transform, width, height);
+        return (!off_raster).then_some(clipped);
+    }
+    let Some(device) = bbox.transform(transform) else {
+        return Some(clipped);
+    };
+    PixelRect::around(device, PATH_PIXEL_MARGIN, width as usize, height as usize)?.intersect(clipped)
 }
 
 /// The bytes of one rectangle of a raster, row after row, for each plane stacked in it, with
