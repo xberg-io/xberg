@@ -695,6 +695,7 @@ async fn run_pipeline_impl(
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -925,6 +926,9 @@ async fn run_pipeline_impl(
     #[cfg(not(feature = "redaction"))]
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
     result.internal_document = doc_for_elements;
     captioning_carry_over.apply(&mut result);
 
@@ -1223,6 +1227,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -1290,6 +1295,9 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     let include_structure = config.include_document_structure;
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
 
     // GH#1703: mirror `run_pipeline` -- rendering above has consumed the OCR text, so the bytes
     // read only for embedded-image OCR (GH#1662) go unless the caller asked for images. ~keep
@@ -1989,6 +1997,25 @@ fn fold_embedded_image_ocr_text_with_gap(
         }
         true
     });
+}
+
+/// With `PdfConfig::annotations_in_content` off, move the annotations out of `doc` so that no
+/// rendering of it lists them. The caller puts them back on the derived result.
+fn take_unlisted_annotations(
+    doc: &mut InternalDocument,
+    config: &ExtractionConfig,
+) -> Option<Vec<crate::types::annotations::PdfAnnotation>> {
+    #[cfg(feature = "pdf")]
+    let unlisted = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| !options.annotations_in_content);
+    #[cfg(not(feature = "pdf"))]
+    let unlisted = {
+        let _ = config;
+        false
+    };
+    if unlisted { doc.annotations.take() } else { None }
 }
 
 /// How the OCR text of a picture is rendered: `(ocr_text_only, append_ocr_text)`.
@@ -2802,6 +2829,48 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             "append_ocr_text=false must not inject OCR text, got: {:?}",
             result.content
         );
+    }
+}
+
+#[cfg(all(test, feature = "pdf", not(feature = "tokio-runtime")))]
+mod issue_4350_sync_pipeline_annotation_tests {
+    use super::*;
+    use crate::core::config::PdfConfig;
+    use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
+    use crate::types::internal::{ElementKind, InternalElement};
+
+    #[test]
+    fn annotations_in_content_false_keeps_them_out_of_content_on_sync_pipeline() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body text.", 0));
+        doc.annotations = Some(vec![PdfAnnotation {
+            annotation_type: PdfAnnotationType::Text,
+            content: Some("Margin note".to_string()),
+            author: None,
+            page_number: 1,
+            bounding_box: None,
+            modified: None,
+            color: None,
+            subject: None,
+            quad_points: None,
+            marked_text: None,
+            vertices: None,
+            ink_list: None,
+            measure: None,
+        }]);
+        let config = ExtractionConfig {
+            pdf_options: Some(PdfConfig {
+                annotations_in_content: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let result = run_pipeline_sync(doc, &config).unwrap();
+
+        assert!(!result.content.contains("Margin note"), "content: {:?}", result.content);
+        let annotations = result.annotations.expect("annotations must still be returned");
+        assert_eq!(annotations[0].content.as_deref(), Some("Margin note"));
     }
 }
 
