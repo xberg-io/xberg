@@ -184,7 +184,7 @@ fn headed_flag_over_a_grid_without_header_roles_is_published_as_headerless() {
         cols: 2,
         cells: vec![grid_cell(0, 0), grid_cell(0, 1), grid_cell(1, 0), grid_cell(1, 1)],
     };
-    let mut builder = InternalDocumentBuilder::new("docx");
+    let mut builder = InternalDocumentBuilder::new("html");
     let element = builder.push_table(
         Table {
             cells,
