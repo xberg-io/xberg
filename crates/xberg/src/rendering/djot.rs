@@ -796,6 +796,8 @@ fn escape_djot_label(label: &str) -> String {
     let mut escaped = String::with_capacity(label.len());
     let mut dot_run = 0usize;
     for ch in label.chars() {
+        // A line break would end the heading line.
+        let ch = if matches!(ch, '\r' | '\n') { ' ' } else { ch };
         // Three literal dots read as an ellipsis, so every third dot of a run is escaped.
         let dot = ch == '.';
         dot_run = if dot { dot_run + 1 } else { 0 };
