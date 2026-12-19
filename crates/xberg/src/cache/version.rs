@@ -209,7 +209,8 @@
 /// Invalidate cached zipped shapefile results that lacked the CRS of each layer, read from its `.prj` (#3721). ~keep
 /// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
 /// Invalidate cached PDFs whose closed-box table kept the title rows above its label band as body rows, so the Markdown began with an empty header row (#4495). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 106;
+/// Invalidate cached results from builds before the r2b extraction batch, whose output the batch changed (#4272). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 107;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
