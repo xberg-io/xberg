@@ -2695,6 +2695,12 @@ mod image_color_threshold;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "image_paddle_fallback.rs"]
 mod image_paddle_fallback;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "image_value_column_retry.rs"]
+mod image_value_column_retry;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
@@ -2854,6 +2860,13 @@ async fn process_whole_image_ocr(
         .await?;
     let rtl_retry = should_retry_sparse_rtl_ocr(original_config, effective_config.as_ref(), &primary);
     if !whole_page_raster && !rtl_retry {
+        // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
+        let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
+            image_value_column_retry::retry(backend, image_bytes, effective_config.as_ref(), cancel_token, primary)
+                .await?
+        } else {
+            primary
+        };
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
 
