@@ -18,8 +18,10 @@ static RE_SIN: Lazy<Regex> = Lazy::new(|| {
 });
 
 const SIN_KEYWORDS: &[&str] = &[
-    "SIN",
-    "NAS",
+    "SIN number",
+    "SIN no",
+    "SIN #",
+    "NAS number",
     "social insurance number",
     "social insurance no",
     "numéro d'assurance sociale",
@@ -54,15 +56,21 @@ mod tests {
 
     #[test]
     fn sin_matches_every_grouping_next_to_a_keyword() {
-        assert_eq!(texts("SIN 046 454 286"), vec!["046 454 286"]);
-        assert_eq!(texts("SIN: 046-454-286"), vec!["046-454-286"]);
-        assert_eq!(texts("Numéro d'assurance sociale 046454286"), vec!["046454286"]);
+        assert_eq!(texts("SIN number 130 692 544"), vec!["130 692 544"]);
+        assert_eq!(texts("SIN number: 130-692-544"), vec!["130-692-544"]);
+        assert_eq!(texts("Numéro d'assurance sociale 130692544"), vec!["130692544"]);
     }
 
     #[test]
     fn sin_without_a_keyword_or_a_valid_check_digit_does_not_match() {
-        assert!(texts("reference 046 454 286").is_empty());
-        assert!(texts("SIN 046 454 287").is_empty());
-        assert!(texts("SIN 046-454 286").is_empty());
+        assert!(texts("reference 130 692 544").is_empty());
+        assert!(texts("SIN number 130 692 545").is_empty());
+        assert!(texts("SIN number 130-692 544").is_empty());
+    }
+
+    #[test]
+    fn spanish_sin_and_a_leading_zero_specimen_do_not_match() {
+        assert!(texts("sin 130 692 544").is_empty());
+        assert!(texts("SIN number 046 454 286").is_empty());
     }
 }
