@@ -95,10 +95,7 @@ struct Records<'a> {
 
 impl<'a> Records<'a> {
     fn new(data: &'a [u8]) -> Self {
-        let fixed = !data
-            .iter()
-            .take(RECORD_BYTES + 1)
-            .any(|byte| *byte == b'\n' || *byte == b'\r');
+        let fixed = !data.iter().any(|byte| *byte == b'\n' || *byte == b'\r');
         Self {
             data,
             position: 0,
