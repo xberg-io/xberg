@@ -500,8 +500,7 @@ impl<'a> AsciiDocParser<'a> {
         self.index += 1;
 
         let mut cells: Vec<TableCell> = Vec::new();
-        let mut first_row_width = 0usize;
-        let mut first_row_dropped = false;
+        let mut first_row_len = 0usize;
         let mut terminated = false;
         while let Some(raw) = self.lines.get(self.index).copied() {
             self.index += 1;
@@ -521,12 +520,10 @@ impl<'a> AsciiDocParser<'a> {
                         ..cell
                     })
                     .collect();
-                if first_row_width == 0 {
-                    let (width, dropped) = infer_first_row_width(&row, self.table_span_budget);
-                    first_row_width = width;
-                    first_row_dropped = dropped;
-                }
                 cells.extend(row);
+                if first_row_len == 0 {
+                    first_row_len = cells.len();
+                }
             } else if let Some(last) = cells.last_mut() {
                 last.text.push(' ');
                 last.text.push_str(trimmed);
@@ -536,6 +533,9 @@ impl<'a> AsciiDocParser<'a> {
             self.warn("unterminated table block closed at end of input");
         }
 
+        // Inferred after the loop: continuation text lengthens the last first-row cell, which a `*` duplication is charged for.
+        let (first_row_width, first_row_dropped) =
+            infer_first_row_width(&cells[..first_row_len], self.table_span_budget);
         let columns = expected_columns.unwrap_or(first_row_width).max(1);
         let (grid, layout_dropped) = lay_out_table_cells(cells, columns, &mut self.table_span_budget);
         if (layout_dropped || (expected_columns.is_none() && first_row_dropped)) && !self.warned_table_span_budget {
@@ -943,12 +943,13 @@ fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize, budget: &mut usize
             let start = row.len();
             let mut col_span = cell.col_span.min(columns - start).max(1);
             let mut row_span = cell.row_span;
-            let cost = col_span.saturating_mul(row_span) - 1;
-            if cost > *budget {
+            // Rejection uses the requested span so it agrees with `infer_first_row_width`.
+            let requested = cell.col_span.max(1).saturating_mul(row_span).saturating_sub(1);
+            if requested > *budget {
                 dropped = true;
                 (col_span, row_span) = (1, 1);
             } else {
-                *budget -= cost;
+                *budget -= col_span.saturating_mul(row_span) - 1;
             }
             row.push(cell.text.clone());
             row.resize(start + col_span, String::new());
@@ -963,8 +964,19 @@ fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize, budget: &mut usize
         }
     }
     if !row.is_empty() {
+        while row.len() < columns {
+            match covered.get_mut(row.len()) {
+                Some(rows) if *rows > 0 => {
+                    *rows -= 1;
+                    row.push(String::new());
+                }
+                _ => break,
+            }
+        }
         grid.push(row);
     }
+    // Row spans reaching past the last row add no positions, so their charge is returned.
+    *budget += covered.iter().sum::<usize>();
     (grid, dropped)
 }
 

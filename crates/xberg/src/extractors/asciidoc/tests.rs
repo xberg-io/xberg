@@ -538,6 +538,66 @@ fn should_keep_columns_aligned_across_column_and_row_spans() {
     assert_eq!(doc.tables[0].cells, vec![vec!["a"], vec!["b"]]);
 }
 
+/// The last row keeps the positions a row span from above still covers.
+#[test]
+fn should_pad_final_row_covered_by_a_row_span() {
+    let doc = parse("[cols=3]\n|===\n|a |b .2+|c\n|d |e\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a", "b", "c"], vec!["d", "e", ""]]);
+}
+
+/// Continuation text lengthens the last cell of the first row before its width is inferred.
+#[test]
+fn should_infer_width_after_continuation_text_is_appended() {
+    let doc = AsciiDocParser::with_table_span_budget("|===\n3*|x\nlong\n|y\n|z\n|===\n", 6)
+        .parse()
+        .document;
+    // `3*|x long` costs 7 per extra copy against a budget of 6: one cell, three rows.
+    assert_eq!(doc.tables[0].cells, vec![vec!["x long"], vec!["y"], vec!["z"]]);
+}
+
+/// A span the budget rejects is rejected by width inference and layout alike.
+#[test]
+fn should_reject_an_oversized_span_consistently_in_inference_and_layout() {
+    let doc = parse("|===\n100002+|x |y\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["x", "y"]]);
+}
+
+/// A row span past the last row leaves its budget for later tables.
+#[test]
+fn should_not_charge_budget_for_row_span_rows_past_the_table_end() {
+    let doc = AsciiDocParser::with_table_span_budget("|===\n.5+|a\n|===\n\n|===\n2+|b |c\n|===\n", 4)
+        .parse()
+        .document;
+    assert_eq!(doc.tables[0].cells, vec![vec!["a"]]);
+    assert_eq!(doc.tables[1].cells, vec![vec!["b", "", "c"]]);
+    assert!(doc.processing_warnings.is_empty(), "{:?}", doc.processing_warnings);
+}
+
+#[test]
+fn should_keep_an_escaped_pipe_beside_a_cell_specifier() {
+    let doc = parse("|===\n|a\\|b 2+|c\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a|b", "c", ""]]);
+}
+
+#[test]
+fn should_take_the_width_from_a_column_span_header_without_cols() {
+    let doc = parse("|===\n2+|Title\n|a |b\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Title", ""], vec!["a", "b"]]);
+}
+
+#[test]
+fn should_read_a_specifier_after_an_empty_cell() {
+    let doc = parse("|===\n| 2+|x\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["", "x", ""]]);
+}
+
+/// A non-breaking space is cell text, not the separator before a specifier.
+#[test]
+fn should_split_a_cell_specifier_on_space_and_tab_only() {
+    let doc = parse("|===\n|a\u{a0}2+|b\n|c\t2+|d\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a\u{a0}2+", "b"], vec!["c", "d"]]);
+}
+
 /// Cell text that merely ends in something specifier-like stays text: a specifier must
 /// follow whitespace, touch the `|`, use valid alignment tokens, and end with a known style letter.
 #[test]

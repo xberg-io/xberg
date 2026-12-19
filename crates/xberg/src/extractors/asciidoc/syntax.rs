@@ -293,9 +293,9 @@ pub(super) fn split_table_row(line: &str) -> Vec<TableCell> {
         let mut text = fragment.as_str();
         let mut next_spec = None;
         if index < last
-            && let Some(split) = text.rfind(char::is_whitespace)
+            && let Some(split) = text.rfind([' ', '\t'])
         {
-            let candidate = text[split..].trim_start();
+            let candidate = text[split..].trim_start_matches([' ', '\t']);
             if let Some(parsed) = parse_cell_spec(candidate) {
                 next_spec = Some(parsed);
                 text = &text[..split];
