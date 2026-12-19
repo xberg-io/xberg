@@ -1,5 +1,5 @@
 name: "xberg"
-version: "1.6.0"
+version: "2.0.0"
 description: "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR."
 author: "Kreuzberg, Inc."
 kind: "standalone"

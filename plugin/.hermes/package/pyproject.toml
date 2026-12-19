@@ -4,7 +4,7 @@ build-backend = 'hatchling.build'
 
 [project]
 name = 'xberg-hermes-plugin'
-version = '1.6.0'
+version = '2.0.0'
 description = 'Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.'
 license = 'MIT'
 requires-python = '>=3.11'

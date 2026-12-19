@@ -499,4 +499,10 @@ owned_paths = [
   "packages/ruby/xberg.gemspec",
   "packages/swift/README.md",
   "packages/zig/README.md",
+  "test_apps/csharp/Xberg.E2eTests.csproj",
+  "test_apps/go/go.mod",
+  "test_apps/homebrew/homebrew.bats",
+  "test_apps/java/pom.xml",
+  "test_apps/php/phpunit.xml",
+  "test_apps/zig/build.zig.zon",
 ]
