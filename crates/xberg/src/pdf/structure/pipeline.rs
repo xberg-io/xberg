@@ -211,11 +211,14 @@ fn build_heading_map(
     // font as "body" and over-promotes every larger run to a heading. ~keep
     for &i in heuristic_pages {
         for seg in &all_page_segments[i] {
-            if seg.text.trim().is_empty() {
+            // A line only the second read of a merged scan page holds adds no block, and a line it
+            // reworded counts the first read's text: the second read adds body text, not font mass. ~keep
+            let counted = seg.heading_text.as_deref().unwrap_or(&seg.text);
+            if seg.text.trim().is_empty() || counted.trim().is_empty() {
                 continue;
             }
             all_blocks.push(TextBlock {
-                text: seg.text.clone(),
+                text: counted.to_owned(),
                 bbox: empty_bbox,
                 font_size: seg.font_size,
             });
@@ -2552,6 +2555,8 @@ struct LineBand {
     first: usize,
     /// Index of the segment that ends the line, along the reading direction.
     last: usize,
+    /// Indices of every segment on the line, in the order they were clustered.
+    members: Vec<usize>,
 }
 
 fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32> {
@@ -2578,6 +2583,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 line.bottom = line.bottom.min(bottom);
                 line.height = line.height.max(seg.height);
                 line.monospace &= seg.is_monospace;
+                line.members.push(i);
                 if seg.upright_advance_extent().0 < segments[line.first].upright_advance_extent().0 {
                     line.first = i;
                 }
@@ -2593,6 +2599,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 anchor_y: baseline,
                 first: i,
                 last: i,
+                members: vec![i],
             }),
         }
     }
@@ -2828,6 +2835,13 @@ impl VisualLineTexts {
     }
 }
 
+/// Whether `line`, the first line of a column, carries on the sentence that `prev`, the last
+/// line of the column before it, leaves open: `prev` does not end a sentence and `line` opens in
+/// lowercase. The two tests are the ones that join two paragraphs inside a column.
+fn runs_on_in_next_column(prev: &SegmentData, line: &SegmentData) -> bool {
+    !super::paragraphs::text_ends_sentence(&prev.text) && super::paragraphs::text_starts_lowercase(&line.text)
+}
+
 // GH#1806: values mirror the column-gutter bounds already measured for the equivalent
 // span-level question in `pdf::native::text` (`MIN_DENSE_COLUMN_GUTTER_FRACTION`/`_PTS`,
 // `MAX_DENSE_COLUMN_GUTTER_FRACTION`, `FULL_WIDTH_FURNITURE_FRACTION`), restated here
@@ -3053,6 +3067,11 @@ fn blocks_to_paragraphs(
     let gap_info = super::classify::precompute_gap_info(heading_map);
     let visual_line_texts = visual_line_texts(&lines);
     let column_corridor = page_column_corridor(&lines);
+    let left_column_has_capitalised_line = column_corridor.is_some_and(|(corridor_left, _)| {
+        lines.iter().any(|line| {
+            line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
+        })
+    });
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
     let mut current_lines: Vec<&SegmentData> = Vec::new();
@@ -3278,14 +3297,30 @@ fn blocks_to_paragraphs(
             // (see `page_column_corridor`), so it can never satisfy "opposite sides" and is
             // unaffected; a heading's own two sides sharing a baseline are two entries in
             // `lines`, not one, so `starts_new_line` (required here) already excludes that
-            // case, which `find_heading_runs` handles on its own path (GH#1809). ~keep
-            let crosses_column_corridor = starts_new_line
-                && column_corridor.is_some_and(|(corridor_left, corridor_right)| {
+            // case, which `find_heading_runs` handles on its own path (GH#1809). A paragraph that
+            // stops short of the end of a sentence at the foot of one column and carries on in
+            // lowercase at the top of the next is one paragraph, so across the corridor neither
+            // this term nor `crossed_gap` breaks it: the next column starts above the foot of the
+            // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
+            let corridor_sides = column_corridor
+                .filter(|_| starts_new_line)
+                .map(|(corridor_left, corridor_right)| {
                     let (prev_left, prev_right) = prev.upright_advance_extent();
                     let (line_left, line_right) = line.upright_advance_extent();
-                    (prev_right <= corridor_left && line_left >= corridor_right)
-                        || (line_right <= corridor_left && prev_left >= corridor_right)
+                    (
+                        prev_right <= corridor_left && line_left >= corridor_right,
+                        line_right <= corridor_left && prev_left >= corridor_right,
+                    )
                 });
+            let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
+            // Only the column to the right can carry on the sentence: a line read back into a column
+            // on the left follows from the order of the blocks, not from the text. A left column
+            // in which no line opens in a capital holds no sentence to carry on: it is a list of
+            // words, set beside another (#2323), and the two panels stay apart. ~keep
+            let runs_on_across_corridor = corridor_sides.is_some_and(|(onto_right, _)| onto_right)
+                && left_column_has_capitalised_line
+                && runs_on_in_next_column(prev, line);
+            let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
             // An italic outline heading (`B. Motor Vehicle Emissions Budgets and Transportation
             // Conformity`) ends where the upright body beneath it begins. The heading and its
             // body share size, weight and line pitch, so without this term 2026-13845's
@@ -3299,7 +3334,7 @@ fn blocks_to_paragraphs(
                 || starts_section
                 || accent_over_formula
                 || follows_section
-                || crossed_gap
+                || (crossed_gap && !runs_on_across_corridor)
                 || crosses_column_corridor
                 || ends_italic_heading
         };
@@ -5543,8 +5578,11 @@ fn is_table_model_available(
     }
 }
 
+/// The warning for tables read without the model that failed to load, which also keeps the
+/// document out of the extraction cache.
 #[cfg(feature = "layout-detection")]
 fn table_model_load_failed_warning(model_name: &str) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("pdf_tables"),
         message: std::borrow::Cow::Owned(format!(
@@ -5597,6 +5635,8 @@ struct NativeTableInputs<'a> {
     ruled_count: usize,
     /// Whether each native table is already complete and must not be stitched. ~keep
     complete: &'a [bool],
+    /// Whether each native table holds a closed box. ~keep
+    closed_box: &'a [bool],
     schemas: &'a [crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
 }
 
@@ -5605,6 +5645,7 @@ struct NativeTableInputs<'a> {
 pub(crate) struct NativeTablePlan<'a> {
     pub(crate) ruled_count: usize,
     pub(crate) complete: &'a [bool],
+    pub(crate) closed_box: &'a [bool],
 }
 
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
@@ -5649,6 +5690,7 @@ pub(crate) fn extract_document_structure_from_native_pages(
             sources: table_sources,
             ruled_count: table_plan.ruled_count,
             complete: table_plan.complete,
+            closed_box: table_plan.closed_box,
             schemas,
         },
         config,
@@ -5784,6 +5826,7 @@ fn build_document_structure_with_native(
         sources: table_sources,
         ruled_count: ruled_table_count,
         complete: complete_table_mask,
+        closed_box: closed_box_native,
         schemas,
     } = native_tables;
     let SegmentStructureConfig {
@@ -6599,9 +6642,11 @@ fn build_document_structure_with_native(
     );
 
     let effective_image_positions = if inject_placeholders { image_positions } else { &[] };
+    let closed_box_emitted = crate::pdf::native::table::closed_box::mask(&emitted_tables, tables, closed_box_native);
     let mut doc = crate::pdf::structure::assembly::assemble_internal_document_with_inline_math(
         all_page_paragraphs,
         &emitted_tables,
+        &closed_box_emitted,
         images,
         effective_image_positions,
         &witnesses.hyphens,

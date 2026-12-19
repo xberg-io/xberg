@@ -31,6 +31,17 @@ The fastest, most precise open-source document and PDF-to-Markdown engine — [s
 
 Xberg is MIT licensed and maintained in the open. Sponsorship funds its maintenance, benchmarks and releases.
 
+<p align="center">
+  <a href="https://mangoproxy.com/prod-isp-static/?utm_source=xberg_io&utm_medium=partner&utm_campaign=xberg_io_github">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/xberg-io/xberg/main/docs-site/public/assets/sponsors/mangoproxy-dark.svg">
+      <img alt="MangoProxy" height="48" src="https://raw.githubusercontent.com/xberg-io/xberg/main/docs-site/public/assets/sponsors/mangoproxy-light.svg">
+    </picture>
+  </a>
+</p>
+
+<p align="center"><a href="https://mangoproxy.com/prod-isp-static/?utm_source=xberg_io&utm_medium=partner&utm_campaign=xberg_io_github">MangoProxy</a> — Static ISP proxies. Use code <code>XBERG</code> for 7% off.</p>
+
 - **Xberg sponsor** ($250/month): your logo and link here and on the [Xberg docs](https://docs.xberg.io).
 - **Org sponsor** ($500/month): your logo and link in every xberg-io library and docs site, plus a release-notes mention.
 
@@ -111,7 +122,7 @@ See [Rust README](https://github.com/xberg-io/xberg/tree/main/crates/xberg) for 
 <summary><strong>Go</strong></summary>
 
 ```sh
-go get github.com/xberg-io/xberg/packages/go@latest
+go get github.com/xberg-io/xberg/packages/go/v2@latest
 ```
 
 > ⚠️ The repository root is not a Go module — `go get github.com/xberg-io/xberg` will fail.

@@ -8,6 +8,9 @@ mod fragmented_tables;
 
 #[path = "execution/primary_output.rs"]
 mod primary_output;
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+#[path = "execution/segmentation_retry.rs"]
+mod segmentation_retry;
 
 use fragmented_tables::{
     FragmentedTablePolicy, RetainedTableLeaders, apply_fragmented_reconciliation, reconcile_fragmented_hocr_table_rows,
@@ -1539,7 +1542,7 @@ use encoded_image::prepare_encoded_ocr_image;
 
 /// The preprocessing that OCR applies to this raster, or `None` when the raster passes through
 /// unchanged. The one place that decides it; the default check scans every pixel.
-fn ocr_preprocessing_decision<'a>(
+pub(crate) fn ocr_preprocessing_decision<'a>(
     rgb_data: &[u8],
     width: u32,
     height: u32,
@@ -1617,7 +1620,7 @@ fn known_full_page_scan_preprocessing(
 /// precedence when explicitly set. The dimension/auto-adjust limits have no home in
 /// `ImagePreprocessingConfig`, so they come from the real `ImageExtractionConfig` when the caller
 /// has one, instead of being silently defaulted (issue #209).
-fn ocr_dpi_config(
+pub(crate) fn ocr_dpi_config(
     preprocessing: &crate::types::ImagePreprocessingConfig,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::types::ImageDpiConfig {
@@ -2946,18 +2949,27 @@ pub(super) fn perform_ocr(
         retained_hocr_read,
         #[cfg(feature = "pdf")]
         dehyphenation_words,
-    } = primary_output::read(primary_output::Request {
-        api: &api,
-        config,
-        extraction_config,
-        dictionary_filter: &dictionary_filter,
-        merged_read,
-        tsv_data_for_tables,
-        security_limits: &request.security_limits,
-        dimensions: (ocr_image_width, ocr_image_height),
-        capture_region_hocr,
-        observe_hyphens,
-    })?;
+        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+        merge_inputs,
+    } = read_primary_output(
+        &request,
+        &api,
+        &dictionary_filter,
+        &recognition,
+        image.source_dpi,
+        primary_output::Request {
+            api: &api,
+            config,
+            extraction_config,
+            dictionary_filter: &dictionary_filter,
+            merged_read,
+            tsv_data_for_tables,
+            security_limits: &request.security_limits,
+            dimensions: (ocr_image_width, ocr_image_height),
+            capture_region_hocr,
+            observe_hyphens,
+        },
+    )?;
 
     let mut metadata = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
         config,
@@ -3007,6 +3019,10 @@ pub(super) fn perform_ocr(
                 #[cfg(feature = "pdf")]
                 hocr_document: page.hocr_document.as_ref(),
                 dictionary_filtered_line_count,
+                #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+                merged_first_filtered: merge_inputs.as_ref().is_some_and(|inputs| inputs.first_filtered),
+                #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+                merged_first_filtered: false,
                 #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
                 leader_raster: leader_raster.as_ref(),
             },
@@ -3032,13 +3048,22 @@ pub(super) fn perform_ocr(
         &detected.rejected_regions,
         hocr_for_tables.as_deref(),
     );
-    request.publish_table_rows(
-        &mut page,
-        hocr_for_tables.as_deref(),
-        detected.fully_claimed,
-        dictionary_filtered_line_count,
-        tsv_data_for_tables,
-    );
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    let rebuilt_merge = !detected.fully_claimed
+        && merge_inputs.as_ref().is_some_and(|inputs| {
+            rebuild_merged_page(&mut page, inputs, &dictionary_filter, &detected.rejected_regions)
+        });
+    #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+    let rebuilt_merge = false;
+    if !rebuilt_merge {
+        request.publish_table_rows(
+            &mut page,
+            hocr_for_tables.as_deref(),
+            detected.fully_claimed,
+            dictionary_filtered_line_count,
+            tsv_data_for_tables,
+        );
+    }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
     #[cfg(feature = "pdf")]
     request.join_scanned_wraps(
@@ -3509,6 +3534,7 @@ impl OcrRequest<'_> {
         let recognition_orientation::Oriented {
             tables: oriented,
             page_down,
+            turned,
         } = recognition_orientation::tables(
             detection.api,
             tsv_data,
@@ -3520,6 +3546,12 @@ impl OcrRequest<'_> {
         if page_down {
             metadata.insert(
                 crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        if turned {
+            metadata.insert(
+                crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY.to_string(),
                 serde_json::Value::Bool(true),
             );
         }
@@ -3596,7 +3628,9 @@ impl OcrRequest<'_> {
                 region_index,
                 "OCR table region has no row or column that relates two cells; keeping it as text"
             );
-            if detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some() {
+            if (detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some())
+                || detection.merged_first_filtered
+            {
                 outcome.rejected_boxes = Some(region.read_boxes);
             }
             return outcome;
@@ -4015,6 +4049,72 @@ impl OcrRequest<'_> {
     }
 }
 
+/// Merges the two reads of a poor page again once its tables are known: the rows of a single table
+/// are claimed out of the lines of both reads, and the words of a rejected table region skip the
+/// dictionary line filter, as they do on a single read. Returns whether the page took the rebuilt
+/// document.
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+fn rebuild_merged_page(
+    page: &mut PageAssembly,
+    inputs: &segmentation_retry::MergeInputs,
+    dictionary_filter: &DictionaryLineFilter<'_>,
+    rejected_regions: &[Vec<HocrWord>],
+) -> bool {
+    let table = match page.tables.as_slice() {
+        [table] => ocr_table_bbox(table).map(|bbox| (bbox, &table.cells)),
+        _ => None,
+    };
+    let protected = crate::ocr::hocr_parser::protected_table_words(rejected_regions);
+    if table.is_none() && protected.is_empty() {
+        return false;
+    }
+    let Some((text, mut document)) = segmentation_retry::rebuild_with_table(
+        inputs,
+        dictionary_filter,
+        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice())),
+        (!protected.is_empty()).then_some(&protected),
+    ) else {
+        return false;
+    };
+    if table.is_none() {
+        page.content = strip_control_characters(&text).into_owned();
+    }
+    filter_elements_covered_by_tables(&mut document, &page.tables, false);
+    page.hocr_document = Some(document);
+    true
+}
+
+/// The first read's output, with the second read of a poor whole-page scan merged into it.
+fn read_primary_output(
+    request: &OcrRequest<'_>,
+    api: &TesseractAPI,
+    dictionary_filter: &DictionaryLineFilter<'_>,
+    recognition: &Recognition,
+    source_dpi: i32,
+    read: primary_output::Request<'_>,
+) -> Result<primary_output::Output, OcrError> {
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    let second_read = recognition.merged_read().is_none() && segmentation_retry::applies(request.config);
+    let output = primary_output::read(read)?;
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    let mut output = output;
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    if second_read {
+        let source = segmentation_retry::Source {
+            api,
+            config: request.config,
+            models: request.models,
+            pool: request.api_pool.retry(),
+            source_dpi,
+            dictionary_filter,
+        };
+        segmentation_retry::apply(&source, &mut output, recognition.mean_text_conf);
+    }
+    #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+    let _ = (request, api, dictionary_filter, recognition, source_dpi);
+    Ok(output)
+}
+
 /// What the page's first read, and its optional script retry, produced.
 struct Recognition {
     mean_text_conf: i32,
@@ -4063,6 +4163,7 @@ struct TableDetection<'a> {
     #[cfg(feature = "pdf")]
     hocr_document: Option<&'a InternalDocument>,
     dictionary_filtered_line_count: usize,
+    merged_first_filtered: bool,
     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
     leader_raster: Option<&'a xberg_tesseract::Pix>,
 }
@@ -9398,8 +9499,8 @@ mod tests {
             ..Default::default()
         };
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 2,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(2),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
 
@@ -9643,7 +9744,7 @@ mod tests {
 
         fn images_config_without_auto_adjust() -> crate::core::config::ImageExtractionConfig {
             crate::core::config::ImageExtractionConfig {
-                auto_adjust_dpi: false,
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
         }

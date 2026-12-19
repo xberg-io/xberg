@@ -35,7 +35,7 @@ fn prepare(bytes: &[u8], dpi: Option<f64>, budget: usize, preprocess: bool) -> c
         ..Default::default()
     };
     let images = ImageExtractionConfig {
-        auto_adjust_dpi: false,
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     prepare_encoded_ocr_image(
@@ -133,7 +133,7 @@ fn should_choose_the_eighth_decode_that_meets_a_150_dpi_target_without_a_resize(
         ..Default::default()
     };
     let images = ImageExtractionConfig {
-        auto_adjust_dpi: false,
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let prepared = prepare_encoded_ocr_image(
@@ -163,8 +163,8 @@ fn should_reject_a_resize_even_when_dimension_clamping_returns_the_input_size() 
         ..Default::default()
     };
     let images = ImageExtractionConfig {
-        auto_adjust_dpi: false,
-        max_image_dimension: 128,
+        auto_adjust_dpi: Some(false),
+        max_image_dimension: Some(128),
         ..Default::default()
     };
     let dpi = crate::types::ImageDpiConfig {

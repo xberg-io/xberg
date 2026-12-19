@@ -102,5 +102,7 @@ pub(super) const MIN_BLOCKS_FOR_FONT_HEADING: usize = 5;
 pub(super) const FULL_LINE_FRACTION: f32 = 0.85;
 /// Widest a one-line entry may be, in its font sizes, to end short of any prose column with no
 /// wrapped line to show where its column ends: 20 ems hold about 40 characters, short of the
-/// 45 characters a prose measure holds at its narrowest. ~keep
+/// 45 characters a prose measure holds at its narrowest. The rule that splits a stack below a
+/// heading has a tighter limit of its own: the paragraphs compared here were already measured
+/// as set apart by space after, where that rule has only the width and the heading. ~keep
 pub(super) const SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR: f32 = 20.0;

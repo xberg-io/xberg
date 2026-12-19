@@ -17,6 +17,7 @@ pub mod formats;
 pub mod geojson;
 #[cfg(feature = "html")]
 pub mod html_output;
+pub mod image_classification;
 pub mod late_interaction;
 pub mod layout;
 pub mod llm;
@@ -85,6 +86,7 @@ pub use tree_sitter::{CodeContentMode, TreeSitterConfig, TreeSitterProcessConfig
 pub use captioning::{CaptionAltTextMode, CaptioningConfig};
 pub use chunk_classification::{ChunkClassificationConfig, ChunkClassificationDefinition};
 pub use classification::PageClassificationConfig;
+pub use image_classification::ImageClassificationConfig;
 pub use ner::{NerBackendKind, NerConfig};
 pub use redaction::{
     ExternalRedactionFinding, RedactionConfig, RedactionOffsetEncoding, RedactionPattern, RedactionTerm,

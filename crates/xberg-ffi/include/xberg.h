@@ -1295,6 +1295,16 @@ typedef struct XBERGHtmlTheme XBERGHtmlTheme;
  */
 typedef struct XBERGHtmlToMarkdownRsOutputFormat XBERGHtmlToMarkdownRsOutputFormat;
 /**
+ * Configuration for the model-backed image-classification post-processor.
+ *
+ * Labels are `ImageKind` (crate::types::ImageKind) wire names (`"logo"`,
+ * `"text_block"`, ...) rather than free text: the classifier writes the existing
+ * `image_kind` / `kind_confidence` fields, so a label outside that vocabulary has
+ * nowhere to land. Unrecognised labels are dropped with a processing warning rather
+ * than failing the extraction.
+ */
+typedef struct XBERGImageClassificationConfig XBERGImageClassificationConfig;
+/**
  * Image dimensions in pixels.
  */
 typedef struct XBERGImageDimensions XBERGImageDimensions;
@@ -5127,6 +5137,12 @@ uint32_t xberg_captioning_config_min_image_area(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_captioning_config_alt_text(XBERGAlefHandle handle);
 
 /**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_captioning_config_default(void);
+
+/**
  * Default `Self.min_image_area`: 1000 px.
  *
  * Public and on the type rather than a free private `fn` because generated bindings
@@ -5349,6 +5365,12 @@ uintptr_t xberg_chunk_classification_config_batch_size(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 uintptr_t xberg_chunk_classification_config_max_concurrency(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_chunk_classification_config_default(void);
 
 /**
  * Default `Self.batch_size`: `DEFAULT_BATCH_SIZE`.
@@ -13570,6 +13592,15 @@ XBERGAlefHandle xberg_extraction_config_chunk_classification(XBERGAlefHandle han
 XBERGAlefHandle xberg_extraction_config_captioning(XBERGAlefHandle handle);
 
 /**
+ * Get the `image_classification` field from a `ExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_image_classification_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_config_image_classification(XBERGAlefHandle handle);
+
+/**
  * Get the `qr_codes` field from a `ExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
@@ -13726,9 +13757,10 @@ int32_t xberg_extraction_config_validate(XBERGAlefHandle this_);
  * Returns `true` when a CONTAINER document (DOCX, PPT, PPTX, HTML, ...) needs
  * to read an embedded image's binary data out of its archive or source.
  *
- * True when `config.images.extract_images` is set, captioning is configured, QR-code
- * detection is enabled, or embedded images get OCR'd. All four consume the bytes:
- * captioning and QR-code detection regardless of whether the caller also requested
+ * True when `config.images.extract_images` is set, captioning or model-backed image
+ * classification is configured, QR-code detection is enabled, or embedded images get
+ * OCR'd. All five consume the bytes: captioning, image classification and QR-code
+ * detection regardless of whether the caller also requested
  * image extraction, and embedded-image OCR because the OCR path reads the same bytes
  * the container would otherwise skip (GH#1662): before the OCR disjunct existed, a
  * container asked this question, was told no, and attached an image with an empty
@@ -13781,7 +13813,7 @@ int32_t xberg_extraction_config_runs_ocr_on_embedded_images(XBERGAlefHandle this
  * briefly did) would silently start returning every OCR'd standalone image's raw bytes in
  * `images`, a public output contract change with nothing asking for it. Same three
  * conditions as before that disjunct existed: explicit image extraction, captioning, or
- * QR-code detection.
+ * QR-code detection, plus model-backed image classification, which reads the same bytes.
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -16125,6 +16157,106 @@ XBERGAlefHandle xberg_html_output_config_default(void);
 #endif
 
 /**
+ * Create a `ImageClassificationConfig` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_image_classification_config_free`.
+ */
+XBERGAlefHandle xberg_image_classification_config_from_json(const char *json);
+
+/**
+ * Serialize a `ImageClassificationConfig` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_image_classification_config_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `ImageClassificationConfig` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_image_classification_config_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `llm` field from a `ImageClassificationConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_llm_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_image_classification_config_llm(XBERGAlefHandle handle);
+
+/**
+ * Get the `labels` field from a `ImageClassificationConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_image_classification_config_labels(XBERGAlefHandle handle);
+
+/**
+ * Get the `prompt` field from a `ImageClassificationConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_image_classification_config_prompt(XBERGAlefHandle handle);
+
+/**
+ * Get the `min_image_area` field from a `ImageClassificationConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_image_classification_config_min_image_area(XBERGAlefHandle handle);
+
+/**
+ * Get the `classify_below_confidence` field from a `ImageClassificationConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_image_classification_config_classify_below_confidence(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_image_classification_config_default(void);
+
+/**
+ * Default `Self.labels`: the semantic kinds the heuristic cascade cannot reach.
+ *
+ * Public and on the type rather than a free private `fn` because generated bindings
+ * have to call it to reproduce the default, and a private one is out of their reach.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+char *xberg_image_classification_config_default_labels(void);
+
+/**
+ * Default `Self.min_image_area`: 1000 px.
+ *
+ * Public and on the type rather than a free private `fn` because generated bindings
+ * have to call it to reproduce the default, and a private one is out of their reach.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+uint32_t xberg_image_classification_config_default_min_image_area(void);
+
+/**
+ * Default `Self.classify_below_confidence`: 0.7.
+ *
+ * Public and on the type rather than a free private `fn` because generated bindings
+ * have to call it to reproduce the default, and a private one is out of their reach.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+float xberg_image_classification_config_default_classify_below_confidence(void);
+
+/**
  * Create a `ImageDimensions` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -16236,11 +16368,37 @@ int32_t xberg_image_extraction_config_extract_images(XBERGAlefHandle handle);
 int32_t xberg_image_extraction_config_target_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `target_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_target_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_target_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `max_image_dimension` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_image_extraction_config_max_image_dimension(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `max_image_dimension` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_max_image_dimension` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_max_image_dimension(XBERGAlefHandle handle);
 
 /**
  * Get the `inject_placeholders` field from a `ImageExtractionConfig`.
@@ -16257,6 +16415,19 @@ int32_t xberg_image_extraction_config_inject_placeholders(XBERGAlefHandle handle
 int32_t xberg_image_extraction_config_auto_adjust_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `auto_adjust_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_auto_adjust_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_auto_adjust_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `min_dpi` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
@@ -16264,11 +16435,37 @@ int32_t xberg_image_extraction_config_auto_adjust_dpi(XBERGAlefHandle handle);
 int32_t xberg_image_extraction_config_min_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `min_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_min_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_min_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `max_dpi` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_image_extraction_config_max_dpi(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `max_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_max_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_max_dpi(XBERGAlefHandle handle);
 
 /**
  * Get the `max_images_per_page` field from a `ImageExtractionConfig`.
@@ -26966,6 +27163,12 @@ char *xberg_structured_extraction_config_prompt(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_structured_extraction_config_llm(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_structured_extraction_config_default(void);
 
 /**
  * Default `Self.schema_name` passed to the LLM's structured-output mode.

@@ -306,12 +306,12 @@ fn test_extraction_config_needs_image_processing() {
     config.ocr = None;
     config.images = Some(xberg::ImageExtractionConfig {
         extract_images: true,
-        target_dpi: 150,
-        max_image_dimension: 2000,
+        target_dpi: Some(150),
+        max_image_dimension: Some(2000),
         inject_placeholders: true,
-        auto_adjust_dpi: true,
-        min_dpi: 72,
-        max_dpi: 600,
+        auto_adjust_dpi: Some(true),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         max_images_per_page: None,
         classify: true,
         include_page_rasters: false,

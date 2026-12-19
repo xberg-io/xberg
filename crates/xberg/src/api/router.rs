@@ -22,6 +22,7 @@ use crate::{ExtractionConfig, core::ServerConfig, service::ExtractionServiceBuil
 #[cfg(feature = "prometheus")]
 use super::handlers::metrics_handler;
 use super::{
+    admission::{Admission, RequestBounds},
     auth::ApiAuth,
     handlers::{
         cache_clear_handler, cache_manifest_handler, cache_stats_handler, cache_warm_handler, cancel_job_handler,
@@ -149,7 +150,12 @@ pub fn create_router_with_auth(config: ExtractionConfig, limits: ApiSizeLimits, 
 /// Async jobs extract under their own limit of `max_concurrent_requests` slots (`0` leaves it
 /// unbounded, like the request limit). It is separate from the request limiter so a queued job
 /// never blocks a submission or a synchronous request.
-fn build_api_state(config: ExtractionConfig, server_config: &ServerConfig, max_concurrent_requests: usize) -> ApiState {
+fn build_api_state(
+    config: ExtractionConfig,
+    server_config: &ServerConfig,
+    max_concurrent_requests: usize,
+    max_queued_job_bytes: Option<usize>,
+) -> ApiState {
     // Fallback for embedders that only ever use this built-in router: install the
     // Prometheus-backed meter provider before the extraction service (and therefore the
     // `telemetry::metrics::get_metrics()` `OnceLock`) is built below. Callers who construct
@@ -171,9 +177,12 @@ fn build_api_state(config: ExtractionConfig, server_config: &ServerConfig, max_c
         default_config: Arc::new(config),
         extraction_service: Arc::new(std::sync::Mutex::new(extraction_service)),
         #[cfg(feature = "api")]
-        job_store: Arc::new(super::jobs::JobStore::with_execution_slots(
-            (max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests))),
-        )),
+        job_store: Arc::new(
+            super::jobs::JobStore::with_execution_slots(
+                (max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests))),
+            )
+            .with_max_queued_bytes(max_queued_job_bytes),
+        ),
         #[cfg(feature = "api")]
         job_timeout_secs: server_config.job_timeout_secs,
         #[cfg(feature = "prometheus")]
@@ -212,26 +221,42 @@ fn build_cors_layer(server_config: &ServerConfig) -> CorsLayer {
 }
 
 /// Cap how many extraction requests process concurrently so a burst of large
-/// uploads applies backpressure instead of exhausting memory (#1368). Applied to the
-/// extraction routes only: `/health`, `/ready`, `/info`, `/version` and `/detect` (a MIME sniff, not an
-/// extraction) must keep answering while every slot is busy, or orchestrator probes fail on a saturated but healthy pod. ~keep
-fn apply_concurrency_limit(router: Router<ApiState>, max_concurrent_requests: usize) -> Router<ApiState> {
-    if max_concurrent_requests > 0 {
+/// uploads applies backpressure instead of exhausting memory (#1368), and hold the
+/// extraction routes to the operator's deadline and input limit. Applied to the
+/// extraction and cache-mutating routes only: `/health`, `/ready`, `/info`, `/version` and `/detect`
+/// (a MIME sniff, not an extraction) must keep answering while every slot is busy, or orchestrator
+/// probes fail on a saturated but healthy pod. The cache routes share the slots but take no
+/// deadline, since a model download legitimately runs for minutes. ~keep
+fn apply_admission(
+    extraction: Router<ApiState>,
+    cache: Router<ApiState>,
+    max_concurrent_requests: usize,
+    bounds: RequestBounds,
+) -> Router<ApiState> {
+    let slots = if max_concurrent_requests > 0 {
         tracing::info!(
             max_concurrent_requests,
             "API global concurrency limit active (set {MAX_CONCURRENT_REQUESTS_ENV}=0 to disable)"
         );
-        router.layer(axum::middleware::from_fn_with_state(
-            Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)),
-            super::admission::admit,
-        ))
+        Some(Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)))
     } else {
         tracing::warn!(
             "API global concurrency limit DISABLED ({MAX_CONCURRENT_REQUESTS_ENV}=0); \
              concurrent requests are unbounded and may exhaust memory under load"
         );
-        router
-    }
+        None
+    };
+    let layer = |router: Router<ApiState>, timeout, max_inputs| {
+        router.layer(axum::middleware::from_fn_with_state(
+            Admission {
+                slots: slots.clone(),
+                timeout,
+                max_inputs,
+            },
+            super::admission::admit,
+        ))
+    };
+    layer(extraction, bounds.request_timeout, bounds.max_inputs).merge(layer(cache, None, None))
 }
 
 /// Create the API router with custom size limits and server configuration.
@@ -316,19 +341,46 @@ fn build_router_with_readiness(
     auth: ApiAuth,
     readiness: Readiness,
 ) -> Router {
-    let state = build_api_state(config, &server_config, max_concurrent_requests);
+    build_router_with_bounds(
+        config,
+        limits,
+        server_config,
+        max_concurrent_requests,
+        auth,
+        readiness,
+        RequestBounds::from_env(),
+    )
+}
+
+fn build_router_with_bounds(
+    config: ExtractionConfig,
+    limits: ApiSizeLimits,
+    server_config: ServerConfig,
+    max_concurrent_requests: usize,
+    auth: ApiAuth,
+    readiness: Readiness,
+    bounds: RequestBounds,
+) -> Router {
+    let state = build_api_state(
+        config,
+        &server_config,
+        max_concurrent_requests,
+        bounds.max_queued_job_bytes,
+    );
 
     let cors_layer = build_cors_layer(&server_config);
 
-    let limited_routes = apply_concurrency_limit(
+    let limited_routes = apply_admission(
         Router::new()
             .route("/extract", post(extract_handler))
             .route("/extract-async", post(extract_async_handler))
             .route("/process", put(openweb_external_handler))
-            .route("/v1/convert/file", post(openweb_docling_handler))
+            .route("/v1/convert/file", post(openweb_docling_handler)),
+        Router::new()
             .route("/cache/clear", delete(cache_clear_handler))
             .route("/cache/warm", post(cache_warm_handler)),
         max_concurrent_requests,
+        bounds,
     );
 
     let mut protected = Router::new()
@@ -882,7 +934,7 @@ mod tests {
             job_timeout_secs: 42,
             ..ServerConfig::default()
         };
-        let state = build_api_state(ExtractionConfig::default(), &server_config, 0);
+        let state = build_api_state(ExtractionConfig::default(), &server_config, 0, None);
         assert_eq!(state.job_timeout_secs, 42);
     }
 
@@ -891,7 +943,7 @@ mod tests {
     async fn build_api_state_sizes_job_execution_slots_from_the_request_limit() {
         use std::time::Duration;
 
-        let state = build_api_state(ExtractionConfig::default(), &ServerConfig::default(), 2);
+        let state = build_api_state(ExtractionConfig::default(), &ServerConfig::default(), 2, None);
         let store = &state.job_store;
         let job_ids: Vec<String> = (0..3).map(|_| store.create_job().expect("slot available")).collect();
 
@@ -964,5 +1016,79 @@ mod tests {
                 "fallback for {case:?} must be bounded, got {actual}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn should_refuse_a_request_with_more_inputs_than_the_limit() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+
+        let router = build_router_with_bounds(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::default(),
+            Readiness::ready(),
+            RequestBounds {
+                max_inputs: Some(2),
+                ..RequestBounds::default()
+            },
+        );
+        let post = |uri: &'static str, count: usize| {
+            let router = router.clone();
+            async move {
+                let inputs = vec![r#"{"kind":"text","text":"a","mime_type":"text/plain"}"#; count].join(",");
+                let request = Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"inputs":[{inputs}]}}"#)))
+                    .unwrap();
+                router.oneshot(request).await.unwrap().status()
+            }
+        };
+
+        assert_eq!(post("/extract", 2).await, StatusCode::OK);
+        assert_eq!(post("/extract", 3).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post("/extract-async", 2).await, StatusCode::ACCEPTED);
+        assert_eq!(post("/extract-async", 3).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn should_apply_the_request_deadline_to_extraction_routes_only() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use std::{convert::Infallible, time::Duration};
+        use tower::ServiceExt;
+
+        let router = build_router_with_bounds(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            2,
+            ApiAuth::default(),
+            Readiness::ready(),
+            RequestBounds {
+                request_timeout: Some(Duration::from_millis(100)),
+                ..RequestBounds::default()
+            },
+        );
+        let stalled = |uri: &'static str| {
+            let body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, Infallible>>());
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap()
+        };
+
+        let extraction = tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(stalled("/extract")))
+            .await
+            .expect("the deadline must answer /extract")
+            .unwrap();
+        assert_eq!(extraction.status(), StatusCode::GATEWAY_TIMEOUT);
+        let cache = tokio::time::timeout(Duration::from_millis(500), router.oneshot(stalled("/cache/warm"))).await;
+        assert!(cache.is_err(), "/cache/warm must not take the request deadline");
     }
 }

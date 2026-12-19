@@ -36,6 +36,8 @@ pub(super) struct Output {
     pub(super) retained_hocr_read: Option<RetainedHocrRead>,
     #[cfg(feature = "pdf")]
     pub(super) dehyphenation_words: Option<Vec<crate::ocr::hocr_parser::HocrWordOccurrence>>,
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    pub(super) merge_inputs: Option<super::segmentation_retry::MergeInputs>,
 }
 
 impl Output {
@@ -51,6 +53,8 @@ impl Output {
             retained_hocr_read: None,
             #[cfg(feature = "pdf")]
             dehyphenation_words: None,
+            #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+            merge_inputs: None,
         }
     }
 }
@@ -179,6 +183,8 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
         retained_hocr_read,
         #[cfg(feature = "pdf")]
         dehyphenation_words: occurrences,
+        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+        merge_inputs: None,
         hocr_document: Some(parse_result.document),
     })
 }

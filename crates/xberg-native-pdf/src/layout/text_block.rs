@@ -193,6 +193,13 @@ pub struct TextSpan {
     /// metadata, not serialized.
     #[serde(skip)]
     pub ligature_glyph: bool,
+    /// True when the run keeps a horizontal baseline and its text matrix shears the glyphs, as faux
+    /// italic does (see `Matrix::shears_upright_run`). The span is as wide as its advance, `|a|`
+    /// of the text rendering matrix; this flag only marks the run, so a pass that reads the page
+    /// can tell that the page holds slanted text. Span merging keeps it when either run has it.
+    /// Runtime metadata, not serialized.
+    #[serde(skip)]
+    pub sheared: bool,
     /// Where the span's visible glyphs lie along x, read through [`Self::ink_x_range`]. `bbox` runs
     /// the whole pen advance, so it also holds the character and word spacing (`Tc`, `Tw`) and the
     /// spaces a producer pads a table cell with; this holds only the glyphs. Runtime metadata, not
@@ -283,6 +290,7 @@ impl Default for TextSpan {
             page_rotation_applied: 0,
             provenance: None,
             ligature_glyph: false,
+            sheared: false,
             ink_extent: None,
         }
     }
@@ -989,6 +997,8 @@ impl TextLine {
         Self { words, bbox, text }
     }
 }
+
+mod page_test;
 
 #[cfg(test)]
 mod tests;

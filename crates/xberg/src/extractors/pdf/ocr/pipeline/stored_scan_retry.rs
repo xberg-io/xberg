@@ -18,7 +18,7 @@ pub(super) fn eligible(config: &ExtractionConfig, page: u32) -> bool {
             .force_ocr_pages
             .as_ref()
             .is_some_and(|pages| pages.contains(&page))
-        && config.images.is_none()
+        && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && !config.use_layout_for_markdown
         && config.ocr.as_ref().is_some_and(|ocr| {
             ocr.backend == "tesseract"

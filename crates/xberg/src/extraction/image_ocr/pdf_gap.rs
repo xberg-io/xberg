@@ -7,7 +7,6 @@ use crate::types::{
 };
 use std::cell::RefCell;
 use std::future::Future;
-use std::sync::Arc;
 use xberg_tesseract::TessPageSegMode;
 
 #[path = "pdf_gap/occurrences.rs"]
@@ -19,8 +18,18 @@ tokio::task_local! {
 
 enum Capture {
     Empty,
-    One(Placement),
+    One(Published),
     Disabled,
+}
+
+/// What the extraction of a PDF hands to the embedded-picture OCR read that follows it.
+#[derive(Default)]
+pub(crate) struct Published {
+    /// The one picture of the document whose read recovers the text around it.
+    pub(crate) placement: Option<Placement>,
+    /// The resolution that the placement of each picture gives it, by `image_index`. A picture with
+    /// no entry has no known placement.
+    pub(crate) dpis: std::collections::HashMap<u32, f64>,
 }
 
 const MAX_NATIVE_TEXT_BYTES: usize = 64 * 1024;
@@ -126,24 +135,24 @@ impl Placement {
     }
 }
 
-pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, Option<Placement>) {
+pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, Published) {
     if !enabled && PLACEMENT.try_with(|_| ()).is_err() {
-        return (future.await, None);
+        return (future.await, Published::default());
     }
     let initial = if enabled { Capture::Empty } else { Capture::Disabled };
     Box::pin(PLACEMENT.scope(RefCell::new(initial), async {
         let result = future.await;
         let captured = PLACEMENT.with(|slot| slot.replace(Capture::Disabled));
         let placement = match captured {
-            Capture::One(placement) => Some(placement),
-            _ => None,
+            Capture::One(published) => published,
+            _ => Published::default(),
         };
         (result, placement)
     }))
     .await
 }
 
-pub(crate) fn publish(placement: Placement) {
+pub(crate) fn publish(placement: Published) {
     let _ = PLACEMENT.try_with(|slot| {
         let previous = slot.replace(Capture::Disabled);
         if matches!(previous, Capture::Empty) {
@@ -211,18 +220,16 @@ fn certified_psm(config: Option<&TesseractConfig>) -> Option<i32> {
     }
 }
 
-pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBackend>> {
-    let ocr = config.ocr.as_ref()?;
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
-    let registry = registry.read();
-    let backend = registry.get(&ocr.backend).ok()?;
-    registry.is_builtin_tesseract(&backend).then_some(backend)
+/// The config's backend, resolved once, when it is the built-in Tesseract backend.
+pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<super::ResolvedOcrBackend> {
+    let backend = super::resolve_ocr_backend(config.ocr.as_ref()?);
+    backend.is_builtin_tesseract().then_some(backend)
 }
 
 pub(crate) async fn process(
     image: ExtractedImage,
     placement: Placement,
-    backend: Arc<dyn OcrBackend>,
+    backend: super::ResolvedOcrBackend,
     config: &ExtractionConfig,
     native: &str,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -230,15 +237,19 @@ pub(crate) async fn process(
     check_cancelled(config.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
+    let task =
+        super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
         data: bytes,
         config: mut primary_config,
-    }) = super::build_pending_ocr_tasks(&images, ocr, config).pop_front()
+        backend,
+    }) = task
     else {
         let [image] = images;
         return Ok((image, None));
     };
+    let backend = backend.backend()?;
     primary_config.element_config = Some(OcrElementConfig {
         include_elements: true,
         min_level: OcrElementLevel::Word,
@@ -342,13 +353,16 @@ pub(crate) fn native_anchor_text(
 mod tests {
     use super::*;
 
-    fn evidence(bytes: &'static [u8]) -> Placement {
-        Placement {
-            page: 1,
-            bytes: bytes::Bytes::from_static(bytes),
-            dimensions: (1, 1),
-            scaled: (2, 2),
-            dpi: 72.0,
+    fn evidence(bytes: &'static [u8]) -> Published {
+        Published {
+            placement: Some(Placement {
+                page: 1,
+                bytes: bytes::Bytes::from_static(bytes),
+                dimensions: (1, 1),
+                scaled: (2, 2),
+                dpi: 72.0,
+            }),
+            dpis: std::collections::HashMap::new(),
         }
     }
 
@@ -378,7 +392,7 @@ mod tests {
                 publish(evidence(b"nested"));
             })
             .await;
-            assert!(disabled.is_none());
+            assert!(disabled.placement.is_none());
             tokio::task::yield_now().await;
         });
         let second = capture(true, async {
@@ -387,13 +401,13 @@ mod tests {
             publish(evidence(b"duplicate"));
         });
         let (((), first), ((), second)) = tokio::join!(first, second);
-        assert_eq!(&first.expect("first scoped proof").bytes[..], b"first");
-        assert!(second.is_none());
+        assert_eq!(&first.placement.expect("first scoped proof").bytes[..], b"first");
+        assert!(second.placement.is_none());
         let (_, absent) = capture(false, async {
             publish(evidence(b"outside"));
         })
         .await;
-        assert!(absent.is_none());
+        assert!(absent.placement.is_none());
     }
 
     #[test]
@@ -441,5 +455,131 @@ mod tests {
         config.force_ocr = false;
         config.force_ocr_pages = Some(vec![1]);
         assert!(!eligible(&config));
+    }
+
+    use crate::extraction::image_ocr::test_support::{PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png};
+    use crate::types::{
+        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrMetadata,
+    };
+
+    fn flattened_pixels() -> Vec<u8> {
+        vec![0, 0, 0, 255, 255, 255]
+    }
+
+    fn rectangle(left: u32, top: u32, width: u32, height: u32) -> OcrBoundingGeometry {
+        OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    fn tesseract_element(text: &str, level: OcrElementLevel, geometry: OcrBoundingGeometry) -> OcrElement {
+        OcrElement {
+            text: text.to_string(),
+            geometry,
+            confidence: OcrConfidence {
+                detection: None,
+                recognition: 0.99,
+            },
+            level,
+            page_number: 1,
+            backend_metadata: [("backend".to_string(), serde_json::json!("tesseract-iterator"))].into(),
+            ..Default::default()
+        }
+    }
+
+    /// A two-line primary read of a 10x10 frame that `occurrences::has_primary` accepts.
+    fn two_line_primary() -> ExtractedDocument {
+        let mut doc = ExtractedDocument {
+            content: "a\nb\n".to_string(),
+            ocr_elements: Some(vec![
+                tesseract_element("a", OcrElementLevel::Line, rectangle(0, 0, 10, 2)),
+                tesseract_element("a", OcrElementLevel::Word, rectangle(0, 0, 4, 2)),
+                tesseract_element("b", OcrElementLevel::Line, rectangle(0, 5, 10, 2)),
+                tesseract_element("b", OcrElementLevel::Word, rectangle(0, 5, 4, 2)),
+            ]),
+            ..Default::default()
+        };
+        doc.metadata.format = Some(FormatMetadata::Ocr(OcrMetadata {
+            language: "eng".to_string(),
+            psm: TessPageSegMode::PSM_AUTO as i32,
+            output_format: "text".to_string(),
+            table_count: 0,
+            table_rows: None,
+            table_cols: None,
+        }));
+        for (key, value) in [
+            (crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, 10),
+            (crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, 10),
+            ("word_count", 2),
+        ] {
+            doc.metadata.additional.insert(key.into(), serde_json::json!(value));
+        }
+        doc
+    }
+
+    fn shaped_placement() -> Placement {
+        Placement {
+            page: 1,
+            bytes: bytes::Bytes::from(shaped_png()),
+            dimensions: (10, 10),
+            scaled: (20, 20),
+            dpi: 72.0,
+        }
+    }
+
+    /// The primary gap-recovery read hands the backend the transparent image composited onto a
+    /// background, not the raw RGBA a backend reads without its alpha.
+    #[tokio::test]
+    async fn primary_read_gets_the_transparent_image_composited() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        let resolved = super::super::ResolvedOcrBackend {
+            backend: Ok(backend.clone() as std::sync::Arc<dyn OcrBackend>),
+            #[cfg(not(target_arch = "wasm32"))]
+            builtin_tesseract: None,
+        };
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+        let image = ExtractedImage {
+            data: bytes::Bytes::from(shaped_png()),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        };
+
+        let (image, _) = process(image, shaped_placement(), resolved, &config, "", &mut Vec::new())
+            .await
+            .expect("primary read");
+
+        assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
+        assert_eq!(image.ocr_result.expect("ocr result").content, SHAPED_PIXELS_FLATTENED);
+    }
+
+    /// The recovery retry hands the backend the transparent placement composited onto a background.
+    #[tokio::test]
+    async fn retry_read_gets_the_transparent_image_composited() {
+        let backend = PixelsBackend::default();
+        let primary = two_line_primary();
+        let placement = shaped_placement();
+        assert!(
+            occurrences::has_primary(&primary, placement.dimensions, TessPageSegMode::PSM_AUTO as i32),
+            "the primary read must reach the retry"
+        );
+
+        retry(
+            &placement,
+            &backend,
+            OcrConfig::default(),
+            &primary,
+            "",
+            &ExtractionConfig::default(),
+        )
+        .await
+        .expect("retry read");
+
+        assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
     }
 }

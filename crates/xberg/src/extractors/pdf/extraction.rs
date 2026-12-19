@@ -49,6 +49,8 @@ pub(crate) struct OutlinedPages {
     pub(crate) sparse_body: Vec<u32>,
     /// Only margin text sits on the page; OCR reads it like any failing page.
     pub(crate) margin_only: Vec<u32>,
+    /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
+    pub(crate) band_kept: Vec<u32>,
 }
 
 #[cfg(feature = "pdf")]
@@ -77,6 +79,8 @@ struct NativeTableMetadata {
     scripts: Option<crate::pdf::native::table::scripts::TableScripts>,
     complete_leading_header: bool,
     source_members: Option<crate::pdf::native::table::source_members::TableSources>,
+    /// A closed box formed a cell of the table. ~keep
+    closed_box: bool,
 }
 
 impl NativeTableMetadata {
@@ -285,14 +289,13 @@ fn hierarchy_cluster_count(config: &ExtractionConfig) -> usize {
 /// entirely: `should_skip_pdf_image_ocr` (`core/pipeline/mod.rs`) will exclude it from OCR, and
 /// `drop_ocr_only_images` (same file) will then drop it from the result, unread. Mirrors
 /// `should_retain_images_after_ocr` (same file) -- `wants_own_bytes_in_result`,
-/// `ocr_inline_images`, and `images.include_page_rasters` are exactly the ways that function's
-/// WRITE gate can keep an image alive after OCR -- plus two more consumers that read
-/// `ExtractedImage.data` unconditionally, before OCR or `drop_ocr_only_images` ever run:
-/// `pdf_options.extract_images` gates `images_extraction_enabled` independently of
-/// `wants_own_bytes_in_result`, and `StyledHtmlRenderer::render_image`
+/// `ocr_inline_images`, `pdf_options.extract_images` and `images.include_page_rasters` are exactly
+/// the ways that function's WRITE gate can keep an image alive after OCR -- plus one more
+/// consumer that reads `ExtractedImage.data` unconditionally, before OCR or `drop_ocr_only_images`
+/// ever run: `StyledHtmlRenderer::render_image`
 /// (`rendering/html_styled.rs`) base64-encodes `image.data` unconditionally whenever HTML output
 /// uses `html_output`, as part of a pre-render pass that runs before OCR and before
-/// `drop_ocr_only_images`. Both must also block this fast path. ~keep
+/// `drop_ocr_only_images`. It must also block this fast path. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn only_reason_images_were_requested_is_ocr(config: &ExtractionConfig, ocr_inline_images: bool) -> bool {
     let html_reads_image_data = config.output_format == OutputFormat::Html && config.html_output.is_some();
@@ -662,7 +665,7 @@ pub(crate) fn extract_all_from_native_document(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    gap: &mut Option<crate::extraction::image_ocr::pdf_gap::Placement>,
+    gap: &mut crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(feature = "layout-detection")] layout: NativeLayoutInput<'_>,
 ) -> Result<PdfExtractionPhaseResult> {
     #[cfg(feature = "layout-detection")]
@@ -874,6 +877,7 @@ pub(crate) fn extract_all_from_native_document(
                                 scripts: entry.scripts,
                                 complete_leading_header: entry.complete_leading_header,
                                 source_members: entry.source_members,
+                                closed_box: entry.closed_box,
                             },
                         )
                     })
@@ -890,6 +894,7 @@ pub(crate) fn extract_all_from_native_document(
                         scripts: entry.scripts,
                         complete_leading_header: entry.complete_leading_header,
                         source_members: entry.source_members,
+                        closed_box: entry.closed_box,
                     });
                 }
                 let hierarchy_segments = match hierarchy_segments {
@@ -1034,6 +1039,21 @@ pub(crate) fn extract_all_from_native_document(
             source: None,
         })?;
         extraction_warnings.extend(image_warnings);
+        // The pictures of a PDF page state the size they are painted at: the OCR read takes its
+        // resolution from that size, so it is read here while the page handles are at hand. ~keep
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if config.runs_ocr_on_embedded_images() {
+            gap.dpis = crate::pdf::native::proven_dpi::placed_picture_dpis(
+                &doc.doc,
+                &extracted,
+                &config.security_limits.clone().unwrap_or_default(),
+            );
+        }
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1053,7 +1073,7 @@ pub(crate) fn extract_all_from_native_document(
             limits.max_content_size = ocr_limits.map_or(limits.max_content_size, |ocr| {
                 limits.max_content_size.min(ocr.max_content_size)
             });
-            *gap = super::ocr::embedded_gap_placement(&doc.doc, image, &limits);
+            gap.placement = super::ocr::embedded_gap_placement(&doc.doc, image, &limits);
         }
 
         let positions: Vec<(u32, u32)> = extracted
@@ -1081,6 +1101,7 @@ pub(crate) fn extract_all_from_native_document(
         .iter()
         .map(|metadata| metadata.complete_table)
         .collect();
+    let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
     let mut pre_rendered_doc = if needs_structured && !config.force_ocr {
         let k = hierarchy_cluster_count(config);
@@ -1195,6 +1216,7 @@ pub(crate) fn extract_all_from_native_document(
             crate::pdf::structure::pipeline::NativeTablePlan {
                 ruled_count,
                 complete: &complete_table_mask,
+                closed_box: &closed_box_mask,
             },
             &verified_schemas,
             crate::pdf::structure::SegmentStructureConfig {
@@ -1777,6 +1799,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         };
         let mut segments = vec![

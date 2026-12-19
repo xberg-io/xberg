@@ -15,7 +15,7 @@ use crate::doc_orientation::detector::tesseract_detector;
 use crate::extractors::security::SecurityBudget;
 #[cfg(any(auto_rotate, test))]
 use crate::extractors::security::SecurityLimits;
-use crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY;
+use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
 use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementConfig, OcrElementLevel, Table};
@@ -165,6 +165,10 @@ impl OrientationRetry {
             .metadata
             .additional
             .remove(OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY);
+        result
+            .metadata
+            .additional
+            .remove(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY);
         Ok(result)
     }
 
@@ -384,6 +388,11 @@ impl OrientationRetry {
                     .additional
                     .remove(OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY)
                     .is_some();
+                let turned = candidate
+                    .metadata
+                    .additional
+                    .remove(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY)
+                    .is_some();
                 if (!recovery.prose_only() || candidate.tables.is_empty())
                     && recognition::accepts_candidate(
                         &original,
@@ -392,6 +401,7 @@ impl OrientationRetry {
                         confidence,
                         config,
                         recovery.allows_prose(),
+                        turned,
                     )
                 {
                     Ok(recognition::adopt(original, candidate))

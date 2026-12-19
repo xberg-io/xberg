@@ -14,8 +14,21 @@ const SIZE: u32 = 16;
 /// A one-page PDF painted red, with the JPEG 2000 image drawn over all of it. `smask` adds a fully
 /// opaque 8-bit `/SMask` image.
 fn pdf_with_codestream(codestream: &[u8], image_extra: &str, smask: bool) -> Vec<u8> {
-    let content = format!("1 0 0 rg\n0 0 {SIZE} {SIZE} re f\nq\n{SIZE} 0 0 {SIZE} 0 0 cm\n/Im1 Do\nQ\n");
     let smask_entry = if smask { " /SMask 6 0 R" } else { "" };
+    let opaque = vec![255u8; (SIZE * SIZE) as usize];
+    let mask_dict = format!("/Width {SIZE} /Height {SIZE} /BitsPerComponent 8 /ColorSpace /DeviceGray");
+    pdf_with_mask_object(codestream, image_extra, smask_entry, &mask_dict, &opaque)
+}
+
+/// The same page with object 6 as the image's mask object, which `mask_entry` names.
+fn pdf_with_mask_object(
+    codestream: &[u8],
+    image_extra: &str,
+    smask_entry: &str,
+    mask_dict: &str,
+    mask: &[u8],
+) -> Vec<u8> {
+    let content = format!("1 0 0 rg\n0 0 {SIZE} {SIZE} re f\nq\n{SIZE} 0 0 {SIZE} 0 0 cm\n/Im1 Do\nQ\n");
     let mut buf: Vec<u8> = b"%PDF-1.5\n".to_vec();
     let mut offsets = Vec::new();
     offsets.push(buf.len());
@@ -50,17 +63,15 @@ fn pdf_with_codestream(codestream: &[u8], image_extra: &str, smask: bool) -> Vec
     );
     buf.extend_from_slice(codestream);
     buf.extend_from_slice(b"\nendstream\nendobj\n");
-    let opaque = vec![255u8; (SIZE * SIZE) as usize];
     offsets.push(buf.len());
     buf.extend_from_slice(
         format!(
-            "6 0 obj\n<< /Type /XObject /Subtype /Image /Width {SIZE} /Height {SIZE} \
-             /BitsPerComponent 8 /ColorSpace /DeviceGray /Length {} >>\nstream\n",
-            opaque.len()
+            "6 0 obj\n<< /Type /XObject /Subtype /Image {mask_dict} /Length {} >>\nstream\n",
+            mask.len()
         )
         .as_bytes(),
     );
-    buf.extend_from_slice(&opaque);
+    buf.extend_from_slice(mask);
     buf.extend_from_slice(b"\nendstream\nendobj\n");
     let xref = buf.len();
     buf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
@@ -145,5 +156,28 @@ fn an_smask_entry_wins_over_smask_in_data() {
         right,
         [10, 220, 90],
         "the opaque /SMask is the soft mask, not the opacity channel"
+    );
+}
+
+/// A stencil `/Mask` twice as fine as the image widens the image on a page drawn at twice its
+/// size. The opacity channel stays at the image's own size and still blends the right half.
+#[test]
+fn smask_in_data_applies_under_a_finer_stencil_mask() {
+    const MASK_SIDE: u32 = SIZE * 2;
+    let stencil = vec![0u8; (MASK_SIDE * MASK_SIDE / 8) as usize];
+    let mask_dict = format!("/Width {MASK_SIDE} /Height {MASK_SIDE} /ImageMask true /BitsPerComponent 1");
+    let bytes = pdf_with_mask_object(RGBA_JP2, "/SMaskInData 1 /Mask 6 0 R", "", &mask_dict, &stencil);
+    let doc = PdfDocument::from_bytes(bytes).expect("fixture parses");
+    let page = render_page(&doc, 0, &RenderOptions::with_dpi(144).as_raw()).expect("render page 0");
+    assert_eq!(page.width, MASK_SIDE);
+    let at = |x: u32| {
+        let i = ((MASK_SIDE / 2 * page.width + x) * 4) as usize;
+        [page.data[i], page.data[i + 1], page.data[i + 2]]
+    };
+    assert_eq!(at(MASK_SIDE / 4), [200, 100, 50], "the opaque half paints its colour");
+    assert!(
+        is_half_blended_over_red(at(MASK_SIDE * 3 / 4)),
+        "the half at opacity 128 blends with the red page, got {:?}",
+        at(MASK_SIDE * 3 / 4)
     );
 }

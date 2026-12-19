@@ -58,4 +58,7 @@ pub struct CandleOcrOutput {
     /// Optional model-emitted confidence in `[0.0, 1.0]`. `None` if the model
     /// does not expose token-level confidences.
     pub confidence: Option<f32>,
+    /// True if the engine changed what the model wrote: it stopped a looping table or closed a
+    /// table cut off before the end of the answer.
+    pub output_repaired: bool,
 }

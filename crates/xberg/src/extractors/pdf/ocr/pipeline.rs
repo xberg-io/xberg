@@ -951,7 +951,20 @@ pub(crate) struct MixedOcrRun {
     /// hold a formula region. `None` without a formula model, without layout data, on the early
     /// returns and the `Prepared` path, and when no replaced page holds a formula region.
     #[cfg(feature = "formula-recognition")]
-    pub(crate) formula_layout_inputs: Option<PreparedLayoutInputs>,
+    pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
+}
+
+/// The layout inputs of a mixed run's replaced pages, with the provider that this run's own layout pass ended on.
+/// The provider travels with the pages it produced, so the formula stage reads each batch on its own provider. ~keep
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "formula-recognition"
+))]
+pub(crate) struct MixedFormulaLayout {
+    pub(crate) images: Vec<image::DynamicImage>,
+    pub(crate) detections: Vec<crate::layout::DetectionResult>,
+    pub(crate) acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1005,6 +1018,8 @@ struct MixedOcrPageSelection<'a> {
     /// Pages whose native layer is in a script that OCR must produce again: see
     /// `unreadable_script::ocr_dropped_native_script`.
     native_script: &'a [u32],
+    /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
+    band_kept: &'a [u32],
     /// Readable text layers a whole-document caller computed; `None` lets a selected-page run
     /// read them from its own native text.
     native_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
@@ -1058,6 +1073,16 @@ pub(crate) async fn extract_mixed_ocr_native_with_single_block_pages(
     .await
 }
 
+/// The pages whose native layer a selected-page read keeps in part: whole pages, pages in a script OCR
+/// cannot produce, and the band lines of margin-only pages.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NativeKeptPages<'a> {
+    pub(crate) preserve_native: &'a [u32],
+    pub(crate) native_script: &'a [u32],
+    pub(crate) band_kept: &'a [u32],
+}
+
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
     native_text: &str,
@@ -1066,9 +1091,41 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    (preserve_native, native_script): (&[u32], &[u32]),
+    preserved: (&[u32], &[u32]),
+) -> crate::Result<MixedOcrRun> {
+    extract_mixed_ocr_native_with_band_pages(
+        native_text,
+        boundaries,
+        selected_pages,
+        content,
+        config,
+        layout_pages,
+        NativeKeptPages {
+            preserve_native: preserved.0,
+            native_script: preserved.1,
+            band_kept: &[],
+        },
+    )
+    .await
+}
+
+/// The selected-page read, with the margin-only pages (`band_kept`) whose native band lines stay.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    selected_pages: (&[u32], &[u32]),
+    content: &bytes::Bytes,
+    config: &ExtractionConfig,
+    layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    kept: NativeKeptPages<'_>,
 ) -> crate::Result<MixedOcrRun> {
     let (ocr_page_numbers, single_block_page_numbers) = selected_pages;
+    let NativeKeptPages {
+        preserve_native,
+        native_script,
+        band_kept,
+    } = kept;
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1081,6 +1138,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
             single_block: single_block_page_numbers,
             preserve_native,
             native_script,
+            band_kept,
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1108,12 +1166,16 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    (preserve_native, native_script, probe_reads): (
-        &[u32],
-        &[u32],
+    (kept, probe_reads): (
+        NativeKeptPages<'_>,
         Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
     ),
 ) -> crate::Result<MixedOcrRun> {
+    let NativeKeptPages {
+        preserve_native,
+        native_script,
+        band_kept,
+    } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
@@ -1125,6 +1187,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             single_block: selected_pages.1,
             preserve_native,
             native_script,
+            band_kept,
             native_layers: None,
             hidden_layer_backend: None,
             single_native_type0_page: None,
@@ -1172,6 +1235,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
             single_block: &[],
             preserve_native: &[],
             native_script: &[],
+            band_kept: &[],
             native_layers: None,
             hidden_layer_backend: Some(backend),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1322,6 +1386,8 @@ struct MixedOcrContext<'a> {
     certified_background: bool,
     #[cfg(feature = "layout-detection")]
     resolved_layout_inputs: Option<PreparedLayoutInputs>,
+    #[cfg(feature = "formula-recognition")]
+    resolved_layout_acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
     #[cfg_attr(
         not(any(feature = "ocr", all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
         allow(dead_code)
@@ -1416,6 +1482,8 @@ struct SelectedMixedOcrPages {
 struct ResolvedMixedLayout {
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     inputs: Option<PreparedLayoutInputs>,
+    #[cfg(feature = "formula-recognition")]
+    acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
     warning: Option<crate::types::ProcessingWarning>,
     glyph_drop_warnings: Vec<crate::types::ProcessingWarning>,
 }
@@ -1710,6 +1778,8 @@ impl<'a> MixedOcrContext<'a> {
             certified_background: super::symbol_noise_background::certified_source(content),
             #[cfg(feature = "layout-detection")]
             resolved_layout_inputs: layout.inputs,
+            #[cfg(feature = "formula-recognition")]
+            resolved_layout_acceleration: layout.acceleration_override,
             mixed_route_layout_active,
             total,
             raster_dpis,
@@ -2017,6 +2087,8 @@ async fn resolve_mixed_ocr_layout(
     config: &ExtractionConfig,
 ) -> ResolvedMixedLayout {
     let mut layout_raster_dpis = crate::pdf::render::OcrRasterDpis::new();
+    #[cfg(feature = "formula-recognition")]
+    let mut layout_acceleration = None;
     let (inputs, warning, glyph_drop_warnings): MixedLayoutOutcome = if let MixedLayoutInputs::Prepared(_) =
         layout_inputs
     {
@@ -2049,12 +2121,18 @@ async fn resolve_mixed_ocr_layout(
                             raster_dpis,
                             ..
                         },
+                    #[cfg(feature = "formula-recognition")]
+                    acceleration_override,
                     warning,
                     ..
                 },
                 glyph_drop_warnings,
             )) => {
                 layout_raster_dpis = raster_dpis;
+                #[cfg(feature = "formula-recognition")]
+                {
+                    layout_acceleration = acceleration_override;
+                }
                 (
                     Some(super::super::prepare_ocr_layout_inputs(images, detections)),
                     warning,
@@ -2092,6 +2170,8 @@ async fn resolve_mixed_ocr_layout(
     ResolvedMixedLayout {
         raster_dpis: layout_raster_dpis,
         inputs,
+        #[cfg(feature = "formula-recognition")]
+        acceleration_override: layout_acceleration,
         warning,
         glyph_drop_warnings,
     }
@@ -5070,7 +5150,19 @@ impl MixedOcrContext<'_> {
         let mut clean_native_ink_pages = std::collections::HashSet::new();
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let clean_native_ink_pages = std::collections::HashSet::new();
-        if let Some(layers) = self.page_layers.as_ref() {
+        let band_layers = super::document::band_layers(self.native_text, self.boundaries, self.pages.band_kept);
+        let with_bands;
+        let layers = if band_layers.is_empty() {
+            self.page_layers.as_deref()
+        } else {
+            let mut merged = self.page_layers.as_deref().cloned().unwrap_or_default();
+            for (page, layer) in band_layers {
+                merged.entry(page).or_insert(layer);
+            }
+            with_bands = merged;
+            Some(&with_bands)
+        };
+        if let Some(layers) = layers {
             let mut geometry = MergeGeometrySession::new(self.content, self.config);
             for (page_number, text) in accepted_replacements.iter_mut() {
                 if geometry.cancelled() {
@@ -5165,17 +5257,25 @@ impl MixedOcrContext<'_> {
                     && let Some(layer) = layers.get(page_number)
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
-                    && let Some(first) = mixed_layer_lines_to_put_first(
-                        source,
-                        independent_read,
-                        read,
-                        self.noise_verdict_pages.contains(page_number),
-                        &self.ocr_output_thresholds,
-                        boxes
-                            .as_ref()
-                            .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
-                        super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
-                    )
+                    && let Some(first) = (if self.pages.band_kept.contains(page_number) {
+                        super::document::band_lines_to_put_first(
+                            source,
+                            read,
+                            super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                        )
+                    } else {
+                        mixed_layer_lines_to_put_first(
+                            source,
+                            independent_read,
+                            read,
+                            self.noise_verdict_pages.contains(page_number),
+                            &self.ocr_output_thresholds,
+                            boxes
+                                .as_ref()
+                                .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
+                            super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                        )
+                    })
                 {
                     if let Some(warning) =
                         super::super::unmapped_glyphs::lost_glyph_warning(first.lost_glyphs, self.config)
@@ -5653,8 +5753,11 @@ impl MixedOcrContext<'_> {
             let page_doc = self.structured_ocr_pages.get_mut(page_number);
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             let mut page_doc = page_doc;
+            // The band rule already chose which OCR row stands for each native row of a margin-only page:
+            // a second trim by matched occurrences would cut those rows and keep their OCR twins. ~keep
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            if !self.alternative_raster_pages.contains(page_number)
+            if !self.pages.band_kept.contains(page_number)
+                && !self.alternative_raster_pages.contains(page_number)
                 && !self.table_only_xobject_recovery_pages.contains(page_number)
                 && !self.caption_rewrites.contains_key(page_number)
                 && let Some(matched) = self.matched_layer_occurrences.get(page_number)
@@ -5763,7 +5866,12 @@ impl MixedOcrContext<'_> {
             self.resolved_layout_inputs.take(),
             &accepted_replacements,
             self.config,
-        );
+        )
+        .map(|(images, detections)| MixedFormulaLayout {
+            images,
+            detections,
+            acceleration_override: self.resolved_layout_acceleration.take(),
+        });
         MixedOcrRun {
             output: (
                 result,
@@ -6051,6 +6159,10 @@ async fn extract_pages_with_per_page_pipeline(
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
     let raster_dpis = page_ocr_hints.as_ref().and_then(|hints| hints.raster_dpis.clone());
+    let band_kept = page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.band_kept.clone())
+        .unwrap_or_default();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let probe_reads = page_ocr_hints.as_ref().and_then(|hints| hints.probe_reads.clone());
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -6089,6 +6201,7 @@ async fn extract_pages_with_per_page_pipeline(
             single_block: &single_block_pages,
             preserve_native: &[],
             native_script: &[],
+            band_kept: &band_kept,
             native_layers,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -6281,6 +6394,10 @@ async fn extract_with_ocr_with_unpruned_text(
     let run_layers = page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
+    let band_kept = page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.band_kept.clone())
+        .unwrap_or_default();
     let run = Box::pin(extract_with_ocr_for_page(
         content,
         images,
@@ -6352,6 +6469,7 @@ async fn extract_with_ocr_with_unpruned_text(
             page_index_offset: 0,
             content,
             raw_page_paragraphs: &raw_page_paragraphs,
+            band_kept: &band_kept,
         },
         text,
         page_texts,
@@ -6550,6 +6668,8 @@ pub(crate) struct PageOcrHints {
     /// has chosen its output, a page whose OCR text is judged recognition noise gets its layer
     /// first.
     pub(crate) native_page_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    /// The margin-only pages of a whole-document run: the OCR read of each keeps its native band lines.
+    pub(crate) band_kept: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -7083,7 +7203,11 @@ pub(super) fn ocr_page_working_set_bytes(
     // A4 scan whose measured render wave cost about 115 MB a page. ~keep
     const RENDER_SOURCE_BYTES_PER_PIXEL: u64 = 4;
 
-    let render_dpi = crate::image::dpi::effective_pdf_render_dpi(images_config, page_width_pt, page_height_pt);
+    let render_dpi = crate::image::dpi::effective_pdf_render_dpi(
+        crate::image::dpi::render_dpi_settings(images_config),
+        page_width_pt,
+        page_height_pt,
+    );
     let width = ((page_width_pt / PDF_POINTS_PER_INCH) * f64::from(render_dpi))
         .round()
         .max(1.0) as u32;
@@ -8483,6 +8607,7 @@ fn with_run_layers_first(
             super::document::PageLayers {
                 lines: &layers,
                 boxes: &boxes,
+                band_kept: run.band_kept,
             },
             run.verdicts,
             run.page_index_offset,
@@ -8539,13 +8664,14 @@ fn run_merge_geometry(
 
 /// What a whole-document run gives the layer merge beside its text: the noise verdicts, the
 /// document bytes for the native segment pass, and the OCR paragraphs of each page by local
-/// index. ~keep
+/// index, and the margin-only pages whose native band lines stay. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 struct RunLayerSources<'a> {
     verdicts: &'a [OcrPageNoiseVerdict],
     page_index_offset: usize,
     content: Option<&'a bytes::Bytes>,
     raw_page_paragraphs: &'a [RunPageParagraphs],
+    band_kept: &'a [u32],
 }
 
 #[cfg(all(
@@ -9088,6 +9214,11 @@ async fn run_ocr_pipeline_stages(
         .page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
+    let band_kept = inputs
+        .page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.band_kept.clone())
+        .unwrap_or_default();
 
     let mut stages = pipeline.stages.clone();
     stages.sort_by_key(|b| std::cmp::Reverse(b.priority));
@@ -9353,6 +9484,7 @@ async fn run_ocr_pipeline_stages(
                             page_index_offset: inputs.page_index_offset,
                             content: inputs.content,
                             raw_page_paragraphs: &stage_raw_paragraphs,
+                            band_kept: &band_kept,
                         },
                         text,
                         stage_page_texts,
@@ -9482,6 +9614,7 @@ async fn run_ocr_pipeline_stages(
                     page_index_offset: inputs.page_index_offset,
                     content: inputs.content,
                     raw_page_paragraphs: &raw_page_paragraphs,
+                    band_kept: &band_kept,
                 },
                 text,
                 page_texts,
@@ -9903,6 +10036,14 @@ pub(super) fn ocr_config_with_page_rotation_hint(
         prefer_single_block && is_tesseract && config.tesseract_config.as_ref().and_then(|c| c.psm).is_none();
     let apply_whole_image_psm =
         is_tesseract_scan && config.tesseract_config.as_ref().and_then(|config| config.psm).is_none();
+    let segmentation_retry = apply_whole_image_psm
+        && crate::extractors::image::is_implicit_horizontal_tesseract(config)
+        && config.pipeline.is_none()
+        && config.auto_rotate != Some(true)
+        && config
+            .tesseract_config
+            .as_ref()
+            .is_none_or(|tesseract| tesseract.preprocessing.is_none());
     if page_rotation_degrees == 0 && source_dpi.is_none() && !is_tesseract_scan && !apply_single_block_psm {
         return Cow::Borrowed(config);
     }
@@ -9933,6 +10074,12 @@ pub(super) fn ocr_config_with_page_rotation_hint(
         if is_tesseract_scan {
             obj.insert(
                 crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        if segmentation_retry {
+            obj.insert(
+                crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION.to_string(),
                 serde_json::Value::Bool(true),
             );
         }
@@ -10364,6 +10511,10 @@ mod first_pass_route_tests;
 mod native_script_kept_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/band_page_tests.rs"]
+mod band_page_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/second_site_clean_admission_tests.rs"]
 mod second_site_clean_admission_tests;
 
@@ -10412,7 +10563,11 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr || config.images.is_some() || !builtin_tesseract || !uses_default_ocr_pipeline(ocr) {
+    if !config.force_ocr
+        || crate::image::dpi::render_dpi_settings(config.images.as_ref()).is_some()
+        || !builtin_tesseract
+        || !uses_default_ocr_pipeline(ocr)
+    {
         return None;
     }
     ocr.tesseract_config
@@ -10713,6 +10868,7 @@ mod mixed_fallback_furniture_tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         };
         PdfParagraph {

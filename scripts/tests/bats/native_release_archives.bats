@@ -209,7 +209,7 @@ alef publish package --lang go --target $GO_TARGET --version 1.4.0 --output $XBE
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/go/generate-install-readme.sh" "$XBERG_WORK/INSTALL.md"
 	xberg_assert_status 0
 	grep -Fxq 'export PKG_CONFIG_PATH="$HOME/.local/share/pkgconfig:$PKG_CONFIG_PATH"' INSTALL.md
-	grep -Fxq 'go get github.com/xberg-io/xberg/packages/go@latest' INSTALL.md
+	grep -Fxq 'go get github.com/xberg-io/xberg/packages/go/v2@latest' INSTALL.md
 	[ "$(find . -maxdepth 1 -name INSTALL.md | wc -l | tr -d '[:space:]')" -eq 1 ]
 }
 

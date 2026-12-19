@@ -152,6 +152,9 @@ fn hash_source_context(hasher: &mut blake3::Hasher, config: &TesseractConfig, di
         }
     }
     hasher.update(&[config.known_full_page_scan as u8]);
+    if config.automatic_segmentation_retry {
+        hasher.update(&[2]);
+    }
     // ~keep Canonical, so one directory spelled `/a/b` and `/a/b/` (or reached through a
     // symlink) has one key.
     hash_bytes(hasher, directory.as_os_str().as_encoded_bytes());

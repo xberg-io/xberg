@@ -264,6 +264,7 @@ fn wrapped_drawn_bands_remain_a_real_four_row_grid() {
         has_header: true,
         col_count: 3,
         bbox: None,
+        closed_box: false,
     };
 
     assert_eq!(table.rows.len(), 4, "four producer-drawn bands must remain four rows");

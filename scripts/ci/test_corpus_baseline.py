@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -23,8 +24,11 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
 # XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
 # once (FAKE_OK_MARK names the file that records it) and exit 1 on every later call.
+# XBERG_FAKE_STDERR is the text that a failing document writes to stderr.
 # XBERG_FAKE_EMPTY makes such a document read ok with no words (`|` splits several paths).
-# FAKE_CALLS names a file that receives the path of every call.
+# FAKE_CALLS names a file that receives the path of every call. FAKE_DIR names a folder that holds one file for each
+# fake process that runs: XBERG_FAKE_SLOW_FOR (`suffix:seconds|...`) makes such a document read ok after that many
+# seconds, and XBERG_FAKE_ALONE makes such a document exit 137 while another fake process runs.
 FAKE = """#!/usr/bin/env python3
 import json, os, re, sys, time
 args = sys.argv[1:]
@@ -38,6 +42,27 @@ path = args[1]
 calls = os.environ.get("FAKE_CALLS")
 if calls:
     open(calls, "a").write(path + "\\n")
+fake_dir = os.environ.get("FAKE_DIR")
+if fake_dir:
+    os.makedirs(fake_dir, exist_ok=True)
+    mine = os.path.join(fake_dir, str(os.getpid()))
+    open(mine, "w").close()
+    import atexit
+    atexit.register(lambda: os.path.exists(mine) and os.remove(mine))
+    for spec in filter(None, os.environ.get("XBERG_FAKE_SLOW_FOR", "").split("|")):
+        suffix, seconds = spec.rsplit(":", 1)
+        if path.endswith(suffix):
+            time.sleep(float(seconds))
+    alone = os.environ.get("XBERG_FAKE_ALONE")
+    if alone and path.endswith(alone):
+        time.sleep(0.3)
+        for name in os.listdir(fake_dir):
+            if name != str(os.getpid()):
+                try:
+                    os.kill(int(name), 0)
+                    sys.exit(137)
+                except (OSError, ValueError):
+                    pass
 fail = os.environ.get("XBERG_FAKE_FAIL")
 once = os.environ.get("XBERG_FAKE_FAIL_ONCE")
 slow = os.environ.get("XBERG_FAKE_SLOW")
@@ -57,6 +82,7 @@ if once and path.endswith(once) and not os.path.exists(os.environ["FAKE_ONCE_MAR
     sys.stderr.write("killed by a busy machine")
     sys.exit(137)
 if (fail and any(path.endswith(s) for s in fail.split("|"))) or (os.path.basename(path).startswith("bad") and not os.path.exists(path + ".fixed")):
+    sys.stderr.write(os.environ.get("XBERG_FAKE_STDERR", ""))
     sys.exit(1)
 text = open(path, encoding="utf-8").read()
 empty = os.environ.get("XBERG_FAKE_EMPTY")
@@ -153,6 +179,10 @@ class CheckCase(unittest.TestCase):
         args = ["--exe", str(self.exe), "--root", str(self.root), "--jobs", "2", "--tooling", str(self.tooling)]
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
         return run("run", *args, *extra, env=env)
+
+    def calls_of(self, rel: str) -> int:
+        calls = self.tmp / "calls"
+        return calls.read_text().splitlines().count(str(self.root / rel)) if calls.exists() else 0
 
     def check(self, *extra: str, env: dict[str, str] | None = None) -> tuple[int, list[str]]:
         """Run against the reference; the lines are the findings, without the summary and the accepted lines."""
@@ -253,10 +283,6 @@ class CheckTests(CheckCase):
             True,
         )
 
-    def calls_of(self, rel: str) -> int:
-        calls = self.tmp / "calls"
-        return calls.read_text().splitlines().count(str(self.root / rel)) if calls.exists() else 0
-
     def test_should_retry_a_document_that_fails_once(self) -> None:
         env = {
             "XBERG_FAKE_FAIL_ONCE": "dir/b.txt",
@@ -264,7 +290,8 @@ class CheckTests(CheckCase):
             "FAKE_CALLS": str(self.tmp / "calls"),
         }
         code, lines = self.check(env=env)
-        assert (code, (self.tmp / "once").exists(), lines, self.calls_of("dir/b.txt")) == (0, True, [], 2)
+        want = (0, True, ["RECOVERED dir/b.txt"], 2)
+        assert (code, (self.tmp / "once").exists(), lines, self.calls_of("dir/b.txt")) == want
 
     def test_should_try_a_failing_document_exactly_twice(self) -> None:
         env = {"XBERG_FAKE_FAIL": "dir/b.txt", "FAKE_CALLS": str(self.tmp / "calls")}
@@ -303,7 +330,7 @@ class CheckTests(CheckCase):
 
     def test_should_fail_a_document_that_read_ok_and_now_times_out(self) -> None:
         env = {"XBERG_FAKE_SLOW": "dir/b.txt"}
-        code, lines = self.check("--timeout", "3", env=env)
+        code, lines = self.check("--timeout", "3", "--retry-timeout", "3", env=env)
         assert code == 1
         status = [ln for ln in lines if ln.startswith("STATUS dir/b.txt baseline=ok now=timeout timeout after 3s")]
         assert len(status) == 1
@@ -934,6 +961,26 @@ class WordTests(unittest.TestCase):
         mod = load_script()
         text = "Café café Café, 3.14 snake_case"  # a decomposed and a composed Cafe are one word
         assert dict(mod.words_of(text)) == {"Café": 2, "café": 1, "3": 1, "14": 1, "snake_case": 1}
+
+
+class ReporterTests(unittest.TestCase):
+    def test_should_treat_an_issue_without_a_body_as_empty_when_syncing(self) -> None:
+        mod = load_script()
+        args = argparse.Namespace(repo="o/r", pause=0, commit="a" * 40, run_url="u", limit=5)
+        reporter = mod.Reporter(args, [])
+        writes: list[tuple[str, str]] = []
+
+        def call(method: str, path: str, *_: Any, **__: Any) -> Any:
+            if method == "GET" and path.startswith("issues?"):
+                return [{"number": 7, "id": 70, "title": "no body", "body": None}]  # GitHub sends null, not ""
+            if method == "GET":
+                return []
+            writes.append((method, path))
+            return {"number": 8, "id": 80, "body": ""}
+
+        reporter.call = call
+        reporter.sync(["only 0 of 1 shards wrote findings"], "ref")
+        assert ("POST", "issues") in writes
 
 
 if __name__ == "__main__":

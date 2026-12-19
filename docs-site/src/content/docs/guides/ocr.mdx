@@ -203,7 +203,13 @@ and size, and never kept when the digest differs. `frk` is fetched from the same
 `deu_latf` file but stored as its own `frk.traineddata`, so warm the name you request. The Docker
 images already ship German and the other Debian `tesseract-ocr-*` languages, and their `best`
 target adds the `tessdata_best` models. On a host without network access, fetch the languages once
-where a network is reachable:
+where a network is reachable.
+
+:::note[Version]
+`xberg cache warm --tessdata-only` is not in the stable CLI (v1.5.5) and ships with 2.0. On v1.5.5, stage the files by hand: download the pinned `<language>.traineddata` files for the set you use, name each file after the language you request (`frk.traineddata` for `frk`, even though it is the upstream `deu_latf` file), put them in one directory, and point `TESSDATA_PREFIX` or `ocr.tessdata_path` at it. See [#3723](https://github.com/xberg-io/xberg/issues/3723) for the verified German and Fraktur behavior.
+:::
+
+From 2.0:
 
 ```bash title="Terminal"
 xberg cache warm --tessdata-only --tessdata-model fast --tessdata-languages deu,deu_latf
@@ -1144,6 +1150,17 @@ Higher DPI improves accuracy but increases processing time and memory.
 
 </TabItem>
 </Tabs>
+
+### PDF Render Density
+
+`preprocessing.target_dpi` is the density Tesseract normalizes an image to. The density a PDF page is rendered at before that step is separate. Without an `images` block, a full-page scan renders at its own density, kept between 150 and 300 DPI, and other pages render at 150 DPI. The exception is a one-page document whose page is small enough and carries at least 32 letters of 8 pt or smaller text: it can render at 300 DPI. Some documents that meet this, such as encrypted ones or those with a crop box that differs from the media box, still render at 150 DPI. A backend that reads the whole document from the file itself does not use the render density; it falls back to rendered pages when layout detection or page margins are set.
+
+To render at 300 DPI, use one of these:
+
+- Set it on the `images` block: `{"images": {"extract_images": false, "target_dpi": 300, "auto_adjust_dpi": false}}`. It applies to every rendered page, scans included, and the render stays within `security_limits.max_content_size`. With `auto_adjust_dpi` left on, the target is lowered to fit `max_image_dimension`. An `images` block also turns off some automatic OCR recovery reads that only run without one.
+- With built-in Tesseract, set `force_ocr` in addition to a `tesseract_config.preprocessing` block whose `target_dpi` is above 150 (its default is 300). The examples above set only the preprocessing block, so they change the normalization density and not the render. This needs the default OCR pipeline and no `images` block, and active layout detection can keep the 150 DPI render. The render is at the target, lowered only to stay within `security_limits.max_content_size`. Full-page scans keep their own density.
+
+The default stays at 150 DPI because a 300 DPI render changes what OCR reads and allocates four times the pixels.
 
 ## Advanced OCR Configuration
 

@@ -9,7 +9,7 @@ Every binding shares the same shape: build an **`ExtractInput`** (from a URI or 
 **Installation:**
 
 ```bash
-go get github.com/xberg-io/xberg/packages/go
+go get github.com/xberg-io/xberg/packages/go/v2
 ```
 
 **Basic Extraction:**
@@ -21,7 +21,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/xberg-io/xberg/packages/go"
+    "github.com/xberg-io/xberg/packages/go/v2"
 )
 
 func main() {

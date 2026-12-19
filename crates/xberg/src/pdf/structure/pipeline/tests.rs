@@ -141,6 +141,32 @@ fn table_warnings(document: &crate::types::internal::InternalDocument) -> Vec<&s
         .collect()
 }
 
+/// Tables read without the model are not cached, whether the preflight or a later load missed it.
+/// The pass runs on the native PDF worker, so the context is carried there as that route does.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "pdf")))]
+#[tokio::test]
+async fn tables_read_without_their_model_are_not_cached() {
+    use crate::core::config::layout::TableModel;
+    use crate::core::extractor::cacheability;
+
+    async fn publishable(model: TableModel, loaders: TableModelLoaders, rasters: bool) -> bool {
+        cacheability::scope(async {
+            tokio::task::spawn_blocking(cacheability::blocking(move || {
+                table_hint_document_with(model, LayoutHintClass::Table, loaders, rasters);
+            }))
+            .await
+            .expect("the structure pass does not panic");
+            cacheability::can_publish_outer_result()
+        })
+        .await
+    }
+
+    assert!(publishable(TableModel::Disabled, NO_TABLE_MODELS, true).await);
+    assert!(!publishable(TableModel::Tatr, NO_TABLE_MODELS, false).await);
+    assert!(!publishable(TableModel::Tatr, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
+    assert!(!publishable(TableModel::SlanetWired, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
+}
+
 /// Counts availability probes made by [`COUNTING_TABLE_MODELS`]; only `table_model_is_not_probed_without_table_pages`
 /// uses it, so parallel tests cannot disturb the count.
 #[cfg(feature = "layout-detection")]
@@ -442,6 +468,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
         rotation_degrees: 0.0,
         assigned_role,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -462,6 +489,7 @@ fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -535,6 +563,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -558,6 +587,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -578,6 +608,7 @@ fn seg(text: &str, x: f32, width: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1074,6 +1105,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1093,6 +1125,7 @@ pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1286,6 +1319,7 @@ fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1397,6 +1431,7 @@ fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> S
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }

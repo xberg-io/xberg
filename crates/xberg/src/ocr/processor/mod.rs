@@ -35,6 +35,8 @@ pub(crate) use api_pool::tesseract_api_capacity;
 pub(crate) use execution::render_inline_ocr_table_content;
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use execution::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) use execution::{ocr_dpi_config, ocr_preprocessing_decision};
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use execution::{render_inline_ocr_table_content_with_occurrences, serialize_hocr_occurrences};
 

@@ -179,14 +179,38 @@
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
+/// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
+/// Invalidate cached results made before formula and image layout reads took the global acceleration setting, and cached PDFs whose failed formula read had no warning (#3725, #3726, #3730). ~keep
+/// Invalidate cached PDFs whose scanned page, drawn as a small image under a finer soft mask or stencil mask, was rendered blank for OCR (#3986). ~keep
+/// Invalidate cached PDFs whose words, each placed with its own text matrix a word space apart, ran together into one word (#3992). ~keep
+/// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
+/// Invalidate cached PDFs whose two shows in a standard-14 font that overlap by a hair were split into two words (#3990). ~keep
+/// Invalidate cached PDFs whose pictures were read at an assumed 72 ppi instead of the resolution their placement gives (#4116). ~keep
+/// Invalidate cached PDFs that held a word twice when the page drew it a second time on itself a fraction of a point away, as faux bold does (#4007). ~keep
+/// Invalidate cached PDFs whose restored native row of one-character values, such as a count of 5 and 3, was written beside the OCR copy of it (#4025). ~keep
+/// Invalidate cached PDFs whose short line set below two columns was read between the two halves of the columns, and whose paragraph that ran on in the next column was split at the column break (#4153). ~keep
+/// Invalidate cached PDFs whose hidden OCR text layer lost the gap between two of its words, so they ran together (#3990). ~keep
+/// Invalidate cached PDFs whose content stream over 256 KiB held a dictionary or hex string that never closes, which hid the colour and the matrix after it from the text pass (#4150). ~keep
+/// Invalidate cached PDFs with sheared text measured too wide or a small-caps title printed twice (#4323). ~keep
+/// Invalidate cached plain-text PDF results that started a new paragraph where a sentence ran from the foot of one column to the top of the next (#4205). ~keep
 /// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
 /// Invalidate cached PDF images whose `/SMask` was returned as a second image and left out of the image it masks (#4344). ~keep
 /// Invalidate cached PDFs with no text layer whose document node boxes were left in OCR raster pixels (#4347). ~keep
 /// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
 /// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
 /// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
+/// Invalidate cached OCR of PDFs whose render density changed with an `images` block that set no DPI field (#4346). ~keep
+/// Invalidate cached RST, AsciiDoc and DocBook results whose admonition body was missing from DocTags and the document structure, RST admonitions whose body started on the directive line, and DocBook admonitions whose title was read as body text (#4280). ~keep
+/// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
+/// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
+/// Invalidate cached OCR of transparent images whose dark ink, in a transparent margin around a light interior or inside a light halo, was composited onto black (#4344). ~keep
+/// Invalidate cached PDFs whose placed pictures were read at a placement resolution that shrank them and lost words (#4164). ~keep
+/// Invalidate cached PDFs that split a narrow wrapped sentence below a heading into one paragraph per line (#4276). ~keep
+/// Invalidate cached zipped shapefile results that lacked the CRS of each layer, read from its `.prj` (#3721). ~keep
+/// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
+/// Invalidate cached PDFs whose closed-box table kept the title rows above its label band as body rows, so the Markdown began with an empty header row (#4495). ~keep
 /// Invalidate cached PDFs whose content stream names its `/Filter` through an indirect reference, which was read undecoded and extracted as an empty page (#3938). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 83;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 107;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -232,6 +256,19 @@ pub(crate) fn versioned_cache_key(cache_key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generation of main when the provider resolver merged. Another change that bumps the generation
+    /// moves this number up in the same commit. ~keep
+    const MAIN_GENERATION_AT_MERGE: u32 = 76;
+
+    // The provider resolver made results cached before it unreachable (#3725, #3726, #3730). A generation
+    // that does not pass the one of main serves them again. ~keep
+    #[test]
+    fn the_cache_generation_passes_the_one_main_had_when_the_provider_resolver_merged() {
+        // `black_box` keeps the comparison a runtime check: a constant assertion is a lint error. ~keep
+        let generation = std::hint::black_box(CACHE_SCHEMA_VERSION);
+        assert!(generation > MAIN_GENERATION_AT_MERGE, "generation was {generation}");
+    }
 
     #[test]
     fn tag_is_eight_lowercase_hex_characters() {
@@ -395,7 +432,15 @@ mod tests {
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
-        (77, "13459af6d083ed98a7430abe81517833ba0b5dde6436ce92683fe6f7b50dee26"),
+        (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
+        (81, "133b6c8afcf7225f88b56f91ad54d7e71d05a3db2a4df94de773242a004e827b"),
+        (82, "c0eae279652bcc98f413380f34f3e3a30dfcbc3eb26477f17e329c85be9f6952"),
+        (86, "4f16378c14d43385765ad67eae25fdcf3fdb7b6205c87d4cf41a3c81b1ccac8b"),
+        (87, "5a16f5654f33c664164a2e46d60f3d6a6a0b04538e6016c9a0bc5cc90055f133"),
+        (88, "111ea6a196cde2c689dbc97fb8a919229e0edb68f8688560521ff04fa6b1cbb3"),
+        (89, "ac23140f891d32522280fbb930a8708b83a4af41d7b2f1ba536b4afd39b52333"),
+        (96, "73e6b98bee12937840ea4aa98eecd7d0ac3112d6c63af05d2c12cade0b64658b"),
+        (106, "9053c2447d1dd4803eeeb003ec997c77aca1961f9c7bd3522846d15eccc78d00"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

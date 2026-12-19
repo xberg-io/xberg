@@ -17,6 +17,10 @@ use crate::types::{PageBoundary, PageContent};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use xberg_native_pdf::document::{PageRotation, RawPageSpans, ReadingOrder};
+use xberg_native_pdf::layout::column_tail::{
+    ColumnLine, LINE_Y_TOLERANCE_PTS, closes_column_set, column_line_of, group_into_lines, line_type_size,
+    spans_sorted_top_to_bottom,
+};
 use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
 use xberg_native_pdf::structure::McidScope;
 
@@ -969,14 +973,26 @@ fn has_rtl_content(previous: &xberg_native_pdf::layout::TextSpan, span: &xberg_n
         || span.rtl_draw_logical
 }
 
+/// What one page fixes about its line and paragraph breaks.
+#[derive(Clone, Copy)]
+struct PageBreaks {
+    paragraph_gap_threshold: f32,
+    allow_ltr_row_resets: bool,
+    body: column_change::LineType,
+}
+
 fn append_span_separator(
     text: &mut String,
     previous: &xberg_native_pdf::layout::TextSpan,
     current: OrderedSpan<'_>,
-    paragraph_gap_threshold: f32,
-    allow_ltr_row_resets: bool,
+    breaks: PageBreaks,
     notes: &HashMap<&str, &xberg_native_pdf::layout::TextSpan>,
 ) {
+    let PageBreaks {
+        paragraph_gap_threshold,
+        allow_ltr_row_resets,
+        body,
+    } = breaks;
     if current.glue_to_previous {
         return;
     }
@@ -1003,7 +1019,7 @@ fn append_span_separator(
 
     let reset_threshold = previous.font_size.max(span.font_size) * ROW_RESET_MIN_BACKTRACK_EMS;
     if allow_ltr_row_resets && is_ltr_pair(previous, span) && span_start < previous_start - reset_threshold {
-        if baseline_gap > paragraph_gap_threshold {
+        if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body) {
             text.push_str("\n\n");
         } else {
             text.push('\n');
@@ -1030,16 +1046,29 @@ fn append_span_separator(
         } else {
             span_start - previous_end
         };
-        append_visual_word_gap(text, visual_gap, span.font_size);
-    } else if baseline_gap > paragraph_gap_threshold {
+        // Two turned spans whose extents overlap past the kerning limit do not continue each other, in
+        // either order: a script drawn beside a run (an exponent, an index) is its own word.
+        let starts_inside =
+            !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
+        if starts_inside {
+            text.push(' ');
+        } else {
+            append_visual_word_gap(text, visual_gap, span.font_size);
+        }
+    } else if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body)
+    {
         text.push_str("\n\n");
     } else {
         text.push('\n');
     }
 }
 
+/// A gap wider than this share of the font size separates two words; a start inside the span before it by more than
+/// this share is a new word too, when the pair is turned.
+const VISUAL_WORD_GAP_RATIO: f32 = 0.15;
+
 fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
-    if gap > font_size * 0.15 {
+    if gap > font_size * VISUAL_WORD_GAP_RATIO {
         text.push(' ');
     }
 }
@@ -1176,6 +1205,7 @@ fn assemble_ordered_page_text<'a>(
         heights[heights.len() / 2]
     };
     let paragraph_gap_threshold = median_height * 1.5;
+    let body = column_change::LineType::body_of(spans);
 
     tracing::debug!(
         span_count = spans.len(),
@@ -1197,8 +1227,11 @@ fn assemble_ordered_page_text<'a>(
                 &mut text,
                 prev,
                 current,
-                paragraph_gap_threshold,
-                allow_ltr_row_resets,
+                PageBreaks {
+                    paragraph_gap_threshold,
+                    allow_ltr_row_resets,
+                    body,
+                },
                 notes,
             );
         }
@@ -1433,12 +1466,6 @@ const FULL_WIDTH_FURNITURE_FRACTION: f32 = 0.55;
 /// `FULL_WIDTH_FURNITURE_FRACTION` of the page, and treating each of its lines as furniture
 /// cut the page into one-line bands that never reached the column quorum. ~keep
 const NO_WIDTH_FURNITURE: f32 = f32::INFINITY;
-// Two spans on the same visual line never differ in `y` by more than
-// sub-point float noise from the PDF coordinate transform; two distinct lines
-// are always at least a line-height apart (~14pt for the 11pt-font fixtures
-// below, and body text is never set with negative leading). 0.5pt sits
-// comfortably inside the first gap and nowhere near the second.
-const LINE_Y_TOLERANCE_PTS: f32 = 0.5;
 // A single line with a coincidentally wide internal gap (heavy justification,
 // a dotted table-of-contents leader) must not be read as a real column
 // gutter on an otherwise single-column page. Requiring this many independent
@@ -1471,6 +1498,17 @@ const MAX_REDIRECT_DISTANCE_FRACTION: f32 = 0.25;
 // inside a table. Consulted only for a split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines already
 // run through, i.e. one that demonstrably sits inside a column. ~keep
 const MAX_GUTTER_CROSSING_LINES: usize = 1;
+
+// The step, in points, between the starting points of the gutter recovery on a page with a sheared
+// span. It is the resolution of the scan. A start slides to the shared gap only from inside the
+// stretch where six or more lines each hold a gap as wide as a gutter. A stretch narrower than the
+// step can lie between two starts, and then the scan misses the shared gap. ~keep
+const RECOVERY_START_STEP_PTS: f32 = 2.0;
+
+// The most starting points the gutter recovery tries on one page. The widest page the PDF format allows in
+// default user space, 14,400pt, needs 3,601 starts at `RECOVERY_START_STEP_PTS` across its reach. A page whose
+// reach needs more starts keeps its split, so the work of the scan has a fixed ceiling. ~keep
+const MAX_RECOVERY_STARTS: u32 = 4096;
 
 /// The largest share of the lines *outside* the band the corridor search is scoped to that may
 /// disagree with the incoming split and still leave it read as the page's own gutter.
@@ -1527,49 +1565,6 @@ const MIN_GRID_ROW_COLUMN_ALIGNMENT_FRACTION: f32 = 0.4;
 
 /// One visual line: span indices in left-to-right (`x` ascending) order.
 type SpanLine = Vec<usize>;
-
-/// Sort every span index top-to-bottom, then left-to-right.
-///
-/// This is the single global sort the rest of `reorder_dense_two_column_page`
-/// is built on: line grouping, per-line gutter detection, and band bucketing
-/// below all walk this order without re-sorting the whole page again.
-fn spans_sorted_top_to_bottom(spans: &[xberg_native_pdf::layout::TextSpan]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&a, &b| {
-        spans[b]
-            .bbox
-            .y
-            .total_cmp(&spans[a].bbox.y)
-            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
-    });
-    order
-}
-
-/// Bucket a top-to-bottom-sorted span order into visual lines (the
-/// band-splitting pass's first step).
-///
-/// A line is anchored on its topmost span; a new line starts once `y` drifts
-/// more than `LINE_Y_TOLERANCE_PTS` from that anchor, so gradual drift across
-/// many spans can never chain unrelated lines together. Each line is then
-/// re-sorted left-to-right on its own (a handful of spans at most) so that
-/// two spans on the same line with slightly different `y` cannot leave the
-/// line out of x-order, which the per-line gutter sweep below requires.
-fn group_into_lines(spans: &[xberg_native_pdf::layout::TextSpan], order: &[usize]) -> Vec<SpanLine> {
-    let mut lines: Vec<SpanLine> = Vec::new();
-    let mut anchor_y = f32::NAN;
-    for &index in order {
-        let y = spans[index].bbox.y;
-        if lines.is_empty() || (anchor_y - y).abs() > LINE_Y_TOLERANCE_PTS {
-            anchor_y = y;
-            lines.push(Vec::new());
-        }
-        lines.last_mut().expect("just pushed above").push(index);
-    }
-    for line in &mut lines {
-        line.sort_by(|&a, &b| spans[a].bbox.x.total_cmp(&spans[b].bbox.x));
-    }
-    lines
-}
 
 /// Widest gap at least `min_gutter` and at most `max_gutter` wide between
 /// consecutive, left-to-right sorted `(left, right)` edges, or `None` if
@@ -2060,6 +2055,72 @@ fn slide_split_along_its_gutter(
     }
 }
 
+/// Recover the gutter on a page that holds a sheared span, when the split sits inside a column.
+///
+/// The width of a sheared span follows its advance, and a vote for the split can shift by a few
+/// points as a result. A split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines or more cross is then inside
+/// a column, and `slide_split_along_its_gutter` moves it only when enough lines hold a gap around the
+/// split itself. This pass starts the same slide from every point within the redirect reach and takes
+/// the stretch that the fewest lines cross, nearest to the split first, among the stretches that at most
+/// `MAX_GUTTER_CROSSING_LINES` lines cross and whose two sides read as columns. A page with no such
+/// stretch keeps the split it had. A page with no sheared span keeps it too.
+///
+/// Each start is a whole number of steps from the first, and the scan tries at most `MAX_RECOVERY_STARTS`
+/// of them. A page whose reach needs more starts, whose split or width is not finite, or whose coordinates
+/// are too large for a step to move a start keeps the split. ~keep
+fn recover_split_crossed_by_many_lines(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    lines: &[SpanLine],
+    furniture_width: f32,
+    min_gutter: f32,
+    page_width: f32,
+    split_x: f32,
+) -> f32 {
+    if !spans.iter().any(|span| span.sheared) {
+        return split_x;
+    }
+    let body_lines: Vec<&SpanLine> = lines
+        .iter()
+        .filter(|line| !line_has_width_furniture(spans, line, furniture_width))
+        .collect();
+    let crossing = |x: f32| body_lines.iter().filter(|line| line_crosses(spans, line, x)).count();
+    let crossing_now = crossing(split_x);
+    if crossing_now < MIN_DENSE_COLUMN_SPLIT_LINES {
+        return split_x;
+    }
+    let reach = page_width * MAX_REDIRECT_DISTANCE_FRACTION;
+    let first = split_x - reach;
+    let steps = ((split_x + reach - first) / RECOVERY_START_STEP_PTS).floor();
+    // The comparison is false for NaN, so a split or a width that is not finite keeps the split too. ~keep
+    if !(..MAX_RECOVERY_STARTS as f32).contains(&steps) {
+        return split_x;
+    }
+    let mut best: Option<(usize, f32, f32)> = None;
+    let mut previous = f32::NEG_INFINITY;
+    for index in 0..=steps as u32 {
+        let start = first + index as f32 * RECOVERY_START_STEP_PTS;
+        if start <= previous {
+            // At this coordinate an f32 is coarser than the step, so the starts no longer advance. ~keep
+            return split_x;
+        }
+        previous = start;
+        let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
+        if slid != start && (slid - split_x).abs() <= reach {
+            let (count, distance) = (crossing(slid), (slid - split_x).abs());
+            let ranks_better = best.is_none_or(|(best_count, best_distance, _)| {
+                count < best_count || (count == best_count && distance < best_distance)
+            });
+            if ranks_better
+                && count <= MAX_GUTTER_CROSSING_LINES
+                && both_sides_are_columns(spans, lines, furniture_width, slid)
+            {
+                best = Some((count, distance, slid));
+            }
+        }
+    }
+    best.map_or(split_x, |(_, _, x)| x)
+}
+
 /// The internal gap of `line`, at least `min_gutter` wide, that holds `x`.
 fn gap_around(
     spans: &[xberg_native_pdf::layout::TextSpan],
@@ -2142,6 +2203,7 @@ fn redirect_split_out_of_content(
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
     let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
     let split_x = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, split_x);
+    let split_x = recover_split_crossed_by_many_lines(spans, lines, furniture_width, min_gutter, page_width, split_x);
     let cuts_a_span = spans
         .iter()
         .any(|span| span.bbox.left() < split_x && span.bbox.right() > split_x);
@@ -2731,6 +2793,9 @@ const STORY_BREAK_MIN_STEP_EM: f32 = 4.0;
 /// so 2209.05611's references opened inside its conclusion and its acknowledgments
 /// followed the first column of references. A story too small to reorder on its own
 /// (`MIN_DENSE_COLUMN_SPANS_PER_SIDE` inked spans a side) stays joined to its neighbour.
+///
+/// A line that closes the column set (`closes_band`) is a boundary too: a short line set under
+/// one column read as that column's last line, between the two halves of the set.
 fn build_bands(
     spans: &[xberg_native_pdf::layout::TextSpan],
     lines: &[SpanLine],
@@ -2740,20 +2805,25 @@ fn build_bands(
     let mut bands = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut last_inked_line: Option<usize> = None;
+    let mut band_start = 0usize;
     for (line_index, line) in lines.iter().enumerate() {
         let inked = line.iter().any(|&index| span_has_ink(&spans[index]));
-        if !line_is_boundary(spans, line, furniture_width, split_x) {
+        let boundary = line_is_boundary(spans, line, furniture_width, split_x)
+            || (inked && closes_band(spans, lines, band_start, line_index, furniture_width, split_x));
+        if !boundary {
             if inked
                 && last_inked_line.is_some_and(|above| opens_story(spans, lines, above, line_index, split_x))
                 && can_reorder_alone(spans, &current, split_x)
             {
                 bands.push(Band::Content(std::mem::take(&mut current)));
+                band_start = line_index;
             }
             current.extend(line.iter().copied());
         } else {
             if !current.is_empty() {
                 bands.push(Band::Content(std::mem::take(&mut current)));
             }
+            band_start = line_index + 1;
             bands.push(Band::Boundary(line.clone()));
         }
         if inked {
@@ -2766,23 +2836,38 @@ fn build_bands(
     merge_starved_stories(spans, bands, split_x)
 }
 
+/// Whether `lines[index]`, a line of the band that starts at `lines[band_start]`, closes the
+/// column set (`closes_column_set`): no column text follows it in the band, and it is set below
+/// the columns above it.
+fn closes_band(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    lines: &[SpanLine],
+    band_start: usize,
+    index: usize,
+    furniture_width: f32,
+    split_x: f32,
+) -> bool {
+    let inked = |line: &SpanLine| line.iter().any(|&span| span_has_ink(&spans[span]));
+    if lines[index + 1..]
+        .iter()
+        .take_while(|line| !line_is_boundary(spans, line, furniture_width, split_x))
+        .any(inked)
+    {
+        return false;
+    }
+    let Some(tail) = column_line_of(spans, &lines[index], split_x) else {
+        return false;
+    };
+    let above: Vec<ColumnLine> = lines[band_start..index]
+        .iter()
+        .filter_map(|line| column_line_of(spans, line, split_x))
+        .collect();
+    closes_column_set(&above, &tail)
+}
+
 /// Largest distance, in ems, from a story break at which both columns must show text on each
 /// side of it.
 const STORY_EDGE_EM: f32 = 2.0;
-
-fn line_type_size(spans: &[xberg_native_pdf::layout::TextSpan], line: &SpanLine) -> f32 {
-    line.iter()
-        .map(|&index| {
-            let span = &spans[index];
-            if span.font_size.is_finite() && span.font_size > 0.0 {
-                span.font_size
-            } else {
-                span.bbox.height
-            }
-        })
-        .filter(|size| size.is_finite())
-        .fold(0.0_f32, f32::max)
-}
 
 /// Whether `lines[below]` opens a story under `lines[above]`, the inked line before it: the
 /// baseline step is at least [`STORY_BREAK_MIN_STEP_EM`], and both columns end within
@@ -3705,27 +3790,6 @@ pub(crate) fn baseline_is_inside_page_margins(
     baseline_y >= bottom_cutoff && baseline_y <= top_cutoff
 }
 
-/// `(low, high)` of a span's extent along **page** y, honouring its rotation.
-///
-/// A span's `bbox.width`/`bbox.height` are flattened onto the run's own axis
-/// (see `span_geometry`), so for a rotated run the page-y extent is driven by
-/// the advance (`width`), not the font height: a 90-degree run advances along
-/// page-y. The `span_geometry` helpers work in the span's *upright* frame,
-/// where the cross axis maps to page-x for such a run, so they are the wrong
-/// tool for a page-space margin test. ~keep
-fn span_page_y_extent(span: &xberg_native_pdf::layout::TextSpan) -> (f32, f32) {
-    let (sin, cos) = span.rotation_degrees.to_radians().sin_cos();
-    let origin = span.bbox.y;
-    let advance = span.bbox.width * sin;
-    let cross = span.bbox.height * cos;
-    let corners = [origin, origin + advance, origin + cross, origin + advance + cross];
-    corners
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), corner| {
-            (low.min(*corner), high.max(*corner))
-        })
-}
-
 /// Whether a span escapes the header/footer furniture bands.
 ///
 /// Unrotated spans keep the original single-baseline test byte-for-byte: their
@@ -3744,7 +3808,7 @@ fn span_is_inside_page_margins(
     if is_unrotated(span) {
         return baseline_is_inside_page_margins(span.bbox.y, page_bottom, page_top, margins);
     }
-    let (low, high) = span_page_y_extent(span);
+    let (low, high) = span.page_y_extent();
     baseline_is_inside_page_margins((low + high) / 2.0, page_bottom, page_top, margins)
 }
 
@@ -3923,6 +3987,9 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
     cleaned
 }
 
+#[path = "text/column_change.rs"]
+pub(crate) mod column_change;
+
 #[path = "text/line_wrap_hyphens.rs"]
 mod line_wrap_hyphens;
 
@@ -3932,6 +3999,14 @@ mod margin_notes;
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]
 mod span_carrier_tests;
+
+#[cfg(test)]
+#[path = "text/script_break_tests.rs"]
+mod script_break_tests;
+
+#[cfg(test)]
+#[path = "text/sheared_gutter_tests.rs"]
+mod sheared_gutter_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
@@ -4993,7 +5068,7 @@ mod tests {
 
         assert_eq!(
             assemble_page_text(&spans),
-            "left-top\n\nleft-bottom\n\nright-top\n\nright-bottom"
+            "left-top\n\nleft-bottom\nright-top\n\nright-bottom"
         );
     }
 
@@ -5149,8 +5224,10 @@ mod tests {
     fn dense_two_column_spans() -> Vec<TextSpan> {
         const LEFT_X: f32 = 60.0;
         const RIGHT_X: f32 = 320.0;
-        let left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
-        let right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        let mut left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
+        let mut right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        left_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
+        right_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
         let left_body = [
             "The committee reviewed annual budget totals",
             "and approved new funding for the coming year",
@@ -5487,6 +5564,252 @@ mod tests {
         let bands = build_bands(&spans, &lines, NO_WIDTH_FURNITURE, 300.0);
 
         assert!(matches!(bands.as_slice(), [Band::Content(indices)] if indices.len() == spans.len()));
+    }
+
+    /// Baselines of eight rows of two prose columns: seven lines at a 14pt step and one paragraph
+    /// gap of 24pt after the fourth, so the largest step inside either column is 24pt.
+    const COLUMN_ROW_YS: [f32; 8] = [700.0, 686.0, 672.0, 658.0, 634.0, 620.0, 606.0, 592.0];
+
+    fn column_line(side: &str, row: usize) -> String {
+        format!("{side} column line {row} carries the running prose of the page")
+    }
+
+    fn two_prose_columns() -> Vec<TextSpan> {
+        let mut spans = Vec::new();
+        for (row, y) in COLUMN_ROW_YS.into_iter().enumerate() {
+            spans.push(span_with_width(&column_line("Left", row), 60.0, y, 200.0, 11.0, 11.0));
+            spans.push(span_with_width(&column_line("Right", row), 320.0, y, 190.0, 11.0, 11.0));
+        }
+        spans
+    }
+
+    fn read_in_page_order(mut spans: Vec<TextSpan>) -> Vec<String> {
+        reorder_dense_two_column_page(&mut spans, 612.0);
+        spans.into_iter().map(|span| span.text).collect()
+    }
+
+    fn both_columns() -> Vec<String> {
+        (0..8)
+            .map(|row| column_line("Left", row))
+            .chain((0..8).map(|row| column_line("Right", row)))
+            .collect()
+    }
+
+    fn with_tail(mut order: Vec<String>, at: usize, tail: &[&str]) -> Vec<String> {
+        order.splice(at..at, tail.iter().map(|text| (*text).to_string()));
+        order
+    }
+
+    /// A short line set under the left column belongs after the whole set, not between the halves.
+    #[test]
+    fn a_short_line_under_the_left_column_reads_after_both_columns() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
+
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 16, &["Published by Example Town"])
+        );
+    }
+
+    /// A line under the right column is already last in the page order. It still ends its own band.
+    #[test]
+    fn a_short_line_under_the_right_column_is_a_band_of_its_own() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Published by Example Town",
+            320.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
+        let lines = group_into_lines(&spans, &spans_sorted_top_to_bottom(&spans));
+
+        let bands = build_bands(&spans, &lines, NO_WIDTH_FURNITURE, 300.0);
+
+        assert!(
+            matches!(bands.as_slice(), [Band::Content(rows), Band::Boundary(tail)] if rows.len() == 16 && tail.len() == 1)
+        );
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 16, &["Published by Example Town"])
+        );
+    }
+
+    /// A column that runs on past the other keeps its last line when that line follows at the
+    /// column's own line step.
+    #[test]
+    fn a_longer_left_column_keeps_its_last_line() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Left column runs on by one more line",
+            60.0,
+            592.0 - 14.0,
+            200.0,
+            11.0,
+            11.0,
+        ));
+
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 8, &["Left column runs on by one more line"])
+        );
+    }
+
+    /// A last paragraph that follows the column's own paragraph gap is part of the column.
+    #[test]
+    fn a_last_paragraph_at_the_columns_paragraph_gap_stays_in_its_column() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Left column ends with a short paragraph",
+            60.0,
+            592.0 - 24.0,
+            200.0,
+            11.0,
+            11.0,
+        ));
+
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 8, &["Left column ends with a short paragraph"])
+        );
+    }
+
+    /// A step 0.2 em over the column's largest step is still the column's own spacing.
+    #[test]
+    fn a_step_just_over_the_columns_largest_step_stays_in_its_column() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Left column ends with a short paragraph",
+            60.0,
+            592.0 - 26.2,
+            200.0,
+            11.0,
+            11.0,
+        ));
+
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 8, &["Left column ends with a short paragraph"])
+        );
+    }
+
+    /// A step 0.4 em over the column's largest step sets the line apart from the columns.
+    #[test]
+    fn a_step_clearly_over_the_columns_largest_step_leaves_the_column() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 28.4,
+            120.0,
+            11.0,
+            11.0,
+        ));
+
+        assert_eq!(
+            read_in_page_order(spans),
+            with_tail(both_columns(), 16, &["Published by Example Town"])
+        );
+    }
+
+    /// A caption with text of the other column beside it is not below the columns.
+    #[test]
+    fn a_line_with_text_beside_it_stays_in_its_column() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Left caption of the figure",
+            60.0,
+            592.0 - 36.0,
+            150.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column continues beside it",
+            320.0,
+            592.0 - 36.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
+
+        let expected: Vec<String> = (0..8)
+            .map(|row| column_line("Left", row))
+            .chain(["Left caption of the figure".to_string()])
+            .chain((0..8).map(|row| column_line("Right", row)))
+            .chain(["Right column continues beside it".to_string()])
+            .collect();
+        assert_eq!(read_in_page_order(spans), expected);
+    }
+
+    /// A line that the other column's text follows ends no band, however far it is set apart.
+    #[test]
+    fn a_line_followed_by_column_text_stays_in_its_column() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width(
+            "Left column text set far below",
+            60.0,
+            592.0 - 36.0,
+            150.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column resumes lower",
+            320.0,
+            592.0 - 50.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column resumes lower still",
+            320.0,
+            592.0 - 64.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
+
+        let expected: Vec<String> = (0..8)
+            .map(|row| column_line("Left", row))
+            .chain(["Left column text set far below".to_string()])
+            .chain((0..8).map(|row| column_line("Right", row)))
+            .chain([
+                "Right column resumes lower".to_string(),
+                "Right column resumes lower still".to_string(),
+            ])
+            .collect();
+        assert_eq!(read_in_page_order(spans), expected);
+    }
+
+    /// A title above both columns, in the left half, sits far above the first row. Its step is not a
+    /// step of the left column, so it does not hide the tail.
+    #[test]
+    fn a_title_above_both_columns_does_not_hide_the_tail_under_them() {
+        let mut spans = two_prose_columns();
+        spans.push(span_with_width("Town Newsletter", 60.0, 738.0, 100.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
+
+        let mut expected = with_tail(both_columns(), 16, &["Published by Example Town"]);
+        expected.insert(0, "Town Newsletter".to_string());
+        assert_eq!(read_in_page_order(spans), expected);
     }
 
     /// Five body lines vote for the gutter near 310 and a running head split around its page

@@ -20,6 +20,9 @@ pub mod translation;
 #[cfg(feature = "captioning")]
 pub mod captioning;
 
+#[cfg(feature = "classification")]
+pub mod image_classification;
+
 #[cfg(feature = "qr-codes")]
 pub mod qr;
 
@@ -28,6 +31,24 @@ pub mod ner;
 
 #[cfg(feature = "redaction")]
 pub mod redaction;
+
+/// Map an [`ExtractedImage::format`](crate::types::ExtractedImage::format) string onto a
+/// MIME type the VLM call accepts.
+///
+/// Shared by the captioning and image-classification processors: both hand raw image
+/// bytes to the same `llm::region_extractor` entry point.
+#[cfg(any(feature = "captioning", feature = "classification"))]
+pub(super) fn mime_for_format(format: &str) -> &'static str {
+    match format.to_ascii_lowercase().as_str() {
+        "jpeg" | "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "tiff" | "tif" => "image/tiff",
+        _ => "image/png",
+    }
+}
 
 /// A built-in processor's display name paired with its registration function.
 type BuiltinRegistration = (&'static str, fn() -> crate::Result<()>);
@@ -108,6 +129,11 @@ fn register_captioning() -> crate::Result<()> {
     register_builtin_processor(std::sync::Arc::new(captioning::CaptioningProcessor))
 }
 
+#[cfg(feature = "classification")]
+fn register_image_classification() -> crate::Result<()> {
+    register_builtin_processor(std::sync::Arc::new(image_classification::ImageClassificationProcessor))
+}
+
 #[cfg(feature = "qr-codes")]
 fn register_qr() -> crate::Result<()> {
     register_builtin_processor(std::sync::Arc::new(qr::QrCodeProcessor))
@@ -152,6 +178,8 @@ pub fn register_builtin() -> crate::Result<()> {
     entries.push(("translation", register_translation));
     #[cfg(feature = "captioning")]
     entries.push(("captioning", register_captioning));
+    #[cfg(feature = "classification")]
+    entries.push(("image-classification", register_image_classification));
     #[cfg(feature = "qr-codes")]
     entries.push(("qr-codes", register_qr));
     #[cfg(feature = "ner")]

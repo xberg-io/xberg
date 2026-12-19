@@ -251,6 +251,7 @@ fn should_put_the_layer_first_on_the_noise_page_of_a_whole_document_run_only() {
         super::document::PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[verdict(1, false), verdict(2, true)],
         0,
@@ -633,7 +634,7 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
         }
     };
     let with_title = run(TITLE).await;
-    let with_ocr_words = run("a b c").await;
+    let with_ocr_words = run("A B C").await;
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     let expected = format!("{TITLE}\n\n{NOISY}");
@@ -645,9 +646,8 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
         "the structured document holds the layer"
     );
     assert_eq!(
-        with_ocr_words.0,
-        format!("a b c\n\n{NOISY}"),
-        "a wider OCR row cannot certify the native row without geometry"
+        with_ocr_words.0, NOISY,
+        "a layer whose words the OCR text already holds stays as the OCR text"
     );
 }
 
@@ -685,6 +685,7 @@ fn should_put_the_layer_on_the_later_of_two_identical_ocr_pages() {
         super::document::PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[verdict(0), verdict(1)],
         0,
@@ -712,6 +713,7 @@ fn should_put_the_layer_on_the_later_of_two_identical_ocr_pages() {
         super::document::PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[verdict(1)],
         0,
@@ -771,8 +773,10 @@ fn misread_longest_word(line: &str) -> String {
 
 fn layer_first_fixture(layer: &str) -> super::document::LayerFirst {
     super::document::LayerFirst {
+        band_rule: false,
         lines: layer.to_string(),
         lost_glyphs: 0,
+        source_layer: String::new(),
         misread_ocr_rows: Vec::new(),
     }
 }
@@ -1016,6 +1020,7 @@ fn merge_at_rows(layer: &[&str], ocr: &str, ocr_rows: &[usize]) -> String {
         super::document::PageLayers {
             lines: &layers,
             boxes: &boxes,
+            band_kept: &[],
         },
         &[],
         0,

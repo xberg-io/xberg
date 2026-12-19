@@ -304,11 +304,12 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
-        /// Write results as each window of inputs finishes instead of after the whole batch.
+        /// Write results as they finish instead of after the whole batch; URL inputs arrive in windows.
         ///
         /// With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}`
-        /// object per line, then a final `{"summary": ...}` line. With `--format text` documents print as
-        /// they finish. Peak memory is bounded by one window of results; TOON is not supported.
+        /// object per line in completion order (URL inputs and recursive document-URL following deliver in
+        /// windows), then a final `{"summary": ...}` line. With `--format text`
+        /// documents print as they finish. Peak memory is bounded by the inputs in flight; TOON is not supported.
         #[arg(long)]
         stream: bool,
 

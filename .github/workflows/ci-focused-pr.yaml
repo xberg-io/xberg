@@ -8,6 +8,7 @@ on:
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
       - ".github/actions/setup-onnx-runtime/**"
+      - ".github/actions/setup-layout-models/**"
       # The word check installs its system libraries with a local action, which runs the scripts of the
       # second folder, so a change to either runs the check. ~keep
       - ".github/actions/**"
@@ -38,6 +39,8 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/run-focused-pr-tests.sh"
+      - "scripts/ci/rust/verify-layout-models.sh"
+      - "scripts/ci/rust/test-verify-layout-models.sh"
       # The word check reads these, so a change to one of them runs the check on every document. ~keep
       - ".github/workflows/ci-corpus-baseline.yaml"
       - "mise-tasks/corpus.toml"
@@ -157,7 +160,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages]
+        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages, pdf-regression-pages-ocr]
         # ~keep The public test documents a suite reads. A suite that names some gets the test_documents
         # submodule, because the fetch action reads test_documents/corpus.lock.json from it.
         include:
@@ -178,6 +181,9 @@ jobs:
               vendored/docling/docx/table_with_equations.docx
               pptx/powerpoint_sample.pptx
           - suite: pdf-regression-pages
+            documents: |
+              pdf/regression_pages/**
+          - suite: pdf-regression-pages-ocr
             documents: |
               pdf/regression_pages/**
     steps:
@@ -222,13 +228,21 @@ jobs:
           verify-linux-archive: "true"
 
       - name: Setup ONNX Runtime for PDF table paint tests
-        if: matrix.suite == 'pdf-table-paint'
+        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-regression-pages-ocr'
         uses: ./.github/actions/setup-onnx-runtime
         with:
           verify-linux-archive: "true"
 
+      - name: Stage the layout models for the OCR regression pages
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        uses: ./.github/actions/setup-layout-models
+
+      - name: Check that a partial or corrupt layout model cache fails the suite
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        run: bash scripts/ci/rust/test-verify-layout-models.sh
+
       - name: Install OCR build dependencies and pinned English data
-        if: matrix.suite == 'pdf-ocr'
+        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-regression-pages-ocr'
         shell: bash
         run: |
           sudo apt-get update
@@ -497,7 +511,10 @@ jobs:
           if-no-files-found: ignore
 
   # The only job of this workflow that writes to GitHub. It runs after a red word check too, because a lost word is
-  # what it reports, and only for a push that selected documents. It shares its queue with the nightly report. ~keep
+  # what it reports. It runs for every push that read documents, whether it selected some or read the full corpus.
+  # Every push report only adds, whatever its scope: it files new groups, and the nightly report updates and closes.
+  # A push never comments on or closes existing groups or run issues. It shares its queue with the nightly
+  # report. ~keep
   corpus-report:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
@@ -508,6 +525,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read # the report reads the creation time of the run, which names the night
       contents: read
       issues: write
     concurrency:
