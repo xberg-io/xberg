@@ -1,7 +1,5 @@
 //! Binary DXF value reader: group codes with typed binary values after the sentinel.
 
-use super::MAX_RAW_TEXT_BYTES;
-
 pub(super) const BINARY_DXF_PREAMBLE_BYTES: usize = 22;
 const EXTENDED_CODE_MARKER: u8 = 0xFF;
 
@@ -50,6 +48,8 @@ pub(super) fn binary_value_kind(code: i32) -> Option<BinaryValue> {
 /// Reads binary DXF pairs, rendering each value as the text an ASCII file would hold so the
 /// entity layer sees one representation. R13 and later write every group code as a 16-bit
 /// integer; R12 writes one byte, or `0xFF` and a 16-bit code for codes of 255 and above.
+/// A string value is passed whole, as the ASCII reader does, so the entity layer's own cap
+/// cuts it and reports the cut.
 pub(super) struct BinaryReader<'a> {
     data: &'a [u8],
     position: usize,
@@ -111,7 +111,7 @@ impl<'a> BinaryReader<'a> {
                     return BinaryNext::Truncated;
                 };
                 self.position += length + 1;
-                self.value.extend_from_slice(&rest[..length.min(MAX_RAW_TEXT_BYTES)]);
+                self.value.extend_from_slice(&rest[..length]);
                 return BinaryNext::Pair(code);
             }
             BinaryValue::Int16 => self

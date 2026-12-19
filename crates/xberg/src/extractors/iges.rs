@@ -15,7 +15,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::core::mime::{IGES_MIME_TYPE, looks_like_iges};
+use crate::core::mime::{IGES_MIME_TYPE, looks_like_iges, trim_iges_tail};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
@@ -24,6 +24,9 @@ use crate::types::metadata::Metadata;
 use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+mod names;
+use names::{GENERAL_NOTE_NAME, entity_name, units_name};
 
 const WARNING_SOURCE: &str = "iges";
 const RECORD_BYTES: usize = 80;
@@ -47,7 +50,6 @@ const NOTE_FIELDS_BEFORE_TEXT: usize = 11;
 const GENERAL_NOTE: u32 = 212;
 const PROPERTY: u32 = 406;
 const PROPERTY_NAME_FORM: u32 = 15;
-const GENERAL_NOTE_NAME: &str = "General Note";
 const PROPERTY_NAME_KIND: &str = "Property Name";
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +59,7 @@ struct IgesLimits {
     max_listed_texts: usize,
     max_text_bytes: usize,
     max_text_candidates: usize,
+    max_parameter_records: usize,
 }
 
 impl IgesLimits {
@@ -67,6 +70,7 @@ impl IgesLimits {
             max_listed_texts: MAX_LISTED_TEXTS,
             max_text_bytes: MAX_TEXT_BYTES,
             max_text_candidates: MAX_TEXT_CANDIDATES,
+            max_parameter_records: MAX_PARAMETER_RECORDS,
         }
     }
 }
@@ -234,7 +238,16 @@ impl<'a> ParamReader<'a> {
         self.skip_spaces();
         if let Some((length, prefix)) = self.hollerith_length() {
             let start = self.position + prefix;
-            let end = start.saturating_add(length).min(data.len());
+            let declared_end = start.saturating_add(length);
+            // A length past the data cannot be honoured; the text then ends at the record delimiter.
+            let end = if declared_end > data.len() {
+                data[start..]
+                    .iter()
+                    .position(|byte| *byte == self.record)
+                    .map_or(data.len(), |offset| start + offset)
+            } else {
+                declared_end
+            };
             self.position = end;
             self.finish_value();
             return Some(&data[start.min(end)..end]);
@@ -297,84 +310,6 @@ fn parse_global(data: &[u8]) -> (GlobalSection, Delimiters) {
         fields.push(decode_field(value));
     }
     (GlobalSection { fields }, Delimiters { parameter, record })
-}
-
-fn entity_name(kind: u32) -> Option<&'static str> {
-    Some(match kind {
-        100 => "Circular Arc",
-        102 => "Composite Curve",
-        104 => "Conic Arc",
-        106 => "Copious Data",
-        108 => "Plane",
-        110 => "Line",
-        112 => "Parametric Spline Curve",
-        114 => "Parametric Spline Surface",
-        116 => "Point",
-        118 => "Ruled Surface",
-        120 => "Surface of Revolution",
-        122 => "Tabulated Cylinder",
-        123 => "Direction",
-        124 => "Transformation Matrix",
-        125 => "Flash",
-        126 => "Rational B-Spline Curve",
-        128 => "Rational B-Spline Surface",
-        130 => "Offset Curve",
-        140 => "Offset Surface",
-        141 => "Boundary",
-        142 => "Curve on a Parametric Surface",
-        143 => "Bounded Surface",
-        144 => "Trimmed Surface",
-        186 => "Manifold Solid B-Rep Object",
-        202 => "Angular Dimension",
-        206 => "Diameter Dimension",
-        208 => "Flag Note",
-        210 => "General Label",
-        212 => GENERAL_NOTE_NAME,
-        214 => "Leader (Arrow)",
-        216 => "Linear Dimension",
-        218 => "Ordinate Dimension",
-        220 => "Point Dimension",
-        222 => "Radius Dimension",
-        228 => "General Symbol",
-        230 => "Sectioned Area",
-        308 => "Subfigure Definition",
-        310 => "Text Font Definition",
-        312 => "Text Display Template",
-        314 => "Color Definition",
-        322 => "Attribute Table Definition",
-        402 => "Associativity Instance",
-        404 => "Drawing",
-        406 => "Property",
-        408 => "Singular Subfigure Instance",
-        410 => "View",
-        412 => "Rectangular Array Subfigure Instance",
-        414 => "Circular Array Subfigure Instance",
-        416 => "External Reference",
-        420 => "Network Subfigure Instance",
-        430 => "Solid Instance",
-        502 => "Vertex",
-        504 => "Edge",
-        508 => "Loop",
-        510 => "Face",
-        514 => "Shell",
-        _ => return None,
-    })
-}
-
-fn units_name(flag: u32) -> Option<&'static str> {
-    Some(match flag {
-        1 => "inches",
-        2 => "millimeters",
-        4 => "feet",
-        5 => "miles",
-        6 => "meters",
-        7 => "kilometers",
-        8 => "mils",
-        9 => "microns",
-        10 => "centimeters",
-        11 => "microinches",
-        _ => return None,
-    })
 }
 
 #[derive(Debug, Clone)]
@@ -497,7 +432,7 @@ struct Collected<'a> {
     unknown_sections: usize,
     counts: SectionCounts,
     terminate: Option<SectionCounts>,
-    pending_directory: Option<&'a [u8]>,
+    pending_directory: Option<(&'a [u8], u32)>,
 }
 
 impl<'a> Collected<'a> {
@@ -556,6 +491,30 @@ impl<'a> Collected<'a> {
         });
     }
 
+    /// Directory entries are two records, an odd sequence number and the even one after it.
+    fn add_directory_record(&mut self, record: &'a [u8], limits: &IgesLimits) {
+        let Some(sequence) = parse_uint(record.get(SECTION_COLUMN + 1..).unwrap_or_default()) else {
+            self.malformed += 1;
+            return;
+        };
+        if let Some((first, first_sequence)) = self.pending_directory.take() {
+            if first_sequence.checked_add(1) == Some(sequence) {
+                if directory_field(first, 0) == directory_field(record, 0) {
+                    self.add_directory_pair(first, record, limits);
+                } else {
+                    self.malformed += 1;
+                }
+                return;
+            }
+            self.malformed += 1;
+        }
+        if sequence % 2 == 1 {
+            self.pending_directory = Some((record, sequence));
+        } else {
+            self.malformed += 1;
+        }
+    }
+
     fn add_record(&mut self, record: &'a [u8], limits: &IgesLimits) {
         if record.len() <= SECTION_COLUMN {
             self.malformed += 1;
@@ -584,10 +543,7 @@ impl<'a> Collected<'a> {
             }
             b'D' => {
                 self.counts.directory += 1;
-                match self.pending_directory.take() {
-                    Some(first) => self.add_directory_pair(first, record, limits),
-                    None => self.pending_directory = Some(record),
-                }
+                self.add_directory_record(record, limits);
             }
             b'P' => {
                 self.counts.parameter += 1;
@@ -595,7 +551,7 @@ impl<'a> Collected<'a> {
                     self.malformed += 1;
                     return;
                 };
-                if self.parameters.lines.len() >= MAX_PARAMETER_RECORDS {
+                if self.parameters.lines.len() >= limits.max_parameter_records {
                     self.parameter_overflow += 1;
                     return;
                 }
@@ -706,8 +662,8 @@ impl<'a> Collected<'a> {
         }
         if self.parameter_overflow > 0 {
             warnings.push(format!(
-                "{} parameter records were not read after the limit of {MAX_PARAMETER_RECORDS}",
-                self.parameter_overflow
+                "{} parameter records were not read after the limit of {}",
+                self.parameter_overflow, limits.max_parameter_records
             ));
         }
         if !self.parameters.sorted && self.candidate_total > 0 {
@@ -744,10 +700,60 @@ fn parse_iges(content: &[u8], limits: &IgesLimits) -> Result<IgesSummary> {
         ));
     }
     let mut collected = Collected::new();
-    for record in Records::new(content) {
+    for record in Records::new(trim_iges_tail(content)) {
         collected.add_record(record, limits);
     }
     Ok(collected.finish(limits))
+}
+
+/// The units name for the flag in global field 14, or the name in field 15 when the flag is 3
+/// (user-defined) or unknown.
+fn resolved_units(global: &GlobalSection) -> Option<&str> {
+    global
+        .field(14)
+        .and_then(|flag| flag.parse::<u32>().ok())
+        .and_then(units_name)
+        .or_else(|| global.field(15))
+}
+
+/// Reads an IGES date, `YYMMDD` or `YYYYMMDD`, optionally followed by `.HHNN` or `.HHNNSS`, as
+/// `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`. A two-digit year of 80 or more is 19xx.
+fn iges_date(text: &str) -> Option<String> {
+    let (date, time) = match text.split_once('.') {
+        Some((date, time)) => (date, Some(time)),
+        None => (text, None),
+    };
+    let all_digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    if !all_digits(date) {
+        return None;
+    }
+    let number = |part: &str| part.parse::<u32>().ok();
+    let (year, rest) = match date.len() {
+        8 => (number(&date[..4])?, &date[4..]),
+        6 => {
+            let year = number(&date[..2])?;
+            (if year >= 80 { 1900 + year } else { 2000 + year }, &date[2..])
+        }
+        _ => return None,
+    };
+    let (month, day) = (number(&rest[..2])?, number(&rest[2..4])?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let Some(time) = time.filter(|time| !time.is_empty()) else {
+        return Some(format!("{year:04}-{month:02}-{day:02}"));
+    };
+    if !all_digits(time) || (time.len() != 4 && time.len() != 6) {
+        return None;
+    }
+    let (hour, minute) = (number(&time[..2])?, number(&time[2..4])?);
+    let second = if time.len() == 6 { number(&time[4..6])? } else { 0 };
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}"
+    ))
 }
 
 fn header_entries(summary: &IgesSummary) -> Vec<(String, String)> {
@@ -764,12 +770,7 @@ fn header_entries(summary: &IgesSummary) -> Vec<(String, String)> {
     push("Preprocessor", global.field(6));
     push("Receiver product", global.field(12));
     push("Model scale", global.field(13));
-    let units = global
-        .field(14)
-        .and_then(|flag| flag.parse::<u32>().ok())
-        .and_then(units_name)
-        .or_else(|| global.field(15));
-    push("Units", units);
+    push("Units", resolved_units(global));
     push("Author", global.field(21));
     push("Organization", global.field(22));
     push("Specification version", global.field(23));
@@ -839,7 +840,7 @@ fn build_document(summary: &IgesSummary) -> InternalDocument {
         "file_name": global.field(4),
         "system": global.field(5),
         "units": global.field(14),
-        "units_name": global.field(15),
+        "units_name": resolved_units(global),
         "author": global.field(21),
         "organization": global.field(22),
         "entity_count": summary.entity_total,
@@ -849,7 +850,10 @@ fn build_document(summary: &IgesSummary) -> InternalDocument {
     let mut metadata = Metadata {
         title: global.field(3).map(str::to_string),
         authors: global.field(21).map(|author| vec![author.to_string()]),
-        created_at: global.field(25).or_else(|| global.field(18)).map(str::to_string),
+        created_at: global
+            .field(25)
+            .and_then(iges_date)
+            .or_else(|| global.field(18).and_then(iges_date)),
         ..Default::default()
     };
     metadata.additional.insert(Cow::Borrowed("iges_summary"), iges_summary);
