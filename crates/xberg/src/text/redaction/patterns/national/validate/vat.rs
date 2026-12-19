@@ -404,6 +404,10 @@ mod tests {
         ("IE6433435F", ie),
         ("IE1234567FA", ie),
         ("IE8Z49389K", ie),
+        ("IE8+49389K", ie),
+        ("IE8*49389K", ie),
+        ("IE5+12345F", ie),
+        ("IE5*12345F", ie),
         ("LU15027442", lu),
         ("EL094259216", gr),
         ("HR33392005961", hr),
@@ -417,10 +421,17 @@ mod tests {
         ("BG7512310019", bg),
         ("BG1234567893", bg),
         ("BG1234567892", bg),
+        ("BG0000012346", bg),
+        ("BG0000012343", bg),
+        ("BG0001012346", bg),
+        ("BG0000412341", bg),
+        ("BG0000612340", bg),
         ("RO18547290", ro),
         ("LT119511515", lt),
         ("LV40003521600", lv),
         ("LV01019012345", lv),
+        ("LV01010021234", lv),
+        ("LV29020021234", lv),
         ("LV32123456789", lv),
         ("EE100931558", ee),
         ("MT11679112", mt),
@@ -451,21 +462,29 @@ mod tests {
         ("SE556188840501", se),
         ("IE6433435G", ie),
         ("IE8Z49389F", ie),
+        ("IE8+49389F", ie),
+        ("IE8*49389F", ie),
+        ("IE5+12345G", ie),
+        ("IE5*12345G", ie),
         ("LU15027443", lu),
         ("EL094259217", gr),
         ("HR33392005962", hr),
         ("CZ25123892", cz),
         ("CZ540101123", cz),
+        ("CZ610101123", cz),
         ("SK2022749618", sk),
         ("HU12892313", hu),
         ("SI15012558", si),
         ("BG175074753", bg),
         ("BG1234567891", bg),
+        ("BG0000812340", bg),
         ("RO18547291", ro),
         ("LT119511516", lt),
         ("LV40003521601", lv),
         ("LV31139012345", lv),
         ("LV01019032345", lv),
+        ("LV29020011234", lv),
+        ("LV33019012345", lv),
         ("EE100931559", ee),
         ("MT11679113", mt),
         ("CY10259033Q", cy),
@@ -497,5 +516,47 @@ mod tests {
     fn greece_accepts_both_prefixes() {
         assert!(gr("EL094259216"));
         assert!(gr("GR094259216"));
+    }
+
+    #[test]
+    fn a_pre_2013_irish_number_rebuilds_the_new_layout_for_either_special_character() {
+        // `d S nnnnn L` is checked as `0 nnnnn d L`; the second character is a letter, `+` or `*`.
+        for second in ['A', 'Z', '+', '*'] {
+            assert!(ie(&format!("IE8{second}49389K")), "{second}");
+            assert!(!ie(&format!("IE8{second}49389L")), "{second}");
+        }
+        assert!(!ie("IE8+4938K"));
+        assert!(!ie("IE8-49389K"));
+    }
+
+    #[test]
+    fn latvia_reads_the_century_digit_and_the_leap_year_of_the_birth_date() {
+        assert!(lv("LV01010021234"));
+        assert!(lv("LV29020021234"));
+        assert!(!lv("LV29020011234"));
+        assert!(!lv("LV33019012345"));
+        assert!(!lv("LV01010031234"));
+    }
+
+    #[test]
+    fn a_nine_digit_czech_number_starting_with_six_is_not_a_birth_number() {
+        assert!(cz("CZ530101123"));
+        assert!(!cz("CZ610101123"));
+    }
+
+    #[test]
+    fn bulgaria_accepts_each_ten_digit_scheme_on_its_own_and_rejects_an_unissuable_check() {
+        // Computed with the weights in the doc comment of `bg`; each vector satisfies one scheme only.
+        assert!(bg("BG0000012346"), "foreign person");
+        assert!(bg("BG0000012343"), "other number");
+        assert!(bg("BG0001012346"), "EGN");
+        // 11 minus a sum of 1 modulo 11 is 10, which no digit equals; a sum of 10 gives 1; a sum of
+        // 0 gives 11, read as 0.
+        assert!(!bg("BG0000812340"));
+        assert!(bg("BG0000412341"));
+        assert!(bg("BG0000612340"));
+        // A changed last digit satisfies none of the schemes.
+        assert!(!bg("BG0000012347"));
+        assert!(!bg("BG0001012345"));
     }
 }

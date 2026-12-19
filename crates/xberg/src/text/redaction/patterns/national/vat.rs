@@ -234,13 +234,26 @@ mod tests {
     fn personal_and_older_layouts_are_found() {
         assert_eq!(found("VAT IE8Z49389K", "IE").len(), 1);
         assert_eq!(found("VAT IE8Z49389F", "IE").len(), 0);
+        assert_eq!(found("VAT IE8+49389K", "IE").len(), 1);
+        assert_eq!(found("VAT IE8*49389K", "IE").len(), 1);
+        assert_eq!(found("VAT IE8+49389L", "IE").len(), 0);
+        assert_eq!(found("VAT IE8*49389L", "IE").len(), 0);
         assert_eq!(found("VAT CZ530101123", "CZ").len(), 1);
         assert_eq!(found("VAT CZ540101123", "CZ").len(), 0);
+        assert_eq!(found("VAT CZ610101123", "CZ").len(), 0);
         assert_eq!(found("VAT BG1234567893", "BG").len(), 1);
         assert_eq!(found("VAT BG1234567892", "BG").len(), 1);
         assert_eq!(found("VAT BG1234567891", "BG").len(), 0);
+        assert_eq!(found("VAT BG0000012346", "BG").len(), 1);
+        assert_eq!(found("VAT BG0000012343", "BG").len(), 1);
+        assert_eq!(found("VAT BG0001012346", "BG").len(), 1);
+        assert_eq!(found("VAT BG0000812340", "BG").len(), 0);
         assert_eq!(found("VAT LV01019012345", "LV").len(), 1);
         assert_eq!(found("VAT LV31139012345", "LV").len(), 0);
+        assert_eq!(found("VAT LV01010021234", "LV").len(), 1);
+        assert_eq!(found("VAT LV29020021234", "LV").len(), 1);
+        assert_eq!(found("VAT LV29020011234", "LV").len(), 0);
+        assert_eq!(found("VAT LV33019012345", "LV").len(), 0);
     }
 
     #[test]
