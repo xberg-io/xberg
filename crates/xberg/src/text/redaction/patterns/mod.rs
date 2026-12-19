@@ -15,6 +15,7 @@
 //! keeping the same coverage envelope.
 
 pub mod credit_card;
+pub mod date_of_birth;
 pub mod email;
 pub mod iban;
 pub mod ip_address;
@@ -157,12 +158,12 @@ pub(super) fn visit_category_in<'s, E>(
     match category {
         PiiCategory::CreditCard => credit_card::visit_matches(text, candidate, eligible),
         PiiCategory::Email => email::visit_matches(text, candidate, eligible),
-        PiiCategory::Phone => phone::visit_matches(text, candidate, eligible),
+        PiiCategory::Phone => phone::visit_matches(text, countries, candidate, eligible),
         PiiCategory::Ssn => ssn::visit_matches(text, candidate, eligible),
         PiiCategory::IpAddress => ip_address::visit_matches(text, candidate, eligible),
         PiiCategory::Iban => iban::visit_matches(text, candidate, eligible),
         PiiCategory::SwiftBic => swift_bic::visit_matches(text, candidate, eligible),
-        PiiCategory::PostalCode => postal_code::visit_matches(text, candidate, eligible),
+        PiiCategory::PostalCode => postal_code::visit_matches(text, countries, candidate, eligible),
         PiiCategory::NationalId
         | PiiCategory::TaxId
         | PiiCategory::SocialSecurityId
@@ -171,11 +172,8 @@ pub(super) fn visit_category_in<'s, E>(
         | PiiCategory::PassportNumber
         | PiiCategory::DriverLicense
         | PiiCategory::VatId => national::visit_matches(text, category, countries, candidate, eligible, scratch),
-        PiiCategory::Person
-        | PiiCategory::Organization
-        | PiiCategory::Location
-        | PiiCategory::DateOfBirth
-        | PiiCategory::Custom(_) => Ok(()),
+        PiiCategory::DateOfBirth => date_of_birth::visit_matches(text, countries, candidate, eligible),
+        PiiCategory::Person | PiiCategory::Organization | PiiCategory::Location | PiiCategory::Custom(_) => Ok(()),
     }
 }
 
