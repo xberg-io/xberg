@@ -16,7 +16,7 @@ use regex::Regex;
 static RE_BIRTH_NUMBER: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{6}/?[0-9]{3,4}\b").expect("birth number regex compiles"));
 
-const BIRTH_NUMBER_KEYWORDS: &[&str] = &["rodné číslo", "rodne cislo", "RČ", "birth number"];
+const BIRTH_NUMBER_KEYWORDS: &[&str] = &["rodné číslo", "RODNÉ ČÍSLO", "rodne cislo", "RČ", "rč", "birth number"];
 
 /// Czech detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
@@ -61,6 +61,18 @@ mod tests {
                 Some("cz.birth_number".to_string())
             )]
         );
+    }
+
+    #[test]
+    fn birth_number_keyword_matches_in_capitals() {
+        for text in [
+            "RODNÉ ČÍSLO: 850512/3451",
+            "RODNE CISLO: 850512/3451",
+            "Rč 850512/3451",
+            "rč 850512/3451",
+        ] {
+            assert_eq!(texts(text), vec!["850512/3451"], "{text}");
+        }
     }
 
     #[test]
