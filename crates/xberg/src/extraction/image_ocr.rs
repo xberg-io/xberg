@@ -38,6 +38,13 @@ pub(crate) mod embedded_rows;
 ))]
 pub(crate) mod pdf_gap;
 
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+mod read_union;
+
+/// Two stamps closer than this, in pixels per inch, read a picture the same way.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+const SECOND_READ_MIN_DPI_GAP: f64 = 0.5;
+
 /// Images queued for one OCR read: every occurrence of the same image bytes, the bytes
 /// themselves, and the per-image `OcrConfig` clone (output format/acceleration/security limits
 /// applied) to hand the backend, and the backend the batch resolved to.
@@ -50,6 +57,9 @@ struct PendingOcrTask {
     indices: Vec<usize>,
     data: bytes::Bytes,
     config: crate::core::config::OcrConfig,
+    /// The config of a second read at the resolution of the smallest text of the picture, when
+    /// that differs from the resolution of `config`. The words it adds are kept in the result.
+    second_read: Option<crate::core::config::OcrConfig>,
     backend: ResolvedOcrBackend,
 }
 
@@ -312,16 +322,23 @@ fn build_pending_ocr_tasks(
         // The PDF states the placed size of a picture on a page: the read takes that resolution
         // whatever the config sets, unless the glyphs imply a lower one, and a resolution the
         // caller states still wins. ~keep
-        let read_dpi =
-            placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config, builtin_tesseract));
-        let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, read_dpi).into_owned();
-        ocr_config_clone.inherit_output_format(&config.output_format);
-        ocr_config_clone.acceleration = acceleration.clone();
+        let (read_dpi, small_dpi) = placed_dpi
+            .map(|placed| read_resolution(&image.data, placed, ocr_config, builtin_tesseract))
+            .unwrap_or((None, None));
+        let second_dpi =
+            small_dpi.filter(|small| read_dpi.is_none_or(|first| (small - first).abs() > SECOND_READ_MIN_DPI_GAP));
+        let read_config = |dpi: Option<f64>| {
+            let mut clone = crate::core::config::ocr::with_source_dpi(ocr_config, dpi).into_owned();
+            clone.inherit_output_format(&config.output_format);
+            clone.acceleration = acceleration.clone();
+            clone
+        };
         groups.entry(key).or_default().push(pending.len());
         pending.push_back(PendingOcrTask {
             indices: vec![idx],
             data: image.data.clone(),
-            config: ocr_config_clone,
+            config: read_config(read_dpi),
+            second_read: second_dpi.map(|dpi| read_config(Some(dpi))),
             backend: backend.clone(),
         });
     }
@@ -345,16 +362,21 @@ fn build_pending_ocr_tasks(
 /// stamped, and a raster that the read passes through unchanged is never normalized, so it is
 /// always stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
 /// shrink either refuses a large figure outright or reads its small text too coarsely. ~keep
+///
+/// The answer is a pair: the resolution of the first read (from the median letter) and the
+/// resolution the smallest text of the picture implies. A picture with one text size gives the
+/// same value twice. Small labels beside large words are lost at the first one, so the caller
+/// reads at the second too when the two differ.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn read_resolution(
     data: &[u8],
     placed_dpi: f64,
     ocr_config: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
-) -> Option<f64> {
+) -> (Option<f64>, Option<f64>) {
     let limits = ocr_config.security_limits.clone().unwrap_or_default();
     let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
-        return Some(placed_dpi);
+        return (Some(placed_dpi), Some(placed_dpi));
     };
     let selected = ocr_config
         .tesseract_config
@@ -363,14 +385,16 @@ fn read_resolution(
     let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
     let available = limits.max_content_size.saturating_sub(retained) as u64;
     let bounded = |target_dpi| {
-        crate::image::preprocessing::bounded_unknown_raster_dpi(
+        crate::image::preprocessing::bounded_picture_stamps_dpi(
             rgb.as_raw(),
             rgb.width() as usize,
             rgb.height() as usize,
             target_dpi,
             available,
         )
-        .map_or(placed_dpi, |implied| placed_dpi.min(implied))
+        .map_or((placed_dpi, placed_dpi), |(first, small)| {
+            (placed_dpi.min(first), placed_dpi.min(small))
+        })
     };
     // Only the built-in Tesseract backend applies the density and preprocessing logic below. A
     // backend that a caller registers keeps the placed resolution bounded by the glyphs alone. ~keep
@@ -379,10 +403,11 @@ fn read_resolution(
             || crate::types::ImagePreprocessingConfig::default().target_dpi,
             |p| p.target_dpi,
         );
-        return Some(bounded(target_dpi));
+        let (first, small) = bounded(target_dpi);
+        return (Some(first), Some(small));
     }
     if crate::extraction::image::resolve_known_source_dpi(None, data, rgb.width(), rgb.height()).is_some() {
-        return None;
+        return (None, None);
     }
     // The read goes to a backend that receives no `ExtractionConfig`, so its resize runs with the
     // default image settings whatever the caller set. The decision here takes the same settings
@@ -398,22 +423,72 @@ fn read_resolution(
         ocr_config.effective_tessdata_model(),
     );
     let dpi_config = crate::ocr::processor::ocr_dpi_config(decided.as_deref().unwrap_or(&default_preprocessing), None);
-    let dpi = bounded(dpi_config.target_dpi);
+    let (first, small) = bounded(dpi_config.target_dpi);
     if decided.is_none() {
-        return Some(dpi);
+        return (Some(first), Some(small));
     }
-    let (width, height) =
-        crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
-    (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
+    let unshrunk = |dpi: f64| {
+        let (width, height) =
+            crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
+        (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
+    };
+    (unshrunk(first), unshrunk(small))
+}
+
+/// One read of a picture with the backend of the task, and whether its content is assembled rows.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+async fn read_picture(
+    resolved: &ResolvedOcrBackend,
+    backend: &dyn crate::plugins::OcrBackend,
+    repair_rows: bool,
+    image_data: &[u8],
+    ocr_config: &crate::core::config::OcrConfig,
+) -> (crate::Result<ExtractedDocument>, bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let row_backend = resolved.builtin_tesseract.as_ref().filter(|_| repair_rows);
+    #[cfg(target_arch = "wasm32")]
+    let row_backend: Option<()> = {
+        let _ = (repair_rows, resolved);
+        None
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut ocr_result = match row_backend {
+        Some(tesseract) => {
+            tesseract
+                .process_embedded_image_for_publication(image_data, ocr_config)
+                .await
+        }
+        None => backend.process_image(image_data, ocr_config).await,
+    };
+    #[cfg(target_arch = "wasm32")]
+    let mut ocr_result = backend.process_image(image_data, ocr_config).await;
+    let assembled = if row_backend.is_some()
+        && let Ok(result) = &mut ocr_result
+        && let Some(rows) = match ocr_config.output_format {
+            Some(crate::core::config::OutputFormat::Plain) => embedded_rows::assemble_plain(result),
+            Some(crate::core::config::OutputFormat::Html) => embedded_rows::assemble_html(result),
+            _ => embedded_rows::assemble(result),
+        } {
+        result.content = rows;
+        true
+    } else {
+        false
+    };
+    (ocr_result, assembled)
 }
 
 /// Spawn one OCR task onto `join_set`, reading with the backend the task was prepared with.
+///
+/// A task with a second read reads the picture again at the second resolution and adds the words
+/// the first read lacks. The first read stands whole when the second one fails, and the failure
+/// keeps the extraction out of the cache: its text is not the complete one.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: PendingOcrTask, repair_rows: bool) {
     let PendingOcrTask {
         indices,
         data: image_data,
         config: ocr_config,
+        second_read,
         backend: resolved,
     } = task;
     let worker = async move {
@@ -421,39 +496,16 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             Ok(backend) => backend,
             Err(error) => return (indices, Err(error), false),
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let row_backend = resolved.builtin_tesseract.filter(|_| repair_rows);
-        #[cfg(target_arch = "wasm32")]
-        let row_backend: Option<()> = {
-            let _ = (repair_rows, resolved);
-            None
-        };
         let limits = ocr_config.security_limits.clone().unwrap_or_default();
         let image_data = crate::extraction::image_decode::flatten_alpha_for_ocr(&image_data, &limits);
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut ocr_result = match &row_backend {
-            Some(tesseract) => {
-                tesseract
-                    .process_embedded_image_for_publication(&image_data, &ocr_config)
-                    .await
+        let (mut ocr_result, assembled) =
+            read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, &ocr_config).await;
+        if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
+            match read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, second_config).await {
+                (Ok(second), _) => first.content = read_union::union_of_reads(&first.content, &second.content),
+                (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
             }
-            None => backend.process_image(&image_data, &ocr_config).await,
-        };
-        #[cfg(target_arch = "wasm32")]
-        let mut ocr_result = backend.process_image(&image_data, &ocr_config).await;
-        let assembled = if row_backend.is_some()
-            && let Ok(result) = &mut ocr_result
-            && let Some(rows) = match ocr_config.output_format {
-                Some(crate::core::config::OutputFormat::Plain) => embedded_rows::assemble_plain(result),
-                Some(crate::core::config::OutputFormat::Html) => embedded_rows::assemble_html(result),
-                _ => embedded_rows::assemble(result),
-            } {
-            result.content = rows;
-            true
-        } else {
-            false
-        };
+        }
         (indices, ocr_result, assembled)
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -592,6 +644,43 @@ mod tests {
 
     const BACKEND_NAME: &str = "thread-budget-concurrency-test-backend";
     const POLICY_BACKEND_NAME: &str = "embedded-image-element-policy-test-backend";
+
+    /// A white 900 x 600 picture with a row of six large black squares and a row of twelve small ones.
+    fn two_text_sizes_png() -> Vec<u8> {
+        let mut raster = image::GrayImage::from_pixel(900, 600, image::Luma([0xFF]));
+        for (row_top, size, count) in [(40u32, 33u32, 6u32), (300, 8, 12)] {
+            for glyph in 0..count {
+                let left = 20 + glyph * size * 4;
+                for y in row_top..row_top + size {
+                    for x in left..left + size {
+                        raster.put_pixel(x, y, image::Luma([0]));
+                    }
+                }
+            }
+        }
+        let mut png = Vec::new();
+        raster
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        png
+    }
+
+    #[test]
+    fn the_built_in_backend_gets_the_resolution_of_each_text_size_when_neither_read_shrinks() {
+        let (first, small) = read_resolution(&two_text_sizes_png(), 300.0, &OcrConfig::default(), true);
+        let (first, small) = (
+            first.expect("the first read is stamped"),
+            small.expect("the second read is stamped"),
+        );
+        assert!(
+            (first - 275.0).abs() < 1.0,
+            "the first read keeps about 275 ppi, got {first}"
+        );
+        assert!(
+            (small - 72.0).abs() < 1.0,
+            "the second read takes 72 ppi from the labels, got {small}"
+        );
+    }
 
     struct RegistrationGuard(&'static str);
 
@@ -1817,6 +1906,170 @@ mod tests {
         while let Some(joined) = join_set.join_next().await {
             let (_indices, _read, _assembled) = joined.expect("OCR task must not panic");
         }
+    }
+
+    /// Answers each read by the resolution it is stamped with: the words of the large text at a
+    /// high resolution, the words of the small labels at a low one. It records every stamp it served.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    struct ByResolutionBackend {
+        fail_low: bool,
+        reads: Reads,
+    }
+
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    impl Plugin for ByResolutionBackend {
+        fn name(&self) -> &str {
+            "by-resolution-test-backend"
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[async_trait]
+    impl OcrBackend for ByResolutionBackend {
+        async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let dpi = config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("source_dpi"))
+                .and_then(serde_json::Value::as_f64);
+            self.reads.lock().unwrap().push(dpi);
+            let low = dpi.is_some_and(|dpi| dpi < 100.0);
+            if low && self.fail_low {
+                return Err(crate::XbergError::Ocr {
+                    message: "the low-resolution read fails".to_string(),
+                    source: None,
+                });
+            }
+            let content = if low {
+                "START STOP\nPROTECTION ACTIVE"
+            } else {
+                "SCHEMATIC\nSTART STOP"
+            };
+            Ok(ExtractedDocument {
+                content: content.to_string(),
+                ..Default::default()
+            })
+        }
+
+        fn supports_language(&self, _lang: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+    }
+
+    /// A PNG with a row of large squares (33 px) and a row of small ones (`small` px): two text sizes.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    fn picture_of_text_sizes(small: u32, small_count: u32) -> [ExtractedImage; 1] {
+        let mut raster = image::GrayImage::from_pixel(900, 600, image::Luma([255]));
+        for (top, size, count) in [(40u32, 33u32, 6u32), (300, small, small_count)] {
+            for glyph in 0..count {
+                let left = 20 + glyph * size * 4;
+                for y in top..top + size {
+                    for x in left..left + size {
+                        raster.put_pixel(x, y, image::Luma([0]));
+                    }
+                }
+            }
+        }
+        let mut png = Vec::new();
+        raster
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        [ExtractedImage {
+            data: Bytes::from(png),
+            image_index: 0,
+            ..Default::default()
+        }]
+    }
+
+    /// The text of the one picture read at 300 ppi placed, the stamps the backend served, and
+    /// whether the extraction that holds the read may still be cached.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    async fn read_placed_picture(
+        small: u32,
+        small_count: u32,
+        fail_low: bool,
+    ) -> (crate::Result<String>, Vec<Option<f64>>, bool) {
+        let reads: Reads = Arc::default();
+        let backend = Arc::new(ByResolutionBackend {
+            fail_low,
+            reads: Arc::clone(&reads),
+        });
+        let ocr = OcrConfig {
+            backend: "by-resolution-test-backend".to_string(),
+            ..Default::default()
+        };
+        let images = picture_of_text_sizes(small, small_count);
+        let placed = std::collections::HashMap::from([(0, 300.0)]);
+        let (content, cacheable) = crate::plugins::registry::with_test_ocr_backend(backend, async {
+            crate::core::extractor::cacheability::scope(async {
+                let tasks = pending_ocr_tasks(
+                    &images,
+                    &placed,
+                    &ocr,
+                    &crate::core::config::ExtractionConfig::default(),
+                );
+                let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
+                for task in tasks {
+                    spawn_ocr_task(&mut join_set, task, false);
+                }
+                let (_indices, read, _assembled) = join_set.join_next().await.unwrap().expect("task must not panic");
+                (
+                    read.map(|document| document.content),
+                    crate::core::extractor::cacheability::is_cacheable(),
+                )
+            })
+            .await
+        })
+        .await;
+        let mut stamps = reads.lock().unwrap().clone();
+        stamps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (content, stamps, cacheable)
+    }
+
+    /// A picture with large words and small labels is read at both resolutions, and the words of
+    /// the labels the first read lacks are added in place.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_picture_with_two_text_sizes_keeps_the_words_of_both_reads() {
+        let (content, stamps, cacheable) = read_placed_picture(8, 12, false).await;
+        assert_eq!(stamps.len(), 2, "two reads, got {stamps:?}");
+        assert!(cacheable, "two complete reads leave the extraction cacheable");
+        assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE");
+    }
+
+    /// The control: a picture with one text size is read once, and its text is the backend's.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_picture_with_one_text_size_keeps_the_text_of_its_one_read() {
+        let (content, stamps, _cacheable) = read_placed_picture(33, 0, false).await;
+        assert_eq!(stamps.len(), 1, "one read, got {stamps:?}");
+        assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP");
+    }
+
+    /// A second read that fails leaves the first read whole and keeps the extraction out of the cache.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_failed_second_read_leaves_the_first_read_whole() {
+        let (content, stamps, cacheable) = read_placed_picture(8, 12, true).await;
+        assert_eq!(stamps.len(), 2, "the second read ran, got {stamps:?}");
+        assert!(!cacheable, "a text that lacks the second read is not the complete one");
+        assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP");
     }
 
     /// The read runs on the backend the tasks were prepared with: a backend that replaces the
