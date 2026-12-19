@@ -3,9 +3,9 @@
 //! Reads GML 2, 3.1 and 3.2 documents, including WFS feature collections and application
 //! schema files. The summary holds the reference systems (`srsName`), the first envelope,
 //! the feature types with their counts, the geometry types and a bounded table of features
-//! with their `gml:id`, `gml:name`, `gml:description` and simple property values. Geometry
-//! coordinates are not listed. The text nodes of the file follow the summary, as the XML
-//! extractor reads them, so no property value is lost to the listing caps.
+//! with their `gml:id`, `gml:name`, `gml:description` and simple property values. The summary
+//! lists no geometry coordinates, but the text nodes of the file that follow it, as the XML
+//! extractor reads them, include them, so no property value is lost to the listing caps.
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const FULL_TEXT_HEADING: &str = "Full text";
 const WARNING_SOURCE: &str = "gml";
-const GML_NAMESPACE_PREFIX: &str = "http://www.opengis.net/gml";
+const GML_NAMESPACES: [&str; 2] = ["http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2"];
 const MAX_LISTED_FEATURES: usize = 1000;
 const MAX_FEATURE_TYPES: usize = 1000;
 const MAX_REFERENCE_SYSTEMS: usize = 100;
@@ -70,7 +70,7 @@ impl Default for GmlExtractor {
 fn is_gml(node: Node<'_, '_>) -> bool {
     node.tag_name()
         .namespace()
-        .is_some_and(|namespace| namespace.starts_with(GML_NAMESPACE_PREFIX))
+        .is_some_and(|namespace| GML_NAMESPACES.contains(&namespace))
 }
 
 fn clip(text: &str) -> String {
@@ -100,10 +100,7 @@ fn gml_child_text(node: Node<'_, '_>, name: &str) -> Option<String> {
 fn gml_id(node: Node<'_, '_>) -> Option<String> {
     node.attributes()
         .find(|attribute| {
-            attribute.name() == "id"
-                && attribute
-                    .namespace()
-                    .is_none_or(|ns| ns.starts_with(GML_NAMESPACE_PREFIX))
+            attribute.name() == "id" && attribute.namespace().is_none_or(|ns| GML_NAMESPACES.contains(&ns))
         })
         .map(|attribute| clip(attribute.value()))
         .filter(|id| !id.is_empty())

@@ -323,6 +323,17 @@ fn malformed_instances_are_skipped_with_a_count() {
 }
 
 #[test]
+fn a_truncated_instance_does_not_swallow_the_next_one() {
+    for broken in ["#1;", "#1=;"] {
+        let content =
+            format!("ISO-10303-21;\nDATA;\n{broken}\n#2=IFCWALL('3cUkl32yn9qRSPvBJVyWYp',$,'Ok',$);\nENDSEC;\n");
+        let model = parse_part21(content.as_bytes(), &limits()).unwrap();
+        assert_eq!(model.malformed, 1, "{broken}");
+        assert_eq!(model.elements.len(), 1, "{broken}");
+    }
+}
+
+#[test]
 fn plugin_interface_and_mime_types() {
     let extractor = IfcExtractor::new();
     assert_eq!(extractor.name(), "ifc-extractor");
