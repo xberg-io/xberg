@@ -368,3 +368,62 @@ fn text_bounds_and_geometry_share_one_coordinate_origin() {
         "text bounds keep y increasing upwards, got {text_box:?}"
     );
 }
+
+/// A one-page PDF with two rules of 2 pt: the first is a fill of a tall box under a clip of 2 pt height, the
+/// second is a fill of exactly 2 pt.
+fn clipped_rule_pdf() -> Vec<u8> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let rect = |x: i32, y: i32, width: i32, height: i32| {
+        Operation::new("re", vec![x.into(), y.into(), width.into(), height.into()])
+    };
+    let operations = vec![
+        Operation::new("q", vec![]),
+        rect(72, 700, 440, 2),
+        Operation::new("W*", vec![]),
+        Operation::new("n", vec![]),
+        Operation::new("rg", vec![0.1.into(), 0.3.into(), 0.5.into()]),
+        rect(72, 660, 440, 42),
+        Operation::new("f*", vec![]),
+        Operation::new("Q", vec![]),
+        Operation::new("rg", vec![0.2.into(), 0.4.into(), 0.2.into()]),
+        rect(72, 600, 440, 2),
+        Operation::new("f", vec![]),
+    ];
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let content_id = document.add_object(Stream::new(
+        dictionary! {},
+        Content { operations }.encode().expect("the page content encodes"),
+    ));
+    let page_id = document.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page_id.into()] }),
+    );
+    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("the fixture serializes");
+    bytes
+}
+
+#[test]
+fn a_fill_under_a_clip_reports_the_box_that_stays_visible() {
+    let document = extract_bytes_document_blocking(&clipped_rule_pdf(), PDF_MIME_TYPE, &config(true))
+        .expect("the fixture extracts");
+    let pages = document.pages.expect("the fixture keeps pages");
+    let paths = &pages[0].geometry.as_ref().expect("the page carries geometry").paths;
+    let heights: Vec<f64> = paths
+        .iter()
+        .map(|path| path.bounding_box.y1 - path.bounding_box.y0)
+        .collect();
+    assert_eq!(heights, vec![2.0, 2.0], "the clipped fill is as high as the exact fill");
+}

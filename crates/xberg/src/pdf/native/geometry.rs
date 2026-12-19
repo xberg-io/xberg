@@ -1,9 +1,9 @@
 //! Page vector geometry output for the native PDF backend.
 //!
-//! [`xberg_native_pdf::document::PdfDocument::extract_paths`] already returns every painted
-//! path with its CTM applied, its stroke width and dash pattern scaled to page space, and
-//! its fill/stroke colours. This module maps that into the public [`PageGeometry`] shape
-//! carried on `PageContent::geometry`.
+//! [`xberg_native_pdf::document::PdfDocument::extract_paths_cut_to_clip`] returns every painted
+//! path with its CTM applied, its stroke width and dash pattern scaled to page space, its
+//! fill/stroke colours, and its bounding box cut to the page clip. This module maps that into
+//! the public [`PageGeometry`] shape carried on `PageContent::geometry`.
 //!
 //! Nothing here runs unless `pdf_options.extract_vector_geometry` is set: a dense drawing
 //! sheet can hold more than ten thousand paths.
@@ -24,7 +24,7 @@ use crate::types::{
 pub(crate) fn attach_page_geometry(doc: &xberg_native_pdf::PdfDocument, pages: &mut [PageContent]) {
     for page in pages {
         let page_index = page.page_number.saturating_sub(1) as usize;
-        match doc.extract_paths(page_index) {
+        match doc.extract_paths_cut_to_clip(page_index) {
             // A page that drew no path reports no geometry rather than an empty one: an
             // absent value is the same signal the flag being off gives, and the caller
             // knows which it asked for. ~keep
