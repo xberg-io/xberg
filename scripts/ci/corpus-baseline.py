@@ -130,6 +130,30 @@ def is_noise(word: str) -> bool:
     return not any(zipf(lower, lang) >= floor for lang in WORD_LANGUAGES)
 
 
+# A lost token counts toward a filed issue only when it is a number of this many digits or a word of this many letters.
+# A shorter token is a fragment that one OCR pass makes and the next drops. ~keep
+MIN_COUNTED_DIGITS = 3
+MIN_COUNTED_LETTERS = 3
+# A document that lost words is filed, or kept in a group, only when it lost this many counted tokens. ~keep
+MIN_COUNTED_LOSS = 2
+
+
+def is_counted(word: str) -> bool:
+    """Whether a lost token counts toward the loss of a document: a real word that is not a fragment.
+
+    A real token (`is_noise`) counts when it is a number of 3 digits or more, or a word of 3 letters or more. A word of
+    3 letters counts only when it is all lower case, all upper case or capitalized, so `COn` and `nS` do not.
+    """
+    if is_noise(word):
+        return False
+    if word.isdigit():
+        return len(word) >= MIN_COUNTED_DIGITS
+    letters = len(re.sub(r"['’-]", "", word))
+    if letters < MIN_COUNTED_LETTERS:
+        return False
+    return letters > MIN_COUNTED_LETTERS or word in (word.lower(), word.upper(), word.capitalize())
+
+
 def tsv_of(counts: Counter[str]) -> str:
     return "".join(f"{n}\t{w}\n" for w, n in sorted(counts.items()))
 
@@ -406,6 +430,7 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "kind": kind,
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
+        "lost_counted": sum(n for w, n in lost.items() if is_counted(w)),
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),
@@ -414,6 +439,14 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
         "reference_commit": None,
     }
+
+
+def filed(row: Record) -> bool:
+    """Whether a regressed document reaches an issue: a lost-words row needs `MIN_COUNTED_LOSS` counted tokens.
+
+    The other kinds (does not read, times out, removed) are never noise. A row without the count keeps its words.
+    """
+    return row["kind"] != "lost" or row.get("lost_counted", row["lost_total"]) >= MIN_COUNTED_LOSS
 
 
 def judge(
@@ -955,7 +988,7 @@ class Reporter:
 
     def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
-        self.rows = [r for d in data for r in d["rows"]]
+        self.rows = [r for d in data for r in d["rows"] if filed(r)]
         self.ok = {p for d in data for p in d["ok"]}
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)

@@ -19,7 +19,8 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 
 # The fake `xberg extract`. It refuses a call that lacks the flags the check must pass, reads the document
 # as UTF-8 text and prints the CLI's JSON shape. XBERG_PLANT_LOSS drops the last word of a document whose
-# path ends with the value, XBERG_FAKE_FAIL makes such a document exit 1 (`|` splits several paths), and
+# path ends with the value (the last XBERG_PLANT_LOSS_WORDS words when set), XBERG_FAKE_FAIL makes such a document
+# exit 1 (`|` splits several paths), and
 # FAKE_COUNTER makes noisy.txt gain a different word on every call. XBERG_FAKE_FAIL_ONCE makes such a document fail
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
 # XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
@@ -90,7 +91,7 @@ if empty and any(path.endswith(s) for s in empty.split("|")):
     text = ""
 plant = os.environ.get("XBERG_PLANT_LOSS")
 if plant and path.endswith(plant):
-    text = re.sub(r"\\s*\\w+\\s*$", "", text)
+    text = re.sub(r"(?:\\s*\\w+){%d}\\s*$" % int(os.environ.get("XBERG_PLANT_LOSS_WORDS", "1")), "", text)
 counter = os.environ.get("FAKE_COUNTER")
 if counter and path.endswith("noisy.txt"):
     n = int(open(counter).read()) + 1 if os.path.exists(counter) else 1

@@ -189,6 +189,15 @@ The word lists contain short strings (`ee`, `rrr`, `coo`) that are rare, so a sh
 A noise token is still counted and listed. The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
 words, then numbers. `findings.json` keeps both counts for each document.
 
+#### Which losses reach an issue
+
+A document that lost words is filed, or kept in a group, only when it lost at least 2 counted tokens (`is_counted`,
+`MIN_COUNTED_LOSS`). A token counts when it is real (`is_noise`) and is a number of 3 digits or more, or a word of 3
+letters or more. A word of exactly 3 letters counts only when it is all lower case, all upper case or capitalized. The
+shorter tokens (`Pe`, `3h`, `ee`, `04`) are fragments that one OCR pass makes and the next drops, so they never open or
+grow an issue, though `findings.json` keeps them. A document that does not read, times out or is removed is filed as
+before. The check itself still fails on every lost word.
+
 ## Features
 
 ### Error Handling

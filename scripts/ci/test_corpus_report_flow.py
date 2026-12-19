@@ -276,21 +276,21 @@ class FilingTests(Base):
         assert "corpus-baseline/config.json" in body
 
     def test_should_show_ten_documents_in_the_table_and_count_the_rest(self) -> None:
-        many = [row(f"books/b{i:02d}.epub", words=(("alpha", i + 1),)) for i in range(13)]
+        many = [row(f"books/b{i:02d}.epub", words=(("alpha", i + 2),)) for i in range(13)]
         self.ok(part(many))
         body = self.issue(self.group_of())["body"]
         table = [line for line in body.splitlines() if line.startswith("|")]
         assert len(table) == 2 + 10 + 1
-        assert table[2].startswith("| `books/b12.epub` | 13 |"), "the worst document comes first"
+        assert table[2].startswith("| `books/b12.epub` | 14 |"), "the worst document comes first"
         assert table[-1] == "| … 3 more | | | |"
         assert len(self.listed(self.group_of())) == 13
 
     def test_should_show_numbers_as_numbers_and_cut_a_long_name_in_the_middle(self) -> None:
         name = "pdf/algebra_topology_differential_calculus_and_optimization_theory_math_deep.pdf"
-        self.ok(part([row(name, words=(("04", 10), ("02", 6))), row("pdf/other.pdf", words=(("alpha", 1),))]))
+        self.ok(part([row(name, words=(("0412", 10), ("0206", 6))), row("pdf/other.pdf", words=(("alpha", 2),))]))
         line = next(x for x in self.issue(self.group_of())["body"].splitlines() if x.startswith("| `pdf/alg"))
         assert "…" in line
-        assert line.endswith("| 16 | 0 | numbers 04, 02 |")
+        assert line.endswith("| 16 | 0 | numbers 0412, 0206 |")
 
     def test_should_change_nothing_for_the_same_loss_on_the_next_run(self) -> None:
         self.ok(part(docs(3)))
@@ -513,7 +513,7 @@ class PartialRunTests(Base):
         ]
 
     def test_should_count_the_documents_that_a_cut_list_leaves_out_after_a_subset_run(self) -> None:
-        words = tuple((f"w{j:03d}", 1) for j in range(50))
+        words = (("alpha", 2), *((f"w{j:03d}", 1) for j in range(50)))
         many = [row(f"large/folder/with/a/long/path/document-{k:04d}.epub", words=words) for k in range(300)]
         self.ok(part(many))
         n = self.group_of()
@@ -802,7 +802,7 @@ class GroupingTests(Base):
 
 class BodyTests(Base):
     def test_should_list_fifty_lost_words_and_count_the_rest(self) -> None:
-        big = row("b/big.epub", words=tuple((f"w{k:03d}", 1) for k in range(50)))
+        big = row("b/big.epub", words=(("alpha", 2), *((f"w{k:03d}", 1) for k in range(50))))
         big["noise_distinct"], big["lost_noise"], big["lost_total"] = 120, 120, 120
         self.ok(part([big]))
         body = self.issue(self.group_of())["body"]
@@ -813,7 +813,7 @@ class BodyTests(Base):
         assert "and 70 more" in body
 
     def test_should_keep_the_body_of_many_documents_under_the_limit_and_still_close_whole(self) -> None:
-        words = tuple((f"w{j:03d}", 1) for j in range(50))
+        words = (("alpha", 2), *((f"w{j:03d}", 1) for j in range(50)))
         many = [row(f"large/folder/with/a/long/path/document-{k:04d}.epub", words=words) for k in range(300)]
         self.ok(part(many))
         n = self.group_of()
@@ -1235,7 +1235,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
         assert (data["scope"], data["ok"]) == ("only", ["a.txt"])
 
     def test_should_go_from_a_lost_word_through_run_and_report_to_one_issue(self) -> None:
-        _, data = self.findings({"XBERG_PLANT_LOSS": "a.txt"})
+        _, data = self.findings({"XBERG_PLANT_LOSS": "a.txt", "XBERG_PLANT_LOSS_WORDS": "2"})
         self.ok(data)
         assert [self.issue(n)["title"] for n in self.groups()] == ["bug(txt): 1 TXT document loses words"]
 
@@ -1687,23 +1687,21 @@ class ReadableTests(Base):
         self.ok(part([row("books/b0.epub", words=words), row("books/b1.epub", words=short)]))
         table = [line for line in self.issue(self.group_of())["body"].splitlines() if line.startswith("|")]
         assert table[2] == "| `books/b0.epub` | 44 | 0 | energy, packaging, action, on, the |"
-        assert table[3] == "| `books/b1.epub` | 3 | 0 | on, us |"
+        assert len(table) == 3, "a document that lost only fragments of two letters is not filed"
 
     def test_should_count_numbers_as_real_words_and_show_how_many_in_the_summary_line(self) -> None:
         self.ok(part([row("books/b0.epub", words=(("04", 10), ("alpha", 2), ("zzz", 4)))]))
         first = self.issue(self.group_of())["body"].split("\n\n")[0]
         assert first.endswith("12 real words (10 numbers) and 4 noise tokens are lost."), first
-        self.ok(part([row("books/b0.epub", words=(("04", 1),))]), commit=H2)
-        assert "1 real word (1 number) and 0 noise tokens are lost." in self.issue(self.group_of())["body"]
+        self.ok(part([row("books/b0.epub", words=(("0412", 1), ("alpha", 1)))]), commit=H2)
+        assert "2 real words (1 number) and 0 noise tokens are lost." in self.issue(self.group_of())["body"]
 
-    def test_should_title_a_group_that_lost_no_real_word_as_losing_only_ocr_noise(self) -> None:
+    def test_should_file_nothing_for_a_document_that_lost_only_noise_or_one_counted_word(self) -> None:
         self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("qqq", 1)))]))
-        issue = self.issue(self.group_of())
-        assert issue["title"] == "bug(epub): 1 EPUB document loses only OCR noise"
-        first = issue["body"].split("\n\n")[0]
-        assert first.startswith("**1 EPUB document loses only OCR noise since "), first
-        assert first.endswith("3 noise tokens are lost."), first
+        assert self.groups() == []
         self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 1)))]), commit=H2)
+        assert self.groups() == []
+        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 2)))]), commit=H3)
         assert self.issue(self.group_of())["title"] == "bug(epub): 1 EPUB document loses words"
 
     def test_should_pick_the_document_with_the_most_real_words_lost_for_the_reproduce_command(self) -> None:
@@ -1932,6 +1930,37 @@ class NoiseTests(unittest.TestCase):
         with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
             assert [CORPUS.is_noise(w) for w in garble] == [True] * len(garble)
             assert [CORPUS.is_noise(w) for w in words] == [False] * len(words)
+
+    def test_should_count_a_number_of_three_digits_and_a_word_of_three_letters_toward_a_loss(self) -> None:
+        assert [CORPUS.is_counted(w) for w in ("231", "0412", "alpha", "the", "THE", "The", "next")] == [True] * 7
+        assert [CORPUS.is_counted(w) for w in ("04", "6", "0", "on", "us", "to")] == [False] * 6
+
+    def test_should_not_count_a_three_letter_token_of_mixed_case(self) -> None:
+        with self.with_lists({("en", "the"): 7.7}):
+            assert [CORPUS.is_counted(w) for w in ("the", "The", "THE", "tHe", "thE")] == [True] * 3 + [False] * 2
+
+    def test_should_not_count_a_token_that_is_noise(self) -> None:
+        assert [CORPUS.is_counted(w) for w in ("zzz", "w_N", "poS3u", "rrr", "unknownword")] == [False] * 5
+
+    def test_should_file_a_lost_row_only_from_two_counted_tokens(self) -> None:
+        one, two = row("a.epub", words=(("alpha", 1), ("zzz", 9))), row("b.epub", words=(("alpha", 1), ("beta", 1)))
+        assert (one["lost_counted"], two["lost_counted"]) == (1, 2)
+        assert (CORPUS.filed(one), CORPUS.filed(two)) == (False, True)
+        assert CORPUS.filed(row("c.epub", words=(("alpha", 2),)))
+
+    def test_should_file_a_row_of_every_other_kind_and_a_row_with_no_count(self) -> None:
+        assert [CORPUS.filed(row("a.epub", kind=k)) for k in ("fails", "timeout", "removed")] == [True] * 3
+        old = {**row("a.epub", words=(("zzz", 2),))}
+        del old["lost_counted"]
+        assert CORPUS.filed(old) is True, "a row of an older run has no count, so its total decides"
+
+    @unittest.skipUnless(importlib.util.find_spec("wordfreq"), "the wordfreq package is not installed here")
+    def test_should_not_count_the_fragments_of_the_regression_issues_with_the_real_word_lists(self) -> None:
+        noise = ["Pe", "3h", "ee", "poS3u", "w_N", "rrr", "es", "vs", "ep", "nS", "COn", "04", "2", "a", "x86"]
+        words = ["Notional", "Innovation", "ETHERNET", "snowflake", "757", "807", "linux", "system"]
+        with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
+            assert [CORPUS.is_counted(w) for w in noise] == [False] * len(noise)
+            assert [CORPUS.is_counted(w) for w in words] == [True] * len(words)
 
 
 if __name__ == "__main__":
