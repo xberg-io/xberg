@@ -1843,3 +1843,166 @@ fn native_pipeline_splits_at_formula_regions_only_when_asked() {
     assert!(formula_texts(&kept).is_empty(), "got {:?}", kept.elements);
     assert!(kept.elements.iter().any(|element| element.text.contains("are: Mq")));
 }
+
+/// Two stacked fragments of a table on a page whose text is turned by `degrees`, boxes and text in
+/// page space as extraction leaves them.
+fn turned_fragments(degrees: f32) -> (Vec<crate::types::Table>, Vec<Vec<SegmentData>>) {
+    let mut tables = Vec::new();
+    let mut segments = Vec::new();
+    for (bottom, top, cells) in [
+        (90.0, 110.0, [["H1", "H2"], ["H3", "H4"]]),
+        (70.0, 89.0, [["a", "b"], ["c", "d"]]),
+    ] {
+        let rows: Vec<&[&str]> = cells.iter().map(|row| row.as_slice()).collect();
+        let mut table = cell_table(1, (100.0, bottom, 300.0, top), &rows);
+        let upright = table.bounding_box.expect("fixture box");
+        table.bounding_box = Some(crate::pdf::hierarchy::turn_box(&upright, degrees));
+        tables.push(table);
+
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (advance, cross) = (110.0_f32, bottom as f32 + 5.0);
+        let mut segment = printed_at("row", advance * cos - cross * sin, advance * sin + cross * cos);
+        segment.width = 100.0;
+        segment.rotation_degrees = degrees;
+        segments.push(segment);
+    }
+    (tables, vec![segments])
+}
+
+#[test]
+fn should_stitch_fragments_of_a_turned_table_in_its_reading_order() {
+    for degrees in [0.0, 90.0, 180.0, -90.0] {
+        let (tables, pages) = turned_fragments(degrees);
+
+        let stitched = stitch_fragmented_tables(&tables, &pages, 0, &[false, false]);
+
+        assert_eq!(stitched.len(), 1, "rotation {degrees}");
+        assert_eq!(
+            stitched[0].cells,
+            [["H1 H3", "H2 H4"], ["a c", "b d"]],
+            "rotation {degrees}"
+        );
+        let expected = crate::pdf::hierarchy::turn_box(
+            &crate::types::BoundingBox {
+                x0: 100.0,
+                y0: 70.0,
+                x1: 300.0,
+                y1: 110.0,
+            },
+            degrees,
+        );
+        let actual = stitched[0].bounding_box.expect("stitched box");
+        for (actual, expected) in [
+            (actual.x0, expected.x0),
+            (actual.y0, expected.y0),
+            (actual.x1, expected.x1),
+            (actual.y1, expected.y1),
+        ] {
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "rotation {degrees}: {actual} != {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_keep_the_box_of_an_unmerged_table_on_diagonally_turned_text() {
+    let (tables, pages) = turned_fragments(45.0);
+
+    let stitched = stitch_fragmented_tables(&tables[..1], &pages, 0, &[false]);
+
+    assert_eq!(stitched.len(), 1);
+    assert_eq!(stitched[0].bounding_box, tables[0].bounding_box);
+}
+
+/// Table text leaves no paragraph behind, so the page's segments are the only witness that it is
+/// turned.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn should_order_the_tables_of_a_table_only_turned_page_in_reading_order() {
+    let first = cell_table(1, (300.0, 280.0, 500.0, 300.0), &[&["first", "table"]]);
+    let second = cell_table(1, (300.0, 680.0, 500.0, 700.0), &[&["second", "table", "here"]]);
+    let segments = [("first table", 450.0, 295.0), ("second table here", 450.0, 695.0)]
+        .map(|(text, x, y)| {
+            let mut segment = seg_heuristic(text, 5.0, y);
+            segment.x = x;
+            segment.width = 100.0;
+            segment.height = 5.0;
+            segment.rotation_degrees = 180.0;
+            segment
+        })
+        .to_vec();
+    let tables = [first, second];
+    let mut config = issue_3650_config(false, false);
+    config.tables = &tables;
+
+    let document = build_document_structure(vec![segments], config, NO_TABLE_MODELS).unwrap();
+
+    assert!(
+        document.elements.iter().all(|element| element.text.is_empty()),
+        "got {:?}",
+        document.elements
+    );
+    let emitted: Vec<&str> = document.tables.iter().map(|table| table.cells[0][0].as_str()).collect();
+    assert_eq!(emitted, ["first", "second"]);
+}
+
+/// Rows of a quarter-turned page: a site number at the margin and, beside it, a station name. A
+/// table takes the numbers.
+fn turned_rows_cut_by_a_table(is_bold: bool) -> Vec<String> {
+    let segment = |text: &str, advance: f32, cross: f32| {
+        let mut segment = seg_heuristic(text, 9.0, advance);
+        segment.x = -cross;
+        segment.width = 6.0 * text.len() as f32;
+        segment.rotation_degrees = 90.0;
+        segment.is_bold = is_bold;
+        segment
+    };
+    let segments: Vec<SegmentData> = ["Merrimack River", "Ward Brook", "Sewage Brook"]
+        .into_iter()
+        .zip(["22", "23", "24"])
+        .zip([-182.0, -194.0, -206.0])
+        .flat_map(|((name, number), cross)| [segment(number, 48.0, cross), segment(name, 110.0, cross)])
+        .collect();
+    let mut numbers = cell_table(1, (40.0, -215.0, 70.0, -165.0), &[&["22"], &["23"], &["24"]]);
+    numbers.bounding_box = numbers
+        .bounding_box
+        .map(|bbox| crate::pdf::hierarchy::turn_box(&bbox, 90.0));
+    let coverage = [super::super::tables::table_coverage(&numbers).expect("coverage")];
+
+    let row_starts = table_cut_row_starts(&segments, &coverage);
+    let kept = filter_segments_by_table_bboxes(segments, &coverage);
+    assert_eq!(kept.len(), 3, "the table takes the three numbers");
+    let mut paragraphs = segments_to_paragraphs(kept, &[], &[], &TextRepairWitnesses::default());
+    split_at_table_cut_rows(&mut paragraphs, &row_starts);
+
+    paragraphs
+        .iter()
+        .map(|paragraph| {
+            paragraph
+                .lines
+                .iter()
+                .flat_map(|line| &line.segments)
+                .map(|segment| segment.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect()
+}
+
+#[test]
+fn should_keep_rows_apart_when_a_table_takes_the_first_column_of_a_turned_page() {
+    assert_eq!(
+        turned_rows_cut_by_a_table(false),
+        ["Merrimack River", "Ward Brook", "Sewage Brook"]
+    );
+}
+
+#[test]
+fn should_keep_the_wrapped_bold_lines_of_a_column_head_together() {
+    assert_eq!(
+        turned_rows_cut_by_a_table(true),
+        ["Merrimack River / Ward Brook / Sewage Brook"]
+    );
+}

@@ -490,6 +490,30 @@ fn test_deduplicate_paragraphs_removes_non_consecutive_body_duplicates_backed_by
 }
 
 #[test]
+fn should_keep_a_copy_outside_the_table_when_the_first_copy_lies_in_its_box() {
+    // The copy in the table's box is the one assembly drops: it must not stand for the others.
+    let text = "billion tuples / second";
+    let at = |bbox: (f32, f32, f32, f32)| {
+        let mut paragraph = para(vec![line(vec![full_line_seg(text)])]);
+        paragraph.block_bbox = Some(bbox);
+        paragraph
+    };
+    let mut pages = vec![vec![
+        at((0.1, 0.1, 0.9, 0.9)),
+        at((50.0, 50.0, 90.0, 60.0)),
+        at((50.0, 80.0, 90.0, 90.0)),
+    ]];
+    deduplicate_paragraphs(&mut pages, &table_coverage_with_text(0, text));
+
+    let boxes: Vec<_> = pages[0].iter().map(|paragraph| paragraph.block_bbox).collect();
+    assert_eq!(
+        boxes,
+        [Some((0.1, 0.1, 0.9, 0.9)), Some((50.0, 50.0, 90.0, 60.0))],
+        "one copy outside the box is kept for the one in it"
+    );
+}
+
+#[test]
 fn test_deduplicate_paragraphs_preserves_non_consecutive_body_duplicates_without_a_table() {
     // GH#1623: the same-page pass must never remove a repeated body
     // paragraph unless a detected table carries the text too.
