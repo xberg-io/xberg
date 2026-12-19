@@ -9,9 +9,9 @@
 #![cfg(all(feature = "liter-llm", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -354,7 +354,7 @@ async fn a_failed_batch_item_does_not_keep_the_other_item_out_of_the_cache() {
 async fn a_batch_with_a_failed_item_is_not_stored_as_a_whole() {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use xberg::engine::{seams::CacheBackend, Engine};
+    use xberg::engine::{Engine, seams::CacheBackend};
 
     #[derive(Default)]
     struct MemoryCache(Mutex<HashMap<String, Vec<u8>>>);

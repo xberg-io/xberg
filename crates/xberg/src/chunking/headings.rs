@@ -120,8 +120,15 @@ impl<'a> HeadingAlignment<'a> {
         let first_line = content.trim_start().lines().next().unwrap_or("").trim();
         let lead = &first_line[..first_line.floor_char_boundary(ALIGN_LEAD_BYTES)];
         if lead.len() >= ALIGN_MIN_LEAD_BYTES {
-            let from = self.cursor.min(end);
-            if let Some(found) = self.markdown.get(from..end).and_then(|window| window.find(lead)) {
+            let mut from = self.cursor.max(estimate.saturating_sub(ALIGN_MAX_DRIFT_BYTES)).min(end);
+            while !self.markdown.is_char_boundary(from) {
+                from += 1;
+            }
+            let mut to = (estimate + ALIGN_MAX_DRIFT_BYTES + lead.len()).min(end);
+            while !self.markdown.is_char_boundary(to) {
+                to -= 1;
+            }
+            if let Some(found) = self.markdown.get(from..to).and_then(|window| window.find(lead)) {
                 let at = from + found;
                 if at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES {
                     self.cursor = at;
