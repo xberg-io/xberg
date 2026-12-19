@@ -1303,6 +1303,197 @@ fn blocks_to_paragraphs_keeps_two_word_list_panels_apart_2323() {
     assert_eq!(texts.len(), 2, "each panel stays a paragraph, got {texts:?}");
 }
 
+/// The lines of a page whose left column holds `left` and whose right column holds `right`.
+fn panel_segments(left: &[&str], right: &[&str]) -> Vec<SegmentData> {
+    let mut segments = Vec::new();
+    for (row, text) in left.iter().enumerate() {
+        segments.push(column_seg(text, 38.0, 251.0, 140.0 - 11.0 * row as f32));
+    }
+    for (row, text) in right.iter().enumerate() {
+        segments.push(column_seg(text, 307.0, 251.0, 120.5 - 11.0 * row as f32));
+    }
+    segments
+}
+
+/// The paragraphs the line grouper makes of [`panel_segments`].
+fn panel_texts(left: &[&str], right: &[&str]) -> Vec<String> {
+    blocks_to_paragraphs(panel_segments(left, right), &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect()
+}
+
+/// #4499: the continuation merge after the grouper follows the grouper's decision. It joins a
+/// lowercase paragraph onto an open one, so it joined the two word-list panels the grouper kept
+/// apart, whether or not a capital opened a line.
+#[test]
+fn segments_to_paragraphs_keeps_the_word_list_panels_the_grouper_kept_apart_4499() {
+    let left = [
+        "harbor meadow lantern orchard compass",
+        "thimble granite willow ferry quarry",
+        "timber anchor bridge cellar dune",
+    ];
+    for label in [None, Some("Nouns")] {
+        let left: Vec<&str> = label.into_iter().chain(left).collect();
+        let paragraphs = segments_to_paragraphs(
+            panel_segments(&left, &WORD_PANEL_RIGHT),
+            &[],
+            &[],
+            &TextRepairWitnesses::default(),
+        );
+        let texts: Vec<String> = paragraphs.iter().map(paragraph_segment_text).collect();
+        assert_eq!(texts.len(), 2, "label {label:?}: each panel stays a paragraph, got {texts:?}");
+    }
+}
+
+/// #4499: the same merge still joins a column that holds running text.
+#[test]
+fn segments_to_paragraphs_joins_a_column_that_holds_running_text_4499() {
+    let paragraphs = segments_to_paragraphs(
+        panel_segments(
+            &["the pump housing is filled with oil, then the vent", "plug is fitted by hand until it seats and"],
+            &["the gauge shows a steady level before work goes on", "with the cover plate and the screws"],
+        ),
+        &[],
+        &[],
+        &TextRepairWitnesses::default(),
+    );
+
+    assert_eq!(paragraphs.len(), 1, "one paragraph runs through both columns");
+}
+
+const WORD_PANEL_RIGHT: [&str; 3] = [
+    "fjord glacier hollow island juniper",
+    "kettle lagoon mast nectar oasis",
+    "pebble harbor meadow lantern orchard",
+];
+
+/// #4499: one capitalised label above a list of words is no running text, so the panels stay apart.
+#[test]
+fn blocks_to_paragraphs_keeps_word_list_panels_apart_with_one_capitalised_label_4499() {
+    let texts = panel_texts(
+        &[
+            "Nouns",
+            "harbor meadow lantern orchard compass",
+            "thimble granite willow ferry quarry",
+            "timber anchor bridge cellar dune",
+            "willow anchor ferry timber cellar",
+        ],
+        &WORD_PANEL_RIGHT,
+    );
+
+    assert_eq!(texts.len(), 2, "each panel stays a paragraph, got {texts:?}");
+}
+
+/// #4499: a label that ends in a colon ends a label, not a sentence, so it keeps no join either.
+#[test]
+fn blocks_to_paragraphs_keeps_word_list_panels_apart_with_a_label_ending_in_a_colon_4499() {
+    let texts = panel_texts(
+        &[
+            "Nouns:",
+            "harbor meadow lantern orchard compass",
+            "thimble granite willow ferry quarry",
+            "timber anchor bridge cellar dune",
+            "willow anchor ferry timber cellar",
+        ],
+        &WORD_PANEL_RIGHT,
+    );
+
+    assert_eq!(texts.len(), 2, "each panel stays a paragraph, got {texts:?}");
+}
+
+/// #4499: a short prose column that holds a comma and opens no line in a capital runs on.
+#[test]
+fn blocks_to_paragraphs_joins_a_short_prose_column_with_no_capitalised_line_4499() {
+    let texts = panel_texts(
+        &[
+            "the pump housing is filled with oil, then the vent",
+            "plug is fitted by hand until it seats and",
+        ],
+        &[
+            "the gauge shows a steady level before work goes on",
+            "with the cover plate and the four screws that hold it",
+            "in place along the edge of the housing",
+        ],
+    );
+
+    assert_eq!(texts.len(), 1, "one paragraph runs through both columns, got {texts:?}");
+}
+
+/// #4499: a sentence that ends and another that starts in the middle of a line are running text,
+/// whatever each line opens with.
+#[test]
+fn blocks_to_paragraphs_joins_when_every_sentence_of_the_column_starts_mid_line_4499() {
+    let texts = panel_texts(
+        &[
+            "of the bridge and the old route. Work on the",
+            "river wall is under way and the road is shut for",
+        ],
+        &[
+            "a further week while the crews finish the",
+            "last section of the deck and the rails that",
+            "run along both sides of the new span",
+        ],
+    );
+
+    assert_eq!(texts.len(), 1, "one paragraph runs through both columns, got {texts:?}");
+}
+
+/// #4499: negative control for the mark clause. Lowercase lines with no comma and no stop hold no
+/// running text, so the panels stay apart.
+#[test]
+fn blocks_to_paragraphs_keeps_prose_with_no_mark_apart_4499() {
+    let texts = panel_texts(
+        &[
+            "the old route and the new route are closed for work on the",
+            "bridge and traffic is diverted along the river road until",
+        ],
+        &[
+            "the work is done and the crews have left the site",
+            "and the new deck is open to all traffic again",
+            "from the day after the final inspection",
+        ],
+    );
+
+    assert_eq!(texts.len(), 2, "no mark of running text keeps the panels apart, got {texts:?}");
+}
+
+/// #4499: the mark test reads the paragraph that ends at the column foot. A bold heading with a
+/// comma above a list of words is a paragraph of its own and is outside it.
+#[test]
+fn blocks_to_paragraphs_ignores_a_heading_above_the_paragraph_when_reading_marks_4499() {
+    let heading = SegmentData {
+        font_size: 14.0,
+        is_bold: true,
+        ..column_seg("Words, grouped by kind", 38.0, 251.0, 152.0)
+    };
+    let mut segments = vec![heading];
+    for (row, text) in [
+        "harbor meadow lantern orchard compass",
+        "thimble granite willow ferry quarry",
+        "timber anchor bridge cellar dune",
+        "willow anchor ferry timber cellar",
+    ]
+    .iter()
+    .enumerate()
+    {
+        segments.push(column_seg(text, 38.0, 251.0, 140.0 - 11.0 * row as f32));
+    }
+    for (row, text) in WORD_PANEL_RIGHT.iter().enumerate() {
+        segments.push(column_seg(text, 307.0, 251.0, 120.5 - 11.0 * row as f32));
+    }
+    let texts: Vec<String> = blocks_to_paragraphs(segments, &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+
+    assert_eq!(texts.len(), 3, "heading, left panel and right panel, got {texts:?}");
+    assert!(
+        texts.iter().all(|text| !(text.contains("willow anchor") && text.contains("fjord"))),
+        "the panels are not one paragraph, got {texts:?}"
+    );
+}
+
 /// #4153: the column read first stands on the right and the next one on the left, so a lowercase
 /// line at the top of the left column does not carry on the sentence that stops at the foot of the
 /// right one. Joining them welds `state-` and `given` into one word.
