@@ -39,9 +39,12 @@ def run_cli(cli, path, content_format, flag, key, structure):
 TIMING = re.compile(rb'"(extraction_time_ms|peak_memory_bytes)":\s*[0-9.eE+-]+')
 
 
+LOCATION = re.compile(rb'"(final_uri|source_uri)":\s*"[^"]*"')
+
+
 def digest(data):
-    """Short hash of an output. The two run-dependent measurements of a JSON result are blanked first."""
-    return hashlib.sha256(TIMING.sub(rb'"\1": 0', data)).hexdigest()[:12]
+    """Short hash of an output. The run-dependent measurements and the input location of a JSON result are blanked first."""
+    return hashlib.sha256(LOCATION.sub(rb'"\1": ""', TIMING.sub(rb'"\1": 0', data))).hexdigest()[:12]
 
 
 def nodes_of(result_json):
@@ -91,10 +94,23 @@ def strip_style(result_json):
             if kind.get("annotation_type") == "custom" and kind.get("name") == "xberg.font":
                 continue
             kept.append(ann)
-        if "annotations" in node:
-            node["annotations"] = kept or None
+        if kept:
+            node["annotations"] = kept
+        else:
+            node.pop("annotations", None)
     result = clone["result"]
-    return {"content": result.get("content"), "document": result.get("document"), "tables": result.get("tables")}
+    return round_floats({"content": result.get("content"), "document": result.get("document"), "tables": result.get("tables")})
+
+
+def round_floats(value):
+    """Round every float to 3 decimals: splitting a run in two adds its widths in another order, which moves an edge by 1e-5."""
+    if isinstance(value, float):
+        return round(value, 3)
+    if isinstance(value, dict):
+        return {key: round_floats(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [round_floats(item) for item in value]
+    return value
 
 
 def load_generator(indir):

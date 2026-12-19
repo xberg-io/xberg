@@ -10874,6 +10874,7 @@ mod mixed_fallback_furniture_tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         };
         PdfParagraph {
             text: String::new(),

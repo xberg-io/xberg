@@ -206,6 +206,40 @@ pub struct TextSpan {
     /// serialized.
     #[serde(skip)]
     pub ink_extent: Option<InkExtent>,
+    /// The fill colour and font the span is drawn in, read when the caller asks for style runs
+    /// (`PdfDocument::set_split_on_style`) and `None` otherwise. Runtime metadata, not serialized.
+    #[serde(skip)]
+    pub style: Option<TextStyle>,
+}
+
+/// The fill colour and font of a span, as the style annotations of a text run report them.
+///
+/// Two spans with equal styles belong to one run. The colour is the 8-bit sRGB of the fill; black,
+/// including the process black the engine makes of CMYK `0 0 0 1`, is `None`. The font is the
+/// `/BaseFont` with any subset tag removed, and `None` when the font has no `/BaseFont`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextStyle {
+    /// Fill colour as `[red, green, blue]`; `None` for black.
+    pub color: Option<[u8; 3]>,
+    /// The font's `/BaseFont` without its subset tag; `None` when the font has none.
+    pub font: Option<FontName>,
+}
+
+impl TextStyle {
+    /// The 8-bit sRGB of the engine's process black, `cmyk_to_rgb(0, 0, 0, 1)`.
+    const PROCESS_BLACK: [u8; 3] = [0x23, 0x1F, 0x20];
+
+    /// The style of a span filled with `fill` and drawn in the font named `base_font`.
+    /// A subset tag (`ABCDEF+`) is removed and an empty name counts as no name.
+    pub fn new(fill: Color, base_font: &str) -> Self {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let rgb = [channel(fill.r), channel(fill.g), channel(fill.b)];
+        let color = (rgb != [0, 0, 0] && rgb != Self::PROCESS_BLACK).then_some(rgb);
+        let name = crate::fonts::unicode_decode::strip_subset_prefix(base_font);
+        let font = (!name.is_empty() && name != crate::fonts::font_dict::UNNAMED_BASE_FONT)
+            .then(|| FontName::new(name));
+        Self { color, font }
+    }
 }
 
 /// The x range from the origin of a span's first visible glyph to the end of its last one's own
@@ -292,6 +326,7 @@ impl Default for TextSpan {
             ligature_glyph: false,
             sheared: false,
             ink_extent: None,
+            style: None,
         }
     }
 }

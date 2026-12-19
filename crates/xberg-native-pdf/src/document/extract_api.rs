@@ -1000,6 +1000,7 @@ impl PdfDocument {
         let mut extractor = TextExtractor::with_config(config);
         extractor.preserve_script_baselines = matches!(script_geometry, ScriptGeometry::Preserve);
         extractor.skip_nonpainting_text = visibility != TextVisibility::All;
+        extractor.split_on_style = self.splits_on_style();
         if visibility != TextVisibility::PaintingAndWhite && !self.keeps_white_text() {
             extractor.invisible_text_page = Some(page_index);
         }

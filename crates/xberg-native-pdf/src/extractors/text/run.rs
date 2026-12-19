@@ -165,6 +165,8 @@ impl<'doc> TextExtractor<'doc> {
 
         self.deduplicate_overlapping_spans();
 
+        self.stamp_span_styles();
+
         self.merge_adjacent_spans();
 
         // Resolve each span's font resource alias (e.g. "F1") to the resolved
@@ -188,6 +190,19 @@ impl<'doc> TextExtractor<'doc> {
         self.resolve_span_font_provenance();
 
         std::mem::take(&mut self.spans)
+    }
+
+    /// Record each span's fill colour and `/BaseFont` as its style when `split_on_style` is set.
+    /// Runs while the spans still carry the raw resource alias, which keys `self.fonts`, so a font
+    /// that does not resolve, or has no `/BaseFont`, reports no font and never its alias.
+    fn stamp_span_styles(&mut self) {
+        if !self.split_on_style {
+            return;
+        }
+        for span in &mut self.spans {
+            let base_font = self.fonts.get(span.font_name.as_str()).map_or("", |f| f.base_font.as_str());
+            span.style = Some(crate::layout::TextStyle::new(span.color, base_font));
+        }
     }
 
     /// Resolve each span's font resource alias to its `/BaseFont` name and

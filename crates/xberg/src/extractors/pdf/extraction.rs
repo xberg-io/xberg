@@ -1801,6 +1801,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         };
         let mut segments = vec![
             segment("header", 1000.01),

@@ -398,6 +398,7 @@ fn redistributed_key(span: &TextSpan) -> SegmentKey {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
     })
 }
 

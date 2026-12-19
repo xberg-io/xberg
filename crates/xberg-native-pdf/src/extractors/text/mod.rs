@@ -2499,6 +2499,8 @@ pub struct TextExtractor<'doc> {
     /// Extracted text spans (complete strings from Tj/TJ operators)
     spans: Vec<TextSpan>,
     pub(crate) preserve_script_baselines: bool,
+    /// Stamp each span with its fill colour and font and keep spans of different style apart.
+    pub(crate) split_on_style: bool,
     pub(crate) skip_nonpainting_text: bool,
     /// The page whose white text ([`paints_invisible_text`]) is dropped unless painted content lies
     /// under it; `None` keeps all text.

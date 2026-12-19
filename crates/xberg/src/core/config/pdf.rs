@@ -225,6 +225,19 @@ pub struct PdfConfig {
     #[serde(default = "default_true")]
     #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
     pub annotations_in_content: bool,
+
+    /// Report the fill colour and font of PDF text runs on the document structure.
+    ///
+    /// A run of text in a paragraph, heading or list item then carries a `color`
+    /// annotation (`#rrggbb`, lower case; none for black) and a custom annotation
+    /// named `xberg.font` whose value is the font's `/BaseFont` without its subset
+    /// tag (none when the font has no `/BaseFont`). Text that changes colour or font
+    /// starts a new run, in the middle of a word as well. The text of every output
+    /// stays the same. Needs `include_document_structure`. Native backend only.
+    /// Default: `false`.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub extract_text_style: bool,
 }
 
 /// Settings for closed-region recovery on a PDF page's vector paths.
@@ -325,6 +338,7 @@ impl Default for PdfConfig {
             plan_regions: None,
             keep_white_text: false,
             annotations_in_content: true,
+            extract_text_style: false,
         }
     }
 }
@@ -617,6 +631,20 @@ mod tests {
 
     #[test]
     #[cfg(feature = "pdf")]
+    fn extract_text_style_is_off_by_default_and_read_from_its_key() {
+        assert!(!PdfConfig::default().extract_text_style);
+
+        let with_key: PdfConfig =
+            serde_json::from_str(r#"{"extract_text_style": true}"#).expect("a config with the key parses");
+        assert!(with_key.extract_text_style);
+
+        let without_key: PdfConfig =
+            serde_json::from_str(r#"{"extract_tables": true}"#).expect("a config without the key parses");
+        assert!(!without_key.extract_text_style);
+    }
+
+    #[test]
+    #[cfg(feature = "pdf")]
     fn plan_regions_is_off_by_default_and_reads_its_key() {
         assert!(
             PdfConfig::default().plan_regions.is_none(),
@@ -712,6 +740,7 @@ mod tests {
             plan_regions: None,
             keep_white_text: false,
             annotations_in_content: true,
+            extract_text_style: false,
         };
         assert_eq!(config.top_margin_fraction, Some(0.10));
         assert_eq!(config.bottom_margin_fraction, Some(0.08));

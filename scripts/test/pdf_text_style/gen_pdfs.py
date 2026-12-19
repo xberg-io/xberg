@@ -274,7 +274,7 @@ def main(outdir):
         ("mid", "F1", red),
         ("word", "F1", blue),
         (" again.", "F1", None),
-    ], "l2")
+    ], "l1", phys="l2")
     inputs["colour_midword"] = [p]
 
     p = Page()

@@ -67,6 +67,25 @@ impl PdfDocument {
         self.search_index.lock_or_recover().clear();
     }
 
+    /// Stamp every span with its fill colour and font, and keep spans of different style apart,
+    /// so a caller can report text runs by style. Set it before reading pages: changing it empties
+    /// the per-page span and character caches.
+    pub fn set_split_on_style(&self, split: bool) {
+        if self.split_on_style.swap(split, Ordering::Relaxed) == split {
+            return;
+        }
+        if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+            cache.clear();
+        }
+        self.page_spans_cache.lock_or_recover().clear();
+        self.page_chars_cache.lock_or_recover().clear();
+        self.search_index.lock_or_recover().clear();
+    }
+
+    pub(crate) fn splits_on_style(&self) -> bool {
+        self.split_on_style.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn keeps_white_text(&self) -> bool {
         self.keep_white_text.load(Ordering::Relaxed)
     }

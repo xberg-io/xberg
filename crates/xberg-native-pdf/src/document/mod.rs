@@ -1056,6 +1056,9 @@ pub struct PdfDocument {
     /// Keep white text over unpainted page area instead of dropping it
     /// (`PdfDocument::set_keep_white_text`).
     keep_white_text: AtomicBool,
+    /// Keep spans of different fill colour or font apart and stamp each with its style
+    /// (`PdfDocument::set_split_on_style`).
+    split_on_style: AtomicBool,
     /// Visible page count for a prefix extraction, set before reading pages.
     page_limit: Option<usize>,
     /// White text spans dropped over unpainted page area, by page index: the most any one read of

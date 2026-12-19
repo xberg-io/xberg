@@ -1627,6 +1627,7 @@ fn project_final_span(
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
     let ink = span.ink_x_range();
+    let style = span.style.clone();
 
     let mut segment = SegmentData {
         text: span.text,
@@ -1644,6 +1645,7 @@ fn project_final_span(
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: style,
     };
     segment.set_ink_x_range(ink);
     segment
@@ -3450,6 +3452,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }
     }
 

@@ -173,6 +173,7 @@ impl From<TextContent> for TextSpan {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         }
     }
 }
@@ -350,6 +351,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
         };
 
         let content: TextContent = span.into();
