@@ -71,14 +71,6 @@ impl ClipRegion {
         }
     }
 
-    fn clip(self, bbox: Rect) -> Option<Rect> {
-        match self {
-            Self::Unclipped => Some(bbox),
-            Self::Rect(clip) => clip_bbox(bbox, clip),
-            Self::Empty => None,
-        }
-    }
-
     fn key_bits(self) -> Option<Option<[u32; 4]>> {
         match self {
             Self::Unclipped => None,
@@ -123,8 +115,6 @@ pub(crate) struct PathGraphicsState {
     pub line_join: u8,
     /// `d` operand: on/off lengths in user space and phase; an empty array is solid.
     pub dash: (Vec<f32>, f32),
-    /// Active clipping bounding box in page space (saved/restored by `q`/`Q`).
-    pub clip_region: ClipRegion,
 }
 
 impl PathGraphicsState {
@@ -139,7 +129,6 @@ impl PathGraphicsState {
             line_cap: 0,
             line_join: 0,
             dash: (Vec::new(), 0.0),
-            clip_region: ClipRegion::Unclipped,
         }
     }
 }
@@ -292,8 +281,10 @@ pub struct PathExtractor {
     current_dash: (Vec<f32>, f32),
     /// Current transformation matrix for coordinate transformation
     ctm: Matrix,
-    /// Active clipping region in page space
-    clip_region: ClipRegion,
+    /// Active clipping region stack in page space (saved/restored by `q`/`Q`).
+    clip_stack: Vec<ClipRegion>,
+    /// Clipping path bbox queued by `W`/`W*`, applied after the next painting operator (§8.5.4).
+    pending_clip: Option<Rect>,
     /// Page resources for XObject resolution
     resources: Option<std::sync::Arc<crate::object::Object>>,
     /// Stack of XObjects being processed to detect cycles
@@ -348,7 +339,8 @@ impl PathExtractor {
             current_line_join: LineJoin::Miter,
             current_dash: (Vec::new(), 0.0),
             ctm: Matrix::identity(),
-            clip_region: ClipRegion::Unclipped,
+            clip_stack: vec![ClipRegion::Unclipped],
+            pending_clip: None,
             resources: None,
             xobject_processing_stack: Vec::new(),
             processed_xobjects: std::collections::HashMap::new(),
@@ -638,7 +630,7 @@ impl PathExtractor {
             dash: self.current_dash.0.iter().map(|length| length.to_bits()).collect(),
             dash_phase: self.current_dash.1.to_bits(),
             layer: self.current_layer(),
-            clip_region: self.clip_region.key_bits(),
+            clip_region: self.active_clip().key_bits(),
         }
     }
 
@@ -729,11 +721,29 @@ impl PathExtractor {
         let (r, g, b) = state.fill_color_rgb;
         self.current_fill_color = Some(Color::new(r, g, b));
         self.current_dash = state.dash.clone();
-        self.clip_region = state.clip_region;
     }
 
-    pub(crate) fn clip_region(&self) -> ClipRegion {
-        self.clip_region
+    fn active_clip(&self) -> ClipRegion {
+        *self.clip_stack.last().expect("clip stack is never empty")
+    }
+
+    pub(crate) fn save_clip(&mut self) {
+        self.clip_stack.push(self.active_clip());
+    }
+
+    pub(crate) fn restore_clip(&mut self) {
+        if self.clip_stack.len() > 1 {
+            self.clip_stack.pop();
+        }
+    }
+
+    fn commit_pending_clip(&mut self) {
+        if let Some(clip_rect) = self.pending_clip.take() {
+            let next = self.active_clip().intersect_with(clip_rect);
+            if let Some(slot) = self.clip_stack.last_mut() {
+                *slot = next;
+            }
+        }
     }
 
     /// Set the line dash pattern (`d` operator); an empty array restores a solid line.
@@ -895,6 +905,7 @@ impl PathExtractor {
     ///
     /// Used primarily with clipping paths.
     pub fn end_path(&mut self) {
+        self.commit_pending_clip();
         self.current_operations.clear();
         self.current_point = None;
         self.subpath_start = None;
@@ -914,8 +925,8 @@ impl PathExtractor {
         if self.current_operations.is_empty() {
             return;
         }
-        let clip_rect = path_operations_bbox(&self.current_operations);
-        self.clip_region = self.clip_region.intersect_with(clip_rect);
+        // ISO 32000 §8.5.4: W/W* takes effect after the next path-painting operator. ~keep
+        self.pending_clip = Some(path_operations_bbox(&self.current_operations));
     }
 
     /// Transform a point using the current CTM.
@@ -926,6 +937,7 @@ impl PathExtractor {
     /// Finalize the current path and add it to the extracted paths.
     fn finalize_path(&mut self, stroke: bool, fill: bool, _rule: FillRule) {
         if self.current_operations.is_empty() {
+            self.commit_pending_clip();
             return;
         }
         self.painted += 1;
@@ -934,12 +946,14 @@ impl PathExtractor {
             return;
         }
 
-        let Some(bbox) = self.clip_region.clip(path_operations_bbox(&self.current_operations)) else {
+        let active_clip = self.active_clip();
+        if active_clip == ClipRegion::Empty {
             self.end_path();
             return;
-        };
+        }
 
-        let mut path = PathContent::new(bbox);
+        let raw_bbox = path_operations_bbox(&self.current_operations);
+        let mut path = PathContent::new(raw_bbox);
         path.operations = std::mem::take(&mut self.current_operations);
 
         if stroke && self.current_stroke_alpha > 0.0 {
@@ -965,11 +979,22 @@ impl PathExtractor {
             path.fill_color = None;
         }
 
+        if let ClipRegion::Rect(clip) = active_clip {
+            let clipped = clip_bbox(raw_bbox, clip)
+                .or_else(|| path.has_stroke().then(|| clip_bbox(path.rendered_bbox(), clip)).flatten());
+            let Some(bbox) = clipped else {
+                self.end_path();
+                return;
+            };
+            path.bbox = bbox;
+        }
+
         // Attach the active Optional Content Group (PDF "layer") name, if
         // the path was emitted inside a `BDC /OC … EMC` region. ~keep
         path.layer = self.current_layer();
 
         self.paths.push(path);
+        self.commit_pending_clip();
 
         self.current_point = None;
         self.subpath_start = None;

@@ -59,6 +59,7 @@ Q
     assert_eq!(paths.len(), 1);
     let bbox = paths[0].bbox;
     assert!((bbox.x - 76.866).abs() < 0.05, "x={}", bbox.x);
+    assert!((bbox.y - 725.219).abs() < 0.05, "y={}", bbox.y);
     assert!((bbox.width - 441.543).abs() < 0.05, "width={}", bbox.width);
     assert!(
         (bbox.height - 2.0).abs() < 0.05,
@@ -188,4 +189,47 @@ fn same_form_under_two_clips_is_extracted_under_each() {
         "0 0 200 100 re f",
     );
     assert_eq!(heights(&paths), [10.0, 20.0]);
+}
+
+#[test]
+fn stroke_painted_by_the_clip_operator_is_preserved() {
+    // ISO 32000 §8.5.4: W/W* takes effect after the painting operator, so S paints
+    // the line under the prior clip before the zero-area clip takes effect.
+    let paths = paths_of(b"10 50 m 90 50 l W S 0 0 200 100 re f\n");
+    assert_eq!(paths.len(), 1);
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 50.0, 80.0, 0.0));
+}
+
+#[test]
+fn stroke_whose_width_reaches_into_the_clip_is_kept() {
+    // A 4 pt horizontal stroke at y=51 spans y=49..53, reaching into y=0..50.
+    let paths = paths_of(b"0 0 50 50 re W n 4 w 10 51 m 40 51 l S\n");
+    assert_eq!(paths.len(), 1);
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 49.0, 30.0, 1.0));
+}
+
+#[test]
+fn stroke_whose_width_misses_the_clip_is_dropped() {
+    // A 1 pt horizontal stroke at y=51 spans y=50.5..51.5, completely outside y=0..50.
+    let paths = paths_of(b"0 0 50 50 re W n 1 w 10 51 m 40 51 l S\n");
+    assert!(paths.is_empty(), "expected stroke outside clip to be dropped, got {paths:?}");
+}
+
+#[test]
+fn page_clip_survives_an_inner_q_pair() {
+    for operator in ["W", "W*"] {
+        let content = format!("10 10 100 100 re {operator} n q Q 0 0 300 300 re f\n");
+        let paths = paths_of(content.as_bytes());
+        assert_eq!(paths.len(), 1, "{operator}");
+        let bbox = paths[0].bbox;
+        assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 10.0, 100.0, 100.0), "{operator}");
+    }
+}
+
+#[test]
+fn an_empty_clip_stays_empty_after_a_later_clip() {
+    let paths = paths_of(b"0 0 50 50 re W n 100 100 50 50 re W n 0 0 300 300 re W n 0 0 300 300 re f\n");
+    assert!(paths.is_empty(), "expected empty clip to remain empty, got {paths:?}");
 }

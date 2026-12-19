@@ -520,10 +520,12 @@ impl PdfDocument {
             match op {
                 Operator::SaveState => {
                     state_stack.save();
+                    extractor.save_clip();
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -643,11 +645,9 @@ impl PdfDocument {
 
                 Operator::ClipNonZero => {
                     extractor.clip_non_zero();
-                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
                 Operator::ClipEvenOdd => {
                     extractor.clip_even_odd();
-                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
 
                 Operator::Do { name } => {
@@ -1028,6 +1028,7 @@ impl PdfDocument {
         };
 
         state_stack.save();
+        extractor.save_clip();
 
         if extractor.has_current_path() {
             extractor.end_path();
@@ -1069,10 +1070,12 @@ impl PdfDocument {
             match op {
                 Operator::SaveState => {
                     state_stack.save();
+                    extractor.save_clip();
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -1170,11 +1173,9 @@ impl PdfDocument {
 
                 Operator::ClipNonZero => {
                     extractor.clip_non_zero();
-                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
                 Operator::ClipEvenOdd => {
                     extractor.clip_even_odd();
-                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
 
                 Operator::Do { name: nested_name } => {
@@ -1234,6 +1235,7 @@ impl PdfDocument {
 
         state_stack.restore();
         extractor.update_from_path_state(state_stack.current());
+        extractor.restore_clip();
 
         extractor.pop_xobject();
 
