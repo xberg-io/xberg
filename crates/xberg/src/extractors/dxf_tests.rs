@@ -1,3 +1,4 @@
+use super::binary::{BinaryValue, binary_value_kind};
 use super::*;
 
 const TAIL: &[u8] = b"0\nENDSEC\n0\nEOF\n";
@@ -393,8 +394,8 @@ fn a_block_that_inserts_itself_terminates_and_is_not_expanded() {
 fn input_that_is_not_ascii_dxf_is_rejected() {
     assert!(parse_dxf(b"hello world\n", &limits()).is_err());
     assert!(parse_dxf(b"", &limits()).is_err());
-    let binary = parse_dxf(b"AutoCAD Binary DXF\r\n\x1a\x00", &limits()).unwrap_err();
-    assert!(binary.to_string().contains("Binary DXF"), "{binary}");
+    let binary = parse_dxf(b"AutoCAD Binary DXF\r\n", &limits()).unwrap_err();
+    assert!(binary.to_string().contains("sentinel"), "{binary}");
 }
 
 #[test]
@@ -460,4 +461,160 @@ fn the_extractor_declares_the_dxf_mime_type() {
     let extractor = DxfExtractor::new();
     assert_eq!(extractor.supported_mime_types(), &[DXF_MIME_TYPE]);
     assert_eq!(extractor.name(), "dxf-extractor");
+}
+
+const BINARY_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
+
+/// Encodes `code`/`value` pairs as binary DXF; numeric values are written in the width the
+/// group code implies, and R12 files use one-byte codes with a `0xFF` escape from 255.
+fn binary_pairs(entries: &[(i32, &str)], wide: bool) -> Vec<u8> {
+    let mut out = BINARY_SENTINEL.to_vec();
+    for (code, value) in entries {
+        if wide {
+            out.extend_from_slice(&(*code as i16).to_le_bytes());
+        } else if *code >= 255 {
+            out.push(0xFF);
+            out.extend_from_slice(&(*code as i16).to_le_bytes());
+        } else {
+            out.push(*code as u8);
+        }
+        match binary_value_kind(*code).expect("known code") {
+            BinaryValue::Text => {
+                out.extend_from_slice(value.as_bytes());
+                out.push(0);
+            }
+            BinaryValue::Int16 => out.extend_from_slice(&value.parse::<i16>().unwrap().to_le_bytes()),
+            BinaryValue::Int32 => out.extend_from_slice(&value.parse::<i32>().unwrap().to_le_bytes()),
+            BinaryValue::Int64 => out.extend_from_slice(&value.parse::<i64>().unwrap().to_le_bytes()),
+            BinaryValue::Double => out.extend_from_slice(&value.parse::<f64>().unwrap().to_le_bytes()),
+            BinaryValue::Bool => out.push(value.parse().unwrap()),
+            BinaryValue::Chunk => {
+                let bytes: Vec<u8> = (0..value.len() / 2)
+                    .map(|index| u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).unwrap())
+                    .collect();
+                out.push(bytes.len() as u8);
+                out.extend_from_slice(&bytes);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn binary_dxf_yields_the_same_summary_as_ascii() {
+    let ascii = parse_dxf(&drawing("\n"), &limits()).unwrap();
+    for wide in [true, false] {
+        let binary = parse_dxf(&binary_pairs(&drawing_entries(), wide), &limits()).unwrap();
+        assert_eq!(binary.texts, expected_texts(), "wide={wide}");
+        assert_eq!(binary.entity_types, ascii.entity_types, "wide={wide}");
+        assert_eq!(binary.layers, ascii.layers, "wide={wide}");
+        assert_eq!(binary.inserts, ascii.inserts, "wide={wide}");
+        assert_eq!(binary.version.as_deref(), Some("AC1027"), "wide={wide}");
+        assert_eq!(binary.units, Some(4), "wide={wide}");
+        assert_eq!(binary.bounds, Some([0.0, 0.0, 100.5, 50.25]), "wide={wide}");
+        assert_eq!(binary.warnings, Vec::<String>::new(), "wide={wide}");
+    }
+}
+
+#[test]
+fn binary_dxf_skips_chunks_and_wide_values_between_text_entities() {
+    let content = binary_pairs(
+        &[
+            (0, "SECTION"),
+            (2, "ENTITIES"),
+            (0, "TEXT"),
+            (5, "ABC"),
+            (160, "123456789012"),
+            (90, "70000"),
+            (290, "1"),
+            (310, "00ff10"),
+            (1071, "5"),
+            (1, "After the chunk"),
+            (0, "ENDSEC"),
+            (0, "EOF"),
+        ],
+        true,
+    );
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![text_entity("TEXT", "0", None, None, "After the chunk")]
+    );
+    assert!(summary.warnings.is_empty(), "{:?}", summary.warnings);
+}
+
+#[test]
+fn binary_dxf_decodes_a_pre_2007_code_page() {
+    let mut content = binary_pairs(
+        &[
+            (0, "SECTION"),
+            (2, "HEADER"),
+            (9, "$ACADVER"),
+            (1, "AC1015"),
+            (9, "$DWGCODEPAGE"),
+            (3, "ANSI_1252"),
+        ],
+        true,
+    );
+    content
+        .extend_from_slice(&binary_pairs(&[(0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES"), (0, "TEXT")], true)[22..]);
+    content.extend_from_slice(&[1, 0, b'C', b'a', b'f', 0xE9, 0]);
+    content.extend_from_slice(&binary_pairs(&[(0, "ENDSEC"), (0, "EOF")], true)[22..]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(summary.texts, vec![text_entity("TEXT", "0", None, None, "Caf\u{e9}")]);
+}
+
+#[test]
+fn every_truncation_of_a_binary_dxf_keeps_a_partial_result_without_panicking() {
+    let full = binary_pairs(&drawing_entries(), true);
+    for length in BINARY_DXF_PREAMBLE_BYTES..full.len() {
+        let summary = parse_dxf(&full[..length], &limits()).unwrap();
+        assert!(!summary.warnings.is_empty(), "length {length}");
+    }
+    let cut = parse_dxf(&full[..full.len() - 1], &limits()).unwrap();
+    assert_eq!(
+        cut.warnings,
+        vec!["Binary DXF data ends inside a group code or its value".to_string()]
+    );
+}
+
+#[test]
+fn binary_dxf_stops_at_a_group_code_of_unknown_width() {
+    let mut content = binary_pairs(&[(0, "SECTION"), (2, "ENTITIES"), (0, "TEXT"), (1, "Kept")], true);
+    content.extend_from_slice(&900i16.to_le_bytes());
+    content.extend_from_slice(&[1, 2, 3, 4]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(summary.texts, vec![text_entity("TEXT", "0", None, None, "Kept")]);
+    assert_eq!(
+        summary.warnings,
+        vec!["Binary DXF holds group code 900, whose value size is unknown; reading stopped there".to_string()]
+    );
+}
+
+#[test]
+fn binary_dxf_counts_entities_past_the_cap() {
+    let mut entries = vec![(0, "SECTION"), (2, "ENTITIES")];
+    for _ in 0..5 {
+        entries.extend_from_slice(&[(0, "LINE"), (8, "L")]);
+    }
+    entries.extend_from_slice(&[(0, "ENDSEC"), (0, "EOF")]);
+    let mut capped = limits();
+    capped.max_entities = 3;
+    let summary = parse_dxf(&binary_pairs(&entries, true), &capped).unwrap();
+    assert_eq!(summary.records_seen, 5);
+    assert_eq!(summary.records_read, 3);
+    assert_eq!(summary.entity_types, counts(&[("LINE", 3)]));
+}
+
+#[test]
+fn arbitrary_bytes_after_the_binary_sentinel_never_panic() {
+    for seed in 0u32..200 {
+        let mut content = BINARY_SENTINEL.to_vec();
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        for _ in 0..64 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            content.push((state >> 24) as u8);
+        }
+        assert!(parse_dxf(&content, &limits()).is_ok(), "seed {seed}");
+    }
 }
