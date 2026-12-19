@@ -333,6 +333,8 @@ const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
 pub(crate) const IGES_MIME_TYPE: &str = "model/iges";
 const IGES_RECORD_BYTES: usize = 80;
 const IGES_SECTION_COLUMN: usize = 72;
+const IGES_HEAD_RECORDS: usize = 16;
+const IGES_HEAD_MIN_RECORDS: usize = 4;
 pub(crate) const IFC_MIME_TYPE: &str = "application/x-ifc";
 pub(crate) const STEP_MIME_TYPE: &str = "model/step";
 const STEP_SNIFF_BYTES: usize = 64 * 1024;
@@ -1442,7 +1444,9 @@ fn detect_mime_type_from_file_content(
             .ok()
             .is_some_and(|metadata| metadata.len() > bytes_read as u64);
     let json_candidate = bounded_content_may_be_json(file, header, content_continues);
+    let iges_head = content_continues && looks_like_iges_head(header);
     let mut from_magic = match detect_mime_type_from_bytes_with_inspection(header, package_inspection) {
+        _ if iges_head => IGES_MIME_TYPE.to_string(),
         Ok(detected) => detected,
         Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
         Err(_) => {
@@ -1595,44 +1599,118 @@ pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
     }
 }
 
+/// The record split of an IGES file: on line endings or, when the file has none in its first
+/// 81 bytes, every 80 bytes.
+fn iges_is_fixed_length(content: &[u8]) -> bool {
+    !content.iter().take(IGES_RECORD_BYTES + 1).any(iges_is_break)
+}
+
+fn iges_is_break(byte: &u8) -> bool {
+    *byte == b'\n' || *byte == b'\r'
+}
+
+/// Drops the trailing whitespace and the single trailing `0x1A` (DOS end-of-file) that older
+/// IGES writers append, so the sniffer and the extractor agree on where the last record ends.
+pub(crate) fn trim_iges_tail(content: &[u8]) -> &[u8] {
+    let trimmed = content.trim_ascii_end();
+    let trimmed = trimmed.strip_suffix(&[0x1A]).unwrap_or(trimmed);
+    trimmed.trim_ascii_end()
+}
+
+/// The section letter and sequence number of one IGES record, or `None` when the record is not
+/// 80-column printable text with a numeric sequence field.
+fn iges_record_section(record: &[u8]) -> Option<(u8, u32)> {
+    if record.len() <= IGES_SECTION_COLUMN + 1
+        || record.len() > IGES_RECORD_BYTES
+        || !record[..IGES_SECTION_COLUMN]
+            .iter()
+            .all(|byte| (0x20..0x7F).contains(byte))
+    {
+        return None;
+    }
+    let sequence = record[IGES_SECTION_COLUMN + 1..].trim_ascii();
+    if sequence.is_empty() || !sequence.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let sequence = std::str::from_utf8(sequence).ok()?.parse().ok()?;
+    Some((record[IGES_SECTION_COLUMN], sequence))
+}
+
+fn iges_first_record(content: &[u8]) -> Option<&[u8]> {
+    if iges_is_fixed_length(content) {
+        content.get(..IGES_RECORD_BYTES)
+    } else {
+        content.split(iges_is_break).next()
+    }
+}
+
 /// An IGES file is 80-column text whose records end in a section letter in column 73 and a
 /// sequence number: the first record is `S` number 1 and the last is the `T` terminate record.
 /// Records are split on line endings or, when the file has none, every 80 bytes.
 pub(crate) fn looks_like_iges(content: &[u8]) -> bool {
-    let is_break = |byte: &u8| *byte == b'\n' || *byte == b'\r';
-    let fixed = !content.iter().take(IGES_RECORD_BYTES + 1).any(is_break);
-    let first = if fixed {
-        content.get(..IGES_RECORD_BYTES)
-    } else {
-        content.split(is_break).next()
-    };
-    let Some(first) = first else {
-        return false;
-    };
-    if first.len() <= IGES_SECTION_COLUMN + 1
-        || first.len() > IGES_RECORD_BYTES
-        || first[IGES_SECTION_COLUMN] != b'S'
-        || !first[..IGES_SECTION_COLUMN]
-            .iter()
-            .all(|byte| (0x20..0x7F).contains(byte))
-    {
+    if iges_first_record(content).and_then(iges_record_section) != Some((b'S', 1)) {
         return false;
     }
-    if std::str::from_utf8(&first[IGES_SECTION_COLUMN + 1..])
-        .ok()
-        .and_then(|sequence| sequence.trim().parse::<u32>().ok())
-        != Some(1)
-    {
-        return false;
-    }
-    let trimmed = content.trim_ascii_end();
-    let trimmed = trimmed.strip_suffix(&[0x1A]).unwrap_or(trimmed).trim_ascii_end();
-    let last = if fixed {
+    let trimmed = trim_iges_tail(content);
+    let last = if iges_is_fixed_length(content) {
+        if trimmed.len() % IGES_RECORD_BYTES != 0 {
+            return false;
+        }
         trimmed.get(trimmed.len().saturating_sub(IGES_RECORD_BYTES)..)
     } else {
-        trimmed.rsplit(is_break).next()
+        trimmed.rsplit(iges_is_break).next()
     };
     last.is_some_and(|record| record.len() > IGES_SECTION_COLUMN && record[IGES_SECTION_COLUMN] == b'T')
+}
+
+/// The IGES check for a truncated head, which holds no `T` terminate record: the first record
+/// is `S` number 1 and the next complete records name sections in the order S, G, D, P with
+/// consecutive sequence numbers within each section. A global (`G`) record must appear among
+/// them, so a run of prose lines that all carry an `S` in column 73 is not enough.
+pub(crate) fn looks_like_iges_head(content: &[u8]) -> bool {
+    let records: Vec<&[u8]> = if iges_is_fixed_length(content) {
+        content
+            .chunks_exact(IGES_RECORD_BYTES)
+            .take(IGES_HEAD_RECORDS)
+            .collect()
+    } else {
+        let mut parts: Vec<&[u8]> = content.split(iges_is_break).collect();
+        parts.pop();
+        parts
+            .into_iter()
+            .enumerate()
+            .filter(|(index, record)| *index == 0 || !record.is_empty())
+            .map(|(_, record)| record)
+            .take(IGES_HEAD_RECORDS)
+            .collect()
+    };
+    if records.len() < IGES_HEAD_MIN_RECORDS {
+        return false;
+    }
+    let mut previous: Option<(u8, u32)> = None;
+    let mut saw_global = false;
+    for record in records {
+        let Some((letter, sequence)) = iges_record_section(record) else {
+            return false;
+        };
+        let Some(rank) = b"SGDP".iter().position(|section| *section == letter) else {
+            return false;
+        };
+        let valid = match previous {
+            None => (letter, sequence) == (b'S', 1),
+            Some((last_letter, last_sequence)) if last_letter == letter => sequence == last_sequence + 1,
+            Some((last_letter, _)) => {
+                let last_rank = b"SGDP".iter().position(|section| *section == last_letter);
+                last_rank.is_some_and(|last_rank| rank > last_rank) && sequence == 1
+            }
+        };
+        if !valid {
+            return false;
+        }
+        saw_global |= letter == b'G';
+        previous = Some((letter, sequence));
+    }
+    saw_global
 }
 
 /// An ISO 10303-21 exchange file (STEP, IFC) starts with `ISO-10303-21;`, optionally after a
@@ -1680,6 +1758,11 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
     if content.starts_with(J2C_CODESTREAM_MAGIC) {
         return Ok("image/j2c".to_string());
+    }
+
+    // Before `infer`: the free-text first record of an IGES file may start with a magic such as `BM`.
+    if looks_like_iges(content) {
+        return Ok(IGES_MIME_TYPE.to_string());
     }
 
     if let Some(kind) = infer::get(content) {
@@ -1733,10 +1816,6 @@ fn detect_mime_type_from_bytes_with_inspection(
 
     if looks_like_ascii_dxf(content) || content.starts_with(BINARY_DXF_SENTINEL) {
         return Ok(DXF_MIME_TYPE.to_string());
-    }
-
-    if looks_like_iges(content) {
-        return Ok(IGES_MIME_TYPE.to_string());
     }
 
     if let Some(step_family) = sniff_step_family(content) {
@@ -3135,6 +3214,214 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// An IGES file of `pairs` directory pairs and as many parameter records, large enough to
+    /// pass the sniff window, with the given free-text first start record.
+    fn iges_large(first: &str, pairs: u32) -> Vec<String> {
+        let mut records = vec![iges_record(first, 'S', 1), iges_record("1H,,1H;,4HPART;", 'G', 1)];
+        records.extend((1..=pairs * 2).map(|sequence| iges_record("     110       1", 'D', sequence)));
+        records.extend((1..=pairs).map(|sequence| iges_record("110,0.0,0.0,0.0,1.0,1.0,0.0;", 'P', sequence)));
+        records.push(iges_record(
+            &format!("S0000001G0000001D{:07}P{:07}", pairs * 2, pairs),
+            'T',
+            1,
+        ));
+        records
+    }
+
+    #[test]
+    fn should_detect_iges_whose_first_record_starts_with_another_magic() {
+        let records = {
+            let mut records = iges_sample();
+            records[0] = iges_record("BM part", 'S', 1);
+            records
+        };
+        let content = records.join("\n");
+        assert_eq!(
+            infer::get(content.as_bytes()).map(|kind| kind.mime_type()),
+            Some("image/bmp")
+        );
+        assert_eq!(detect_mime_type_from_bytes(content.as_bytes()).unwrap(), IGES_MIME_TYPE);
+
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("part.bin");
+        std::fs::write(&path, &content).unwrap();
+        let mut file = File::open(&path).unwrap();
+        assert_eq!(
+            detect_or_validate_file(
+                &path,
+                &mut file,
+                None,
+                crate::core::config::MimeDetectionPolicy::ContentOnly
+            )
+            .unwrap(),
+            IGES_MIME_TYPE
+        );
+    }
+
+    #[test]
+    fn should_detect_a_large_iges_file_from_its_truncated_head_without_an_extension() {
+        for newline in ["\n", "\r\n", ""] {
+            let content = iges_large("BM part", 40).join(newline);
+            assert!(content.len() > MIME_SNIFF_LENGTH * 2, "{newline:?}");
+            let directory = tempdir().unwrap();
+            let path = directory.path().join("model");
+            std::fs::write(&path, &content).unwrap();
+
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_mime_type_from_file_content(&mut file, PackageInspection::FullArchive).as_deref(),
+                Some(IGES_MIME_TYPE),
+                "{newline:?}"
+            );
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(
+                    &path,
+                    &mut file,
+                    None,
+                    crate::core::config::MimeDetectionPolicy::ContentOnly
+                )
+                .unwrap(),
+                IGES_MIME_TYPE,
+                "{newline:?}"
+            );
+            assert_eq!(detect_mime_type_from_bytes(content.as_bytes()).unwrap(), IGES_MIME_TYPE);
+        }
+    }
+
+    #[test]
+    fn should_not_take_prose_with_an_s_in_column_73_for_an_iges_head() {
+        let prose = |index: u32| {
+            format!(
+                "{:<72}",
+                format!("Line {index} of ordinary prose that fills the record")
+            )
+        };
+        let all_start: Vec<String> = (1..=60).map(|index| format!("{}S{index:>7}", prose(index))).collect();
+        let only_first: Vec<String> = (1..=60)
+            .map(|index| {
+                if index == 1 {
+                    format!("{}S{index:>7}", prose(index))
+                } else {
+                    prose(index)
+                }
+            })
+            .collect();
+        let mut gap = iges_large("a drawing", 40);
+        gap[3] = iges_record("     110       1", 'D', 9);
+        let mut out_of_order = iges_large("a drawing", 40);
+        out_of_order.swap(1, 2);
+        let mut no_global = iges_large("a drawing", 40);
+        no_global.remove(1);
+        for (name, records) in [
+            ("all start", all_start),
+            ("only first", only_first),
+            ("sequence gap", gap),
+            ("out of order", out_of_order),
+            ("no global", no_global),
+        ] {
+            let content = records.join("\n");
+            assert!(content.len() > MIME_SNIFF_LENGTH, "{name}");
+            assert!(!looks_like_iges_head(content.as_bytes()), "{name}");
+            let directory = tempdir().unwrap();
+            let path = directory.path().join("notes");
+            std::fs::write(&path, &content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            assert_ne!(
+                detect_mime_type_from_file_content(&mut file, PackageInspection::FullArchive).as_deref(),
+                Some(IGES_MIME_TYPE),
+                "{name}"
+            );
+        }
+        assert!(!looks_like_iges_head(b""));
+        assert!(!looks_like_iges_head(
+            b"hello world\nhello world\nhello world\nhello world\n"
+        ));
+    }
+
+    #[test]
+    fn should_accept_an_iges_head_cut_inside_a_record() {
+        let content = iges_large("a drawing", 40).join("\n");
+        assert!(looks_like_iges_head(&content.as_bytes()[..MIME_SNIFF_LENGTH]));
+        assert!(!looks_like_iges_head(&content.as_bytes()[..3 * 81]));
+    }
+
+    #[test]
+    fn should_detect_iges_with_a_dos_end_of_file_byte_in_every_layout() {
+        let records = iges_sample();
+        for (newline, tail) in [
+            ("\n", "\n\x1a"),
+            ("\r\n", "\r\n\x1a"),
+            ("", "\x1a"),
+            ("\n", "\x1a"),
+            ("\n", "\n\x1a\n"),
+            ("\r\n", "\r\n\x1a\r\n"),
+        ] {
+            let text = format!("{}{tail}", records.join(newline));
+            assert_eq!(
+                detect_mime_type_from_bytes(text.as_bytes()).unwrap(),
+                IGES_MIME_TYPE,
+                "{newline:?} {tail:?}"
+            );
+        }
+        assert_eq!(trim_iges_tail(b"abc \n\x1a \r\n"), b"abc");
+        assert_eq!(trim_iges_tail(b"abc\x1a\x1a"), b"abc\x1a");
+    }
+
+    #[test]
+    fn should_reject_iges_first_records_that_are_not_80_column_printable_text() {
+        let valid = iges_sample();
+        let mut overlong = iges_record("a drawing", 'S', 1).into_bytes();
+        overlong.extend_from_slice(b"xxxx");
+        let mut control = iges_record("a drawing", 'S', 1).into_bytes();
+        control[10] = 0x01;
+        let mut high = iges_record("a drawing", 'S', 1).into_bytes();
+        high[20] = 0x80;
+        let mut delete = iges_record("a drawing", 'S', 1).into_bytes();
+        delete[30] = 0x7F;
+        for (name, first) in [
+            ("over 80 bytes", overlong),
+            ("control byte", control),
+            ("high byte", high),
+            ("delete byte", delete),
+            ("blank sequence", format!("{:<72}S       ", "a drawing").into_bytes()),
+            ("sequence 2", iges_record("a drawing", 'S', 2).into_bytes()),
+            ("signed sequence", format!("{:<72}S     +1", "a drawing").into_bytes()),
+        ] {
+            let raw = [first.as_slice(), b"\n", valid[1].as_bytes(), b"\n", valid[2].as_bytes()].concat();
+            assert!(!looks_like_iges(&raw), "{name}");
+            assert_ne!(
+                detect_mime_type_from_bytes(&raw).ok().as_deref(),
+                Some(IGES_MIME_TYPE),
+                "{name}"
+            );
+        }
+        let ok = [
+            valid[0].as_bytes(),
+            b"\n",
+            valid[1].as_bytes(),
+            b"\n",
+            valid[2].as_bytes(),
+        ]
+        .concat();
+        assert!(looks_like_iges(&ok));
+    }
+
+    #[test]
+    fn should_detect_binary_dxf_only_with_the_whole_22_byte_sentinel() {
+        for length in 18..BINARY_DXF_SENTINEL.len() {
+            assert_ne!(
+                detect_mime_type_from_bytes(&BINARY_DXF_SENTINEL[..length])
+                    .ok()
+                    .as_deref(),
+                Some(DXF_MIME_TYPE),
+                "{length}"
+            );
+        }
+        assert_eq!(BINARY_DXF_SENTINEL.len(), 22);
+        assert_eq!(detect_mime_type_from_bytes(BINARY_DXF_SENTINEL).unwrap(), DXF_MIME_TYPE);
     }
 
     #[test]
