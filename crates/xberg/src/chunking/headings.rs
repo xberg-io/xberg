@@ -371,7 +371,9 @@ mod tests {
         assert!(on_page_two.metadata.heading_context.is_none(), "{on_page_two:#?}");
     }
 
+    #[cfg(feature = "office")]
     const PLAIN: &str = "Intro\n\nAlpha heading\n\nbody alpha text here\n\nBeta heading\n\nbody beta text";
+    #[cfg(feature = "office")]
     // Longer than PLAIN by its heading markers and bold spans, so a plain offset reaches a heading
     // of this text only well before it.
     const MARKDOWN: &str =
@@ -389,6 +391,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "office")]
     fn heading_paths(
         plain_pages: Option<&[PageBoundary]>,
         markdown_pages: Option<&[PageBoundary]>,
@@ -428,6 +431,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "office")]
     fn path_of<'a>(paths: &'a [(String, Vec<String>)], needle: &str) -> &'a [String] {
         &paths
             .iter()
@@ -438,6 +442,7 @@ mod tests {
 
     /// A chunk starting in a new section resolves that section's headings, not the previous
     /// section's, although the rendering's heading offsets run ahead of the plain offsets (#4452).
+    #[cfg(feature = "office")]
     #[test]
     fn should_resolve_the_section_a_plain_chunk_starts_in() {
         let paths = heading_paths(None, None, crate::chunking::HeadingScope::Document);
@@ -445,6 +450,7 @@ mod tests {
         assert_eq!(path_of(&paths, "body beta"), ["Intro", "Beta heading"], "{paths:#?}");
     }
 
+    #[cfg(feature = "office")]
     #[test]
     fn should_map_a_plain_chunk_through_the_page_it_starts_on() {
         let plain_beta = PLAIN.find("Beta heading").expect("heading");
@@ -465,6 +471,7 @@ mod tests {
 
     /// With page scope, the previous page's headings stay on that page: a page opening with body
     /// text under a heading of the page before has none; with document scope it keeps them.
+    #[cfg(feature = "office")]
     #[test]
     fn should_not_carry_a_previous_page_heading_into_a_page_scoped_plain_chunk() {
         let plain_pages = pages_at(&[0, PLAIN.find("body alpha").expect("body")], PLAIN.len());
@@ -485,6 +492,7 @@ mod tests {
 
     /// A heading source cut into other pages than the chunked text cannot be mapped, so its
     /// headings are resolved at the chunks' plain offsets instead of being dropped.
+    #[cfg(feature = "office")]
     #[test]
     fn should_not_guess_when_the_page_counts_of_the_two_renderings_differ() {
         let plain_pages = pages_at(&[0, PLAIN.find("Beta heading").expect("heading")], PLAIN.len());
