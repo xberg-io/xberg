@@ -192,7 +192,7 @@ fn a_custom_parameter_and_record_delimiter_is_honoured() {
 }
 
 #[test]
-fn a_hollerith_length_past_the_data_is_clamped() {
+fn a_hollerith_length_past_the_data_ends_at_the_record_delimiter() {
     let note = Entity {
         kind: 212,
         form: 0,
@@ -201,8 +201,7 @@ fn a_hollerith_length_past_the_data_is_clamped() {
     };
     let content = build_records(&[note], &["x"], GLOBAL).join("\n");
     let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
-    assert_eq!(summary.texts.len(), 1);
-    assert!(summary.texts[0].text.starts_with("short"), "{:?}", summary.texts);
+    assert_eq!(summary.texts, vec![text_row("General Note", "", "short")]);
 }
 
 #[test]
@@ -371,6 +370,8 @@ async fn the_extractor_renders_the_summary_tables_and_metadata() {
     assert_eq!(summary["entity_count"], 5);
     assert_eq!(summary["entity_types"]["212 General Note"], 2);
     assert_eq!(summary["text_entity_count"], 3);
+    assert_eq!(summary["units_name"], "millimeters");
+    assert_eq!(doc.metadata.created_at.as_deref(), Some("2025-01-01T09:00:00"));
     assert_eq!(doc.metadata.title.as_deref(), Some("PART"));
     assert_eq!(doc.metadata.authors, Some(vec!["Ada".to_string()]));
 }
@@ -380,4 +381,344 @@ fn the_extractor_declares_the_iges_mime_type() {
     let extractor = IgesExtractor::new();
     assert_eq!(extractor.supported_mime_types(), &[IGES_MIME_TYPE]);
     assert_eq!(extractor.name(), "iges-extractor");
+}
+
+fn leak(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn roomy() -> IgesLimits {
+    IgesLimits {
+        max_text_bytes: 1 << 20,
+        ..limits()
+    }
+}
+
+fn directory_indexes(records: &[String]) -> Vec<usize> {
+    records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.as_bytes()[SECTION_COLUMN] == b'D')
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn entity_types_past_the_cap_share_one_warning() {
+    let many: Vec<Entity> = (1..=MAX_ENTITY_TYPES as u32 + 1)
+        .map(|kind| Entity {
+            kind,
+            form: 0,
+            label: "",
+            parameters: "1,0;",
+        })
+        .collect();
+    let content = build_records(&many, &["x"], GLOBAL).join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_types.len(), MAX_ENTITY_TYPES);
+    assert_eq!(summary.other_types, 1);
+    assert_eq!(summary.entity_total, MAX_ENTITY_TYPES + 1);
+    assert_eq!(
+        summary.warnings,
+        vec![format!(
+            "1 entities of further types are not tabulated after {MAX_ENTITY_TYPES} types"
+        )]
+    );
+}
+
+#[test]
+fn start_and_global_sections_are_capped_by_bytes() {
+    let start = vec!["x"; 1000];
+    let global = format!("{GLOBAL}{}", " ".repeat(66_000));
+    let content = build_records(&[], &start, &global).join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.start.len(), MAX_SECTION_BYTES.div_ceil(PAYLOAD_BYTES));
+    assert_eq!(summary.global.field(3), Some("PART"));
+    assert_eq!(
+        summary.warnings,
+        vec![format!(
+            "IGES start or global section exceeds {MAX_SECTION_BYTES} bytes; the rest was skipped"
+        )]
+    );
+}
+
+#[test]
+fn parameter_records_past_the_cap_are_counted_not_read() {
+    let mut capped = limits();
+    capped.max_parameter_records = 2;
+    let summary = parse_iges(&sample_bytes("\n"), &capped).unwrap();
+    assert_eq!(summary.texts, vec![text_row("General Note", "", "Hello world")]);
+    assert_eq!(
+        summary.warnings,
+        vec!["4 parameter records were not read after the limit of 2"]
+    );
+}
+
+#[test]
+fn a_note_reads_at_most_the_per_entity_line_cap() {
+    let header = "212,1,5000,5.0,2.0,1,0.0,0.0,0,0,0.0,0.0,0.0,5000H";
+    let note = Entity {
+        kind: 212,
+        form: 0,
+        label: "",
+        parameters: leak(format!("{header}{};", "a".repeat(5000))),
+    };
+    let content = build_records(&[note], &["x"], GLOBAL).join("\n");
+    let summary = parse_iges(content.as_bytes(), &roomy()).unwrap();
+    assert_eq!(summary.texts.len(), 1);
+    assert_eq!(
+        summary.texts[0].text,
+        "a".repeat(MAX_PARAMETER_LINES_PER_ENTITY * PARAMETER_DATA_BYTES - header.len())
+    );
+}
+
+#[test]
+fn a_note_reads_at_most_the_strings_per_note_cap() {
+    let mut parameters = String::from("212,70");
+    for index in 0..70u8 {
+        parameters.push_str(&format!(
+            ",1,5.0,2.0,1,0.0,0.0,0,0,0.0,0.0,0.0,1H{}",
+            char::from(b'a' + index % 26)
+        ));
+    }
+    parameters.push(';');
+    let note = Entity {
+        kind: 212,
+        form: 0,
+        label: "",
+        parameters: leak(parameters),
+    };
+    let content = build_records(&[note], &["x"], GLOBAL).join("\n");
+    let summary = parse_iges(content.as_bytes(), &roomy()).unwrap();
+    let expected: Vec<String> = (0..MAX_STRINGS_PER_NOTE as u8)
+        .map(|index| char::from(b'a' + index % 26).to_string())
+        .collect();
+    assert_eq!(summary.texts, vec![text_row("General Note", "", &expected.join(" "))]);
+}
+
+#[test]
+fn a_global_field_is_capped_and_cut_on_a_character_boundary() {
+    let global = format!("1H,,1H;,300H{},8Hpart.igs;", "x".repeat(300));
+    let content = build_records(&[], &["x"], &global).join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.global.field(3).map(str::len), Some(MAX_FIELD_TEXT_BYTES));
+    assert_eq!(summary.global.field(4), Some("part.igs"));
+
+    let mut bytes = b"a".to_vec();
+    bytes.extend("\u{e9}".repeat(128).as_bytes());
+    assert_eq!(bytes.len(), MAX_FIELD_TEXT_BYTES + 1);
+    let field = decode_field(&bytes);
+    assert_eq!(field.len(), MAX_FIELD_TEXT_BYTES - 1);
+    assert!(field.ends_with('\u{e9}'));
+}
+
+#[test]
+fn truncate_at_boundary_never_splits_a_multibyte_character() {
+    let mut text = "\u{e9}\u{e9}".to_string();
+    assert!(truncate_at_boundary(&mut text, 3));
+    assert_eq!(text, "\u{e9}");
+    assert!(!truncate_at_boundary(&mut text, 2));
+    assert!(truncate_at_boundary(&mut text, 1));
+    assert_eq!(text, "");
+}
+
+#[test]
+fn an_unknown_entity_kind_is_named_by_its_number() {
+    let summary = IgesSummary {
+        entity_types: BTreeMap::from([(999, 1), (110, 2)]),
+        ..Default::default()
+    };
+    assert_eq!(
+        entity_type_rows(&summary),
+        vec![
+            vec!["Type", "Name", "Count"],
+            vec!["110", "Line", "2"],
+            vec!["999", "Entity 999", "1"],
+        ]
+    );
+    let document = build_document(&summary);
+    assert_eq!(document.metadata.additional["iges_summary"]["entity_types"]["999"], 1);
+    assert_eq!(
+        document.metadata.additional["iges_summary"]["entity_types"]["110 Line"],
+        2
+    );
+}
+
+#[test]
+fn every_units_flag_resolves_to_its_name_in_the_header_and_the_summary() {
+    let flags = [
+        (1, "inches"),
+        (2, "millimeters"),
+        (4, "feet"),
+        (5, "miles"),
+        (6, "meters"),
+        (7, "kilometers"),
+        (8, "mils"),
+        (9, "microns"),
+        (10, "centimeters"),
+        (11, "microinches"),
+    ];
+    for (flag, name) in flags {
+        assert_eq!(units_name(flag), Some(name));
+        let global = GLOBAL.replace(",2,2HMM,", &format!(",{flag},2HXX,"));
+        let content = build_records(&entities(), &["x"], &global).join("\n");
+        let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+        assert!(
+            header_entries(&summary).contains(&("Units".to_string(), name.to_string())),
+            "{flag}"
+        );
+        let document = build_document(&summary);
+        assert_eq!(
+            document.metadata.additional["iges_summary"]["units_name"], name,
+            "{flag}"
+        );
+    }
+    for flag in [0, 3, 12] {
+        assert_eq!(units_name(flag), None);
+    }
+    let custom = GLOBAL.replace(",2,2HMM,", ",3,6HFURLOG,");
+    let content = build_records(&entities(), &["x"], &custom).join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(
+        build_document(&summary).metadata.additional["iges_summary"]["units_name"],
+        "FURLOG"
+    );
+}
+
+#[test]
+fn a_global_section_that_omits_the_delimiter_fields_uses_the_defaults() {
+    let content = build_records(&entities(), &["x"], ",,4HPART,8Hpart.igs,5HTestC;").join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.global.field(3), Some("PART"));
+    assert_eq!(summary.global.field(4), Some("part.igs"));
+    assert_eq!(summary.global.field(5), Some("TestC"));
+    assert_eq!(summary.texts.len(), 3);
+}
+
+#[test]
+fn a_text_pointer_that_no_parameter_record_holds_drops_that_text() {
+    let mut records = sample();
+    let first_note = directory_indexes(&records)[2];
+    records[first_note] = records[first_note].replacen("       2", "    9999", 1);
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![
+            text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+            text_row("Property Name", "WALL", "Wall"),
+        ]
+    );
+    assert_eq!(summary.entity_total, 5);
+}
+
+#[test]
+fn a_missing_directory_record_does_not_shift_the_pairing_of_later_entries() {
+    let mut records = sample();
+    let dropped = directory_indexes(&records)[2];
+    records.remove(dropped);
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_total, 4);
+    assert_eq!(
+        summary.entity_types,
+        BTreeMap::from([(110, 1), (212, 1), (312, 1), (406, 1)])
+    );
+    assert_eq!(
+        summary.texts,
+        vec![
+            text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+            text_row("Property Name", "WALL", "Wall"),
+        ]
+    );
+    assert!(
+        summary
+            .warnings
+            .contains(&"1 malformed IGES records were skipped".to_string()),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn a_directory_pair_whose_second_record_names_another_entity_type_is_skipped() {
+    let mut records = sample();
+    let second = directory_indexes(&records)[3];
+    records[second] = records[second].replacen("     212", "     213", 1);
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_total, 4);
+    assert_eq!(summary.entity_types.get(&213), None);
+    assert_eq!(summary.texts.len(), 2);
+    assert_eq!(summary.warnings, vec!["1 malformed IGES records were skipped"]);
+}
+
+#[test]
+fn a_trailing_dos_end_of_file_byte_is_not_a_malformed_record() {
+    let reference = parse_iges(&sample_bytes("\n"), &limits()).unwrap();
+    for (newline, tail) in [
+        ("\n", &b"\x1a"[..]),
+        ("\r\n", b"\x1a"),
+        ("", b"\x1a"),
+        ("\n", b"\x1a\r\n"),
+    ] {
+        let mut bytes = sample_bytes(newline);
+        bytes.extend_from_slice(tail);
+        let summary = parse_iges(&bytes, &limits()).unwrap();
+        assert_eq!(summary.warnings, Vec::<String>::new(), "{newline:?} {tail:?}");
+        assert_eq!(summary.texts, reference.texts, "{newline:?} {tail:?}");
+        assert_eq!(summary.entity_total, 5, "{newline:?} {tail:?}");
+    }
+}
+
+#[test]
+fn iges_dates_become_iso_dates() {
+    assert_eq!(iges_date("20250101.0900").as_deref(), Some("2025-01-01T09:00:00"));
+    assert_eq!(iges_date("250101.090507").as_deref(), Some("2025-01-01T09:05:07"));
+    assert_eq!(iges_date("851231.2359").as_deref(), Some("1985-12-31T23:59:00"));
+    assert_eq!(iges_date("250101").as_deref(), Some("2025-01-01"));
+    assert_eq!(iges_date("20250101.").as_deref(), Some("2025-01-01"));
+    for invalid in [
+        "",
+        "garbage",
+        "20251301.0900",
+        "20250132",
+        "20250101.2500",
+        "20250101.09",
+        "2025010.0900",
+    ] {
+        assert_eq!(iges_date(invalid), None, "{invalid:?}");
+    }
+}
+
+#[test]
+fn a_global_date_that_is_not_a_date_leaves_the_created_date_empty() {
+    let global = GLOBAL
+        .replace("13H20250101.0900", "13Hnot a date...")
+        .replace("13H20260101.1200", "13Hnot a date...");
+    let content = build_records(&entities(), &["x"], &global).join("\n");
+    let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.global.field(25), Some("not a date..."));
+    assert_eq!(build_document(&summary).metadata.created_at, None);
+}
+
+#[tokio::test]
+async fn the_extractor_reports_processing_warnings_and_rejects_other_input() {
+    let mut records = sample();
+    let terminate = records.pop().unwrap();
+    records.push(terminate.replace("D0000010", "D0000012"));
+    let doc = IgesExtractor::new()
+        .extract_content(
+            records.join("\n").as_bytes(),
+            IGES_MIME_TYPE,
+            &ExtractionConfig::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(doc.processing_warnings.len(), 1);
+    assert_eq!(doc.processing_warnings[0].source, "iges");
+    assert!(doc.processing_warnings[0].message.contains("Terminate record counts"));
+
+    let error = IgesExtractor::new()
+        .extract_content(b"hello world\n", IGES_MIME_TYPE, &ExtractionConfig::default())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("Not an IGES file"), "{error}");
 }
