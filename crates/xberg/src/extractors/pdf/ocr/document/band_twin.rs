@@ -1,7 +1,9 @@
 //! The twin of a framed native row on a margin-only page: an OCR row that reads the marks at the ends of the
-//! native row (`***** Title *****`) as extra letters. The rule reads geometry only. The native row has marks at
-//! both ends. Every extra OCR word lies over the native marks of its side, and the extra words of a side
-//! cover most of its run of marks. Then the native row prints and the OCR row leaves. ~keep
+//! native row (`***** Title *****`) as extra letters. The rule reads geometry only. The read has extra words
+//! at both ends of the native letters. Every extra word lies over the native marks of its side, and the extra
+//! words of a side cover most of its run of marks. A mark that the read keeps as a mark, such as the star of
+//! `* Signature: ____`, is no extra word, so that side is no frame. Then the native row prints and the OCR row
+//! leaves. ~keep
 
 use crate::types::internal::{InternalDocument, OcrWordBox, OcrWordLine};
 
@@ -267,20 +269,17 @@ fn words_cover_run(words: &[&BandWord], marks: &[&NativeGlyph]) -> bool {
 }
 
 /// Whether the extra words `at` of one side of `words` are a read of the `marks` of that side. A side with no
-/// extra word is. ~keep
+/// extra word is no read of marks: the marks of a frame are the run that its extra words cover. ~keep
 fn side_reads_marks(words: &[BandWord], at: &[usize], marks: &[&NativeGlyph], glyphs: &[NativeGlyph]) -> bool {
     let extra: Vec<&BandWord> = at.iter().map(|at| &words[*at]).collect();
-    extra.iter().all(|word| word_over_marks(word, marks, glyphs))
-        && (extra.is_empty() || words_cover_run(&extra, marks))
+    !extra.is_empty() && extra.iter().all(|word| word_over_marks(word, marks, glyphs)) && words_cover_run(&extra, marks)
 }
 
-/// Whether the OCR line `words` is the native row `glyphs` with letters added over its end marks. A row with
-/// marks at one end only is no frame: a label before a rule has the word of the form over the rule. ~keep
+/// Whether the OCR line `words` is the native row `glyphs` with letters added over its end marks. Both ends
+/// must hold extra words over marks. A read that spells the marks of one end only is no frame: a label before
+/// a rule has the word of the form over the rule, and its own leading mark stays a mark in the read. ~keep
 pub(crate) fn reads_end_marks_as_letters(words: &[BandWord], glyphs: &[NativeGlyph]) -> bool {
     let (head_marks, tail_marks) = end_marks(glyphs);
-    if head_marks.is_empty() || tail_marks.is_empty() {
-        return false;
-    }
     let core: Vec<char> = evidence(&glyphs.iter().map(|glyph| glyph.ch).collect::<String>()).collect();
     let Some((head_words, tail_words)) = extra_words(words, &core) else {
         return false;

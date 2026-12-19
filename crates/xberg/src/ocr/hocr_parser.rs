@@ -3470,6 +3470,25 @@ mod word_box_tests {
         assert_eq!(doc.ocr_word_lines[0].page, doc.elements[0].page);
     }
 
+    /// Each page of a read has its own page box: the fractions of a later page count from its own box.
+    #[test]
+    fn a_later_page_of_a_read_counts_its_word_boxes_from_its_own_page_box() {
+        let hocr = format!(
+            "{}{}",
+            page("bbox 0 0 1000 1000; ppageno 0", "bbox 200 150 300 250; x_wconf 95"),
+            page("bbox 0 0 2000 2000; ppageno 1", "bbox 200 150 300 250; x_wconf 95"),
+        );
+        let doc = parse_hocr_to_internal_document(&hocr);
+        assert_eq!(doc.ocr_word_lines.len(), 2);
+        let bounds: Vec<[f32; 4]> = doc.ocr_word_lines.iter().map(|line| line.words[0].bounds).collect();
+        for (got, want) in bounds[0].iter().zip([0.2, 0.15, 0.3, 0.25]) {
+            assert!((got - want).abs() < 1e-6, "page 1: {got} against {want}");
+        }
+        for (got, want) in bounds[1].iter().zip([0.1, 0.075, 0.15, 0.125]) {
+            assert!((got - want).abs() < 1e-6, "page 2: {got} against {want}");
+        }
+    }
+
     /// A word whose box has no area gets no bounds, so that no rule reads a position from it.
     #[test]
     fn a_word_box_with_no_area_has_zero_bounds() {
