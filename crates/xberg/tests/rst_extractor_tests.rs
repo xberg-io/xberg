@@ -289,6 +289,35 @@ async fn test_rst_simple_table_extraction() {
     println!("✅ RST simple table extraction test passed!");
 }
 
+/// A simple table's columns are display columns, and the last column runs to the
+/// end of the line, so accented or CJK text and a long last cell keep every character.
+#[tokio::test]
+async fn test_rst_simple_table_keeps_non_ascii_cells_and_the_open_last_column() {
+    let rst = "\
+=========  ======  ===========
+Product    Price   Notes
+=========  ======  ===========
+Café       3.50    served hot all day
+Größe XL   12.00   limited stock
+東京       8.00    首都です
+=========  ======  ===========
+";
+    let result = extract_bytes_document(rst.as_bytes(), "text/x-rst", &ExtractionConfig::default())
+        .await
+        .expect("Should extract RST successfully");
+
+    assert_eq!(result.tables.len(), 1, "expected one table: {:?}", result.tables);
+    assert_eq!(
+        result.tables[0].cells,
+        vec![
+            vec!["Product", "Price", "Notes"],
+            vec!["Café", "3.50", "served hot all day"],
+            vec!["Größe XL", "12.00", "limited stock"],
+            vec!["東京", "8.00", "首都です"],
+        ]
+    );
+}
+
 /// Test grid table extraction
 #[tokio::test]
 async fn test_rst_grid_table_extraction() {
