@@ -291,8 +291,8 @@ fn font_resource_named_like_an_ext_g_state_key_draws_its_own_type3_font() {
 }
 
 /// Two annotations: the first selects font 5 (a large square) through `/GS0`, the second names
-/// font 8 (a small square) `second_name` and selects it with `Tf`. A resource scope must not
-/// carry the first annotation's ExtGState font into the second.
+/// font 8 (a small square) `second_name` and selects it with `Tf`. The first annotation's
+/// ExtGState font must not stand in for it.
 fn annotations(second_name: &str) -> Vec<u8> {
     let appearance = |id: u32, resources: &str, content: &str| {
         stream(
@@ -330,7 +330,7 @@ fn annotations(second_name: &str) -> Vec<u8> {
 }
 
 #[test]
-fn ext_g_state_font_of_one_annotation_does_not_leak_into_the_next() {
+fn an_annotation_resource_named_like_an_ext_g_state_key_draws_its_own_font() {
     let colliding = raster(annotations("~gs#205#200"));
     let plain = raster(annotations("F8"));
     assert_ne!(plain, raster(pdf("", "", "")), "the glyphs paint");

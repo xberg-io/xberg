@@ -332,6 +332,20 @@ fn font_is_not_type3(doc: &PdfDocument, resources: &Object, font: &str) -> bool 
         .unwrap_or(false)
 }
 
+/// Whether the `/Font` of the ExtGState `name` selects a Type 3 font; `None` when the state
+/// selects no font the renderer can load, which leaves the font in force as it is.
+fn ext_g_state_font_is_type3(doc: &PdfDocument, resources: &Object, name: &str) -> Option<bool> {
+    // Read in place: a scan asks once per `gs`, and the dictionary may hold thousands of states. ~keep
+    let font = crate::extractors::text::ext_g_state_font(doc, resources, name)?;
+    font_selection_is_type3(doc.get_or_load_font_for_rendering(&font.reference))
+}
+
+/// [`ext_g_state_font_is_type3`] for a font that did or did not load: a font that does not load
+/// leaves the one in force, as the renderer keeps it, so it classifies nothing.
+fn font_selection_is_type3(loaded: crate::error::Result<std::sync::Arc<crate::fonts::FontInfo>>) -> Option<bool> {
+    loaded.ok().map(|info| info.subtype == "Type3")
+}
+
 fn path_pixels(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform, padding: f64) -> usize {
     let Some([left, top, right, bottom]) = crate::rendering::device_bounds(path, transform) else {
         return 0;
@@ -576,6 +590,11 @@ impl PageRenderer {
                 }
                 Operator::Tr { render } => state.mode = Some(*render),
                 Operator::Tf { font, .. } => state.font_paints = font_is_not_type3(doc, resources, font),
+                Operator::SetExtGState { dict_name } => {
+                    if let Some(type3) = ext_g_state_font_is_type3(doc, resources, dict_name) {
+                        state.font_paints = !type3;
+                    }
+                }
                 Operator::BeginMarkedContent { .. } => layers.push(false),
                 Operator::BeginMarkedContentDict { tag, .. } => layers.push(tag == "OC"),
                 Operator::EndMarkedContent => {

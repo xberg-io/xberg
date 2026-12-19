@@ -2,12 +2,16 @@ use super::*;
 use crate::content::{Operator, parser::visit_strict_content_stream};
 use crate::extractors::TextExtractor;
 use crate::fonts::FontInfo;
+use crate::rendering::ext_gstate::{ExtGStateFont, ObjectResolver, parse_font};
+use std::cell::RefCell;
 
 const PROBE_BYTES: usize = 64 * 1024;
 const PROBE_OBJECT_BUDGET: usize = 2 * 1024 * 1024;
 const MAX_OPERATORS: usize = 1024;
 const MAX_FONTS: usize = 8;
 const MAX_STREAMS: usize = 16;
+/// How [`ExtGStateFont::key`] starts.
+const EXT_G_STATE_KEY: &str = "~gs ";
 const MAX_SMALL_FONT_PT: f32 = 8.0;
 const MIN_SMALL_LETTERS: usize = 32;
 
@@ -192,6 +196,8 @@ impl<'a> DensityProbe<'a> {
                     Operator::Tr { render: 4..=7 } => return None,
                     Operator::Tr { render } => paint.mode = *render,
                     Operator::Tf { .. } if !in_text => return None,
+                    // A resource with such a name would replace the font an ExtGState selected. ~keep
+                    Operator::Tf { font, .. } if font.starts_with(EXT_G_STATE_KEY) => return None,
                     Operator::Tf { font, .. } => {
                         paint.font_selected = true;
                         if !font_names.contains(font) {
@@ -204,7 +210,14 @@ impl<'a> DensityProbe<'a> {
                             )?;
                         }
                     }
-                    Operator::SetExtGState { dict_name } => return self.probe_alpha(resources, dict_name, &mut paint),
+                    Operator::SetExtGState { dict_name } => {
+                        if let Some(font) = self.probe_ext_g_state(resources, dict_name, &mut paint)? {
+                            paint.font_selected = true;
+                            let tf = self.load_probe_ext_g_state_font(&mut font_names, &mut extractor, &font)?;
+                            execute_probe_operator(&mut extractor, tf, paint, in_text)?;
+                        }
+                        return Some(());
+                    }
                     // The image header proves its type. A later image can still cover earlier glyphs. ~keep
                     Operator::Do { .. } if saw_small_text => return None,
                     Operator::Do { name } => return self.probe_image(resources, name),
@@ -296,12 +309,43 @@ impl<'a> DensityProbe<'a> {
         FontInfo::from_dict(&Object::Dictionary(dict), self.document).ok()
     }
 
-    fn probe_alpha(&mut self, resources: &Object, name: &str, state: &mut PaintState) -> Option<()> {
+    /// Register the font of an ExtGState `/Font` and return the `Tf` that selects it.
+    fn load_probe_ext_g_state_font(
+        &mut self,
+        font_names: &mut HashSet<String>,
+        extractor: &mut TextExtractor,
+        font: &ExtGStateFont,
+    ) -> Option<Operator> {
+        let key = font.key()?;
+        if !font_names.contains(&key) {
+            if font_names.len() == MAX_FONTS {
+                return None;
+            }
+            extractor.add_font(key.clone(), self.probe_font(&font.reference)?);
+            font_names.insert(key.clone());
+        }
+        Some(Operator::Tf {
+            font: key,
+            size: font.size,
+        })
+    }
+
+    /// Apply the alpha of the ExtGState `name` and return its `/Font`; `None` for a state the
+    /// probe cannot judge.
+    fn probe_ext_g_state(
+        &mut self,
+        resources: &Object,
+        name: &str,
+        state: &mut PaintState,
+    ) -> Option<Option<ExtGStateFont>> {
         let group = self.resource_group(resources, "ExtGState")?;
         let object = self.resolve(group.as_dict()?.get(name)?)?;
         let dict = object.as_dict()?;
-        // Font changes, soft masks and blend modes need the renderer's interpretation.
-        if dict.keys().any(|key| !matches!(key.as_str(), "Type" | "ca" | "CA")) {
+        // Soft masks and blend modes need the renderer's interpretation.
+        if dict
+            .keys()
+            .any(|key| !matches!(key.as_str(), "Type" | "ca" | "CA" | "Font"))
+        {
             return None;
         }
         for (key, alpha) in [("ca", &mut state.fill), ("CA", &mut state.stroke)] {
@@ -314,7 +358,22 @@ impl<'a> DensityProbe<'a> {
                 }
             }
         }
-        Some(())
+        let Some(font) = dict.get("Font") else {
+            return Some(None);
+        };
+        let font = self.resolve(font)?;
+        // A malformed entry leaves the probe unable to tell which font is meant. ~keep
+        parse_font(&font, &RefCell::new(self)).map(Some)
+    }
+}
+
+/// Lets the shared ExtGState parser resolve against the probe's object budget.
+impl ObjectResolver for RefCell<&mut DensityProbe<'_>> {
+    fn resolve_object<'a>(&self, object: &'a Object) -> crate::error::Result<ResolvedObject<'a>> {
+        self.borrow_mut()
+            .resolve(object)
+            .map(|object| ResolvedObject::Shared(std::sync::Arc::new(object)))
+            .ok_or_else(|| crate::error::Error::InvalidPdf("density probe budget exhausted".into()))
     }
 }
 
