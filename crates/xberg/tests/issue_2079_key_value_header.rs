@@ -93,7 +93,7 @@ fn key_value_header_pdf(bold_labels: bool) -> Vec<u8> {
 fn assert_labels_keep_wrapped_values_in_page_order(bold_labels: bool) {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..ExtractionConfig::default()
     };

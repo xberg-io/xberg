@@ -38,7 +38,7 @@ fn default_plain_output_keeps_the_original_panel_rows_in_source_order() {
 #[test]
 fn original_posted_panels_keep_eight_distinct_lines_without_a_table() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,
@@ -85,7 +85,7 @@ fn page_marker_prefix_does_not_shift_or_duplicate_repaired_prose() {
     let (bytes, expected) = helpers::pdf_panels::issue_2323_panels(1.0, 2);
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pages: Some(xberg::core::config::PageConfig {
@@ -123,7 +123,7 @@ fn tilted_single_column_wraps_remain_one_ordinary_paragraph() {
     let (bytes, expected) = helpers::pdf_panels::issue_2323_panels(1.0, 1);
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         ..Default::default()
@@ -145,7 +145,7 @@ fn level_two_columns_keep_their_existing_paragraphs() {
     let (bytes, expected) = helpers::pdf_panels::issue_2323_panels(0.0, 2);
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         ..Default::default()
@@ -168,7 +168,7 @@ fn an_explicit_reading_order_request_keeps_normal_paragraph_assembly() {
     let (bytes, _) = helpers::pdf_panels::issue_2323_panels(1.0, 2);
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pdf_options: Some(xberg::PdfConfig {
@@ -224,7 +224,7 @@ fn tagged_catalogs_and_link_annotations_keep_their_existing_paragraphs() {
         assert_eq!(native.get_annotations(0).unwrap().len(), usize::from(!tagged));
         let config = ExtractionConfig {
             output_format: OutputFormat::Markdown,
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             pdf_options: Some(xberg::PdfConfig {
@@ -264,7 +264,7 @@ fn accurate_helvetica_rows_preserve_every_word_with_and_without_page_markers() {
         let (bytes, expected) = helpers::pdf_panels::accurate_helvetica_panels(1.0);
         let config = ExtractionConfig {
             output_format: output_format.clone(),
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             pages: Some(xberg::core::config::PageConfig {
@@ -319,7 +319,7 @@ fn default_plain_preserves_panel_rows_and_boundaries_in_a_mixed_document() {
         "application/pdf",
         &ExtractionConfig {
             use_cache: false,
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             pages: Some(xberg::core::config::PageConfig {
                 extract_pages: true,
                 insert_page_markers: true,

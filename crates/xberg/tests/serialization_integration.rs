@@ -15,7 +15,7 @@ fn test_extraction_config_minimal_serialization() {
         json.get("enable_quality_processing").is_some(),
         "Missing enable_quality_processing field"
     );
-    assert!(json.get("force_ocr").is_some(), "Missing force_ocr field");
+    assert!(json.get("ocr_mode").is_some(), "Missing ocr_mode field");
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn test_extraction_config_serialization_round_trip() {
     let original = ExtractionConfig {
         use_cache: true,
         enable_quality_processing: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -36,7 +36,11 @@ fn test_extraction_config_serialization_round_trip() {
         original.enable_quality_processing, restored.enable_quality_processing,
         "enable_quality_processing field not preserved"
     );
-    assert_eq!(original.force_ocr, restored.force_ocr, "force_ocr field not preserved");
+    assert_eq!(
+        original.ocr_mode.forces_all(),
+        restored.ocr_mode.forces_all(),
+        "ocr_mode not preserved"
+    );
 }
 
 #[test]
@@ -44,7 +48,6 @@ fn test_extraction_config_nested_serialization() {
     let config = ExtractionConfig {
         use_cache: true,
         enable_quality_processing: true,
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -54,7 +57,7 @@ fn test_extraction_config_nested_serialization() {
 
     assert!(json.get("use_cache").is_some());
     assert!(json.get("enable_quality_processing").is_some());
-    assert!(json.get("force_ocr").is_some());
+    assert!(json.get("ocr_mode").is_some());
 }
 
 #[test]
@@ -95,6 +98,6 @@ fn test_extraction_config_field_consistency() {
 
         assert!(json.get("use_cache").is_some());
         assert!(json.get("enable_quality_processing").is_some());
-        assert!(json.get("force_ocr").is_some());
+        assert!(json.get("ocr_mode").is_some());
     }
 }

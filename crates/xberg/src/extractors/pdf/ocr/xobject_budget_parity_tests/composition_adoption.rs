@@ -248,7 +248,7 @@ async fn a_public_partial_recovery_exposes_the_unrecovered_page_record() {
         .unwrap(),
     );
     config.ocr = Some(ocr);
-    config.force_ocr = true;
+    config.ocr_mode = crate::OcrMode::Force;
     config.enable_quality_processing = false;
     let result = crate::extract(
         crate::ExtractInput::from_bytes(mixed_document(), "application/pdf", None),

@@ -82,7 +82,6 @@ mod tests {
         let default_config = ExtractionConfig {
             use_cache: false,
             enable_quality_processing: true,
-            force_ocr: false,
             ..Default::default()
         };
 
@@ -97,7 +96,7 @@ mod tests {
             config.enable_quality_processing,
             "enable_quality_processing should be preserved"
         );
-        assert!(config.force_ocr, "force_ocr should be overridden to true");
+        assert!(config.ocr_mode.forces_all(), "force_ocr should be overridden to true");
     }
 
     #[test]
@@ -126,7 +125,6 @@ mod tests {
         let default_config = ExtractionConfig {
             use_cache: false,
             enable_quality_processing: true,
-            force_ocr: false,
             ..Default::default()
         };
 
@@ -136,7 +134,7 @@ mod tests {
 
         let config = build_config(&default_config, Some(config_json)).unwrap();
 
-        assert!(config.force_ocr, "force_ocr should be overridden to true");
+        assert!(config.ocr_mode.forces_all(), "force_ocr should be overridden to true");
         assert!(
             !config.use_cache,
             "use_cache should be preserved from default config (false)"
@@ -152,7 +150,7 @@ mod tests {
         let default_config = ExtractionConfig {
             use_cache: true,
             enable_quality_processing: false,
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
 
@@ -170,7 +168,7 @@ mod tests {
             "output_format should be overridden to markdown"
         );
         assert!(
-            config.force_ocr,
+            config.ocr_mode.forces_all(),
             "force_ocr should be preserved from default config (true)"
         );
         assert!(
@@ -214,7 +212,8 @@ mod tests {
         assert!(
             build_config(&default_config, Some(safe_override))
                 .expect("trusted default transport config must remain valid")
-                .force_ocr
+                .ocr_mode
+                .forces_all()
         );
 
         let caller_override = serde_json::json!({

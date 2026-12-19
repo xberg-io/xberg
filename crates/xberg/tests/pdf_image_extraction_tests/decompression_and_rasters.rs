@@ -172,7 +172,7 @@ fn test_include_page_rasters_produces_rasters_on_force_ocr_pdf() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         images: Some(ImageExtractionConfig {
             include_page_rasters: true,
             ..Default::default()
@@ -262,7 +262,7 @@ fn test_include_page_rasters_false_does_not_capture_rasters() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         images: Some(ImageExtractionConfig {
             include_page_rasters: false,
             ..Default::default()
@@ -314,7 +314,7 @@ fn test_include_page_rasters_on_force_ocr_pages_path() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
         images: Some(ImageExtractionConfig {
             include_page_rasters: true,
             ..Default::default()
@@ -388,7 +388,7 @@ fn test_include_page_rasters_no_warning_on_out_of_range_pages() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr_pages: Some(vec![99]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![99] },
         images: Some(ImageExtractionConfig {
             include_page_rasters: true,
             ..Default::default()
@@ -486,7 +486,7 @@ fn test_include_page_rasters_emits_warning_on_document_level_ocr_bypass() {
             backend: "doc-level-mock-raster-warn".to_string(),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         images: Some(ImageExtractionConfig {
             include_page_rasters: true,
             ..Default::default()

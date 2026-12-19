@@ -67,7 +67,7 @@ async fn every_page_of_a_multi_page_ccitt_scan_replaces_its_junk_layer() {
     let native = xberg::extract(
         ExtractInput::from_bytes(scan(), "application/pdf", None),
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             ..Default::default()
         },

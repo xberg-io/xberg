@@ -177,7 +177,7 @@ fn extraction_config() -> ExtractionConfig {
     // Metadata-only: OCR isn't what these tests are about, and disabling it
     // keeps the tests fast and independent of a Tesseract install.
     ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     }
 }

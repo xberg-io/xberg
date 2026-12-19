@@ -335,3 +335,33 @@ isolated_env_test! {
         assert!(err.to_string().contains("XBERG_OCR_TESSDATA_MODEL"), "{err}");
     }
 }
+
+isolated_env_test! {
+    fn xberg_disable_ocr_true_sets_only_the_disable_switch [
+        "XBERG_DISABLE_OCR" => "true",
+    ] {
+        let mut config = ExtractionConfig::default();
+        config.set_ocr_switches(crate::core::config::extraction::OcrSwitches {
+            force_ocr: true,
+            ..Default::default()
+        });
+        config.apply_env_overrides().unwrap();
+        let switches = config.ocr_switches();
+        assert!(switches.disable_ocr);
+        assert!(switches.force_ocr, "the env flag overrides only its own switch");
+        assert_eq!(config.ocr_mode, crate::OcrMode::Disabled);
+    }
+}
+
+isolated_env_test! {
+    fn xberg_disable_ocr_false_re_enables_ocr [
+        "XBERG_DISABLE_OCR" => "false",
+    ] {
+        let mut config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Disabled,
+            ..Default::default()
+        };
+        config.apply_env_overrides().unwrap();
+        assert_eq!(config.ocr_mode, crate::OcrMode::Auto);
+    }
+}

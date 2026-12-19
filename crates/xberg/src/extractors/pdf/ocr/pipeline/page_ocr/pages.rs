@@ -515,7 +515,7 @@ impl PageOcrContext<'_> {
                 max_working_bytes: super::hidden_layer::preview_byte_limit(config),
                 cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
             };
-            let additions = if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            let additions = if !config.requests_scanned_pages()
                 && config
                     .pdf_options
                     .as_ref()

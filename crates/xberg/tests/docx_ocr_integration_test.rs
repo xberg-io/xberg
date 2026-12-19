@@ -31,7 +31,7 @@ fn test_docx_ocr_content_injection() {
             extract_images: true,
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     };
@@ -136,7 +136,7 @@ fn test_docx_ocr_only_config_returns_no_images() {
             ..Default::default()
         }),
         images: None,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     };

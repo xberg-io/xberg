@@ -309,7 +309,6 @@ pub fn test_config_with_ocr() -> xberg::core::config::ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }

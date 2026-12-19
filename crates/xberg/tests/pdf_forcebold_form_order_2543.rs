@@ -18,7 +18,7 @@ fn should_keep_form_values_and_file_headers_in_source_order_with_forcebold() {
     );
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,

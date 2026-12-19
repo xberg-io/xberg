@@ -128,7 +128,6 @@ fn tesseract_eng_config(output_format: OutputFormat) -> ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }
@@ -408,7 +407,6 @@ fn tesseract_full_page_config(output_format: OutputFormat) -> ExtractionConfig {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }

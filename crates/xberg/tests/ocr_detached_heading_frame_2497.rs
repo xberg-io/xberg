@@ -7,7 +7,7 @@ const HEADING: &str = "Cedar Company Ledger Summary For The March Quarter Report
 
 async fn extract(pdf: &[u8]) -> ExtractedDocument {
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         include_document_structure: true,
         pages: Some(xberg::core::config::PageConfig {

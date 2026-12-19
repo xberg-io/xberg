@@ -49,7 +49,7 @@ async fn extract_scanned_hello(config: &ExtractionConfig) -> ExtractedDocument {
 #[tokio::test]
 async fn counts_pages_matches_pdf_page_count_with_disable_ocr_and_no_page_config() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     };
 
@@ -74,7 +74,7 @@ async fn counts_pages_matches_pdf_page_count_with_disable_ocr_and_no_page_config
 #[tokio::test]
 async fn counts_pages_matches_with_disable_ocr_and_extract_pages_true() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -93,7 +93,7 @@ async fn counts_pages_matches_with_disable_ocr_and_extract_pages_true() {
 #[tokio::test]
 async fn counts_pages_matches_with_disable_ocr_and_extract_pages_false() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(PageConfig {
             extract_pages: false,
             ..Default::default()
@@ -121,7 +121,7 @@ async fn counts_pages_matches_a_two_page_pdfs_page_count_with_disable_ocr_and_no
     let result = xberg::extract(
         ExtractInput::from_bytes(bytes, "application/pdf", Some("mixed_native_scanned.pdf".to_string())),
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..Default::default()
         },
     )

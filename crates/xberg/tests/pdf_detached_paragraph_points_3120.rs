@@ -66,7 +66,7 @@ async fn extract_detached(pdf: &[u8]) -> ExtractedDocument {
         backend_options: None,
     };
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
         use_cache: false,
         output_format: OutputFormat::Plain,
         include_document_structure: true,

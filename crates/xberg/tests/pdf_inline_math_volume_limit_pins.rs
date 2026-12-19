@@ -48,7 +48,7 @@ fn pdf(content: &str) -> Vec<u8> {
 fn markdown(content: &str) -> String {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };

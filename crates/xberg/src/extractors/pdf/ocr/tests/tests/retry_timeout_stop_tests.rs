@@ -123,7 +123,7 @@ fn setup(
             max_threads: Some(if fail_every_call { page_numbers.len() } else { 1 }),
             ..Default::default()
         }),
-        force_ocr_pages: Some(page_numbers),
+        ocr_mode: crate::OcrMode::ForcePages { pages: page_numbers },
         ocr: Some(OcrConfig {
             backend: BACKEND.to_string(),
             language: vec!["eng".to_string()],
@@ -276,7 +276,7 @@ async fn a_stop_that_skips_the_only_failed_pages_retry_returns_timeout() {
 async fn a_stop_accounts_for_every_pending_failure_in_the_batch() {
     let _memory = PinnedAvailableMemory::set(1024 * 1024 * 1024);
     let (backend, mut config, _registration) = setup(vec![1, 2], true, StopTrigger::Request);
-    config.force_ocr_pages = None;
+    config.ocr_mode = crate::OcrMode::Auto;
     let run = extract_mixed_ocr_native_with_layout_pages(
         "",
         &[],

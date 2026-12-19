@@ -83,7 +83,7 @@ fn assert_original_budget_error(bytes: &[u8], config: &ExtractionConfig) {
 #[cfg(not(paddle_ocr))]
 fn explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal() {
     let mut config = config();
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     assert_original_budget_error(SCAN, &config);
 }
 

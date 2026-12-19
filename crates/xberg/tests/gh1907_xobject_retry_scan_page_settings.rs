@@ -175,7 +175,7 @@ fn whole_document_config(tesseract_config: Option<TesseractConfig>) -> Extractio
             pipeline: Some(single_tesseract_stage),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()

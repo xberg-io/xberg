@@ -39,7 +39,7 @@ fn config_svg_target() -> ExtractionConfig {
             output_format: ImageOutputFormat::Svg,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }

@@ -444,7 +444,7 @@ fn test_page_markers_not_escaped_in_ocr_markdown_output() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         pages: Some(PageConfig {
             insert_page_markers: true,
             ..Default::default()

@@ -344,7 +344,7 @@ asyncio.run(main(pdf_bytes))
 ## Performance Tips
 
 1. **Enable Caching**: `use_cache: true` (default) for repeated extractions
-2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `disable_ocr: true`. Searchable PDFs already skip OCR by default (`force_ocr: false`)
+2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `ocr_mode: {"mode": "disabled"}`. Searchable PDFs already skip OCR by default (`{"mode": "auto"}`)
 3. **Limit Page Extraction**: Only enable `pages` if you need per-page content
 4. **Batch Processing**: Send multiple files in single request (up to 10MB total)
 5. **Use Embeddings Wisely**: Enable only for chunked content destined for vector DB

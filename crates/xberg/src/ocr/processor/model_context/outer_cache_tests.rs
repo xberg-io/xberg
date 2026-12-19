@@ -124,7 +124,7 @@ fn setup(mutation: Mutation) -> (tempfile::TempDir, Arc<ChangingBackend>, Extrac
         calls: AtomicUsize::new(0),
     });
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         use_cache: true,
         enable_quality_processing: false,
         cache_namespace: Some(root.path().file_name().unwrap().to_str().unwrap().replace('.', "-")),

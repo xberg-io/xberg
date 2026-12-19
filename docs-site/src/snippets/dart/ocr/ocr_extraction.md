@@ -6,7 +6,7 @@ Future<void> main() async {
   // from JSON: every field you omit keeps its Rust-side default value.
   final config = await createExtractionConfigFromJson(json: '''
 {
-  "force_ocr": true,
+  "ocr_mode": {"mode": "force"},
   "ocr": {
     "backend": "tesseract",
     "language": ["eng"]

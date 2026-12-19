@@ -79,7 +79,7 @@ fn disabling_image_output_keeps_the_embedded_ocr_byte_read_gate() {
 fn disabled_ocr_does_not_create_text_anchors_for_unrequested_images() {
     let base = config(Some((false, true)), false, true);
     let mut disabled = base.clone();
-    disabled.disable_ocr = true;
+    disabled.ocr_mode = crate::OcrMode::Disabled;
     let mut disabled_backend = base.clone();
     disabled_backend.ocr = Some(OcrConfig {
         enabled: false,
@@ -193,7 +193,7 @@ async fn source_markdown_image_links_and_code_survive_the_pdf_policy() {
     let source = "![remote](https://example.com/image.png)\n\n![relative](image_0.png)\n\n\
                   ![inline](data:image/svg+xml;base64,PHN2Zy8+)\n\n`![](image_0.png)`\n\nOriginal caption.";
     let mut config = config(Some((false, true)), false, false);
-    config.disable_ocr = true;
+    config.ocr_mode = crate::OcrMode::Disabled;
     let doc = MarkdownExtractor::new()
         .extract_content(source.as_bytes(), "text/markdown", &config)
         .await

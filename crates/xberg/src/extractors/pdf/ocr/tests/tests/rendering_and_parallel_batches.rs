@@ -502,7 +502,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         })
         .collect();
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1, 2, 3]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1, 2, 3] },
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
@@ -544,7 +544,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     );
 
     let pipeline_config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1, 2, 3]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1, 2, 3] },
         ocr: Some(OcrConfig {
             pipeline: Some(OcrPipelineConfig {
                 stages: vec![OcrPipelineStage {
@@ -646,7 +646,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         &[1, 2],
         &bytes::Bytes::copy_from_slice(&square_pdf),
         &ExtractionConfig {
-            force_ocr_pages: Some(vec![1, 2]),
+            ocr_mode: crate::OcrMode::ForcePages { pages: vec![1, 2] },
             ocr: config.ocr.clone(),
             ..Default::default()
         },
@@ -1531,7 +1531,9 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
         })
         .collect();
     let mut config = ExtractionConfig {
-        force_ocr_pages: Some(ocr_pages.clone()),
+        ocr_mode: crate::OcrMode::ForcePages {
+            pages: ocr_pages.clone(),
+        },
         ..Default::default()
     };
     config.ocr = Some(crate::core::config::OcrConfig {
