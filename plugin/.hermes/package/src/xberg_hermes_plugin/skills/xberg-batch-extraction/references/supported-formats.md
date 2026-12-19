@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:26044eb5d95c0ca8fcaba0eb95aedad63c6710cbcdf060d8ce038adc6968d884
-Source-Hash: blake3:a59f50db364efece8df098cc28abd01a4d899047fafc293ec0690d46f4f1602c
+Content-Hash: blake3:a4c6c2ce2ebfbb8ae9d4426fbc3d67cfdd3015888656def61d4f3e9695db0495
+Source-Hash: blake3:30a67b98b7c9b965c75ca50268fd2c943b18153b2ade9eba5b6de7548029c00b
 Schema-Version: v1
 -->
 
@@ -68,7 +68,11 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
 | Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature table |
 | Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Every layer's geometry and `.dbf` rows, plus other members |
-| ASCII DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
+| ASCII and binary DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
+| IGES | `.igs`, `.iges` | `model/iges` | Start and global sections, entity-type counts, note and name text |
+| GML | `.gml` | `application/gml+xml` | Coordinate system, envelope, feature names and counts |
+| IFC | `.ifc` | `application/x-ifc` | Header, entity counts, property sets and names |
+| STEP | `.stp`, `.step` | `model/step` | Header, product names and entity counts |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |
 
