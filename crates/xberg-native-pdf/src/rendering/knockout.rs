@@ -144,7 +144,7 @@ impl KnockoutBackdrop {
     /// reach; `None` holds none, for a group whose clip admits no pixel.
     pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap, bounds: Option<PixelRect>) -> Self {
         Self {
-            rgba: renderer.group_snapshot(pixmap, bounds),
+            rgba: renderer.rgba_snapshot(pixmap, bounds),
             cmyk: renderer.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec()),
             spots: renderer
                 .cmyk_sidecar
@@ -154,7 +154,7 @@ impl KnockoutBackdrop {
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer, pixmap: &mut Pixmap) {
-        self.rgba.restore(pixmap);
+        self.rgba.restore(pixmap.data_mut());
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
             if let Some(cmyk) = &self.cmyk {
                 sidecar.restore_cmyk(cmyk);

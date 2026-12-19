@@ -409,10 +409,14 @@ impl PageRenderer {
 
     /// A paint that writes the process plates before its soft mask applies keeps their pre-paint
     /// state, so the mask attenuates the write against it (§11.6.5.2). ~keep
-    fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, writes_process: bool) {
+    pub(super) fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, writes_process: bool) {
         if let (true, Some(mask)) = (writes_process, mask.as_mut()) {
             if mask.process.is_none() {
-                mask.process = self.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec());
+                mask.process = self.cmyk_sidecar.as_ref().map(|sidecar| {
+                    let (width, height) = sidecar.dims();
+                    let whole = PixelRect::full(width as usize, height as usize);
+                    RgbaSnapshot::of(sidecar.cmyk(), (width, height), Some(whole))
+                });
             }
         }
     }

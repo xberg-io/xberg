@@ -1,4 +1,4 @@
-//! RGBA snapshots of the part of a pixmap that a group can change.
+//! Snapshots of the part of a raster that a paint or a group can change.
 //!
 //! A soft-masked transparency group and a knockout group each keep the parent's pixels from
 //! before the group so they can blend against or restore them. Outside the pixels the group can
@@ -34,6 +34,10 @@ impl PixelRect {
 
     fn width(self) -> usize {
         self.right - self.left
+    }
+
+    fn area(self) -> usize {
+        self.width() * (self.bottom - self.top)
     }
 
     /// The whole-pixel rectangle holding `bounds` grown by `margin` on every side, clipped to a
@@ -100,60 +104,6 @@ pub(super) fn mask_coverage_bounds(mask: &Mask) -> Option<PixelRect> {
     PixelRect::bounding(mask.width() as usize, mask.height() as usize, |pixel| data[pixel] != 0)
 }
 
-/// A whole-raster copy of an RGBA pixmap in which only the pixels inside one rectangle are filled.
-///
-/// A paint changes nothing outside the rectangle it can reach, and every consumer of a paint
-/// snapshot either skips pixels the paint left alone or reads only coverage-selected pixels, so
-/// the pixels outside it are never read. The copy keeps the raster's size and indexing but the
-/// allocator hands back zeroed pages for the unfilled rows, which are never written.
-pub(super) struct PaintSnapshot {
-    rect: Option<PixelRect>,
-    stride: usize,
-    data: Vec<u8>,
-}
-
-impl PaintSnapshot {
-    /// The pixels of `pixmap` inside `rect`; `None` holds no pixels.
-    pub(super) fn take(pixmap: &Pixmap, rect: Option<PixelRect>) -> Self {
-        let stride = pixmap.width() as usize;
-        let source = pixmap.data();
-        let data = match rect {
-            Some(held) if held == PixelRect::full(stride, pixmap.height() as usize) => source.to_vec(),
-            _ => {
-                let mut data = vec![0u8; source.len()];
-                if let Some(held) = rect {
-                    for y in held.top..held.bottom {
-                        let start = (y * stride + held.left) * 4;
-                        let end = start + held.width() * 4;
-                        data[start..end].copy_from_slice(&source[start..end]);
-                    }
-                }
-                data
-            }
-        };
-        Self { rect, stride, data }
-    }
-
-    /// The raster index of every pixel the snapshot holds.
-    pub(super) fn pixels(&self) -> impl Iterator<Item = usize> {
-        let stride = self.stride;
-        self.rect.into_iter().flat_map(move |rect| rect.pixels(stride))
-    }
-
-    #[cfg(test)]
-    pub(super) fn held_bytes(&self) -> usize {
-        self.rect.map_or(0, |rect| rect.width() * (rect.bottom - rect.top) * 4)
-    }
-}
-
-impl std::ops::Deref for PaintSnapshot {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        &self.data
-    }
-}
-
 /// Device pixels beyond a path's geometry that anti-aliasing and hairline strokes can reach.
 const PATH_PIXEL_MARGIN: f32 = 2.0;
 
@@ -213,36 +163,55 @@ pub(super) fn clip_paint_bounds(pixmap: &Pixmap, clip: Option<&Mask>) -> Option<
     }
 }
 
-/// The bytes of one rectangle of an RGBA pixmap, row after row.
-pub(super) struct RgbaSnapshot {
+/// The bytes of one rectangle of a raster, row after row, for each plane stacked in it, with
+/// `CHANNELS` bytes per pixel.
+///
+/// A paint changes nothing outside the rectangle it can reach, and every consumer of a snapshot
+/// either skips pixels the paint left alone or reads only coverage-selected pixels, so the pixels
+/// outside it are not held.
+pub(super) struct RegionSnapshot<const CHANNELS: usize> {
     rect: Option<PixelRect>,
     stride: usize,
+    plane_pixels: usize,
     data: Vec<u8>,
 }
 
-impl RgbaSnapshot {
-    /// Every pixel of `pixmap`.
-    #[cfg(test)]
-    pub(super) fn full(pixmap: &Pixmap) -> Self {
-        let rect = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+/// An RGBA pixmap, or a packed CMYK plane of the same layout.
+pub(super) type RgbaSnapshot = RegionSnapshot<4>;
+
+impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
+    /// The pixels inside `rect` of every `width` by `height` plane in `source`; `None` holds no
+    /// pixels.
+    pub(super) fn of(source: &[u8], (width, height): (u32, u32), rect: Option<PixelRect>) -> Self {
+        let stride = width as usize;
+        let plane_pixels = stride * height as usize;
+        let planes = source.len().checked_div(plane_pixels * CHANNELS).unwrap_or(0);
+        let mut data = Vec::with_capacity(rect.map_or(0, |rect| rect.area() * CHANNELS * planes));
+        if let Some(rect) = rect {
+            for plane in 0..planes {
+                for y in rect.top..rect.bottom {
+                    let start = (plane * plane_pixels + y * stride + rect.left) * CHANNELS;
+                    data.extend_from_slice(&source[start..start + rect.width() * CHANNELS]);
+                }
+            }
+        }
         Self {
-            rect: Some(rect),
-            stride: rect.width(),
-            data: pixmap.data().to_vec(),
+            rect,
+            stride,
+            plane_pixels,
+            data,
         }
     }
 
-    /// The pixels of `pixmap` inside `rect`; `None` holds no pixels.
-    pub(super) fn region(pixmap: &Pixmap, rect: Option<PixelRect>) -> Self {
-        let stride = pixmap.width() as usize;
-        let mut data = Vec::with_capacity(rect.map_or(0, |rect| rect.width() * (rect.bottom - rect.top) * 4));
-        if let Some(rect) = rect {
-            for y in rect.top..rect.bottom {
-                let start = (y * stride + rect.left) * 4;
-                data.extend_from_slice(&pixmap.data()[start..start + rect.width() * 4]);
-            }
+    /// Every pixel of every `width` by `height` plane in `data`, without copying it.
+    pub(super) fn whole(data: Vec<u8>, (width, height): (u32, u32)) -> Self {
+        let stride = width as usize;
+        Self {
+            rect: Some(PixelRect::full(stride, height as usize)),
+            stride,
+            plane_pixels: stride * height as usize,
+            data,
         }
-        Self { rect, stride, data }
     }
 
     #[cfg(test)]
@@ -252,73 +221,128 @@ impl RgbaSnapshot {
 
     /// Bytes per held row; never zero, so an empty snapshot yields no rows.
     fn row_bytes(&self) -> usize {
-        self.rect.map_or(4, |rect| rect.width() * 4).max(4)
+        self.rect.map_or(CHANNELS, |rect| rect.width() * CHANNELS).max(CHANNELS)
     }
 
-    /// The raster index of the first pixel of held row `row`.
-    fn row_start(rect: Option<PixelRect>, stride: usize, row: usize) -> usize {
-        rect.map_or(0, |rect| (rect.top + row) * stride + rect.left)
+    /// The pixel index, counted through the stacked planes, of the first pixel of held row `row`.
+    fn row_start(rect: Option<PixelRect>, stride: usize, plane_pixels: usize, row: usize) -> usize {
+        rect.map_or(0, |rect| {
+            let height = rect.bottom - rect.top;
+            (row / height) * plane_pixels + (rect.top + row % height) * stride + rect.left
+        })
     }
 
-    /// Each held row as the raster index of its first pixel and its RGBA bytes.
+    /// Each held row as the pixel index of its first pixel and its bytes.
     pub(super) fn rows(&self) -> impl Iterator<Item = (usize, &[u8])> {
-        let (rect, stride) = (self.rect, self.stride);
+        let (rect, stride, plane_pixels) = (self.rect, self.stride, self.plane_pixels);
         self.data
             .chunks_exact(self.row_bytes())
             .enumerate()
-            .map(move |(row, bytes)| (Self::row_start(rect, stride, row), bytes))
+            .map(move |(row, bytes)| (Self::row_start(rect, stride, plane_pixels, row), bytes))
     }
 
     /// Each held row mutably, as [`Self::rows`] gives it.
     pub(super) fn rows_mut(&mut self) -> impl Iterator<Item = (usize, &mut [u8])> {
-        let (rect, stride, row_bytes) = (self.rect, self.stride, self.row_bytes());
+        let (rect, stride, plane_pixels, row_bytes) = (self.rect, self.stride, self.plane_pixels, self.row_bytes());
         self.data
             .chunks_exact_mut(row_bytes)
             .enumerate()
-            .map(move |(row, bytes)| (Self::row_start(rect, stride, row), bytes))
+            .map(move |(row, bytes)| (Self::row_start(rect, stride, plane_pixels, row), bytes))
     }
 
-    /// Whether raster pixel `pixel` is one of the held pixels.
+    /// Whether `pixel`, counted through the stacked planes, is one of the held pixels.
     pub(super) fn holds(&self, pixel: usize) -> bool {
+        let pixel = pixel % self.plane_pixels;
         let (x, y) = (pixel % self.stride, pixel / self.stride);
         self.rect
             .is_some_and(|rect| (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y))
     }
 
-    /// Write the held pixels back into `pixmap`, which must be the raster they were taken from.
-    pub(super) fn restore(&self, pixmap: &mut Pixmap) {
-        let data = pixmap.data_mut();
+    /// The raster index of every held pixel of one plane.
+    pub(super) fn pixels(&self) -> impl Iterator<Item = usize> + use<CHANNELS> {
+        let stride = self.stride;
+        self.rect.into_iter().flat_map(move |rect| rect.pixels(stride))
+    }
+
+    /// The bytes of `pixel` in the first plane; zero outside the rectangle.
+    pub(super) fn pixel(&self, pixel: usize) -> [u8; CHANNELS] {
+        let mut bytes = [0; CHANNELS];
+        let (x, y) = (pixel % self.stride, pixel / self.stride);
+        if let Some(rect) = self.rect
+            && (rect.left..rect.right).contains(&x)
+            && (rect.top..rect.bottom).contains(&y)
+        {
+            let start = ((y - rect.top) * rect.width() + (x - rect.left)) * CHANNELS;
+            bytes.copy_from_slice(&self.data[start..start + CHANNELS]);
+        }
+        bytes
+    }
+
+    /// Write the held pixels back into `dest`, which must be the raster they were taken from.
+    pub(super) fn restore(&self, dest: &mut [u8]) {
         for (first, bytes) in self.rows() {
-            data[first * 4..first * 4 + bytes.len()].copy_from_slice(bytes);
+            dest[first * CHANNELS..first * CHANNELS + bytes.len()].copy_from_slice(bytes);
         }
     }
 }
 
-impl super::PageRenderer {
-    /// Snapshot the pixels of `pixmap` inside `bounds`, or all of them when a test asks for the
-    /// whole-page control.
-    pub(super) fn paint_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> PaintSnapshot {
-        #[cfg(test)]
-        let bounds = if self.full_group_snapshots {
-            Some(PixelRect::full(pixmap.width() as usize, pixmap.height() as usize))
-        } else {
-            bounds
-        };
-        let snapshot = PaintSnapshot::take(pixmap, bounds);
-        #[cfg(test)]
-        self.rgba_snapshot_bytes
-            .fetch_add(snapshot.held_bytes(), std::sync::atomic::Ordering::Relaxed);
-        snapshot
+impl RgbaSnapshot {
+    /// Every pixel of `pixmap`.
+    #[cfg(test)]
+    pub(super) fn full(pixmap: &Pixmap) -> Self {
+        let rect = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+        Self::region(pixmap, Some(rect))
     }
 
-    /// Snapshot `bounds` of `pixmap`, or all of it when a test asks for the whole-page control.
-    pub(super) fn group_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> RgbaSnapshot {
+    /// The pixels of `pixmap` inside `rect`; `None` holds no pixels.
+    pub(super) fn region(pixmap: &Pixmap, rect: Option<PixelRect>) -> Self {
+        Self::of(pixmap.data(), (pixmap.width(), pixmap.height()), rect)
+    }
+}
+
+impl RegionSnapshot<1> {
+    /// The alpha bytes of `pixmap` inside `rect`; `None` holds no pixels.
+    pub(super) fn alpha(pixmap: &Pixmap, rect: Option<PixelRect>) -> Self {
+        let stride = pixmap.width() as usize;
+        let mut data = Vec::with_capacity(rect.map_or(0, PixelRect::area));
+        if let Some(rect) = rect {
+            let pixels = pixmap.data().as_chunks::<4>().0;
+            for y in rect.top..rect.bottom {
+                let start = y * stride + rect.left;
+                data.extend(pixels[start..start + rect.width()].iter().map(|pixel| pixel[3]));
+            }
+        }
+        Self {
+            rect,
+            stride,
+            plane_pixels: stride * pixmap.height() as usize,
+            data,
+        }
+    }
+}
+
+/// How the spot mirror finds the pixels a paint reached.
+pub(super) enum SpotMirror {
+    /// From the coverage mask of the painted path.
+    Coverage,
+    /// From the difference to the pixels before the paint.
+    Diff(RgbaSnapshot),
+}
+
+impl super::PageRenderer {
+    /// The bounds a snapshot holds: `bounds`, or the whole raster when a test asks for the
+    /// whole-page control.
+    pub(super) fn snapshot_bounds(&self, _width: u32, _height: u32, bounds: Option<PixelRect>) -> Option<PixelRect> {
         #[cfg(test)]
-        let bounds = if self.full_group_snapshots {
-            Some(PixelRect::full(pixmap.width() as usize, pixmap.height() as usize))
-        } else {
-            bounds
-        };
+        if self.full_group_snapshots {
+            return Some(PixelRect::full(_width as usize, _height as usize));
+        }
+        bounds
+    }
+
+    /// Snapshot the pixels of `pixmap` inside `bounds`.
+    pub(super) fn rgba_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> RgbaSnapshot {
+        let bounds = self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds);
         let snapshot = RgbaSnapshot::region(pixmap, bounds);
         #[cfg(test)]
         self.rgba_snapshot_bytes
