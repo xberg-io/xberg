@@ -3,6 +3,15 @@ use super::*;
 /// The 2x2 RGB samples of image `/Im` and of the inline images, in ASCII hex.
 const IMAGE_SAMPLES: &str = "FF0000 00FF00 0000FF 808080 >";
 
+/// A form that is not a transparency group, with `entries`, painting past a 20 by 16 box.
+fn ordinary_form(entries: &str) -> Vec<u8> {
+    stream(
+        &format!("/Type /XObject /Subtype /Form {entries}"),
+        "0 0.4 1 rg -4 -4 18 14 re f 2 w 1 0 0 RG 6 6 m 40 30 l S",
+    )
+    .into_bytes()
+}
+
 /// A one-page document painting `content` under ExtGState `/GS` (entries `ext_g_state`) with the
 /// colour spaces `color_spaces`; `/SM` is the luminosity form of [`SOFT_MASK`] and `intent` adds a
 /// CMYK OutputIntent so the compose-first and overprint corrections run through an ICC profile.
@@ -40,7 +49,8 @@ fn paint_document_with_mask(
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
              /Resources << /ExtGState << /GS << {ext_g_state} >> >> /ColorSpace << {color_spaces} >> \
-             /XObject << /Im 8 0 R /St 9 0 R >> /Shading << /Sh 10 0 R >> /Pattern << /P 11 0 R >> \
+             /XObject << /Im 8 0 R /St 9 0 R /Fm 12 0 R /Turned 13 0 R /Unboxed 14 0 R >> \
+             /Shading << /Sh 10 0 R >> /Pattern << /P 11 0 R >> \
              /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
         )
         .into_bytes(),
@@ -70,6 +80,9 @@ fn paint_document_with_mask(
           /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
             .to_vec(),
         b"<< /PatternType 2 /Shading 10 0 R >>".to_vec(),
+        ordinary_form("/BBox [0 0 20 16]"),
+        ordinary_form("/BBox [0 0 20 16] /Matrix [0.8 0.6 -0.6 0.8 9 -3]"),
+        ordinary_form("/BBox [0 0 0 0]"),
     ];
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -119,6 +132,10 @@ fn render_paint_both(doc: &PdfDocument) -> (PaintRender, PaintRender) {
         }
     };
     (render(false), render(true))
+}
+
+fn same_planes(narrowed: &PaintRender, full: &PaintRender) -> bool {
+    narrowed.rgba == full.rgba && narrowed.cmyk == full.cmyk && narrowed.spots == full.spots
 }
 
 fn assert_paint_matches_full(doc: &PdfDocument, case: &str) {
@@ -803,3 +820,96 @@ fn a_soft_masked_paint_keeps_the_whole_process_plane_for_a_write_to_it() {
         .expect("a process write keeps the plane");
     assert_eq!(process.byte_len(), FULL_BYTES);
 }
+
+/// Text shows placed upright, skewed, off the raster edge and as a kerned array.
+fn text_placements() -> [&'static str; 4] {
+    [
+        "BT /F1 11 Tf 9.3 30.6 Td (Ag) Tj ET",
+        "BT /F1 9 Tf 1 0.4 -0.5 1 30 20 Tm (Wj) Tj ET",
+        "BT /F1 16 Tf 55 -3 Td (Qy) Tj ET",
+        "BT /F1 10 Tf 12 44 Td [(f) -900 (T)] TJ ET",
+    ]
+}
+
+#[test]
+fn soft_masked_text_matches_the_whole_page_snapshot() {
+    // Modes 1 and 2 stroke with a wide line, which reaches past the glyph outlines.
+    for mode in [0, 1, 2] {
+        for blend in ["Normal", "Multiply"] {
+            for shown in text_placements() {
+                let content = format!("/GS gs 0 0.4 1 rg 1 0 0 RG 5 w 1 M {mode} Tr {shown}");
+                let doc = paint_document(&content, &format!("{SOFT_MASK_SM} /BM /{blend}"), "", false);
+                assert_every_paint_snapshot_is_narrowed(&doc, &format!("soft-masked text {blend} {content}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn soft_masked_pattern_text_matches_the_whole_page_snapshot() {
+    for shown in text_placements() {
+        let content = format!("/GS gs /Pattern cs /P scn {shown}");
+        let doc = paint_document(&content, SOFT_MASK_SM, "", false);
+        assert_every_paint_snapshot_is_narrowed(&doc, &format!("pattern text {shown}"));
+    }
+}
+
+#[test]
+fn one_sided_staged_text_matches_the_whole_page_snapshot() {
+    // Fill-only and stroke-only text under overprint or compose-first is painted as one run.
+    for (mode, colour) in [(0, "1 0 0 0 k"), (1, "0 0 1 0 K")] {
+        for ext in [OVERPRINT, "/ca 0.5 /CA 0.5"] {
+            for shown in text_placements() {
+                let content = format!("0 1 0 0 k 10 10 20 20 re f /GS gs {colour} 1.5 w {mode} Tr {shown}");
+                let doc = paint_document(&content, ext, "", true);
+                let (narrowed, full) = render_paint_both(&doc);
+                let (narrowed_bytes, full_bytes) = (narrowed.snapshot_bytes, full.snapshot_bytes);
+                assert!(
+                    same_planes(&narrowed, &full),
+                    "Tr {mode} {ext} {shown}: rendered bytes differ"
+                );
+                // The fill before `gs` takes its own snapshot and the text at least two, so one
+                // whole-page text snapshot would pass half of the control's total. ~keep
+                assert!(
+                    narrowed_bytes * 2 < full_bytes,
+                    "Tr {mode} {ext} {shown}: {narrowed_bytes} of {full_bytes} bytes"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn soft_masked_ordinary_forms_match_the_whole_page_snapshot() {
+    let cases = [
+        "q 1 0 0 1 11 13 cm /Fm Do Q",
+        "q 1.7 0.5 -0.4 1.2 20 9 cm /Fm Do Q",
+        "q 1 0 0 1 54 -6 cm /Fm Do Q",
+        "q 1 0 0 1 24 20 cm /Turned Do Q",
+        "q 8 9 30 25 re W n /Fm Do Q",
+        "q 8 9 30 25 re W n /Unboxed Do Q",
+    ];
+    for blend in ["Normal", "Multiply", "Hue"] {
+        for case in cases {
+            let content = format!("/GS gs {case}");
+            let doc = paint_document(&content, &format!("{SOFT_MASK_SM} /BM /{blend}"), "", false);
+            // The `Do` is the only snapshot of the page, which holds only the pixels around the box. ~keep
+            let bytes = assert_narrowed_matches_full(&doc, &format!("soft-masked form {blend} {case}"));
+            assert!((1..FULL_BYTES / 2).contains(&bytes), "{blend} {case}: {bytes} bytes");
+        }
+    }
+}
+
+#[test]
+fn soft_masked_form_snapshot_stays_inside_the_clip() {
+    let content = "/GS gs q 10 10 4 4 re W n 1 0 0 1 8 8 cm /Fm Do Q";
+    let doc = paint_document(content, SOFT_MASK_SM, "", false);
+    let bytes = assert_narrowed_matches_full(&doc, "clipped form");
+    assert!(
+        (1..=6 * 6 * 4).contains(&bytes),
+        "the clip bounds the snapshot, not the box: {bytes} bytes"
+    );
+}
+
+#[path = "form_snapshot_tests.rs"]
+mod forms;

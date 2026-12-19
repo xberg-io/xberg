@@ -25,7 +25,7 @@ impl PageRenderer {
             let _workspaces = self.reserve_do_workspaces(pixmap, &gs_clone, is_form, group_boundary)?;
             let image_mask = !is_form && self.xobject_is_image_mask(name, resources, doc);
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
-            let bounds = do_paint_bounds(pixmap, is_form, transform);
+            let bounds = self.do_snapshot_bounds(pixmap, name, &gs_clone, (is_form, group_boundary), env, clip);
             let mut snapshots =
                 self.xobject_paint_snapshots(pixmap, &gs_clone, doc, (group_boundary, image_mask), bounds)?;
             let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
@@ -394,6 +394,45 @@ impl PageRenderer {
         Ok(())
     }
 
+    /// The pixels a `Do` snapshots: an image stays on its unit square. A form takes a snapshot
+    /// only when it is an ordinary form under a soft mask (a transparency group applies the mask to
+    /// its own result), and reaches what the clip and its `/BBox` allow. A form that cannot be
+    /// looked up holds the whole raster. ~keep
+    fn do_snapshot_bounds(
+        &self,
+        pixmap: &Pixmap,
+        name: &str,
+        gs: &GraphicsState,
+        (is_form, group_boundary): (bool, bool),
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
+    ) -> Option<PixelRect> {
+        let transform = combine_transforms(env.base_transform, &gs.ctm);
+        if !is_form {
+            return image_paint_bounds(pixmap, transform);
+        }
+        if gs.smask.is_none() || group_boundary {
+            return None;
+        }
+        let Ok(Some((form, _))) = Self::named_xobject(name, env.resources, env.doc) else {
+            return PixelRect::of(pixmap);
+        };
+        let Object::Stream { ref dict, .. } = *form else {
+            return PixelRect::of(pixmap);
+        };
+        // An inner soft mask whose transfer is NaN at some value blanks those pixels across the
+        // whole page (`blend_mask_alpha`), which only a whole-raster restore undoes. ~keep
+        let resources = dict.get("Resources").unwrap_or(env.resources);
+        if resources_may_blend_non_finite(env.doc, resources, FORM_TRANSFER_SCAN_DEPTH, &mut {
+            FORM_TRANSFER_SCAN_BUDGET
+        }) {
+            return PixelRect::of(pixmap);
+        }
+        let transform = transform.pre_concat(form_matrix(dict));
+        let bbox = form_bbox_rect(dict, env.doc, transform);
+        form_paint_bounds(pixmap, bbox, transform, clip)
+    }
+
     /// The pixels an `sh` paint snapshots. Finding the clip's extent scans the mask, so only a
     /// paint that snapshots does it.
     fn shading_snapshot_bounds(
@@ -526,12 +565,76 @@ impl PageRenderer {
     }
 }
 
-/// The pixels a `Do` paint can change: a form paints wherever its own content reaches, an image
-/// stays on its unit square.
-fn do_paint_bounds(pixmap: &Pixmap, is_form: bool, transform: Transform) -> Option<PixelRect> {
-    if is_form {
-        PixelRect::of(pixmap)
-    } else {
-        image_paint_bounds(pixmap, transform)
+/// How many nested forms deep a form's resources are searched for a soft-mask transfer function.
+const FORM_TRANSFER_SCAN_DEPTH: u8 = 3;
+
+/// How many resource entries one search reads before it assumes the worst.
+const FORM_TRANSFER_SCAN_BUDGET: usize = 256;
+
+/// Whether `resources`, or the forms they name down to `depth`, hold an ExtGState soft mask with a
+/// `/TR` other than `/Identity`: a transfer function that can return a non-finite value. A search
+/// that reads more than `budget` entries, or meets an object it cannot read, answers yes. ~keep
+fn resources_may_blend_non_finite(doc: &PdfDocument, resources: &Object, depth: u8, budget: &mut usize) -> bool {
+    let Ok(resources) = doc.resolve_borrowed(resources) else {
+        return true;
+    };
+    let Some(entries) = resources.as_dict() else {
+        return false;
+    };
+    if let Some(states) = entries.get("ExtGState") {
+        let Ok(states) = doc.resolve_borrowed(states) else {
+            return true;
+        };
+        for state in states.as_dict().into_iter().flat_map(|states| states.values()) {
+            if spend(budget) {
+                return true;
+            }
+            let Ok(state) = doc.resolve_borrowed(state) else {
+                return true;
+            };
+            let Some(mask) = state.as_dict().and_then(|state| state.get("SMask")) else {
+                continue;
+            };
+            let Ok(mask) = doc.resolve_borrowed(mask) else {
+                return true;
+            };
+            let transfer = mask.as_dict().and_then(|mask| mask.get("TR"));
+            let identity = transfer.and_then(Object::as_name) == Some("Identity");
+            if transfer.is_some() && !identity {
+                return true;
+            }
+        }
     }
+    if depth == 0 {
+        return false;
+    }
+    let Some(xobjects) = entries.get("XObject") else {
+        return false;
+    };
+    let Ok(xobjects) = doc.resolve_borrowed(xobjects) else {
+        return true;
+    };
+    for xobject in xobjects.as_dict().into_iter().flat_map(|xobjects| xobjects.values()) {
+        if spend(budget) {
+            return true;
+        }
+        let Ok(xobject) = doc.resolve_borrowed(xobject) else {
+            return true;
+        };
+        let is_form = xobject
+            .as_dict()
+            .is_some_and(|dict| dict.get("Subtype").and_then(Object::as_name) == Some("Form"));
+        if let (true, Some(inner)) = (is_form, xobject.as_dict().and_then(|dict| dict.get("Resources"))) {
+            if resources_may_blend_non_finite(doc, inner, depth - 1, budget) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Charges one entry to `budget`; true once it is spent.
+fn spend(budget: &mut usize) -> bool {
+    *budget = budget.saturating_sub(1);
+    *budget == 0
 }
