@@ -154,6 +154,7 @@ impl PageOcrContext<'_> {
             mut paragraph_rasters,
             mut public_ocr_pages,
             mut ocr_page_heights,
+            mut band_word_lines,
             mut pages_text_claimed_by_tables,
             mut retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -649,6 +650,19 @@ impl PageOcrContext<'_> {
             })
             .and_then(|dimensions| dimensions.get(page_idx).copied())
             .filter(|&(width, height)| width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0);
+        // The band pass of a margin-only page reads the words of the hOCR read with their boxes. A corrected
+        // rotation leaves them in another frame, so that page keeps none. ~keep
+        if page_ocr_hints
+            .as_ref()
+            .is_some_and(|hints| hints.band_kept.contains(&document_page_number))
+            && let Some(document) = ocr_result.ocr_internal_document.as_ref()
+        {
+            band_word_lines.extend(document::unrotated_word_lines(
+                document,
+                &ocr_result.metadata,
+                document_page_number,
+            ));
+        }
         let has_ocr_structure = crate::extraction::derive::has_ocr_structure(&ocr_result);
         if let Some(document) = ocr_result.ocr_internal_document.as_mut().filter(|_| has_ocr_structure) {
             let (width, height) =
@@ -1596,6 +1610,7 @@ impl PageOcrContext<'_> {
                 paragraph_rasters,
                 public_ocr_pages,
                 ocr_page_heights,
+                band_word_lines,
                 pages_text_claimed_by_tables,
                 retry_texts_outside_tables,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1922,6 +1937,7 @@ impl PageOcrContext<'_> {
             paragraph_rasters,
             public_ocr_pages,
             ocr_page_heights,
+            band_word_lines,
             pages_text_claimed_by_tables,
             retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

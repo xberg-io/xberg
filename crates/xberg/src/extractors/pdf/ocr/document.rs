@@ -96,6 +96,7 @@ pub(super) fn assemble_mixed_ocr_page_document(
         assembled
             .tables
             .extend(doc.tables.into_iter().filter(is_cell_only_ocr_table));
+        assembled.ocr_word_lines = std::mem::take(&mut doc.ocr_word_lines);
         doc = assembled;
     }
 
@@ -257,10 +258,19 @@ enum RowPairing {
     Formatted,
     /// Equal once a table row of the OCR text reads as Markdown text: it covers the native row and stays. ~keep
     Table,
-    /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
+    /// The OCR row text lacks only characters of the native row that are no letter or digit, or reads the
+    /// marks at the ends of the native row as letters that lie over those marks (`reads_end_marks_as_letters`). ~keep
     Lacking,
     /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
     Misread,
+}
+/// The page a band pairing reads: whether its OCR page is structured, and the boxes of its native and OCR lines
+/// when the page has them. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy)]
+pub(crate) struct BandPage<'a> {
+    pub(crate) structured: bool,
+    pub(crate) geometry: Option<&'a BandGeometry>,
 }
 /// The source rows of a layer and, for each, the OCR row it took and how. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -278,14 +288,14 @@ impl PairedRows<'_> {
 }
 /// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
 /// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
-/// passes, then misreads. `band` is `None` off the band rule. On a band page it is `Some(structured)`:
-/// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in its cell
-/// text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
+/// passes, then misreads. `band` is `None` off the band rule. On a band page it holds `structured` and the
+/// boxes of the page: a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in
+/// its cell text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
 /// content; and when `structured` is true, a table row of the OCR text (a
 /// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
 /// and only the table pass lets it cover a native row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> PairedRows<'a> {
+fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>>) -> PairedRows<'a> {
     let raw: Vec<&str> = ocr_text.lines().collect();
     let (lines, ocr): (Vec<usize>, Vec<String>) = raw
         .iter()
@@ -299,7 +309,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
-    let structured = band == Some(true);
+    let structured = band.is_some_and(|band| band.structured);
     let table_shaped = |at: usize| {
         let row = raw[lines[at]].trim();
         row.len() > 1 && row.starts_with('|') && row.ends_with('|')
@@ -348,7 +358,8 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
         |row| patterns[row].is_some(),
         |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
     );
-    if let Some(structured) = band {
+    if let Some(band) = band {
+        let structured = band.structured;
         let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
         let table_row = |at: usize| structured && table_shaped(at);
         let leaves = |at: usize| !table_row(at);
@@ -365,6 +376,26 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
             RowPairing::Lacking,
             |_| true,
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
+        );
+        let native_rows: Vec<Option<&NativeLine>> = keys
+            .iter()
+            .map(|key| band.geometry.and_then(|geometry| geometry.native_row(key)))
+            .collect();
+        let ocr_words: Vec<Option<&[BandWord]>> = ocr
+            .iter()
+            .map(|key| band.geometry.and_then(|geometry| geometry.ocr_words(key)))
+            .collect();
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Lacking,
+            |row| native_rows[row].is_some(),
+            |row, at| {
+                leaves(at)
+                    && native_rows[row]
+                        .zip(ocr_words[at])
+                        .is_some_and(|(native, words)| reads_end_marks_as_letters(words, &native.glyphs))
+            },
         );
         pair_free_rows(
             &mut pairs,
@@ -1993,10 +2024,20 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and
 /// the native row prints. A block of its own keeps its row; it holds the native row only when it reads
-/// every character of it as Markdown text. ~keep
+/// every character of it as Markdown text. `geometry` holds the boxes of the page: an OCR row that reads the
+/// end marks of a native row as letters pairs with it only when each extra word lies over those marks. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
-    let paired = pair_layer_rows(layer, ocr_text, Some(plain_rows.rows.is_some()));
+pub(crate) fn band_lines_to_put_first(
+    layer: &str,
+    ocr_text: &str,
+    mut plain_rows: PlainOcrRows,
+    geometry: Option<&BandGeometry>,
+) -> Option<LayerFirst> {
+    let band = BandPage {
+        structured: plain_rows.rows.is_some(),
+        geometry,
+    };
+    let paired = pair_layer_rows(layer, ocr_text, Some(band));
     let mut restore = RowsToRestore::default();
     for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
         let Some((at, pairing)) = *pair else {
@@ -2169,12 +2210,24 @@ pub(super) use matched_layer_occurrences::MatchedLayerOccurrences;
 mod matched_layer_occurrences;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[path = "document/band_twin.rs"]
+mod band_twin;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) use band_twin::{
+    BandGeometry, BandWord, NativeGlyph, NativeLine, reads_end_marks_as_letters, unrotated_word_lines,
+};
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "document/restored_row_budget.rs"]
 mod restored_row_budget;
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "document/restored_row_budget_tests.rs"]
 mod restored_row_budget_tests;
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/band_twin_tests.rs"]
+mod band_twin_tests;
 
 /// The restored native rows, then the OCR text of a page without the rows that misread one of
 /// them. ~keep
@@ -2414,7 +2467,11 @@ fn structured_lines_by_text(
             let text = *flat.get(at)?;
             let found = by_text.get(text)?;
             let held = flat.iter().filter(|line| **line == text).count();
-            if found.len() != held || !found.iter().all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index])) {
+            if found.len() != held
+                || !found
+                    .iter()
+                    .all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index]))
+            {
                 return None;
             }
             let rank = flat[..at].iter().filter(|line| **line == text).count();
@@ -2713,6 +2770,7 @@ pub(super) fn put_layers_first_in_run(
         verdicts,
         page_index_offset,
         config,
+        &ahash::AHashMap::new(),
         |_, _, _| NativePrepend::Original,
     )
 }
@@ -2730,6 +2788,7 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
     verdicts: &[super::scoring::OcrPageNoiseVerdict],
     page_index_offset: usize,
     config: &ExtractionConfig,
+    band_native: &ahash::AHashMap<u32, Vec<NativeLine>>,
     remaining: impl Fn(u32, &str, &str) -> NativePrepend,
 ) -> usize {
     let marker_format = super::super::ocr_page_marker_format(config);
@@ -2761,7 +2820,12 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
         };
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
         let first = if layers.band_kept.contains(&page) {
-            band_lines_to_put_first(source, read, plain_rows)
+            let geometry = BandGeometry::new(
+                band_native.get(&page).cloned().unwrap_or_default(),
+                doc.as_deref(),
+                Some(page),
+            );
+            band_lines_to_put_first(source, read, plain_rows, Some(&geometry))
         } else {
             layer_lines_to_put_first(
                 source,
@@ -3236,6 +3300,8 @@ pub(super) fn undo_auto_rotate_document_bboxes(
     if correction_degrees == 0 {
         return;
     }
+    // The word boxes are fractions of the processed image: a corrected rotation leaves them in the wrong frame. ~keep
+    doc.ocr_word_lines.clear();
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
