@@ -8,6 +8,10 @@ use std::sync::Arc;
 const BACKEND: &str = "sparse-body-merge-backend";
 const PAGE: &[u8] = include_bytes!("../../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
 static PAGE_BYTES: bytes::Bytes = bytes::Bytes::from_static(PAGE);
+/// A scan under an invisible numeric layer: the hidden-layer probe selects its page.
+const SCAN: &[u8] =
+    include_bytes!("../../../../../tests/fixtures/ocr/hidden_layer_ccitt_2694/four-page-junk-layer.pdf");
+static SCAN_BYTES: bytes::Bytes = bytes::Bytes::from_static(SCAN);
 /// Reads every page as the same fixed text.
 struct FixedRead(&'static str);
 
@@ -51,6 +55,11 @@ impl Drop for BackendGuard {
 
 /// The selected-page route of page 1 with `native` as its text layer, read as `read`, listed in `preserve`.
 async fn page(native: &str, read: &'static str, preserve: &[u32]) -> String {
+    page_with(native, read, preserve, false).await
+}
+
+/// As `page`; with `probe` the read comes from the hidden-layer probe backend.
+async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bool) -> String {
     register_ocr_backend(Arc::new(FixedRead(read))).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
@@ -78,12 +87,12 @@ async fn page(native: &str, read: &'static str, preserve: &[u32]) -> String {
             native_script: &[],
             band_kept: &[],
             native_layers: None,
-            hidden_layer_backend: None,
+            hidden_layer_backend: probe.then(|| Arc::new(FixedRead(read)) as Arc<dyn OcrBackend>),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        &PAGE_BYTES,
+        if probe { &SCAN_BYTES } else { &PAGE_BYTES },
         &config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
@@ -134,4 +143,13 @@ async fn a_page_that_is_not_listed_takes_the_read_without_the_native_line() {
     let text = page("Sheet title\nDrawing number B12", READ, &[]).await;
     assert!(text.contains("committee met"), "{text:?}");
     assert!(!text.contains("Drawing number B12"), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_hidden_layer_probe_never_keeps_a_read_beside_the_native_page() {
+    let layer = "Sheet title\n4471 9902 3318 7750 2016 5583";
+    let text = page_with(layer, READ, &[], true).await;
+    assert!(!text.contains("committee"), "the probe read is not merged: {text:?}");
+    assert!(text.contains("4471 9902 3318"), "{text:?}");
 }
