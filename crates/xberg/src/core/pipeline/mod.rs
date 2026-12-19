@@ -844,6 +844,28 @@ async fn run_pipeline_impl(
         None
     };
 
+    // Runs before any processor: execution turns a non-plugin error from a processor into a
+    // warning, which would let the original text through.
+    #[cfg(feature = "redaction")]
+    if config.redaction.is_some() {
+        let redaction_runs = execution::should_processor_run(&pp_config, "redaction")
+            && processor_stages.as_ref().is_some_and(|snapshot| {
+                snapshot.builtin_redaction().is_some()
+                    || [&snapshot.early, &snapshot.middle, &snapshot.late]
+                        .into_iter()
+                        .flat_map(|stage| stage.iter())
+                        .any(|processor| crate::plugins::Plugin::name(processor.as_ref()) == "redaction")
+            });
+        if !redaction_runs {
+            return Err(crate::XbergError::validation(
+                "redaction is configured but the redaction post-processor will not run \
+                 (post-processing disabled, `redaction` excluded by the postprocessor config, or the \
+                 processor is unregistered); leave `redaction` unset to turn redaction off"
+                    .to_string(),
+            ));
+        }
+    }
+
     let include_structure = config.include_document_structure;
     let mut captioning_carry_over = CaptioningCarryOver::default();
     if let Some(snapshot) = &processor_stages {
