@@ -12097,3 +12097,51 @@ fn formula_model_counts_only_where_formula_recognition_is_compiled_in() {
     assert_eq!(formula_model_configured(&config), cfg!(feature = "formula-recognition"));
     assert!(!formula_model_configured(&ExtractionConfig::default()));
 }
+
+const OBJECT_STREAM_PDF: &[u8] = include_bytes!("../../../tests/fixtures/pdf/encrypted_objstm_three_pages.pdf");
+
+fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_pages: Some(max_pages),
+            ..Default::default()
+        }),
+        pdf_options: Some(crate::core::config::pdf::PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// A three-page PDF whose page tree sits in encrypted object streams (user password `secret`)
+/// has no readable page count until it is authenticated.
+#[test]
+#[cfg(feature = "pdf")]
+fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
+    let source = PdfSource::Borrowed(OBJECT_STREAM_PDF);
+    let with_password = page_limited_config(2, Some(vec!["secret".to_string()]));
+    assert_eq!(native_page_count(&source, &with_password), Some(3));
+    let error = enforce_page_limit(&source, &with_password).expect_err("3 pages exceed max_pages 2");
+    assert!(error.to_string().contains("too many pages"), "{error}");
+    assert!(
+        enforce_page_limit(
+            &source,
+            &page_limited_config(3, with_password.pdf_options.unwrap().passwords)
+        )
+        .is_ok()
+    );
+}
+
+/// A page count nothing can read fails the limit instead of skipping it.
+#[test]
+#[cfg(feature = "pdf")]
+fn max_pages_rejects_a_document_whose_pages_cannot_be_counted() {
+    let source = PdfSource::Borrowed(OBJECT_STREAM_PDF);
+    let without_password = page_limited_config(2, None);
+    assert_eq!(native_page_count(&source, &without_password), None);
+    let error = enforce_page_limit(&source, &without_password).expect_err("an uncountable document must not pass");
+    assert!(error.to_string().contains("cannot count the pages"), "{error}");
+    let unlimited = ExtractionConfig::default();
+    assert!(enforce_page_limit(&source, &unlimited).is_ok());
+}

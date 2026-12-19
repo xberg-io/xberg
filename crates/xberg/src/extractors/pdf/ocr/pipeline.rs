@@ -85,7 +85,7 @@ use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_
 // Same two blocks as `apply_ocr_layout_content_filter` above, but their uses sit inside
 // the blocks' nested `#[cfg(feature = "pdf")]` margin-filter scopes. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-use super::super::pdf_page_limit;
+use super::super::{pdf_page_limit, pdf_reopen};
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "pdf",
@@ -1991,7 +1991,7 @@ async fn select_mixed_ocr_pages(
 
     let mut page_indices: Vec<usize> = ocr_set.iter().map(|&p| (p - 1) as usize).collect();
     page_indices.sort_unstable();
-    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
+    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
     // Shared with each spawned pipeline task below, whose embedded-image retry reads it (#1912).
     let render_doc = std::sync::Arc::new(render_doc);
     // A listed page that carries a scan keeps the scan's segmentation mode; see
@@ -2108,7 +2108,7 @@ async fn resolve_mixed_ocr_layout(
             security_limits,
             config.images.as_ref(),
             selected_layout_pages,
-            pdf_page_limit(config),
+            pdf_reopen(config),
             config.cancel_token.as_ref(),
         )
         .await
@@ -6017,7 +6017,7 @@ pub(crate) async fn accepted_single_page_first_pass(
     page_ocr_hints: Option<PageOcrHints>,
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) -> Option<(WholeDirectOcrOutput, bool)> {
-    let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config)) else {
         return None;
     };
     if !render_budget_bounds_first_page(&document, config) {
@@ -6153,7 +6153,7 @@ async fn extract_pages_with_per_page_pipeline(
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled.into());
     }
-    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
+    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
     let page_numbers = (1..=page_count as u32).collect::<Vec<_>>();
     let native_layers = page_ocr_hints
         .as_ref()
@@ -6544,7 +6544,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some(content) = content else { return Ok(None) };
-    let Ok((document, 1, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((document, 1, _)) = open_pdf_for_full_ocr_limited(content, &pdf_reopen(config)) else {
         return Ok(None);
     };
     let Some((result, psm)) =
@@ -8228,7 +8228,7 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
         };
         backend
     };
-    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr_limited(content, &pdf_reopen(config)) else {
         return Ok(None);
     };
 
@@ -8911,14 +8911,14 @@ struct PipelineStageInputs<'a> {
 /// route, else every passed image and every page of the PDF in `content`. `None` when they cannot
 /// be counted.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<usize>> {
+fn stage_run_pages(inputs: &PipelineStageInputs<'_>, config: &ExtractionConfig) -> Option<std::ops::Range<usize>> {
     let start = inputs.page_index_offset;
     if inputs.detached_page.is_some() {
         return Some(start..start + 1);
     }
     let images = inputs.images.map_or(0, <[image::DynamicImage]>::len);
     let document_pages = match inputs.content {
-        Some(content) => pdf_page_count(content)?,
+        Some(content) => pdf_page_count(content, config)?,
         None => 0,
     };
     let pages = images.max(document_pages);
@@ -8926,11 +8926,10 @@ fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<u
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn pdf_page_count(content: &[u8]) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
-        .ok()?
-        .page_count()
-        .ok()
+fn pdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
+    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
+    super::super::authenticate_for_count(&document, super::super::configured_passwords(config));
+    document.page_count().ok()
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -9302,7 +9301,7 @@ async fn run_ocr_pipeline_stages(
             config.vlm_escalation_budget.as_deref(),
             first_requested,
             &stage.backend,
-            || stage_run_pages(&inputs),
+            || stage_run_pages(&inputs, config),
         ) {
             tracing::debug!(
                 backend = %stage.backend,

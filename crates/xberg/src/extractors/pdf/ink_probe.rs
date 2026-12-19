@@ -259,7 +259,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
+    let document = match super::pdf_reopen(config).open(content.clone()) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");

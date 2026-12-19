@@ -97,7 +97,7 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>, page_limit: Option<usize>) 
                 images_config: None,
             },
             Some(&LayoutPageSelection::new(pages)),
-            page_limit,
+            crate::pdf::native::PdfReopen::with_page_limit(page_limit),
             None,
         )
         .expect("real selected-page layout inference must succeed")

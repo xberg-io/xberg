@@ -277,7 +277,7 @@ pub(super) async fn prepare<'a>(
     #[cfg(feature = "pdf")]
     let lazy_pdf_render_state = if !use_document_processing && images.is_none() {
         content
-            .map(|bytes| open_pdf_for_full_ocr_limited(bytes, pdf_page_limit(config)))
+            .map(|bytes| open_pdf_for_full_ocr_limited(bytes, &pdf_reopen(config)))
             .transpose()?
     } else {
         None
@@ -362,7 +362,7 @@ pub(super) async fn prepare<'a>(
     // only when it rendered the pages itself (#1753).
     #[cfg(feature = "pdf")]
     let external_image_page_geometry: Option<PreRenderedPageGeometry> = if images.is_some() {
-        content.map(|c| pre_rendered_page_geometry(c, total_pages, pdf_page_limit(config)))
+        content.map(|c| pre_rendered_page_geometry(c, total_pages, &pdf_reopen(config)))
     } else {
         None
     };
@@ -591,6 +591,8 @@ pub(super) async fn prepare<'a>(
     // Opened on first blank page only; see `fallback_render_document`.
     #[cfg(feature = "pdf")]
     let fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
+    #[cfg(feature = "pdf")]
+    let page_reopen = pdf_reopen(config);
 
     // Judged per page just before the OCR text is accepted, so a drawing page contributes
     // nothing instead of contributing invented words. See `is_ocr_recognition_noise`.
@@ -720,6 +722,8 @@ pub(super) async fn prepare<'a>(
         external_image_page_geometry,
         #[cfg(feature = "pdf")]
         fallback_pdf_state,
+        #[cfg(feature = "pdf")]
+        page_reopen,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
