@@ -175,12 +175,37 @@ fn xml_vocabulary(trimmed: &str) -> Option<&'static str> {
     {
         return Some(GPX_MIME_TYPE);
     }
+    if root_is_gml(root) {
+        return Some(GML_MIME_TYPE);
+    }
     if root_has_name_in_namespace(root, "document", ODF_OFFICE_NAMESPACE)
         && root_attribute_value(root, "office:mimetype") == Some(ODG_MIME_TYPE)
     {
         return Some(ODG_FLAT_MIME_TYPE);
     }
     root_has_name_in_namespace(root, "html", "http://www.w3.org/1999/xhtml").then_some("application/xhtml+xml")
+}
+
+const GML_NAMESPACES: [&str; 2] = ["http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2"];
+
+/// A GML document's root is a GML element (`gml:FeatureCollection`) or, for a WFS response or an
+/// application schema, a `FeatureCollection` that binds the `gml` prefix to a GML namespace.
+/// A stylesheet that merely declares the prefix keeps its generic XML routing.
+fn root_is_gml(root: &str) -> bool {
+    GML_NAMESPACES.iter().any(|namespace| {
+        root_is_in_namespace(root, namespace)
+            || (root_has_local_name(root, "FeatureCollection")
+                && root_attribute_value(root, "xmlns:gml").is_some_and(|uri| uri == *namespace))
+    })
+}
+
+fn root_has_local_name(root: &str, expected_name: &str) -> bool {
+    let qualified_name = root
+        .trim_start_matches('<')
+        .split([' ', '\t', '\n', '\r', '>', '/'])
+        .next()
+        .unwrap_or_default();
+    qualified_name.rsplit(':').next() == Some(expected_name)
 }
 
 fn root_has_name_in_namespace(root: &str, expected_name: &str, namespace: &str) -> bool {
@@ -301,6 +326,7 @@ pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
 pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
 pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
 pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
+pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
@@ -738,6 +764,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["gpx"],
         mime_type: GPX_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["gml"],
+        mime_type: GML_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2679,6 +2710,68 @@ mod tests {
         assert_eq!(detect_mime_type_from_bytes(gpx10).unwrap(), GPX_MIME_TYPE);
         let decoy = br#"<?xml version="1.0"?><gpx xmlns="http://example.com/other"/>"#;
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
+    }
+
+    #[test]
+    fn should_detect_gml_from_the_root_namespace() {
+        for gml in [
+            r#"<?xml version="1.0"?><gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml"/>"#,
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2" gml:id="a"/>"#,
+            r#"<?xml version="1.0"?><Point xmlns="http://www.opengis.net/gml"/>"#,
+            r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml"/>"#,
+        ] {
+            assert_eq!(
+                detect_mime_type_from_bytes(gml.as_bytes()).unwrap(),
+                GML_MIME_TYPE,
+                "{gml}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_route_other_xml_to_gml() {
+        for xml in [
+            r#"<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"/>"#,
+            r#"<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Placemark/></kml>"#,
+            r#"<?xml version="1.0"?><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:gml="http://www.opengis.net/gml"/>"#,
+            r#"<?xml version="1.0"?><root xmlns="http://example.com/other"><gml:Point xmlns:gml="http://www.opengis.net/gml"/></root>"#,
+            r#"<?xml version="1.0"?><gml:Point xmlns:gml="http://example.com/not-gml"/>"#,
+        ] {
+            assert_ne!(
+                detect_mime_type_from_bytes(xml.as_bytes()).unwrap(),
+                GML_MIME_TYPE,
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_map_the_gml_extension() {
+        assert_eq!(EXT_TO_MIME.get("gml"), Some(&GML_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(GML_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "xml", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_gml_through_the_gml_extractor() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("roads.gml");
+        std::fs::write(
+            &path,
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml" xmlns:a="urn:a"><gml:featureMember><a:Road><a:label>Elm Street</a:label></a:Road></gml:featureMember></gml:FeatureCollection>"#,
+        )
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, GML_MIME_TYPE);
+        assert!(result.content.contains("Elm Street"), "{}", result.content);
     }
 
     #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]

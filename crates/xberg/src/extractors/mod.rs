@@ -202,6 +202,9 @@ pub mod docbook;
 #[cfg(feature = "xml")]
 pub mod gpx;
 
+#[cfg(feature = "xml")]
+pub mod gml;
+
 #[cfg(all(feature = "xml", feature = "archives"))]
 pub mod kmz;
 
@@ -328,6 +331,9 @@ pub use docbook::DocbookExtractor;
 #[cfg(feature = "xml")]
 pub use gpx::GpxExtractor;
 
+#[cfg(feature = "xml")]
+pub use gml::GmlExtractor;
+
 #[cfg(all(feature = "xml", feature = "archives"))]
 pub use kmz::KmzExtractor;
 
@@ -400,6 +406,7 @@ pub(crate) fn register_default_extractors() -> Result<()> {
         registry.register_internal(Arc::new(JatsExtractor::new()))?;
         registry.register_internal(Arc::new(DocbookExtractor::new()))?;
         registry.register_internal(Arc::new(GpxExtractor::new()))?;
+        registry.register_internal(Arc::new(GmlExtractor::new()))?;
     }
 
     #[cfg(all(feature = "xml", feature = "archives"))]
@@ -536,6 +543,7 @@ mod tests {
             assert_present("jats-extractor");
             assert_present("docbook-extractor");
             assert_present("gpx-extractor");
+            assert_present("gml-extractor");
         }
 
         #[cfg(all(feature = "xml", feature = "archives"))]
