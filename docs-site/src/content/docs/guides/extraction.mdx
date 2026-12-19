@@ -929,6 +929,29 @@ paths are returned on `pages[]`. Geometry is `None` on non-PDF documents, on a p
 drew no path, and on pages whose content stream cannot be parsed; a parse failure is
 logged and leaves the rest of the extraction intact.
 
+## PDF Text Style
+
+A PDF draws each run of text in one fill colour and one font. Set
+`ExtractionConfig.pdf_options.extract_text_style = true` (`PdfConfig::extract_text_style` in Rust)
+and `include_document_structure = true` to read both from the document structure. The option is off by default.
+
+```toml title="xberg.toml"
+include_document_structure = true
+
+[pdf_options]
+extract_text_style = true
+```
+
+A paragraph, heading or list item then carries two kinds of annotation on its text runs:
+
+- A `color` annotation. Its value is the fill colour as `#rrggbb` in lower case. Black has no `color` annotation.
+- A `custom` annotation named `xberg.font`. Its value is the `/BaseFont` of the font without its subset tag, so
+  `ABCDEF+LiberationSerif-Bold` becomes `LiberationSerif-Bold`. A font with no `/BaseFont` has no `xberg.font` annotation.
+
+Text that changes colour or font starts a new run, in the middle of a word as well. The text of every output stays the
+same. Code blocks, display formulas, table cells and page furniture carry no style annotation. Stroke colour is ignored.
+The native backend reads the style. The pdfium backend adds a warning and reports none.
+
 ## Next Steps
 
 - [Configuration](/guides/configuration/) — all configuration options and file formats
