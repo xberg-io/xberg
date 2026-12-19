@@ -348,9 +348,10 @@ impl SceptreOcrBackend {
         #[cfg(not(auto_rotate))]
         let rotation = RotationContext {};
 
+        let deskew = crate::image::deskew::requested(config);
         let output = tokio::task::spawn_blocking(move || {
             let _execution_permit = execution_permit;
-            run_blocking(image_bytes.as_slice(), sceptre_config, reader_cell, rotation)
+            run_blocking(image_bytes.as_slice(), sceptre_config, reader_cell, rotation, deskew)
         })
         .await
         .map_err(|error| XbergError::Plugin {
@@ -446,6 +447,7 @@ fn run_blocking(
     config: sceptre::OcrConfig,
     reader_cell: ReaderCell,
     rotation: RotationContext,
+    deskew: bool,
 ) -> Result<BlockingOutput> {
     #[cfg(not(auto_rotate))]
     let _ = rotation;
@@ -456,8 +458,9 @@ fn run_blocking(
     }
     let decoded = decode_sceptre_image(image_bytes)?;
     #[cfg(auto_rotate)]
-    let (image, orientation, was_rotated) = decode_and_rotate(decoded, rotation.enabled, rotation.detector.as_deref())?;
-    #[cfg(not(auto_rotate))]
+    let (decoded, orientation, was_rotated) =
+        rotate_if_detected(decoded, rotation.enabled, rotation.detector.as_deref())?;
+    let decoded = crate::image::deskew::deskew_if(deskew, decoded);
     let image = Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw()).map_err(map_sceptre_error)?;
     let width = image.width();
     let height = image.height();
@@ -488,15 +491,13 @@ fn decode_sceptre_image(image_bytes: &[u8]) -> Result<image::RgbImage> {
 }
 
 #[cfg(auto_rotate)]
-fn decode_and_rotate(
+fn rotate_if_detected(
     decoded: image::RgbImage,
     auto_rotate: bool,
     detector: Option<&crate::doc_orientation::DocOrientationDetector>,
-) -> Result<(Image, Option<crate::doc_orientation::OrientationResult>, bool)> {
+) -> Result<(image::RgbImage, Option<crate::doc_orientation::OrientationResult>, bool)> {
     if !auto_rotate {
-        return Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw())
-            .map(|image| (image, None, false))
-            .map_err(map_sceptre_error);
+        return Ok((decoded, None, false));
     }
     let detector = detector.ok_or_else(|| ocr_error("Sceptre orientation detector was not initialized"))?;
 
@@ -504,9 +505,7 @@ fn decode_and_rotate(
         Ok(orientation) => orientation,
         Err(error) => {
             tracing::warn!(error = %error, "Sceptre orientation detection failed; using the original image");
-            return Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw())
-                .map(|image| (image, None, false))
-                .map_err(map_sceptre_error);
+            return Ok((decoded, None, false));
         }
     };
     let should_rotate = orientation.degrees != 0 && orientation.confidence >= crate::doc_orientation::MIN_CONFIDENCE;
@@ -515,9 +514,7 @@ fn decode_and_rotate(
     } else {
         decoded
     };
-    Image::from_rgb8(rotated.width(), rotated.height(), rotated.into_raw())
-        .map(|image| (image, Some(orientation), should_rotate))
-        .map_err(map_sceptre_error)
+    Ok((rotated, Some(orientation), should_rotate))
 }
 
 #[cfg(auto_rotate)]
@@ -783,7 +780,7 @@ fn build_metadata(languages: &[String], output: &BlockingOutput) -> Metadata {
 ///     false-positive risk, because there is nothing to infer.
 ///   - For raw images with no `/Rotate` to consult, `crate::doc_orientation` (a PP-LCNet
 ///     classifier) already runs ahead of this backend, cross-backend, behind `config.auto_rotate`
-///     (`decode_and_rotate` below), with its own coordinate-frame correction in
+///     (`rotate_if_detected` below), with its own coordinate-frame correction in
 ///     `extractors::pdf::ocr::undo_auto_rotate_document_bboxes`.
 ///
 /// That leaves only images with unknown rotation and `auto_rotate` left off as a case

@@ -3362,6 +3362,18 @@ pub(crate) async fn recognize_formula_regions_for_test(
     crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 }
 
+/// `ocr.backend_options.deskew` levels the raster, and this route cannot map boxes back out of
+/// the leveled frame, so a PDF extraction refuses it.
+fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
+    #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+    if let Some(ocr) = config.ocr.as_ref() {
+        crate::image::deskew::reject_for_pdf(ocr)?;
+    }
+    #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
+    let _ = config;
+    Ok(())
+}
+
 /// Whether the caller actually asked for the recovered diagram, i.e. the
 /// request's output format resolves to the `dot` renderer.
 ///
@@ -3898,6 +3910,7 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
                 "explicit layout-page selection requires the native PDF backend".to_string(),
             ));
         }
+        reject_raster_deskew(config)?;
         let content = PdfSource::Borrowed(content).into_copied();
         let native_count = native_page_count(&content, config);
         enforce_page_limit_with(&content, config, || native_count)?;
@@ -3939,6 +3952,7 @@ impl PdfExtractor {
         path: Option<&std::path::Path>,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "pdf", size_bytes = content.len(), "extraction starting");
+        reject_raster_deskew(config)?;
         #[cfg(feature = "pdf")]
         {
             if let Some(options) = config.pdf_options.as_ref() {

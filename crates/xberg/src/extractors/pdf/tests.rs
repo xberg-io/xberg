@@ -12145,3 +12145,32 @@ fn max_pages_rejects_a_document_whose_pages_cannot_be_counted() {
     let unlimited = ExtractionConfig::default();
     assert!(enforce_page_limit(&source, &unlimited).is_ok());
 }
+
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+#[tokio::test]
+async fn a_pdf_extraction_refuses_a_deskewing_ocr_backend_before_reading_the_file() {
+    let config = |backend: &str, options: serde_json::Value| ExtractionConfig {
+        ocr: Some(crate::core::config::OcrConfig {
+            backend: backend.to_string(),
+            backend_options: Some(options),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let extract = |config: ExtractionConfig| async move {
+        PdfExtractor::new()
+            .extract_content(b"not a pdf", "application/pdf", &config)
+            .await
+    };
+
+    let refused = extract(config("sceptre", serde_json::json!({ "deskew": true }))).await;
+    let refused_with_paddle = extract(config("paddle-ocr", serde_json::json!({ "deskew": true }))).await;
+    let allowed = extract(config("sceptre", serde_json::json!({ "deskew": false }))).await;
+
+    for error in [refused, refused_with_paddle] {
+        let message = error.expect_err("deskew must be refused for PDF input").to_string();
+        assert!(message.contains("deskew is not supported for PDF input"), "{message}");
+    }
+    let message = allowed.expect_err("not a pdf").to_string();
+    assert!(!message.contains("deskew"), "{message}");
+}
