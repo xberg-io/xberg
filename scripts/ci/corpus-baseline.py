@@ -154,6 +154,26 @@ def is_counted(word: str) -> bool:
     return letters > MIN_COUNTED_LETTERS or word in (word.lower(), word.upper(), word.capitalize())
 
 
+# A script that writes no spaces between words has one token for a whole sentence, and no word list rates it. Such a
+# token counts as one word for each this many characters. ~keep
+UNSEGMENTED_CHARS_PER_WORD = 4
+UNSEGMENTED_SCRIPTS = ("CJK ", "HIRAGANA ", "KATAKANA ", "THAI ", "LAO ", "KHMER ", "MYANMAR ", "TIBETAN ")
+
+
+def is_unsegmented(word: str) -> bool:
+    """Whether a token is a run of an unsegmented script (Chinese, Japanese, Thai, Lao, Khmer, Myanmar, Tibetan)."""
+    return len(word) >= UNSEGMENTED_CHARS_PER_WORD and all(
+        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) for c in word
+    )
+
+
+def counted_weight(word: str) -> int:
+    """How many counted tokens a lost token is worth: a long run of an unsegmented script by length, else one or none."""
+    if is_unsegmented(word):
+        return len(word) // UNSEGMENTED_CHARS_PER_WORD
+    return int(is_counted(word))
+
+
 def tsv_of(counts: Counter[str]) -> str:
     return "".join(f"{n}\t{w}\n" for w, n in sorted(counts.items()))
 
@@ -430,7 +450,7 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "kind": kind,
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
-        "lost_counted": sum(n for w, n in lost.items() if is_counted(w)),
+        "lost_counted": sum(n * counted_weight(w) for w, n in lost.items()),
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),
@@ -989,6 +1009,8 @@ class Reporter:
     def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
         self.rows = [r for d in data for r in d["rows"] if filed(r)]
+        # A document that fell under the filter reads again for an open issue that held it. ~keep
+        self.below = {r["path"] for d in data for r in d["rows"] if not filed(r)}
         self.ok = {p for d in data for p in d["ok"]}
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
@@ -1227,7 +1249,7 @@ class Reporter:
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
-        gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
+        gone = sorted(p for p in state["docs"] if (p in self.ok or p in self.below) and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
         legacy = "counts" not in state
         before = state.get("counts", {})

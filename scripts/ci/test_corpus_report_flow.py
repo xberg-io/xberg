@@ -372,6 +372,17 @@ class FilingTests(Base):
         assert "The trend is better: 2 documents recovered at" in self.issue(n)["body"]
         assert self.issue(n)["state"] == "open"
 
+    def test_should_close_a_group_whose_document_fell_under_the_filter(self) -> None:
+        group = docs(2)
+        self.ok(part(group))
+        n = self.group_of()
+        at = self.mark()
+        under = [row(d["path"], words=(("alpha", 1), ("zzz", 9))) for d in group]
+        assert not any(CORPUS.filed(r) for r in under)
+        self.ok(part(under), commit=H2)
+        assert self.issue(n)["state"] == "closed", "a document that lost only noise reads again"
+        assert len(self.comments(n, at)) == 1
+
     def test_should_open_ten_issues_for_twelve_groups_and_list_two_on_the_epic(self) -> None:
         self.ok(part(formats(12)))
         groups = self.groups()
@@ -1947,6 +1958,19 @@ class NoiseTests(unittest.TestCase):
         assert (one["lost_counted"], two["lost_counted"]) == (1, 2)
         assert (CORPUS.filed(one), CORPUS.filed(two)) == (False, True)
         assert CORPUS.filed(row("c.epub", words=(("alpha", 2),)))
+
+    def test_should_count_a_long_run_of_an_unsegmented_script_by_its_length(self) -> None:
+        sentence = "这是一个很长的中文句子包含许多汉字用于测试"
+        thai = "ภาษาไทยเป็นภาษาที่ไม่มีช่องว่างระหว่างคำ"
+        assert CORPUS.is_noise(sentence), "no word list rates the run, so it is noise"
+        built = row("a.epub", words=((sentence, 1),))
+        assert built["lost_counted"] == len(sentence) // CORPUS.UNSEGMENTED_CHARS_PER_WORD >= 2
+        assert CORPUS.filed(built)
+        assert CORPUS.filed(row("b.epub", words=((thai, 1),)))
+
+    def test_should_not_count_a_short_or_a_spaced_script_token_that_is_noise(self) -> None:
+        assert [CORPUS.counted_weight(w) for w in ("中文", "привкщцу", "zzz")] == [0, 0, 0]
+        assert not CORPUS.filed(row("c.epub", words=(("中文字", 3),)))
 
     def test_should_file_a_row_of_every_other_kind_and_a_row_with_no_count(self) -> None:
         assert [CORPUS.filed(row("a.epub", kind=k)) for k in ("fails", "timeout", "removed")] == [True] * 3
