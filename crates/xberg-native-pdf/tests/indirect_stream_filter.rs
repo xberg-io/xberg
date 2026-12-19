@@ -141,42 +141,50 @@ fn filter_array_within_the_cap_is_applied_and_over_it_is_rejected() {
     );
 }
 
-#[test]
-fn filter_reference_to_null_leaves_the_content_undecoded() {
+/// Like `pdf_with_filter`, but the content stream is stored as plain text, so only a reader that
+/// takes the `/Filter` entry for no filter shows its text.
+fn pdf_with_plain_content(filter_entry: &str, extra: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
-    let pdf = build_pdf(&[
+    build_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
          /Resources << /Font << /F1 5 0 R >> >> >>"
             .to_string(),
         format!(
-            "<< /Filter 6 0 R /Length {} >>\nstream\n{content}\nendstream",
+            "<< /Filter {filter_entry} /Length {} >>\nstream\n{content}\nendstream",
             content.len()
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-        "null".to_string(),
-    ]);
-    assert_eq!(page_text(pdf), "Indirect filter");
+        extra.to_string(),
+    ])
+}
+
+#[test]
+fn filter_reference_to_null_leaves_the_content_undecoded() {
+    assert_eq!(page_text(pdf_with_plain_content("6 0 R", "null")), "Indirect filter");
+}
+
+#[test]
+fn filter_reference_to_an_integer_is_read_as_no_filter() {
+    assert_eq!(page_text(pdf_with_plain_content("6 0 R", "7")), "Indirect filter");
+}
+
+#[test]
+fn filter_reference_to_a_stream_is_read_as_no_filter() {
+    let stream = "<< /Length 3 >>\nstream\nabc\nendstream";
+    assert_eq!(page_text(pdf_with_plain_content("6 0 R", stream)), "Indirect filter");
+}
+
+#[test]
+fn filter_reference_to_the_stream_itself_is_read_as_no_filter() {
+    assert_eq!(page_text(pdf_with_plain_content("4 0 R", "null")), "Indirect filter");
 }
 
 #[test]
 fn filter_member_resolving_to_an_array_is_not_taken_for_no_filter() {
     // Plain content: were the nested array skipped as a non-name member, the stream would decode
     // as unfiltered and show its text. A member that is not a name refuses the stream instead.
-    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
-    let pdf = build_pdf(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-         /Resources << /Font << /F1 5 0 R >> >> >>"
-            .to_string(),
-        format!(
-            "<< /Filter [6 0 R] /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        ),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-        "[/ASCIIHexDecode]".to_string(),
-    ]);
+    let pdf = pdf_with_plain_content("[6 0 R]", "[/ASCIIHexDecode]");
     assert_eq!(extraction_result(pdf), Ok(String::new()));
 }

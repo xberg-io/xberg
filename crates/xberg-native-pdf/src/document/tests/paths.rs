@@ -267,9 +267,9 @@ fn form_paint_reads_source_even_with_a_tolerant_cache_entry() {
     assert_eq!(doc.extract_paths(0).unwrap().len(), 2);
 }
 
-#[test]
-fn form_lzw_early_change_round_trips_across_code_widths() {
-    use super::super::paths::FormPathBudget;
+/// A Form content stream long enough to cross LZW code-width switches, with its encoding for
+/// `/EarlyChange 0` (late) and `/EarlyChange 1` (early); the two encodings differ.
+fn lzw_form_content() -> (String, Vec<u8>, Vec<u8>) {
     use weezl::{BitOrder, encode::Encoder};
 
     let mut content = String::from("0 0 10 10 re f BT /F1 12 Tf (");
@@ -284,6 +284,43 @@ fn form_lzw_early_change_round_trips_across_code_widths() {
         .unwrap();
     assert!(late.len().min(early.len()) > 256 * 9 / 8);
     assert_ne!(late, early);
+    (content, late, early)
+}
+
+/// `/Filter` is a reference, so the Form decoder resolves it before it reads which stage is LZW and
+/// so which `/EarlyChange` references to resolve; the general decoder never resolves that value.
+#[test]
+fn form_lzw_early_change_behind_an_indirect_filter_is_resolved() {
+    let (content, late, _) = lzw_form_content();
+    let params: &[(u32, &[u8])] = &[(6, b"/LZWDecode"), (7, b"[6 0 R]"), (8, b"0")];
+    for (filter, decode_parms) in [
+        ("6 0 R", "<< /EarlyChange 8 0 R >>"),
+        ("7 0 R", "[<< /EarlyChange 8 0 R >>]"),
+        ("[6 0 R]", "[<< /EarlyChange 8 0 R >>]"),
+    ] {
+        let mut form = format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter {filter} \
+             /DecodeParms {decode_parms} /Length {} >>\nstream\n",
+            late.len()
+        )
+        .into_bytes();
+        form.extend_from_slice(&late);
+        form.extend_from_slice(b"\nendstream");
+        let doc = page_with_xobject_objects("/X1 Do", &form, params);
+        let form_ref = ObjectRef::new(5, 0);
+        let stream = doc.load_object(form_ref).unwrap();
+        let decoded = doc
+            .decode_form_stream_with_limit(&stream, form_ref, content.len())
+            .unwrap_or_else(|error| panic!("/Filter {filter}: {error}"));
+        assert_eq!(decoded, content.as_bytes(), "/Filter {filter}");
+    }
+}
+
+#[test]
+fn form_lzw_early_change_round_trips_across_code_widths() {
+    use super::super::paths::FormPathBudget;
+
+    let (content, late, early) = lzw_form_content();
 
     let params: &[(u32, &[u8])] = &[
         (6, b"<< /EarlyChange 0 >>"),

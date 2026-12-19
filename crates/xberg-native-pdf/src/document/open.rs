@@ -558,9 +558,10 @@ impl PdfDocument {
         )
     }
 
-    /// `None` when `/Filter` is already direct; otherwise a copy of the stream with the references
-    /// in that entry resolved. The filter decoders read names only and treat a reference as no
-    /// filter, which hands the encoded bytes on as if they were the content.
+    /// `None` when `/Filter` is already direct, or is a reference to an object that is no name,
+    /// array or null; otherwise a copy of the stream with the references in that entry resolved.
+    /// The filter decoders read names only and treat a reference as no filter, which hands the
+    /// encoded bytes on as if they were the content.
     fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
@@ -594,7 +595,7 @@ impl PdfDocument {
                     *member = resolved;
                 }
             }
-            _ => return Err(Error::Decode("invalid indirect filter entry".into())),
+            _ => return Ok(None),
         }
         let mut dict = dict.clone();
         dict.insert("Filter".into(), filter);
