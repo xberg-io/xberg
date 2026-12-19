@@ -1,7 +1,8 @@
 //! Cypriot identifier detectors.
 //!
 //! - `cy.tax_id`: tax identification code, eight digits and a control letter, as in `00532445O`. The
-//!   letter is a modulus 26 check, so it fires without a keyword.
+//!   letter is a modulus 26 check that about one random match in twenty passes, so a keyword (`TIC`)
+//!   must be nearby.
 //!
 //! Not detected: the identity card number, which has no published check rule.
 //!
@@ -16,7 +17,14 @@ use regex::Regex;
 
 static RE_TAX_ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[0-9]{8}[A-Z]\b").expect("tax id regex compiles"));
 
-const TAX_ID_KEYWORDS: &[&str] = &["TIC", "tax identification", "tax ID"];
+const TAX_ID_KEYWORDS: &[&str] = &[
+    "TIC",
+    "tax identification code",
+    "tax identification",
+    "tax ID",
+    "ΑΦΜ",
+    "Αριθμός Φορολογικής Ταυτότητας",
+];
 
 /// Cypriot detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
@@ -26,8 +34,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     candidate: &RE_TAX_ID,
     validate: validate::tax_id,
     report: None,
-    // Eight digits followed by a letter that must equal a modulus 26 check rarely occur by chance. ~keep
-    tier: Tier::Strong,
+    tier: Tier::Contextual,
     keywords: TAX_ID_KEYWORDS,
 }];
 
@@ -53,7 +60,7 @@ mod tests {
     #[test]
     fn tax_id_matches_a_valid_number_and_reports_its_identifier() {
         assert_eq!(texts("TIC 00532445O registered"), vec!["00532445O"]);
-        assert_eq!(texts("code 10259033P"), vec!["10259033P"]);
+        assert_eq!(texts("TIC 10259033P"), vec!["10259033P"]);
         assert_eq!(
             found("TIC 00532445O registered"),
             vec![(
@@ -67,6 +74,7 @@ mod tests {
     #[test]
     fn tax_id_does_not_match_a_wrong_check_or_without_its_keyword() {
         assert!(texts("TIC 00532445P").is_empty(), "TIC 00532445P");
+        assert!(texts("Ref 00532445O").is_empty(), "Ref 00532445O");
         assert!(texts("TIC 12345678Q").is_empty(), "TIC 12345678Q");
     }
 }

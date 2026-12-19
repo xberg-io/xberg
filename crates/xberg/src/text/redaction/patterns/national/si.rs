@@ -19,7 +19,13 @@ const EMSO_KEYWORDS: &[&str] = &["EMŠO", "EMSO", "emšo"];
 
 static RE_TAX_NUMBER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[1-9][0-9]{7}\b").expect("tax number regex compiles"));
 
-const TAX_NUMBER_KEYWORDS: &[&str] = &["davčna številka", "davcna stevilka", "tax number"];
+const TAX_NUMBER_KEYWORDS: &[&str] = &[
+    "davčna številka",
+    "davcna stevilka",
+    "davčna št",
+    "davcna st",
+    "ID za DDV",
+];
 
 /// Slovenian detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 2] = [
@@ -92,7 +98,7 @@ mod tests {
     #[test]
     fn tax_number_matches_a_valid_number_and_reports_its_identifier() {
         assert_eq!(texts("Davčna številka: 12345679"), vec!["12345679"]);
-        assert_eq!(texts("tax number 51234564."), vec!["51234564"]);
+        assert_eq!(texts("davčna številka 51234564."), vec!["51234564"]);
         assert_eq!(
             found("Davčna številka: 12345679"),
             vec![(

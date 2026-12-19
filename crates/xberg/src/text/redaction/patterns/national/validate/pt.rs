@@ -41,7 +41,8 @@ pub(crate) fn niss(raw: &str) -> bool {
 
 /// Cartão de Cidadão document number `NNNNNNNN C XX N`: the eight-digit civil identification
 /// number, its check digit, two letters or digits of the document version and a final check digit.
-/// The check digits' rule is not published as a specification, so only the shape is validated.
+/// The check digits' rule is not published as a specification, so only the shape is validated; the
+/// version pair must hold a letter, which excludes a plain twelve-digit run.
 pub(crate) fn citizen_card(raw: &str) -> bool {
     let bytes: Vec<u8> = raw.bytes().filter(|b| *b != b' ').collect();
     bytes.len() == 12
@@ -49,6 +50,7 @@ pub(crate) fn citizen_card(raw: &str) -> bool {
         && bytes[9..11]
             .iter()
             .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        && bytes[9..11].iter().any(u8::is_ascii_uppercase)
         && bytes[11].is_ascii_digit()
 }
 
@@ -85,7 +87,8 @@ mod tests {
     fn citizen_card_has_a_fixed_layout() {
         assert!(citizen_card("12345678 9 ZZ4"));
         assert!(citizen_card("123456789ZZ4"));
-        assert!(citizen_card("123456789014"));
+        assert!(citizen_card("1234567890A4"));
+        assert!(!citizen_card("123456789014"));
         assert!(!citizen_card("12345678 9 zz4"));
         assert!(!citizen_card("12345678 9 ZZ"));
     }

@@ -5,7 +5,8 @@ use super::helpers_e1::{compact_digits, pair, valid_date};
 /// Rodné číslo (birth number), per Act 133/2000 Coll. and the Ministry of the Interior: `YYMMDD/SSSC`.
 /// The month carries 50 for women and, since 2004, 20 more when the serial numbers of a day ran
 /// out. A nine-digit number was issued before 1954. A ten-digit number is divisible by 11, or, for
-/// numbers issued until 1985, has the check digit 0 where the first nine digits leave remainder 10.
+/// numbers of persons born in 1954-1984 (issued before 1985), has the check digit 0 where the first
+/// nine digits leave remainder 10.
 pub(crate) fn birth_number(raw: &str) -> bool {
     let Some(digits) = compact_digits(raw) else {
         return false;
@@ -31,7 +32,8 @@ pub(crate) fn birth_number(raw: &str) -> bool {
         return true;
     }
     let number = digits.iter().fold(0u64, |n, &d| n * 10 + u64::from(d));
-    number % 11 == 0 || (digits[9] == 0 && (number / 10) % 11 == 10)
+    let legacy_zero = (54..=84).contains(&year) && digits[9] == 0 && (number / 10) % 11 == 10;
+    number % 11 == 0 || legacy_zero
 }
 
 #[cfg(test)]
@@ -49,8 +51,15 @@ mod tests {
 
     #[test]
     fn birth_number_accepts_the_legacy_zero_check_digit() {
+        assert_eq!(840_512_001 % 11, 10);
+        assert!(birth_number("840512/0010"));
+    }
+
+    #[test]
+    fn birth_number_rejects_the_legacy_zero_check_digit_from_1985() {
         assert_eq!(850_512_002 % 11, 10);
-        assert!(birth_number("850512/0020"));
+        assert!(!birth_number("850512/0020"));
+        assert!(!birth_number("0505120100"));
     }
 
     #[test]

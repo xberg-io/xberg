@@ -1,8 +1,8 @@
 //! Luxembourg identifier detectors.
 //!
 //! - `lu.matricule`: matricule national, thirteen digits `YYYYMMDDNNNLV` with a birth date, a Luhn
-//!   check digit and a Verhoeff check digit, as in `1993081512320`. The date and the two check digits
-//!   are distinctive, so it fires without a keyword.
+//!   check digit and a Verhoeff check digit, as in `1993081512320`. A keyword (`matricule`) must be
+//!   nearby.
 //!
 //! Test numbers carry check digits computed with the published rule; none belongs to a real person.
 
@@ -15,7 +15,13 @@ use regex::Regex;
 static RE_MATRICULE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(?:19|20)[0-9]{11}\b").expect("matricule regex compiles"));
 
-const MATRICULE_KEYWORDS: &[&str] = &["matricule", "numéro d'identification national"];
+const MATRICULE_KEYWORDS: &[&str] = &[
+    "matricule",
+    "numéro d'identification",
+    "numero d'identification",
+    "Sozialversicherungsnummer",
+    "Identifikatiounsnummer",
+];
 
 /// Luxembourg detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
@@ -25,8 +31,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     candidate: &RE_MATRICULE,
     validate: validate::matricule,
     report: None,
-    // A real date followed by a Luhn and a Verhoeff check digit rarely occurs in a random digit run. ~keep
-    tier: Tier::Strong,
+    tier: Tier::Contextual,
     keywords: MATRICULE_KEYWORDS,
 }];
 
@@ -52,7 +57,9 @@ mod tests {
     #[test]
     fn matricule_matches_a_valid_number_and_reports_its_identifier() {
         assert_eq!(texts("Matricule 1993081512320 inscrit"), vec!["1993081512320"]);
-        assert_eq!(texts("id 1975030204592"), vec!["1975030204592"]);
+        assert_eq!(texts("Matricule 1975030204592"), vec!["1975030204592"]);
+        assert_eq!(texts("Matricule 1993081512324"), vec!["1993081512324"]);
+        assert_eq!(texts("Matricule 1975030204599"), vec!["1975030204599"]);
         assert_eq!(
             found("Matricule 1993081512320 inscrit"),
             vec![(
@@ -67,5 +74,6 @@ mod tests {
     fn matricule_does_not_match_a_wrong_check_or_without_its_keyword() {
         assert!(texts("Matricule 1993081512321").is_empty(), "Matricule 1993081512321");
         assert!(texts("Matricule 1993023012320").is_empty(), "Matricule 1993023012320");
+        assert!(texts("Ref 1993081512320").is_empty(), "Ref 1993081512320");
     }
 }

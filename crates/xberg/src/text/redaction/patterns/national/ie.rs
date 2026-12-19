@@ -1,8 +1,8 @@
 //! Irish identifier detectors.
 //!
 //! - `ie.pps_number`: Personal Public Service number, seven digits, a check letter and optionally a
-//!   second letter, as in `6433435F`. The check letter and the digits-then-letter shape are
-//!   distinctive, so it fires without a keyword.
+//!   second letter, as in `6433435F`. About one random match in twenty passes the check letter, so a
+//!   keyword (`PPS`) must be nearby.
 //!
 //! Not detected: the Eircode, whose unique identifier part is random and has no check digit.
 //!
@@ -18,7 +18,12 @@ use regex::Regex;
 static RE_PPS_NUMBER: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{7}[A-W][ABHWX]?\b").expect("pps number regex compiles"));
 
-const PPS_NUMBER_KEYWORDS: &[&str] = &["PPS", "PPSN", "personal public service"];
+const PPS_NUMBER_KEYWORDS: &[&str] = &[
+    "PPS",
+    "PPSN",
+    "personal public service number",
+    "personal public service",
+];
 
 /// Irish detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
@@ -28,8 +33,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     candidate: &RE_PPS_NUMBER,
     validate: validate::pps,
     report: None,
-    // Seven digits followed by a letter that must equal a modulus 23 check rarely occur by chance. ~keep
-    tier: Tier::Strong,
+    tier: Tier::Contextual,
     keywords: PPS_NUMBER_KEYWORDS,
 }];
 
@@ -70,5 +74,6 @@ mod tests {
     fn pps_number_does_not_match_a_wrong_check_or_without_its_keyword() {
         assert!(texts("Code 6433435G").is_empty(), "Code 6433435G");
         assert!(texts("Code 6433435f").is_empty(), "Code 6433435f");
+        assert!(texts("Ref 6433435F").is_empty(), "Ref 6433435F");
     }
 }
