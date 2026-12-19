@@ -17,9 +17,13 @@ use crate::types::redaction::PiiCategory;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-/// A trunk-prefixed span shaped like `dd.mm.yyyy` is a date, not a phone number.
-static RE_DATE_SHAPE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^\d{2}[./\-]\d{2}[./\-]\d{2,4}$").expect("date shape regex compiles"));
+/// A national-form span that starts with `dd.mm.yyyy`, `dd.mm.yy` or `yyyy-mm-dd` is a date (possibly
+/// followed by a time), not a phone number. A two-digit year must not run into another separated group,
+/// so `01.23.45.67.89` stays a phone number.
+static RE_DATE_SHAPE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^(?:\d{2}[./\-]\d{2}[./\-]\d{4}|\d{4}-\d{2}-\d{2}|\d{2}[./\-]\d{2}[./\-]\d{2}(?:[^./\-0-9]|$))")
+        .expect("date shape regex compiles")
+});
 
 static RE_PHONE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
@@ -579,10 +583,8 @@ pub(super) fn visit_matches<'s, E>(
     if countries.is_empty() {
         return Ok(());
     }
-    for (country, regex) in COUNTRIES.iter().zip(COUNTRY_REGEXES.iter()) {
-        if !countries.iter().any(|c| c == country.code) {
-            continue;
-        }
+    for index in requested_indices(countries) {
+        let (country, regex) = (&COUNTRIES[index], &COUNTRY_REGEXES[index]);
         for caps in regex.captures_iter(text) {
             let m = caps.get(0).expect("group 0 always matches");
             let matched = BorrowedMatch {
@@ -608,12 +610,27 @@ pub(super) fn visit_matches<'s, E>(
     Ok(())
 }
 
+/// Indices into [`COUNTRIES`] of the requested countries. The NANP entries (US, CA) share one
+/// regex, so only the first requested one runs and a number is not reported twice.
+fn requested_indices(countries: &[String]) -> impl Iterator<Item = usize> + '_ {
+    let mut nanp_done = false;
+    COUNTRIES.iter().enumerate().filter_map(move |(index, country)| {
+        if !countries.iter().any(|c| c == country.code) {
+            return None;
+        }
+        if country.nanp {
+            if nanp_done {
+                return None;
+            }
+            nanp_done = true;
+        }
+        Some(index)
+    })
+}
+
 /// Full-text passes the requested countries add on top of the general pattern.
 pub(crate) fn extra_passes(countries: &[String]) -> usize {
-    COUNTRIES
-        .iter()
-        .filter(|country| countries.iter().any(|c| c == country.code))
-        .count()
+    requested_indices(countries).count()
 }
 
 /// Country codes that have a phone table.
@@ -623,7 +640,7 @@ pub(crate) fn supported_countries() -> impl Iterator<Item = &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::text::redaction::patterns::{scan_text, scan_text_in};
+    use crate::text::redaction::patterns::{scan_text, scan_text_in, BorrowedMatch};
     use crate::types::redaction::PiiCategory;
 
     fn phones(text: &str, countries: &[&str]) -> Vec<(usize, usize, String)> {
@@ -643,11 +660,9 @@ mod tests {
         let found = phones("Tel: 01 23 45 67 89", &["FR"]);
         assert!(found.contains(&(5, 19, "01 23 45 67 89".to_string())), "{found:?}");
         assert!(!phones("Tel: 01 23 45 67 89", &[]).iter().any(|m| m.0 == 5 && m.1 == 19));
-        assert!(
-            !phones("Tel: 01 23 45 67 89", &["ES"])
-                .iter()
-                .any(|m| m.0 == 5 && m.1 == 19)
-        );
+        assert!(!phones("Tel: 01 23 45 67 89", &["ES"])
+            .iter()
+            .any(|m| m.0 == 5 && m.1 == 19));
     }
 
     #[test]
@@ -661,11 +676,9 @@ mod tests {
         let found = phones("Call +33 1 23 45 67 89 now", &["FR"]);
         assert!(found.contains(&(5, 22, "+33 1 23 45 67 89".to_string())), "{found:?}");
         // Eight national digits are not a French number.
-        assert!(
-            !phones("Call +33 1 23 45 67 8 now", &["FR"])
-                .iter()
-                .any(|m| m.2.starts_with("+33"))
-        );
+        assert!(!phones("Call +33 1 23 45 67 8 now", &["FR"])
+            .iter()
+            .any(|m| m.2.starts_with("+33")));
     }
 
     #[test]
@@ -689,6 +702,51 @@ mod tests {
     }
 
     #[test]
+    fn dates_followed_by_a_time_are_not_phone_numbers() {
+        for text in [
+            "Signed 01.02.2024 12:30",
+            "Signed 03/04/2022 14.30",
+            "Logged 2024-05-27 13:00",
+        ] {
+            for country in ["DE", "AT", "US"] {
+                assert_eq!(phones(text, &[country]), vec![], "{text} {country}");
+            }
+        }
+    }
+
+    #[test]
+    fn dotted_french_numbers_are_not_mistaken_for_dates() {
+        let found = phones("Tel: 01.23.45.67.89.", &["FR"]);
+        assert!(found.contains(&(5, 19, "01.23.45.67.89".to_string())), "{found:?}");
+    }
+
+    fn eligible_spans(text: &str, countries: &[&str]) -> Vec<(usize, usize)> {
+        let countries: Vec<String> = countries.iter().map(|c| (*c).to_string()).collect();
+        let mut spans = Vec::new();
+        super::visit_matches(
+            text,
+            &countries,
+            &mut |_: BorrowedMatch<'_>| Ok::<(), ()>(()),
+            &mut |m: BorrowedMatch<'_>| {
+                spans.push((m.start, m.end));
+                Ok::<(), ()>(())
+            },
+        )
+        .expect("visitor never fails");
+        spans
+    }
+
+    #[test]
+    fn us_and_ca_together_report_a_number_once() {
+        let text = "Tel: (416) 555-0199.";
+        let both = eligible_spans(text, &["US", "CA"]);
+        assert_eq!(both.iter().filter(|s| **s == (5, 19)).count(), 1, "{both:?}");
+        assert_eq!(both, eligible_spans(text, &["US"]));
+        assert_eq!(super::extra_passes(&["US".to_string(), "CA".to_string()]), 1);
+        assert_eq!(super::extra_passes(&["CA".to_string()]), 1);
+    }
+
+    #[test]
     fn trunk_shaped_dates_are_not_phone_numbers() {
         for date in ["01.02.2024", "03/04/2022", "01-01-2020", "01.02.24"] {
             let text = format!("Signed {date} here");
@@ -702,22 +760,33 @@ mod tests {
     /// means the country is matched in its international form only.
     const POSITIVE: &[(&str, &str, &str)] = &[
         ("AR", "+54 11 4123-4567", "011 4123-4567"),
+        ("AT", "+43 1 23456789", "01 23456789"),
         ("AU", "+61 2 1234 5678", "0412 345 678"),
+        ("BE", "+32 2 123 45 67", "02 123 45 67"),
         ("BG", "+359 2 123 4567", "02 123 4567"),
         ("BR", "+55 11 91234-5678", "(11) 91234-5678"),
         ("CA", "+1 416-555-0199", "(416) 555-0199"),
+        ("CH", "+41 44 123 45 67", "044 123 45 67"),
         ("CL", "+56 9 1234 5678", ""),
         ("CN", "+86 138 0013 8000", "010-12345678"),
         ("CO", "+57 301 234 5678", ""),
         ("CY", "+357 22 123456", ""),
         ("CZ", "+420 601 123 456", ""),
+        ("DE", "+49 30 12345678", "030/12345678"),
+        ("DK", "+45 32 12 34 56", ""),
         ("EE", "+372 5123 4567", ""),
+        ("ES", "+34 612 345 678", ""),
+        ("FI", "+358 9 1234 5678", "09 1234 5678"),
+        ("FR", "+33 1 23 45 67 89", "01 23 45 67 89"),
+        ("GB", "+44 20 7123 4567", "020 7123 4567"),
         ("GR", "+30 21 0123 4567", ""),
         ("HK", "+852 2123 4567", ""),
         ("HR", "+385 1 234 5678", "01 234 5678"),
         ("HU", "+36 20 123 4567", "06 20 123 4567"),
+        ("IE", "+353 1 234 5678", "01 234 5678"),
         ("IL", "+972 2 123 4567", "02-123-4567"),
         ("IN", "+91 98765 43210", "098765 43210"),
+        ("IT", "+39 06 1234 5678", ""),
         ("JP", "+81 3 1234 5678", "090-1234-5678"),
         ("KR", "+82 2 1234 5678", "02-1234-5678"),
         ("LT", "+370 612 34567", ""),
@@ -725,8 +794,13 @@ mod tests {
         ("LV", "+371 2123 4567", ""),
         ("MT", "+356 2123 4567", ""),
         ("MX", "+52 55 1234 5678", ""),
+        ("NL", "+31 20 123 4567", "020 123 4567"),
+        ("NO", "+47 22 12 34 56", ""),
         ("NZ", "+64 9 123 4567", "021 123 4567"),
+        ("PL", "+48 123 456 789", ""),
+        ("PT", "+351 912 345 678", ""),
         ("RO", "+40 21 123 4567", "021 123 4567"),
+        ("SE", "+46 8 123 45 67", "08 123 45 67"),
         ("SG", "+65 6123 4567", ""),
         ("SI", "+386 1 234 5678", "01 234 5678"),
         ("SK", "+421 2 1234 5678", "02/1234 5678"),
@@ -764,12 +838,7 @@ mod tests {
     fn every_phone_country_has_a_positive_case() {
         let covered: Vec<&str> = POSITIVE.iter().map(|p| p.0).collect();
         for code in super::supported_countries() {
-            let tested = covered.contains(&code)
-                || [
-                    "DE", "AT", "CH", "FR", "NL", "BE", "GB", "IE", "SE", "FI", "ES", "IT", "PL", "PT", "DK", "NO",
-                ]
-                .contains(&code);
-            assert!(tested, "{code} has no phone test");
+            assert!(covered.contains(&code), "{code} has no phone test");
         }
     }
 
