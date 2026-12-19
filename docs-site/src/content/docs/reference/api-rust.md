@@ -21804,9 +21804,10 @@ let result = instance.confidence_semantics();
 
 ###### page_orientation_handling()
 
-Measured on a `/Rotate 270` scanned ordinance: PaddleOCR warps each detected min-area-rect
-quad upright before recognition, so the recognised text is correct, but the block list
-stays in raw raster `(y, x)` order — the caller must reorder blocks itself.
+The raster the PDF OCR pipeline hands a backend is in the page's raw MediaBox axes,
+which for a `/Rotate`d page is sideways. PaddleOCR does not reliably recognise sideways
+text on scanned `/Rotate 90` pages (#4511), and `auto_rotate` is opt-in, so the pipeline
+must rotate the raster upright before calling `process_image` (matching Tesseract, #2172).
 
 **Signature:**
 
@@ -33968,12 +33969,11 @@ How a backend copes with a page raster whose text is not upright.
 
 Rotated-page handling is a backend capability, not a universal guarantee. An A/B run this
 session against `/Rotate 270` scanned pages showed the three handled cases genuinely differ:
-Tesseract reconstructs correct reading order on a sideways raster outright; PaddleOCR
-recognises the rotated text correctly (it warps each detected quad upright before running
-recognition) but leaves its block list in raw raster `(y, x)` order, so the caller must
-reorder; sceptre produces character garbage on the same sideways raster and only reads
-correctly once the page is rendered upright first. A caller that skips an upright-render step
-for a backend that actually needs one gets silent garbage, not an error.
+a `SelfCorrecting` backend reconstructs correct reading order on a sideways raster outright;
+a `RecognisesRotatedText` backend recognises rotated text correctly but leaves its block list
+in raw raster `(y, x)` order, so the caller or backend must reorder; `RequiresUpright`
+backends (including Tesseract, PaddleOCR, and sceptre) need the page rendered upright first,
+because a sideways raster produces garbled output or silent garbage rather than an error.
 
 ##### Only one variant is discriminated (#657)
 
@@ -33988,14 +33988,13 @@ behaviour rather than three dispatch paths.
 `RecognisesRotatedText`'s actual remedy is not this enum. The block-order fix is the
 `backend_options["page_rotation_degrees"]` hint injected by
 `ocr_config_with_page_rotation_hint` (`crate::extractors::pdf::ocr`) **unconditionally, for
-every backend**, which `PaddleOcrBackend::process_image` reads back
-(`page_rotation_degrees_from_backend_options` -> `residual_rotation_for_reorder` ->
-`reorder_blocks_for_page_rotation`, `crate::paddle_ocr::backend`) and applies internally.
-Declaring `RecognisesRotatedText` therefore changes nothing on its own; a backend in that
-class must also read the hint. Conversely, gating that hint on this enum would remove a
-field from Tesseract's `OcrConfig` and hence from the OCR cache key
-(`hash(image + language + config)`), invalidating every cached page — do not do it without
-its own A/B.
+every backend**. A backend declaring `RecognisesRotatedText` must read that hint and reorder
+its blocks internally; declaring `RecognisesRotatedText` changes nothing on its own.
+(`PaddleOcrBackend` previously used this pattern, but now declares `RequiresUpright` so the
+PDF OCR pipeline pre-rotates `/Rotate`d pages upright before recognition.) Conversely, gating
+that hint on this enum would remove a field from Tesseract's `OcrConfig` and hence from the
+OCR cache key (`hash(image + language + config)`), invalidating every cached page — do not do
+it without its own A/B.
 
 ##### PDF-route-only
 

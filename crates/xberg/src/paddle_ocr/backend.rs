@@ -613,13 +613,7 @@ struct RuledRepairs {
 }
 
 impl RuledRepairs {
-    fn for_request(
-        image_bytes: &[u8],
-        config: &OcrConfig,
-        effective_config: &PaddleOcrConfig,
-        language: &str,
-        rotation: u32,
-    ) -> Self {
+    fn for_request(image_bytes: &[u8], config: &OcrConfig, effective_config: &PaddleOcrConfig, language: &str) -> Self {
         let ruled_table = effective_config.enable_table_detection
             && matches!(
                 PaddleOcrBackend::effective_backend(effective_config),
@@ -630,7 +624,6 @@ impl RuledRepairs {
             && effective_config.model_tier == "small"
             && language == "en"
             && config.auto_rotate != Some(true)
-            && rotation == 0
             && image_bytes.starts_with(&[0xff, 0xd8, 0xff]);
         let ruled_option = |key| {
             ruled_table
@@ -1378,7 +1371,6 @@ impl PaddleOcrBackend {
         page: PageInput,
         language: &str,
         execution: PaddleOcrExecution,
-        page_rotation_degrees: u32,
         security_limits: &crate::extractors::security::SecurityLimits,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddlePageOcr> {
@@ -1412,12 +1404,6 @@ impl PaddleOcrBackend {
         let (processed_width, processed_height) = (raster.width, raster.height);
         let (mut text_blocks, row_recovery) = raster.adopt_ruled_repair();
 
-        Self::reorder_blocks_for_page_rotation(
-            &mut text_blocks,
-            page_rotation_degrees,
-            processed_width,
-            processed_height,
-        );
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
 
         let mut line_elements = Vec::with_capacity(text_blocks.len());
@@ -1504,24 +1490,6 @@ impl PaddleOcrBackend {
         narrower_width > 0 && overlap as f32 / narrower_width as f32 >= VERTICAL_COLUMN_MIN_OVERLAP_RATIO
     }
 
-    /// Read the page-rotation hint `extractors::pdf::ocr` injects into
-    /// `OcrConfig.backend_options` before dispatching a page to this backend (#640).
-    ///
-    /// This is the PDF page's own `/Rotate` value, not PaddleOCR's own `auto_rotate`
-    /// orientation-detection correction (a separate, independent axis handled by
-    /// `detect_and_rotate`/`rotate_for_detected_orientation`). Absent or malformed
-    /// values are treated as "no rotation" so callers that don't set the hint (direct
-    /// image OCR, other backends' tests reusing this config, etc.) are unaffected.
-    fn page_rotation_degrees_from_backend_options(config: &OcrConfig) -> u32 {
-        config
-            .backend_options
-            .as_ref()
-            .and_then(|opts| opts.get("page_rotation_degrees"))
-            .and_then(serde_json::Value::as_u64)
-            .map(|degrees| (degrees % 360) as u32)
-            .unwrap_or(0)
-    }
-
     /// Read a per-call `SecurityLimits` override out of `backend_options`, if one is present
     /// and parses. Returns `None` (not a default) when there is no override, so callers can
     /// tell "no override" apart from "override says use the default" and fall through to
@@ -1540,8 +1508,7 @@ impl PaddleOcrBackend {
     ///
     /// Precedence, highest first:
     /// 1. An explicit `backend_options["security_limits"]` override for this one call — the
-    ///    per-call extension point `security_limits_override_from_backend_options` reads,
-    ///    documented alongside `page_rotation_degrees` above.
+    ///    per-call extension point `security_limits_override_from_backend_options` reads.
     /// 2. [`OcrConfig::security_limits`], injected at runtime from the caller's
     ///    `ExtractionConfig::security_limits` (mirrors `OcrConfig::acceleration`) — this is
     ///    what makes a configured, possibly higher, limit actually reach this backend.
@@ -1550,97 +1517,6 @@ impl PaddleOcrBackend {
         Self::security_limits_override_from_backend_options(config)
             .or_else(|| config.security_limits.clone())
             .unwrap_or_default()
-    }
-
-    /// Compose the PDF page's `/Rotate` hint (`page_rotation_degrees_from_backend_options`)
-    /// with any rotation `detect_and_rotate` already applied to the raster, yielding the
-    /// residual rotation `reorder_blocks_for_page_rotation` must correct for.
-    ///
-    /// `reorder_blocks_for_page_rotation`'s premise is that its blocks are in the *raw*
-    /// MediaBox raster frame the `/Rotate` hint describes. When `OcrConfig.auto_rotate` is
-    /// enabled, `process_image` may hand `do_ocr` an already-rotated raster instead — in
-    /// which case reordering by the raw `/Rotate` value alone double-corrects: once by the
-    /// pixel rotation `detect_and_rotate` performed, once by the reorder itself.
-    ///
-    /// `detected_auto_rotation_degrees` is the detector's orientation only when pixels
-    /// were actually rotated. The pixel correction is its inverse clockwise turn, so
-    /// subtract that applied turn from the page hint. With no applied correction the
-    /// raw page hint remains unchanged. ~keep
-    fn residual_rotation_for_reorder(page_rotation_degrees: u32, detected_auto_rotation_degrees: Option<u32>) -> u32 {
-        let page = page_rotation_degrees % 360;
-        match detected_auto_rotation_degrees {
-            Some(detected_degrees) => {
-                let applied_clockwise_degrees = (360 - detected_degrees % 360) % 360;
-                (page + 360 - applied_clockwise_degrees) % 360
-            }
-            None => page,
-        }
-    }
-
-    /// Map a point from the OCR raster's coordinate space back to true reading-order
-    /// (display) coordinates, given the correction angle that produced that raster.
-    ///
-    /// Mirrors `crate::pdf::render::ocr_page_correction_degrees`'s quarter-turn
-    /// convention (duplicated as plain arithmetic below so this module has no
-    /// dependency on the `pdf` feature): the raster this backend receives was
-    /// obtained by rotating the displayed page by `correction_degrees`, so this
-    /// applies the same inverse quarter-turn arithmetic used elsewhere in the OCR
-    /// pipeline (`extractors::pdf::ocr::inverse_rotate_ocr_point`) to undo it,
-    /// without touching any stored bbox — only used to compute a sort key.
-    fn reading_order_point(
-        x: f32,
-        y: f32,
-        correction_degrees: u32,
-        raster_width: f32,
-        raster_height: f32,
-    ) -> (f32, f32) {
-        match correction_degrees {
-            90 => (y, raster_height - x),
-            180 => (raster_width - x, raster_height - y),
-            270 => (raster_width - y, x),
-            _ => (x, y),
-        }
-    }
-
-    /// Reorder detector blocks into true reading order when the page they were
-    /// rendered from carries a `/Rotate` value (#640).
-    ///
-    /// `normalize_rendered_page_for_ocr` (`crate::pdf::render`) intentionally hands
-    /// OCR backends a raster in the PDF page's raw MediaBox orientation rather than
-    /// its display orientation, so bbox math elsewhere in the pipeline needs no axis
-    /// swap (see the #530 regression test in `crate::pdf::render`). PaddleOCR's
-    /// detector still finds and reads the text fine in that orientation — it warps
-    /// each detected quad upright before recognition — but its natural block order
-    /// is `(y, x)` in *raster* space, which is only true reading order when the page
-    /// isn't rotated. On a rotated page that raster-space order groups lines into
-    /// several descending runs instead of a single top-to-bottom pass.
-    ///
-    /// Only the block *order* changes here; every block's stored bbox stays in the
-    /// raster space the caller rescales from, matching Tesseract's convention on the
-    /// same route.
-    fn reorder_blocks_for_page_rotation(
-        blocks: &mut [xberg_paddle_ocr::DetailedTextBlock],
-        page_rotation_degrees: u32,
-        raster_width: u32,
-        raster_height: u32,
-    ) {
-        let correction_degrees = (360 - page_rotation_degrees % 360) % 360;
-        if correction_degrees == 0 || raster_width == 0 || raster_height == 0 || blocks.len() < 2 {
-            return;
-        }
-        let (width, height) = (raster_width as f32, raster_height as f32);
-        let key = |block: &xberg_paddle_ocr::DetailedTextBlock| {
-            Self::block_bounds(block)
-                .map(|(min_x, min_y, _, _)| {
-                    Self::reading_order_point(min_x as f32, min_y as f32, correction_degrees, width, height)
-                })
-                .unwrap_or((f32::MAX, f32::MAX))
-        };
-        blocks.sort_by(|a, b| {
-            let (ax, ay) = key(a);
-            let (bx, by) = key(b);
-            ay.total_cmp(&by).then_with(|| ax.total_cmp(&bx))
-        });
     }
 
     fn is_vertical_text_block(block: &xberg_paddle_ocr::DetailedTextBlock) -> bool {
@@ -2141,25 +2017,7 @@ impl OcrBackend for PaddleOcrBackend {
         }
         let page = page.unwrap_or_else(|| PageInput::Encoded(image_bytes.to_vec()));
 
-        let page_rotation_degrees = Self::page_rotation_degrees_from_backend_options(config);
-        // `rotation_outcome` is only `Some` while `config.auto_rotate` is true (populated
-        // above); when it's `None`, `residual_rotation_for_reorder` falls back to
-        // `page_rotation_degrees` unchanged, keeping `auto_rotate: false` byte-identical.
-        let detected_auto_rotation_degrees = rotation_outcome
-            .as_ref()
-            .filter(|outcome| outcome.auto_rotated())
-            .and_then(|outcome| outcome.orientation)
-            .map(|orientation| orientation.degrees);
-        let residual_page_rotation_degrees =
-            Self::residual_rotation_for_reorder(page_rotation_degrees, detected_auto_rotation_degrees);
-
-        let ruled_repairs = RuledRepairs::for_request(
-            image_bytes,
-            config,
-            &effective_config,
-            paddle_lang,
-            residual_page_rotation_degrees,
-        );
+        let ruled_repairs = RuledRepairs::for_request(image_bytes, config, &effective_config, paddle_lang);
 
         let PaddlePageOcr {
             text,
@@ -2176,7 +2034,6 @@ impl OcrBackend for PaddleOcrBackend {
                 config: Arc::clone(&effective_config),
                 acceleration: effective_accel,
             },
-            residual_page_rotation_degrees,
             &security_limits,
             ruled_repairs,
         )
@@ -2301,11 +2158,12 @@ impl OcrBackend for PaddleOcrBackend {
         crate::plugins::ConfidenceSemantics::None
     }
 
-    /// Measured on a `/Rotate 270` scanned ordinance: PaddleOCR warps each detected min-area-rect
-    /// quad upright before recognition, so the recognised text is correct, but the block list
-    /// stays in raw raster `(y, x)` order — the caller must reorder blocks itself.
+    /// The raster the PDF OCR pipeline hands a backend is in the page's raw MediaBox axes,
+    /// which for a `/Rotate`d page is sideways. PaddleOCR does not reliably recognise sideways
+    /// text on scanned `/Rotate 90` pages (#4511), and `auto_rotate` is opt-in, so the pipeline
+    /// must rotate the raster upright before calling `process_image` (matching Tesseract, #2172).
     fn page_orientation_handling(&self) -> crate::plugins::PageOrientationHandling {
-        crate::plugins::PageOrientationHandling::RecognisesRotatedText
+        crate::plugins::PageOrientationHandling::RequiresUpright
     }
 
     fn supported_languages(&self) -> Vec<String> {
@@ -2437,10 +2295,6 @@ impl RequiredModelSet {
             .is_ok_and(|artifacts| artifacts.iter().all(|(_, cached)| *cached))
     }
 }
-
-#[cfg(test)]
-#[path = "backend/rotation_order_tests.rs"]
-mod rotation_order_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3650,89 +3504,6 @@ mod tests {
         );
     }
 
-    /// #640 — on a page rendered from a `/Rotate 270` PDF page, the OCR raster is in
-    /// the page's raw MediaBox orientation (`normalize_rendered_page_for_ocr`), so
-    /// text that reads top-to-bottom on the page appears as a column running along
-    /// the raster's X axis. The detector's own `(y, x)`-in-raster-space order groups
-    /// these lines into several descending runs instead of one top-to-bottom pass;
-    /// `reorder_blocks_for_page_rotation` must recover the true (monotonic) order.
-    ///
-    /// This fails against the unfixed code: without a `reorder_blocks_for_page_rotation`
-    /// call, blocks are left in the order the detector handed them — raw ascending
-    /// raster `min_y` (90, 100, 105, 110), i.e. `["line3", "line1", "line4", "line2"]`
-    /// — not the monotonic `["line1", "line2", "line3", "line4"]` asserted below.
-    #[test]
-    fn reorders_blocks_into_monotonic_order_on_a_rotated_page() {
-        // Detector order: ascending raster min_y (90, 100, 105, 110) — not true
-        // reading order, which runs by descending raster min_x instead (800, 600,
-        // 400, 200) on this /Rotate 270 page.
-        let mut blocks = vec![
-            detailed_block("line3", 400, 90, 20, 20),
-            detailed_block("line1", 800, 100, 20, 20),
-            detailed_block("line4", 200, 105, 20, 20),
-            detailed_block("line2", 600, 110, 20, 20),
-        ];
-
-        PaddleOcrBackend::reorder_blocks_for_page_rotation(&mut blocks, 270, 900, 1000);
-
-        let order: Vec<&str> = blocks.iter().map(|block| block.block.text.as_str()).collect();
-        assert_eq!(
-            order,
-            ["line1", "line2", "line3", "line4"],
-            "reading order must be monotonic"
-        );
-    }
-
-    /// #640 — an unrotated page (`page_rotation_degrees == 0`, the overwhelmingly
-    /// common case) must not be touched at all: reordering by a no-op correction
-    /// would silently perturb pages that are already correct (guards against
-    /// introducing a *second* rotation bug while fixing this one).
-    #[test]
-    fn leaves_block_order_unchanged_when_page_is_not_rotated() {
-        let mut blocks = vec![
-            detailed_block("first", 10, 10, 20, 20),
-            detailed_block("second", 10, 40, 20, 20),
-            detailed_block("third", 10, 70, 20, 20),
-        ];
-        let original: Vec<String> = blocks.iter().map(|block| block.block.text.clone()).collect();
-
-        PaddleOcrBackend::reorder_blocks_for_page_rotation(&mut blocks, 0, 900, 1000);
-
-        let order: Vec<&str> = blocks.iter().map(|block| block.block.text.as_str()).collect();
-        assert_eq!(order, original.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-
-    /// #640 — `extractors::pdf::ocr` threads the page's `/Rotate` value through
-    /// `OcrConfig.backend_options["page_rotation_degrees"]`; absent (or non-numeric)
-    /// values must resolve to "no rotation" so direct image OCR and other backends'
-    /// configs reusing this field are unaffected.
-    #[test]
-    fn reads_page_rotation_hint_from_backend_options() {
-        let with_hint = OcrConfig {
-            backend_options: Some(serde_json::json!({"page_rotation_degrees": 270})),
-            ..Default::default()
-        };
-        assert_eq!(
-            PaddleOcrBackend::page_rotation_degrees_from_backend_options(&with_hint),
-            270
-        );
-
-        let without_hint = OcrConfig::default();
-        assert_eq!(
-            PaddleOcrBackend::page_rotation_degrees_from_backend_options(&without_hint),
-            0
-        );
-
-        let non_numeric = OcrConfig {
-            backend_options: Some(serde_json::json!({"page_rotation_degrees": "sideways"})),
-            ..Default::default()
-        };
-        assert_eq!(
-            PaddleOcrBackend::page_rotation_degrees_from_backend_options(&non_numeric),
-            0
-        );
-    }
-
     /// GH#1554: absent or unparseable `backend_options.security_limits` must yield `None`
     /// (no override), not a default-filled `SecurityLimits` — a default masquerading as "no
     /// override" would shadow `OcrConfig::security_limits` in `resolve_security_limits`.
@@ -3835,65 +3606,13 @@ mod tests {
         assert_eq!((image.width(), image.height()), (width, height));
     }
 
-    /// The defect this guards: `reorder_blocks_for_page_rotation`'s premise is that its
-    /// blocks live in the *raw* MediaBox raster the `/Rotate` hint describes. When
-    /// `auto_rotate` actually rotated the raster before OCR, reordering by the raw
-    /// `/Rotate` value alone double-corrects — once via the pixel rotation already
-    /// applied, once via the reorder itself.
-    ///
-    /// Exhaustive over all four quarter-turns of `page_rotation_degrees` crossed with
-    /// "not auto-rotated" and every quarter-turn `detect_and_rotate` could actually apply
-    /// (`auto_rotate_applied_degrees`). This fails against the unfixed code path, which
-    /// passes the raw `page_rotation_degrees` straight to `do_ocr` regardless of whether
-    /// auto-rotation ran — i.e. it never applies the `Some(_)` composition below at all.
     #[test]
-    fn residual_rotation_composes_page_rotate_with_applied_auto_rotation() {
-        // Not auto-rotated (config off, low-confidence detection, or detection failure
-        // falling back to `RotationOutcome::unrotated`): the raster is still the raw
-        // MediaBox raster, so the residual must equal `page_rotation_degrees` unchanged.
-        for page_rotation_degrees in [0, 90, 180, 270] {
-            assert_eq!(
-                PaddleOcrBackend::residual_rotation_for_reorder(page_rotation_degrees, None),
-                page_rotation_degrees,
-                "page_rotation_degrees={page_rotation_degrees} must pass through unchanged when not auto-rotated"
-            );
-        }
-
-        // A detector orientation is inverse to the clockwise pixel correction. ~keep
-        for page_rotation_degrees in [0u32, 90, 180, 270] {
-            let detected_degrees = (360 - page_rotation_degrees) % 360;
-            assert_eq!(
-                PaddleOcrBackend::residual_rotation_for_reorder(page_rotation_degrees, Some(detected_degrees)),
-                0,
-                "the actual clockwise pixel correction must cancel the page hint"
-            );
-        }
-
-        let cases: [(u32, u32, u32); 16] = [
-            (0, 90, 90),
-            (0, 180, 180),
-            (0, 270, 270),
-            (90, 90, 180),
-            (90, 180, 270),
-            (90, 270, 0),
-            (180, 90, 270),
-            (180, 180, 0),
-            (180, 270, 90),
-            (270, 90, 0),
-            (270, 180, 90),
-            (270, 270, 180),
-            (0, 0, 0),
-            (90, 0, 90),
-            (180, 0, 180),
-            (270, 0, 270),
-        ];
-        for (page_rotation_degrees, detected_degrees, expected_residual) in cases {
-            assert_eq!(
-                PaddleOcrBackend::residual_rotation_for_reorder(page_rotation_degrees, Some(detected_degrees)),
-                expected_residual,
-                "page_rotation_degrees={page_rotation_degrees}, detected_degrees={detected_degrees}"
-            );
-        }
+    fn paddle_ocr_backend_requires_upright_page_orientation() {
+        let backend = PaddleOcrBackend::default();
+        assert_eq!(
+            backend.page_orientation_handling(),
+            crate::plugins::PageOrientationHandling::RequiresUpright
+        );
     }
 
     #[test]

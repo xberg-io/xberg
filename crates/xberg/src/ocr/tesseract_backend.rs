@@ -302,8 +302,7 @@ impl TesseractBackend {
 
     /// Read the per-call source-resolution hint out of `backend_options`.
     ///
-    /// Mirrors `PaddleOcrBackend::page_rotation_degrees_from_backend_options`: an absent,
-    /// malformed, or non-positive value is treated as "unknown" rather than as an error, so
+    /// An absent, malformed, or non-positive value is treated as "unknown" rather than as an error, so
     /// callers that never set the hint (standalone image OCR, other backends' tests reusing this
     /// config) keep the historical 72-DPI assumption and nothing about their behaviour changes.
     ///

@@ -9975,15 +9975,13 @@ pub(super) fn retain_ocr_formulas_for_accepted_pages(
     });
 }
 /// Inject a page's PDF `/Rotate` value into `OcrConfig.backend_options` so a
-/// backend that can use it (currently PaddleOCR, see
-/// `paddle_ocr::backend::PaddleOcrBackend::reorder_blocks_for_page_rotation`) can
-/// correct its detector's raster-space block order into true reading order
-/// (#640). `normalize_rendered_page_for_ocr` deliberately hands every backend a
+/// `RecognisesRotatedText` backend that can use it can correct its detector's
+/// raster-space block order into true reading order (#640).
+/// `normalize_rendered_page_for_ocr` deliberately hands every backend a
 /// raster in the page's raw MediaBox orientation rather than its display
-/// orientation (see the #530 regression test in `crate::pdf::render`), which
-/// Tesseract's own layout analysis already reads correctly; PaddleOCR's detector
-/// does not, so this hint is the minimal, backend-local fix rather than changing
-/// the shared raster every backend (including Tesseract) receives.
+/// orientation (see the #530 regression test in `crate::pdf::render`), while
+/// `RequiresUpright` backends (sceptre, Tesseract since #2172, PaddleOCR since
+/// #4511) receive an upright-rotated raster via `upright_raster_for_backend`.
 ///
 /// Also injects `source_dpi`: the true resolution of the raster accompanying this call, which
 /// only this route can know because it rendered the page. Without it the OCR preprocessor
@@ -10107,15 +10105,13 @@ pub(super) fn rendered_page_source_dpi(
 /// `180`, `270`) that must later be undone on any pixel-space geometry the backend returns.
 ///
 /// `normalize_rendered_page_for_ocr` deliberately hands every backend a raster in the page's
-/// raw MediaBox orientation rather than its display orientation (#530), which PaddleOCR
-/// (`RecognisesRotatedText`) recognises correctly
-/// (only its block order needs fixing, see `ocr_config_with_page_rotation_hint`). A backend
-/// that declares `RequiresUpright` (sceptre, and Tesseract since #2172) produces character garbage on that same
-/// sideways raster instead — measured this session on `/Rotate 270` scanned pages, and
-/// confirmed by feeding the same page through an upright render. This is the backend-local
-/// fix: re-apply the page's original `/Rotate` value on top of the already-corrected raster,
-/// undoing exactly what `normalize_rendered_page_for_ocr` undid, so only that backend's input
-/// changes (#643).
+/// raw MediaBox orientation rather than its display orientation (#530). A backend
+/// that declares `RequiresUpright` (sceptre, Tesseract since #2172, and PaddleOCR since #4511)
+/// produces character garbage on that same sideways raster instead — measured on `/Rotate 90`/`270`
+/// scanned pages, and confirmed by feeding the same page through an upright render. This is the
+/// backend-local fix: re-apply the page's original `/Rotate` value on top of the already-corrected
+/// raster, undoing exactly what `normalize_rendered_page_for_ocr` undid, so only that backend's
+/// input changes (#643).
 ///
 /// A no-op — returns `data` unchanged and a correction of `0` — when `page_rotation_degrees ==
 /// 0` or `orientation_handling` is not `RequiresUpright`. In particular, `SelfCorrecting` and
