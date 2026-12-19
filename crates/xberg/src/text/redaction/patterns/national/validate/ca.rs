@@ -19,18 +19,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sin_accepts_the_government_specimen_in_every_grouping() {
-        assert!(sin("046 454 286"));
-        assert!(sin("046-454-286"));
-        assert!(sin("046454286"));
+    fn sin_accepts_a_luhn_valid_number_in_every_grouping() {
+        assert!(sin("130 692 544"));
+        assert!(sin("130-692-544"));
+        assert!(sin("130692544"));
+    }
+
+    #[test]
+    fn sin_rejects_the_government_specimen_by_its_leading_zero() {
+        assert!(!sin("046 454 286"));
     }
 
     #[test]
     fn sin_rejects_a_wrong_check_digit_length_and_leading_digit() {
-        assert!(!sin("046 454 287"));
-        assert!(!sin("46 454 286"));
-        assert!(!sin("0464542861"));
-        assert!(!sin("a46454286"));
+        assert!(!sin("130 692 545"));
+        assert!(!sin("30 692 544"));
+        assert!(!sin("1306925441"));
+        assert!(!sin("a30692544"));
         // Luhn-valid but the first digit is 8 or 0. ~keep
         assert!(!sin("800000002"));
         assert!(!sin("000000000"));

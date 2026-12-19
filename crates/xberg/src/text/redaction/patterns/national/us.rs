@@ -34,7 +34,10 @@ const ITIN_KEYWORDS: &[&str] = &[
 ];
 
 const EIN_KEYWORDS: &[&str] = &[
-    "EIN",
+    "EIN number",
+    "EIN no",
+    "EIN #",
+    "FEIN",
     "employer identification number",
     "federal tax id",
     "federal tax ID number",
@@ -108,9 +111,12 @@ mod tests {
 
     #[test]
     fn ein_needs_a_keyword_and_an_assigned_prefix() {
-        assert_eq!(found("EIN 12-3456789", PiiCategory::TaxId), id("12-3456789", "us.ein"));
+        assert_eq!(
+            found("EIN number 12-3456789", PiiCategory::TaxId),
+            id("12-3456789", "us.ein")
+        );
         assert!(found("order 12-3456789", PiiCategory::TaxId).is_empty());
-        assert!(found("EIN 07-3456789", PiiCategory::TaxId).is_empty());
+        assert!(found("EIN number 07-3456789", PiiCategory::TaxId).is_empty());
     }
 
     #[test]
