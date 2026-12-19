@@ -248,6 +248,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (engine):** `CacheBackend::get` returns `Result<Option<Bytes>>` instead of `Option<Vec<u8>>`, so a backend can report a failed read. The engine logs the error at `warn` and treats it as a cache miss; an extraction never fails because the cache did.
 - **ci:** the Rust unit suite runs as sharded legs in a new `rust-tests` job (three on macOS, two per Linux runner) and `rust` keeps the lint and check steps, because one leg ran 253-359 minutes against the 360 minute job limit. `XBERG_TEST_PHASES` and `XBERG_TEST_SHARD` select a slice in `scripts/ci/rust/run-unit-tests.sh`; unset, it runs everything as before, and `check-test-shards.sh` proves the slices cover every integration target once.
 - **Breaking (go):** the Go module path is `github.com/xberg-io/xberg/packages/go/v2`, as Go requires for a v2 release. Update imports, `go get` and `go run .../cmd/setup`; the old path keeps resolving to 1.x releases only (#4440).
+- **cache:** results cached by an earlier build are recomputed, because this release changes extraction output and the cache version moves to 107 (#4272).
 
 ### Fixed
 
