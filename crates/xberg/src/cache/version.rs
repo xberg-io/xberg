@@ -210,7 +210,24 @@
 /// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
 /// Invalidate cached PDFs whose closed-box table kept the title rows above its label band as body rows, so the Markdown began with an empty header row (#4495). ~keep
 /// Invalidate cached PDFs whose extracted vector path bounding boxes were not intersected with the active PDF clipping region (#4519). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 107;
+/// Invalidate cached DOCX results whose numbered headings lack the number Word paints (#4351). ~keep
+/// Invalidate cached DOCX results whose table cell paragraphs were joined with a space and whose merged cells had no spans (#4352, #4356). ~keep
+/// Invalidate cached results whose chunks lost headings from `heading_path` at a DOCX page break (#4357) or, with a registered renderer, at the heading that opens a page, PDFs included (#4359). ~keep
+/// Invalidate cached PDFs whose chunks took the page of a far-away repeat of a page's first line instead of the page's own place (#3880). ~keep
+/// Invalidate cached PDFs whose content stream names its `/Filter` through an indirect reference, which was read undecoded and extracted as an empty page (#3938). ~keep
+/// Invalidate cached PDFs whose diagonal watermark words entered table cells and switched off header-rule and column-rule analysis (#4257). ~keep
+/// Invalidate cached PDFs that wrote a borderless table on a turned page twice, as prose and as a table, and stored its box off the page (#4313). ~keep
+/// Invalidate cached PDFs whose text lost a font selected by an ExtGState, or by a `Tf` outside its text object on a page over 256 KiB, and OCR routing that missed small text set in such a font (#4296, #4298). ~keep
+/// Invalidate cached PDFs whose forced OCR read a table's amount column apart from its row labels (#4258). ~keep
+/// Invalidate cached PDFs whose line-numbered code listings ran together as one paragraph or were read as tables (#4260). ~keep
+/// Invalidate cached results of user-password PDFs whose OCR, layout or page-limit reopen ran without the configured passwords (#4412). ~keep
+/// Invalidate cached OCR results and PDFs that deskewed a page tilted by less than 1.5 degrees (#4043). ~keep
+/// Invalidate cached PDFs that welded an unwitnessed `of` or `if` to a following `i`- or `l`-word, welded the space after a final `f` in monospace text, or read an untagged diagonal watermark as page text (#4254). ~keep
+/// Invalidate cached PaddleOCR results for /Rotate pages, which now run on an upright raster (#4511). ~keep
+/// Invalidate cached AsciiDoc tables whose row lines open with a cell specifier (3+|, h|, .2+|) (#4496). ~keep
+/// Invalidate cached RST simple tables whose cells held non-ASCII text or ran past the last separator (#4485). ~keep
+/// Invalidate cached Markdown chunks whose repeated table header was cut, missing or stale across a mid-row split (#4354). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 124;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -441,6 +458,7 @@ mod tests {
         (89, "ac23140f891d32522280fbb930a8708b83a4af41d7b2f1ba536b4afd39b52333"),
         (96, "73e6b98bee12937840ea4aa98eecd7d0ac3112d6c63af05d2c12cade0b64658b"),
         (106, "9053c2447d1dd4803eeeb003ec997c77aca1961f9c7bd3522846d15eccc78d00"),
+        (124, "b8fa28e0e2afc5a3df97ac050ca10a243b8e03f8db82cb45c270085e94f61a23"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
