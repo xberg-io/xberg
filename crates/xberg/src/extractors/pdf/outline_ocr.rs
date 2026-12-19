@@ -8,7 +8,6 @@ use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
 const MAX_NATIVE_NONSPACE: usize = 200;
-const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
 // budget keeps that much with room.
@@ -56,7 +55,6 @@ pub(super) fn candidates(
                 .contains(&nonspace)
                 .then_some((boundary.page_number, nonspace))
         })
-        .take(MAX_CANDIDATE_PAGES)
         .filter_map(|(page, nonspace)| {
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
