@@ -814,3 +814,24 @@ async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ran
         Some(page.content.as_str())
     );
 }
+
+/// A short label laid over a picture sits where the picture has no words, so it is not a transcript of the
+/// picture and the read does not replace it.
+#[tokio::test]
+async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_picture() {
+    let raster = make_raster();
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
+    add_text(&mut operators, PARTIAL, 1.0, 8.0, 3, None);
+    for &index in PARTIAL {
+        let text = LINES[index].1;
+        operators = operators.replace(&format!("({text})"), &format!("({})", rot(text)));
+    }
+    let pdf = page_pdf(operators, Some(raster));
+
+    let automatic = extract(&pdf, &default_tesseract()).await;
+
+    let kept = words(&automatic);
+    for word in junk_words(PARTIAL) {
+        assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
+    }
+}

@@ -58,9 +58,10 @@ pub(super) async fn route_auto_fallback(
     native_text: String,
     scope: GateScope,
 ) -> Result<(String, ExtractionMethod)> {
+    let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let hidden_layers = judge_hidden_layers_first(route, &native_text).await?;
-    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope).await?;
+    let hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
+    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, (decision, thresholds)).await?;
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {
@@ -101,13 +102,13 @@ pub(super) async fn route_auto_fallback(
     Ok(routed)
 }
 
-async fn evaluate_auto_gate(
-    route: &mut OcrRouteInputs<'_>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
-    routing: &mut OcrRoutingState,
+/// The quality gate's verdict on the native text alone. It reads no raster and no page flag, so it
+/// runs before the hidden-layer probe and tells the probe which pages the OCR fallback reads anyway.
+fn independent_gate_decision(
+    route: &OcrRouteInputs<'_>,
     native_text: &str,
     scope: GateScope,
-) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
+) -> (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds) {
     let (config, pdf_metadata, boundaries) = (route.config, route.pdf_metadata, route.boundaries);
     // Under `Auto`, a PDF with NO native text at all (a scan / missing text layer)
     // must reach OCR even when no explicit `ocr` config was given — the default
@@ -121,7 +122,7 @@ async fn evaluate_auto_gate(
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let thresholds = ocr_config.effective_thresholds();
-    let mut decision = if scope == GateScope::Full {
+    let decision = if scope == GateScope::Full {
         ocr::evaluate_per_page_ocr(
             native_text,
             boundaries,
@@ -139,6 +140,26 @@ async fn evaluate_auto_gate(
             whole_doc_failure: false,
         }
     };
+    (decision, thresholds)
+}
+
+/// Whether the fallback that `decision` selects reads `page`: every page when it falls back for the
+/// whole document, the failing pages otherwise.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn gate_reads_page(decision: &ocr::OcrFallbackDecision, page: u32) -> bool {
+    decision.fallback
+        && (decision.whole_doc_failure || decision.failing_pages.is_empty() || decision.failing_pages.contains(&page))
+}
+
+async fn evaluate_auto_gate(
+    route: &mut OcrRouteInputs<'_>,
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
+    routing: &mut OcrRoutingState,
+    native_text: &str,
+    scope: GateScope,
+    (mut decision, thresholds): (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds),
+) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
+    let boundaries = route.boundaries;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
@@ -1062,10 +1083,16 @@ struct HiddenLayerJudgement {
 
 /// Lets the hidden-layer probe judge the pages whose text layer paints nothing before the band rule reads
 /// them. A page whose layer the probe completes or replaces leaves the margin-only list; the band rule
-/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. ~keep
+/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A page
+/// that the quality gate sends to OCR is not probed: the fallback reads it. ~keep
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-async fn judge_hidden_layers_first(route: &mut OcrRouteInputs<'_>, native_text: &str) -> Result<HiddenLayerJudgement> {
-    let judged = std::mem::take(&mut route.outlined_ocr_pages.hidden_layer);
+async fn judge_hidden_layers_first(
+    route: &mut OcrRouteInputs<'_>,
+    native_text: &str,
+    decision: &ocr::OcrFallbackDecision,
+) -> Result<HiddenLayerJudgement> {
+    let mut judged = std::mem::take(&mut route.outlined_ocr_pages.hidden_layer);
+    judged.retain(|&page| !gate_reads_page(decision, page));
     let probe = ocr::probe_incomplete_hidden_layers(
         native_text,
         route.boundaries.unwrap_or(&[]),
@@ -1177,6 +1204,21 @@ mod outlined_pages_tests {
             margin_only: margin_only.to_vec(),
             ..Default::default()
         }
+    }
+
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_fallback_reads_the_failing_pages_or_every_page_and_never_an_accepted_document() {
+        assert!(gate_reads_page(&decision(vec![2], false), 2), "a selected page");
+        assert!(
+            !gate_reads_page(&decision(vec![2], false), 1),
+            "an accepted page beside it"
+        );
+        assert!(
+            gate_reads_page(&decision(vec![2], true), 1),
+            "a whole-document fallback reads every page"
+        );
+        assert!(!gate_reads_page(&decision(vec![], false), 1), "an accepted document");
     }
 
     #[test]
