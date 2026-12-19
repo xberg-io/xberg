@@ -502,6 +502,7 @@ owned_paths = [
   "test_apps/csharp/Xberg.E2eTests.csproj",
   "test_apps/go/go.mod",
   "test_apps/homebrew/homebrew.bats",
+  "test_apps/homebrew/lib/xberg-bats/load.bash",
   "test_apps/java/pom.xml",
   "test_apps/php/phpunit.xml",
   "test_apps/zig/build.zig.zon",
