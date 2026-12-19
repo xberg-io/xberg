@@ -39,124 +39,463 @@ struct Country {
     calling_code: &'static str,
     /// Digits of the national number, without trunk prefix.
     digits: (usize, usize),
-    /// Whether numbers are dialled nationally behind a leading `0`.
-    trunk: bool,
     /// Character class of the first national digit.
     first: &'static str,
+    /// Regex that opens the national (non-international) form; empty when the
+    /// country is matched in its international form only.
+    national: &'static str,
+    /// Whether the area code may be parenthesised.
+    paren: bool,
+    /// North American Numbering Plan: the exchange's first digit is 2-9 too.
+    nanp: bool,
 }
+
+const TRUNK_0: &str = r"0[ .\-/]?";
+const TRUNK_06: &str = r"06[ .\-/]?";
+const PAREN_OPEN: &str = r"\(";
+const NANP_OPEN: &str = r"(?:1[ .\-]?)?\(?";
 
 const COUNTRIES: &[Country] = &[
     Country {
         code: "DE",
         calling_code: "49",
         digits: (7, 11),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "AT",
         calling_code: "43",
         digits: (7, 12),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "CH",
         calling_code: "41",
         digits: (9, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "FR",
         calling_code: "33",
         digits: (9, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "NL",
         calling_code: "31",
         digits: (9, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "BE",
         calling_code: "32",
         digits: (8, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "GB",
         calling_code: "44",
         digits: (9, 10),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "IE",
         calling_code: "353",
         digits: (7, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "SE",
         calling_code: "46",
         digits: (7, 9),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "FI",
         calling_code: "358",
         digits: (6, 10),
-        trunk: true,
         first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "ES",
         calling_code: "34",
         digits: (9, 9),
-        trunk: false,
         first: "5-9",
+        national: "",
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "IT",
         calling_code: "39",
         digits: (6, 11),
-        trunk: false,
         first: "0-9",
+        national: "",
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "PL",
         calling_code: "48",
         digits: (9, 9),
-        trunk: false,
         first: "1-9",
+        national: "",
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "PT",
         calling_code: "351",
         digits: (9, 9),
-        trunk: false,
         first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "DK",
         calling_code: "45",
         digits: (8, 8),
-        trunk: false,
         first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
     },
     Country {
         code: "NO",
         calling_code: "47",
         digits: (8, 8),
-        trunk: false,
         first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "AR",
+        calling_code: "54",
+        digits: (10, 11),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "AU",
+        calling_code: "61",
+        digits: (9, 9),
+        first: "2-478",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "BG",
+        calling_code: "359",
+        digits: (8, 9),
+        first: "2-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "BR",
+        calling_code: "55",
+        digits: (10, 11),
+        first: "1-9",
+        national: PAREN_OPEN,
+        paren: true,
+        nanp: false,
+    },
+    Country {
+        code: "CA",
+        calling_code: "1",
+        digits: (10, 10),
+        first: "2-9",
+        national: NANP_OPEN,
+        paren: true,
+        nanp: true,
+    },
+    Country {
+        code: "CL",
+        calling_code: "56",
+        digits: (9, 9),
+        first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "CN",
+        calling_code: "86",
+        digits: (10, 11),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "CO",
+        calling_code: "57",
+        digits: (10, 10),
+        first: "36",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "CY",
+        calling_code: "357",
+        digits: (8, 8),
+        first: "29",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "CZ",
+        calling_code: "420",
+        digits: (9, 9),
+        first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "EE",
+        calling_code: "372",
+        digits: (7, 8),
+        first: "3-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "GR",
+        calling_code: "30",
+        digits: (10, 10),
+        first: "26",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "HK",
+        calling_code: "852",
+        digits: (8, 8),
+        first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "HR",
+        calling_code: "385",
+        digits: (8, 9),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "HU",
+        calling_code: "36",
+        digits: (8, 9),
+        first: "1-9",
+        national: TRUNK_06,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "IL",
+        calling_code: "972",
+        digits: (8, 9),
+        first: "2-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "IN",
+        calling_code: "91",
+        digits: (10, 10),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "JP",
+        calling_code: "81",
+        digits: (9, 10),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "KR",
+        calling_code: "82",
+        digits: (8, 10),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "LT",
+        calling_code: "370",
+        digits: (8, 8),
+        first: "3-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "LU",
+        calling_code: "352",
+        digits: (6, 9),
+        first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "LV",
+        calling_code: "371",
+        digits: (8, 8),
+        first: "2-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "MT",
+        calling_code: "356",
+        digits: (8, 8),
+        first: "279",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "MX",
+        calling_code: "52",
+        digits: (10, 10),
+        first: "1-9",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "NZ",
+        calling_code: "64",
+        digits: (8, 10),
+        first: "2-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "RO",
+        calling_code: "40",
+        digits: (9, 9),
+        first: "237",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "SG",
+        calling_code: "65",
+        digits: (8, 8),
+        first: "3689",
+        national: "",
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "SI",
+        calling_code: "386",
+        digits: (8, 8),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "SK",
+        calling_code: "421",
+        digits: (9, 9),
+        first: "2-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "TR",
+        calling_code: "90",
+        digits: (10, 10),
+        first: "2-5",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "TW",
+        calling_code: "886",
+        digits: (8, 9),
+        first: "2-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
+    },
+    Country {
+        code: "US",
+        calling_code: "1",
+        digits: (10, 10),
+        first: "2-9",
+        national: NANP_OPEN,
+        paren: true,
+        nanp: true,
+    },
+    Country {
+        code: "ZA",
+        calling_code: "27",
+        digits: (9, 9),
+        first: "1-9",
+        national: TRUNK_0,
+        paren: false,
+        nanp: false,
     },
 ];
 
@@ -165,17 +504,19 @@ static COUNTRY_REGEXES: Lazy<Vec<Regex>> = Lazy::new(|| {
     COUNTRIES
         .iter()
         .map(|country| {
-            let international = format!(r"(?:\+|00){}[ .\-]?(?:\(0\)[ .\-]?)?", country.calling_code);
+            let sep = if country.paren { r"\)?[ .\-/]?" } else { r"[ .\-/]?" };
+            let open = if country.paren { r"\(?" } else { "" };
+            let international = format!(r"(?:\+|00){}[ .\-]?(?:\(0\)[ .\-]?)?{open}", country.calling_code);
             let body = format!(
-                r"(?P<n>[{}](?:[ .\-/]?[0-9]){{{},{}}})",
+                r"(?P<n>[{}](?:{sep}[0-9]){{{},{}}})",
                 country.first,
                 country.digits.0 - 1,
                 country.digits.1 - 1
             );
-            let pattern = if country.trunk {
-                format!(r"(?:{international}|0[ .\-/]?){body}")
-            } else {
+            let pattern = if country.national.is_empty() {
                 format!("{international}{body}")
+            } else {
+                format!(r"(?:{international}|{}){body}", country.national)
             };
             Regex::new(&pattern).expect("national phone regex compiles")
         })
@@ -191,6 +532,15 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
     }
     let digits = m["n"].chars().filter(char::is_ascii_digit).count();
     if !(country.digits.0..=country.digits.1).contains(&digits) {
+        return false;
+    }
+    if country.nanp
+        && !m["n"]
+            .chars()
+            .filter(char::is_ascii_digit)
+            .nth(3)
+            .is_some_and(|d| d >= '2')
+    {
         return false;
     }
     let international = whole.as_str().starts_with('+') || whole.as_str().starts_with("00");
@@ -293,11 +643,9 @@ mod tests {
         let found = phones("Tel: 01 23 45 67 89", &["FR"]);
         assert!(found.contains(&(5, 19, "01 23 45 67 89".to_string())), "{found:?}");
         assert!(!phones("Tel: 01 23 45 67 89", &[]).iter().any(|m| m.0 == 5 && m.1 == 19));
-        assert!(
-            !phones("Tel: 01 23 45 67 89", &["ES"])
-                .iter()
-                .any(|m| m.0 == 5 && m.1 == 19)
-        );
+        assert!(!phones("Tel: 01 23 45 67 89", &["ES"])
+            .iter()
+            .any(|m| m.0 == 5 && m.1 == 19));
     }
 
     #[test]
@@ -311,11 +659,9 @@ mod tests {
         let found = phones("Call +33 1 23 45 67 89 now", &["FR"]);
         assert!(found.contains(&(5, 22, "+33 1 23 45 67 89".to_string())), "{found:?}");
         // Eight national digits are not a French number.
-        assert!(
-            !phones("Call +33 1 23 45 67 8 now", &["FR"])
-                .iter()
-                .any(|m| m.2.starts_with("+33"))
-        );
+        assert!(!phones("Call +33 1 23 45 67 8 now", &["FR"])
+            .iter()
+            .any(|m| m.2.starts_with("+33")));
     }
 
     #[test]
@@ -346,6 +692,124 @@ mod tests {
                 assert_eq!(phones(&text, &[country]), vec![], "{date} {country}");
             }
         }
+    }
+
+    /// `(country, international form, national form)`; an empty national form
+    /// means the country is matched in its international form only.
+    const POSITIVE: &[(&str, &str, &str)] = &[
+        ("AR", "+54 11 4123-4567", "011 4123-4567"),
+        ("AU", "+61 2 1234 5678", "0412 345 678"),
+        ("BG", "+359 2 123 4567", "02 123 4567"),
+        ("BR", "+55 11 91234-5678", "(11) 91234-5678"),
+        ("CA", "+1 416-555-0199", "(416) 555-0199"),
+        ("CL", "+56 9 1234 5678", ""),
+        ("CN", "+86 138 0013 8000", "010-12345678"),
+        ("CO", "+57 301 234 5678", ""),
+        ("CY", "+357 22 123456", ""),
+        ("CZ", "+420 601 123 456", ""),
+        ("EE", "+372 5123 4567", ""),
+        ("GR", "+30 21 0123 4567", ""),
+        ("HK", "+852 2123 4567", ""),
+        ("HR", "+385 1 234 5678", "01 234 5678"),
+        ("HU", "+36 20 123 4567", "06 20 123 4567"),
+        ("IL", "+972 2 123 4567", "02-123-4567"),
+        ("IN", "+91 98765 43210", "098765 43210"),
+        ("JP", "+81 3 1234 5678", "090-1234-5678"),
+        ("KR", "+82 2 1234 5678", "02-1234-5678"),
+        ("LT", "+370 612 34567", ""),
+        ("LU", "+352 621 123 456", ""),
+        ("LV", "+371 2123 4567", ""),
+        ("MT", "+356 2123 4567", ""),
+        ("MX", "+52 55 1234 5678", ""),
+        ("NZ", "+64 9 123 4567", "021 123 4567"),
+        ("RO", "+40 21 123 4567", "021 123 4567"),
+        ("SG", "+65 6123 4567", ""),
+        ("SI", "+386 1 234 5678", "01 234 5678"),
+        ("SK", "+421 2 1234 5678", "02/1234 5678"),
+        ("TR", "+90 212 345 6789", "0212 345 6789"),
+        ("TW", "+886 2 1234 5678", "02-1234-5678"),
+        ("US", "+1 212-555-1234", "1-212-555-1234"),
+        ("ZA", "+27 21 123 4567", "021 123 4567"),
+    ];
+
+    fn assert_found(country: &str, number: &str) {
+        let text = format!("Tel: {number}.");
+        let found = phones(&text, &[country]);
+        assert!(
+            found.contains(&(5, 5 + number.len(), number.to_string())),
+            "{country} {number}: {found:?}"
+        );
+    }
+
+    /// The country adds nothing beyond the general pattern for `text`.
+    fn assert_country_adds_nothing(country: &str, text: &str) {
+        assert_eq!(phones(text, &[country]), phones(text, &[]), "{country}: {text}");
+    }
+
+    #[test]
+    fn each_added_country_matches_its_international_and_national_forms() {
+        for (country, international, national) in POSITIVE {
+            assert_found(country, international);
+            if !national.is_empty() {
+                assert_found(country, national);
+            }
+        }
+    }
+
+    #[test]
+    fn every_phone_country_has_a_positive_case() {
+        let covered: Vec<&str> = POSITIVE.iter().map(|p| p.0).collect();
+        for code in super::supported_countries() {
+            let tested = covered.contains(&code)
+                || [
+                    "DE", "AT", "CH", "FR", "NL", "BE", "GB", "IE", "SE", "FI", "ES", "IT", "PL", "PT", "DK", "NO",
+                ]
+                .contains(&code);
+            assert!(tested, "{code} has no phone test");
+        }
+    }
+
+    #[test]
+    fn international_numbers_of_the_wrong_length_or_with_adjacent_digits_are_not_added() {
+        for (country, international, _) in POSITIVE {
+            // One digit more than any national number of the country can carry.
+            let too_long = format!("Tel: {international}1234567");
+            assert_country_adds_nothing(country, &too_long);
+            // A digit run glued to the end of the number.
+            let glued = format!("Tel: {international}99999");
+            assert_country_adds_nothing(country, &glued);
+        }
+    }
+
+    #[test]
+    fn national_forms_need_a_separator_and_reject_dates() {
+        for (country, _, national) in POSITIVE.iter().filter(|p| !p.2.is_empty()) {
+            let bare: String = national.chars().filter(char::is_ascii_digit).collect();
+            assert_country_adds_nothing(country, &format!("Ref {bare}"));
+            for date in ["01.02.2024", "03/04/2022", "01-01-2020", "2024-01-02"] {
+                assert_country_adds_nothing(country, &format!("Signed {date} here"));
+            }
+        }
+    }
+
+    #[test]
+    fn north_american_numbers_need_area_and_exchange_codes_starting_two_to_nine() {
+        for country in ["US", "CA"] {
+            for text in [
+                "Tel: (123) 456-7890",
+                "Tel: (212) 155-1234",
+                "Tel: +1 012-555-1234",
+                "Tel: 212 555 123",
+            ] {
+                assert_country_adds_nothing(country, text);
+            }
+        }
+    }
+
+    #[test]
+    fn a_calling_code_of_another_country_is_not_added() {
+        assert_country_adds_nothing("JP", "Tel: +82 2 1234 5678");
+        assert_country_adds_nothing("HU", "Tel: +385 1 234 5678");
     }
 
     #[test]
