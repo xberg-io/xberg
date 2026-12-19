@@ -245,12 +245,12 @@ class FilingTests(Base):
         assert sorted(titles) == sorted([EPIC_TITLE, NIGHT17, "bug(epub): 3 EPUB documents lose words"]), titles
         group = next(c for c in creates if c["input"]["title"] not in (EPIC_TITLE, NIGHT17))
         assert TITLE.match(group["input"]["title"])
-        assert set(group["input"]["labels"]) == {"bug", "testing"}
+        assert set(group["input"]["labels"]) == {"bug", "testing", "P1"}
         n, epic, (night,) = self.group_of(), self.epic(), self.nights()
         attach = [c for c in self.writes() if c["path"] == f"/issues/{night}/sub_issues"]
         assert [c["input"]["sub_issue_id"] for c in attach] == [ID_BASE + n * 13], "the id of the issue, not its number"
         assert self.state()["parents"] == {str(n): night, str(night): epic}
-        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
+        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic", "P2"}
 
     def test_should_write_the_summary_the_table_the_collapsed_lists_the_steps_and_the_marker(self) -> None:
         self.ok(part(docs(3, words=(("alpha", 2), ("beta", 1), ("zzz", 4)))))
@@ -565,7 +565,7 @@ class RunFailureTests(Base):
         assert titles == sorted([EPIC_TITLE, NIGHT17, f"{RUN_TITLE} failed on 17 Dec 2026"]), titles
         run_issue = self.issue(self.by_title(RUN_TITLE)[0])
         assert TITLE.match(run_issue["title"])
-        assert set(run_issue["labels"]) == {"bug", "testing"}
+        assert set(run_issue["labels"]) == {"bug", "testing", "P1"}
         assert "only 1 of 40 documents read ok" in run_issue["body"]
         assert self.groups() == []
 
@@ -1273,7 +1273,7 @@ class NightTests(Base):
         self.ok(part([*docs(3), *docs(2, PDF, "pdf")]))
         epic = self.night_of(NIGHT17)
         assert self.nights() == [epic]
-        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
+        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic", "P2"}
         assert self.parent(epic) == self.epic()
         assert [self.parent(self.group_of(m)) for m in (EPUB, PDF)] == [epic, epic]
 
@@ -1853,7 +1853,7 @@ class NoiseTests(unittest.TestCase):
 
     def with_lists(self, zipf: dict[tuple[str, str], float]) -> Any:
         """Replace the word lists with the Zipf values of the table, by language and lower-case word."""
-        return unittest.mock.patch.object(CORPUS, "frequency", lambda: lambda w, lang: zipf.get((lang, w), 0.0))
+        return unittest.mock.patch.object(CORPUS, "frequency", return_value=lambda w, lang: zipf.get((lang, w), 0.0))
 
     def test_should_call_a_token_real_when_a_list_of_any_of_the_seven_languages_knows_it(self) -> None:
         languages = ("en", "de", "fr", "es", "it", "pt", "nl")
@@ -1917,7 +1917,7 @@ class NoiseTests(unittest.TestCase):
     def test_should_stop_with_the_install_command_when_wordfreq_is_missing(self) -> None:
         with (
             unittest.mock.patch.dict(sys.modules, {"wordfreq": None}),
-            self.assertRaises(SystemExit) as stop,
+            self.assertRaises(SystemExit) as stop,  # noqa: PT027
         ):
             REAL_FREQUENCY.__wrapped__()
         assert "python-requirements.txt" in str(stop.exception)
