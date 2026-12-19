@@ -1802,9 +1802,17 @@ pub(super) fn seam_holders(words: &[Vec<String>], holders: &[(&TableCoverage, &W
 /// Apply all 5 text repair passes in a single traversal over a segment's text.
 ///
 /// Returns `Cow::Borrowed` if nothing changed, `Cow::Owned` otherwise.
-pub(super) fn fused_text_repairs<'a>(text: &'a str, witnesses: &TextRepairWitnesses) -> Cow<'a, str> {
+///
+/// A monospace face gives every glyph the same advance, so a space in it is a real word boundary
+/// and never the gap a decomposed ligature leaves; the ligature-space weld is skipped for it, or
+/// `of inbound` read `ofinbound`.
+pub(super) fn fused_text_repairs<'a>(text: &'a str, witnesses: &TextRepairWitnesses, monospace: bool) -> Cow<'a, str> {
     let t1 = normalize_text_encoding(text);
-    let t2 = repair_ligature_spaces(&t1, &witnesses.words);
+    let t2 = if monospace {
+        Cow::Borrowed(&*t1)
+    } else {
+        repair_ligature_spaces(&t1, &witnesses.words)
+    };
     let t3 = expand_ligatures(&t2, witnesses.ocr_text);
     let t3b = collapse_spaced_hyphens(&t3);
     let t4 = normalize_unicode_text(&t3b);
