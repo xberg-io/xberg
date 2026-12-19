@@ -244,6 +244,9 @@ pub struct TableCell {
     pub paragraphs: Vec<Paragraph>,
     /// Cell-level properties from `<w:tcPr>`.
     pub properties: Option<super::table::CellProperties>,
+    /// The cell is not in the source: it stands for grid columns its row leaves empty.
+    #[serde(default)]
+    pub is_grid_padding: bool,
 }
 
 #[cfg_attr(alef, alef(skip))]
@@ -1495,6 +1498,12 @@ impl Paragraph {
         self.join_runs(true)
     }
 
+    /// Whether the paragraph holds text or an equation. Asked of the runs, not of their Markdown,
+    /// which wraps formatted whitespace in markers.
+    fn has_text(&self) -> bool {
+        !self.to_text().trim().is_empty()
+    }
+
     fn join_runs(&self, delimit_math: bool) -> String {
         let mut text = String::new();
         // Only the preceding equation's own LaTeX is checked, never plain run text. ~keep
@@ -1887,12 +1896,15 @@ impl TableCell {
         let mut text = String::new();
         let mut math = Vec::new();
         let mut scripts = Vec::new();
-        for (index, paragraph) in self.paragraphs.iter().enumerate() {
-            if index > 0 {
-                text.push(' ');
+        for paragraph in &self.paragraphs {
+            if !paragraph.has_text() {
+                continue;
+            }
+            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
+            if !text.is_empty() {
+                text.push('\n');
             }
             let offset = text.len();
-            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
             text.push_str(&paragraph_text);
             math.extend(
                 spans
@@ -1931,8 +1943,18 @@ impl TableCell {
                 grid_span: Some(columns),
                 ..Default::default()
             }),
+            is_grid_padding: true,
         }
     }
+}
+
+/// One cell of a table and the grid rectangle it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CellSpan {
+    pub(crate) row: u32,
+    pub(crate) col: u32,
+    pub(crate) row_span: u32,
+    pub(crate) col_span: u32,
 }
 
 impl Table {
@@ -1948,6 +1970,56 @@ impl Table {
             .is_some_and(|props| props.is_header)
     }
 
+    /// The cells of this table by the grid rectangle each covers, or `None` when no `gridSpan` or
+    /// `vMerge` merges any. A covered position has no entry. A `vMerge` run ends at the first row
+    /// with no continuation cell of the same width in its column.
+    pub(crate) fn merged_cell_spans(&self) -> Option<Vec<CellSpan>> {
+        let mut spans: Vec<CellSpan> = Vec::new();
+        // The `vMerge` cells the next row can continue, by first grid column.
+        let mut open: AHashMap<u32, usize> = AHashMap::new();
+        for (row, table_row) in (0u32..).zip(&self.rows) {
+            let mut next_open = AHashMap::new();
+            let mut col = 0u32;
+            for cell in &table_row.cells {
+                let properties = cell.properties.as_ref();
+                let col_span = properties.and_then(|p| p.grid_span).unwrap_or(1).max(1);
+                let v_merge = properties.and_then(|p| p.v_merge.as_ref());
+                let single = |col, col_span| CellSpan {
+                    row,
+                    col,
+                    row_span: 1,
+                    col_span,
+                };
+                match v_merge {
+                    Some(super::table::VerticalMerge::Continue) => {
+                        match open.get(&col).copied().filter(|&at| spans[at].col_span == col_span) {
+                            Some(at) => {
+                                spans[at].row_span += 1;
+                                next_open.insert(col, at);
+                            }
+                            None => spans.push(single(col, col_span)),
+                        }
+                    }
+                    Some(super::table::VerticalMerge::Restart) => {
+                        next_open.insert(col, spans.len());
+                        spans.push(single(col, col_span));
+                    }
+                    // Padding stands for separate empty columns, not for one merged cell. ~keep
+                    None if cell.is_grid_padding => {
+                        spans.extend((col..col + col_span).map(|col| single(col, 1)));
+                    }
+                    None => spans.push(single(col, col_span)),
+                }
+                col += col_span;
+            }
+            open = next_open;
+        }
+        spans
+            .iter()
+            .any(|span| span.row_span > 1 || span.col_span > 1)
+            .then_some(spans)
+    }
+
     /// Build this table's cell grid, writing each `gridSpan`/`vMerge`-spanned cell once at
     /// its origin and leaving the columns and rows it covers blank.
     ///
@@ -1960,9 +2032,10 @@ impl Table {
         self.layout_cells(|cell| {
             cell.paragraphs
                 .iter()
+                .filter(|paragraph| paragraph.has_text())
                 .map(&render)
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join("\n")
                 .trim()
                 .to_string()
         })
@@ -2049,7 +2122,11 @@ impl Table {
             return String::new();
         }
 
-        let cells = self.to_cell_grid(Paragraph::runs_to_markdown);
+        // A raw newline would end the pipe row. ~keep
+        let mut cells = self.to_cell_grid(Paragraph::runs_to_markdown);
+        for cell in cells.iter_mut().flatten().filter(|cell| cell.contains('\n')) {
+            *cell = cell.replace('\n', "<br>");
+        }
 
         if cells.is_empty() {
             return String::new();
@@ -2164,7 +2241,11 @@ impl TableContext {
     /// Pad each row that lost a deleted cell out to the widest row, so a cell deleted from one
     /// row leaves it as wide as its neighbours while a column deleted from every row leaves no
     /// empty column behind.
-    fn pad_rows_with_deleted_cells(&mut self, budget: &mut SecurityBudget) -> Result<(), SecurityError> {
+    fn pad_rows_with_deleted_cells(
+        &mut self,
+        budget: &mut SecurityBudget,
+        retained: bool,
+    ) -> Result<(), SecurityError> {
         let width = |row: &TableRow| -> u32 {
             row.cells
                 .iter()
@@ -2179,6 +2260,18 @@ impl TableContext {
                 budget.add_cells(missing as usize)?;
                 row.cells.push(TableCell::grid_padding(missing));
             }
+        }
+        // The extractor pads the rows of a retained table it reads as merged to the widest row, so
+        // those cells count too. A nested table is flattened into paragraphs and is never padded.
+        let merged = retained && self.table.merged_cell_spans().is_some();
+        if merged {
+            let missing = self
+                .table
+                .rows
+                .iter()
+                .map(|row| u64::from(table_width - width(row)))
+                .sum::<u64>();
+            budget.add_cells(usize::try_from(missing).unwrap_or(usize::MAX))?;
         }
         Ok(())
     }
@@ -3548,7 +3641,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(Vec<String>, BodyHyperlinks), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true)?;
+        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true, true)?;
         insert_missing_inline_drawing_page_breaks(
             &mut out.elements,
             &out.drawings,
@@ -3595,6 +3688,7 @@ impl<R: Read + Seek> DocxParser<R> {
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
         track_hyperlinks: bool,
+        retains_tables: bool,
     ) -> Result<BodyParseOutputs, DocxParseError> {
         use crate::types::revisions::{
             DiffLine, DocumentRevision, PropertyChange, RevisionAnchor, RevisionDelta, RevisionKind,
@@ -4422,7 +4516,8 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:tbl" => {
                             if let Some(mut completed_ctx) = table_stack.pop() {
-                                completed_ctx.pad_rows_with_deleted_cells(budget)?;
+                                completed_ctx
+                                    .pad_rows_with_deleted_cells(budget, retains_tables && table_stack.is_empty())?;
                                 let completed_table = completed_ctx.table;
                                 let completed_note_refs = completed_ctx.note_refs;
                                 if let Some(parent_ctx) = table_stack.last_mut() {
@@ -4771,7 +4866,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false)?;
+        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
         Ok(())
@@ -4815,7 +4910,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                     }
                     let stop_tag = e.name().as_ref().to_string();
-                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false)?;
+                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
 
                     if !is_separator && id != "-1" && id != "0" {
                         let mut paragraphs = out.paragraphs;
@@ -4871,8 +4966,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             _ => {}
                         }
                     }
-                    let out =
-                        self.parse_body_elements(&mut reader, Some("w:comment".to_string()), budget, warnings, false)?;
+                    let out = self.parse_body_elements(
+                        &mut reader,
+                        Some("w:comment".to_string()),
+                        budget,
+                        warnings,
+                        false,
+                        false,
+                    )?;
                     let mut paragraphs = out.paragraphs;
                     for table in out.tables {
                         for row in table.rows {
@@ -7361,6 +7462,89 @@ mod tests {
             Err(DocxParseError::SecurityLimit(_))
         ));
     }
+    /// The extractor pads the rows of a merged table to the widest row, so the padding counts
+    /// against `max_table_cells` at parse time.
+    #[test]
+    fn test_merged_table_row_padding_counts_against_the_cell_budget() {
+        let budget_for = |max_table_cells| {
+            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            })
+        };
+        let single = "<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>".repeat(100);
+        let wide =
+            r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="50"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let merged = wrap_body(&format!("<w:tbl>{single}{wide}</w:tbl>"));
+        // 101 physical cells plus 100 rows padded by 49 columns.
+        assert!(try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4900)).is_ok());
+        assert!(matches!(
+            try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4899)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+
+        // With no merge the rows stay ragged and nothing is padded.
+        let ragged = wrap_body(&format!(
+            "<w:tbl>{single}<w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+        ));
+        assert!(try_parse_xml_with_budget(&ragged, &mut budget_for(102 + 2)).is_ok());
+    }
+
+    /// A `vMerge` start with no continuation merges nothing, so the extractor leaves the table
+    /// ragged and the parser charges no padding for it.
+    #[test]
+    fn test_lone_vertical_merge_start_charges_no_row_padding() {
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 4,
+            ..Default::default()
+        });
+        let restart = r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let wide = "<w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr>";
+        let table = wrap_body(&format!("<w:tbl>{restart}{wide}</w:tbl>"));
+
+        assert!(try_parse_xml_with_budget(&table, &mut budget).is_ok());
+    }
+
+    /// A nested table is flattened into its outer cell's paragraphs, so its rows are not padded
+    /// and the padding is not charged.
+    #[test]
+    fn test_nested_table_row_padding_is_not_charged() {
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 5,
+            ..Default::default()
+        });
+        let inner = r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+        let table = wrap_body(&format!("<w:tbl><w:tr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl>"));
+
+        assert!(try_parse_xml_with_budget(&table, &mut budget).is_ok());
+    }
+
+    /// Footnotes, endnotes and comments are read as text only; the extractor builds no grid for
+    /// their tables, so padding their rows is not charged against `max_table_cells`.
+    #[test]
+    fn test_note_table_row_padding_is_not_charged() {
+        let xml = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="2"><w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:footnote></w:footnotes>"#;
+        let parser_struct = DocxParser {
+            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
+            relationships: AHashMap::new(),
+            styles: None,
+            theme: None,
+            namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
+        };
+        let mut notes = Vec::new();
+        // Two physical cells; the second row would add one padded position.
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 2,
+            ..Default::default()
+        });
+        let mut warnings = Vec::new();
+
+        let parsed = parser_struct.parse_notes(xml, &mut notes, NoteType::Footnote, &mut budget, &mut warnings);
+
+        assert!(parsed.is_ok(), "{parsed:?}");
+    }
+
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_tblpr() {
         let limits = crate::extractors::security::SecurityLimits {
@@ -9906,7 +10090,7 @@ mod tests {
         for (paragraphs, _) in &cells {
             row.cells.push(TableCell {
                 paragraphs: paragraphs.clone(),
-                properties: None,
+                ..Default::default()
             });
         }
         table.rows.push(row);
