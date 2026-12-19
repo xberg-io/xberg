@@ -192,6 +192,17 @@ fn same_form_under_two_clips_is_extracted_under_each() {
 }
 
 #[test]
+fn q_save_and_restore_inside_form_xobject_preserves_outer_clip() {
+    let paths = paths_with_form(
+        "q 0 0 50 50 re W n /Fm Do Q",
+        "q 0 0 10 10 re W n Q q Q 0 0 100 100 re f",
+    );
+    assert_eq!(paths.len(), 1);
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (0.0, 0.0, 50.0, 50.0));
+}
+
+#[test]
 fn stroke_painted_by_the_clip_operator_is_preserved() {
     // ISO 32000 §8.5.4: W/W* takes effect after the painting operator, so S paints
     // the line under the prior clip before the zero-area clip takes effect.
