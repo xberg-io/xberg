@@ -128,7 +128,7 @@ fn build_chunks(
             resolve_page_provenance(mc.byte_start, mc.byte_end, page_index.as_ref());
 
         let heading_path = heading_path_from_context(&heading_ctx);
-        let token_count = token_counter.as_ref().map(|counter| counter(&mc.text));
+        let token_count = token_counter.as_ref().and_then(|counter| counter(&mc.text));
         chunks.push(Chunk {
             content: mc.text,
             chunk_type,

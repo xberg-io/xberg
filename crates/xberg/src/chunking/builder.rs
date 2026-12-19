@@ -5,7 +5,8 @@
 
 use crate::chunking::text_splitter::{Characters, ChunkCapacity, ChunkConfig};
 use crate::error::{Result, XbergError};
-use crate::types::{Chunk, ChunkMetadata, HeadingContext, PageBoundary};
+use crate::types::{Chunk, ChunkMetadata, HeadingContext, PageBoundary, ProcessingWarning};
+use std::borrow::Cow;
 
 use super::boundaries::PageIndex;
 use super::classifier::classify_chunk;
@@ -27,29 +28,108 @@ use std::sync::Arc;
 /// erroring mid-run. The sizer falls back to the character count — tokens
 /// don't exceed characters for practical tokenizers, so the budget degrades
 /// to the conservative `max_characters` semantics instead of an unbounded
-/// chunk — and logs the substitution.
+/// chunk — logs the substitution and records it for [`tokenizer_failure_since`].
 #[cfg(feature = "chunking-tokenizers")]
 pub(crate) struct TokenizerBackendSizer(pub(crate) Arc<dyn TokenizerBackend>);
 
 #[cfg(feature = "chunking-tokenizers")]
+impl TokenizerBackendSizer {
+    /// The backend's token count, or `None` when it reported zero for text that has tokens.
+    ///
+    /// Whitespace-only spans are exempt from being recorded as a failure: a word-based
+    /// backend correctly counts none there.
+    fn try_size(&self, chunk: &str) -> Option<usize> {
+        let count = self.0.count_tokens(chunk);
+        if count != 0 || chunk.trim().is_empty() {
+            return Some(count);
+        }
+        tracing::warn!(
+            backend = self.0.name(),
+            chunk_len = chunk.len(),
+            "Tokenizer backend reported zero tokens for non-empty text; using character count instead"
+        );
+        TOKENIZER_FAILURES.with_borrow_mut(|(failures, backend)| {
+            *failures += 1;
+            self.0.name().clone_into(backend);
+        });
+        None
+    }
+}
+
+#[cfg(feature = "chunking-tokenizers")]
 impl ChunkSizer for TokenizerBackendSizer {
     fn size(&self, chunk: &str) -> usize {
-        let count = self.0.count_tokens(chunk);
-        if count == 0 && !chunk.is_empty() {
-            tracing::warn!(
-                backend = self.0.name(),
-                chunk_len = chunk.len(),
-                "Tokenizer backend reported zero tokens for non-empty text; using character count instead"
-            );
-            return chunk.chars().count();
+        match self.try_size(chunk) {
+            Some(0) if !chunk.is_empty() => chunk.chars().count(),
+            Some(count) => count,
+            None => chunk.chars().count(),
         }
-        count
+    }
+}
+
+#[cfg(feature = "chunking-tokenizers")]
+thread_local! {
+    /// Failures counted on this thread, and the backend behind the latest one. Chunking runs
+    /// synchronously on the caller's thread, so a mark taken before a run sees only that run's.
+    static TOKENIZER_FAILURES: std::cell::RefCell<(u64, String)> = const { std::cell::RefCell::new((0, String::new())) };
+}
+
+/// A point to compare later tokenizer backend failures against.
+pub(crate) fn tokenizer_failure_mark() -> u64 {
+    #[cfg(feature = "chunking-tokenizers")]
+    {
+        TOKENIZER_FAILURES.with_borrow(|(failures, _)| *failures)
+    }
+    #[cfg(not(feature = "chunking-tokenizers"))]
+    0
+}
+
+/// The name of the tokenizer backend that failed on this thread since `mark`, if one did.
+pub(crate) fn tokenizer_failure_since(mark: u64) -> Option<String> {
+    #[cfg(feature = "chunking-tokenizers")]
+    {
+        TOKENIZER_FAILURES.with_borrow(|(failures, backend)| (*failures != mark).then(|| backend.clone()))
+    }
+    #[cfg(not(feature = "chunking-tokenizers"))]
+    {
+        let _ = mark;
+        None
+    }
+}
+
+const TOKENIZER_FAILURE_PREFIX: &str = "tokenizer backend '";
+
+/// Whether `warning` is the one [`report_tokenizer_failure`] adds.
+pub(crate) fn is_tokenizer_failure_warning(warning: &ProcessingWarning) -> bool {
+    warning.source == "chunking" && warning.message.starts_with(TOKENIZER_FAILURE_PREFIX)
+}
+
+/// Add a `chunking` warning if a tokenizer backend failed since `mark`.
+///
+/// The warning is added once: the pipeline chunks twice when post-processors read the chunks.
+pub(crate) fn report_tokenizer_failure(warnings: &mut Vec<ProcessingWarning>, mark: u64) {
+    let Some(backend) = tokenizer_failure_since(mark) else {
+        return;
+    };
+    let warning = ProcessingWarning {
+        source: Cow::Borrowed("chunking"),
+        message: Cow::Owned(format!(
+            "{TOKENIZER_FAILURE_PREFIX}{backend}' reported zero tokens for non-empty text; \
+             the document was sized by characters, and token_count is unset on its chunks"
+        )),
+    };
+    if !warnings
+        .iter()
+        .any(|known| known.source == warning.source && known.message == warning.message)
+    {
+        warnings.push(warning);
     }
 }
 
 /// A function that counts "tokens" in a text span, per whatever tokenizer
 /// [`resolve_token_counter`] resolved from a [`crate::core::config::ChunkSizing`].
-pub(crate) type TokenCounter = Box<dyn Fn(&str) -> usize>;
+/// `None` means the tokenizer failed on that span, so there is no token count to report.
+pub(crate) type TokenCounter = Box<dyn Fn(&str) -> Option<usize>>;
 
 /// Resolve a token-counting function for `sizing`, if it specifies a tokenizer.
 ///
@@ -77,12 +157,12 @@ fn resolve_tokenizer_counter(model: &str) -> Option<TokenCounter> {
         .lookup(model)
     {
         return Some(Box::new(move |text: &str| {
-            TokenizerBackendSizer(backend.clone()).size(text)
+            TokenizerBackendSizer(backend.clone()).try_size(text)
         }));
     }
 
     match super::tokenizer_cache::get_or_init_tokenizer(model) {
-        Ok(tokenizer) => Some(Box::new(move |text: &str| tokenizer.size(text))),
+        Ok(tokenizer) => Some(Box::new(move |text: &str| Some(tokenizer.size(text)))),
         Err(e) => {
             tracing::warn!(
                 model,
@@ -384,5 +464,36 @@ mod tests {
 
         assert_eq!(result[2].metadata.byte_start, 10);
         assert_eq!(result[2].metadata.byte_end, 15);
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn tokenizer_backend_counting_nothing_in_whitespace_is_not_a_failure() {
+        struct WordTokenizer;
+        impl crate::plugins::Plugin for WordTokenizer {
+            fn name(&self) -> &str {
+                "builder-word-tokenizer"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for WordTokenizer {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.split_whitespace().count()
+            }
+        }
+        let sizer = TokenizerBackendSizer(Arc::new(WordTokenizer));
+        let mark = tokenizer_failure_mark();
+
+        assert_eq!(sizer.try_size(" \n\n "), Some(0));
+        assert_eq!(sizer.size(" \n\n "), 4, "the splitter keeps the character fallback");
+        assert_eq!(tokenizer_failure_since(mark), None);
     }
 }

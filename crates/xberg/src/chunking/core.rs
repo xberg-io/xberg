@@ -8,14 +8,16 @@ use std::fmt::Write;
 #[cfg(feature = "chunking-tokenizers")]
 use crate::chunking::text_splitter::ChunkCapacity;
 use crate::chunking::text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
-use crate::error::Result;
+use crate::error::{Result, XbergError};
 use crate::types::{HeadingContext, PageBoundary};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
 use super::builder::TokenizerBackendSizer;
-use super::builder::{build_chunk_config, build_chunks, resolve_token_counter};
+use super::builder::{
+    build_chunk_config, build_chunks, resolve_token_counter, tokenizer_failure_mark, tokenizer_failure_since,
+};
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
 use super::headings::{build_foreign_heading_map, build_heading_map, resolve_heading_context};
@@ -35,6 +37,13 @@ use super::validation::validate_utf8_boundaries;
 /// # Returns
 ///
 /// A ChunkingResult containing all chunks and their metadata.
+///
+/// # Errors
+///
+/// Fails if the configuration or page boundaries are invalid, and if a registered tokenizer
+/// backend reports zero tokens for non-empty text. A direct caller has no `processing_warnings`
+/// to carry that, so it gets an error instead of character counts passed off as token counts.
+/// Extraction reports the same failure as a `chunking` warning and keeps the result.
 ///
 /// # Examples
 ///
@@ -56,6 +65,26 @@ use super::validation::validate_utf8_boundaries;
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn chunk_text(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result = chunk_text_lenient(text, config, page_boundaries)?;
+    match tokenizer_failure_since(mark) {
+        Some(backend) => Err(XbergError::Plugin {
+            message: "reported zero tokens for non-empty text while chunking; chunk sizes would be \
+                      character counts, not tokens"
+                .to_string(),
+            plugin_name: backend,
+        }),
+        None => Ok(result),
+    }
+}
+
+/// [`chunk_text`] that keeps a result built while a tokenizer backend failed; the caller reports
+/// the failure with [`super::report_tokenizer_failure`].
+pub(crate) fn chunk_text_lenient(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
@@ -88,7 +117,40 @@ pub(crate) enum HeadingScope {
 /// When `heading_source` is provided, it is used instead of `text` for building the
 /// heading map. This is needed when `text` is plain text (no markdown headings) but
 /// the original document had headings that were stripped during rendering.
+///
+/// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
+/// its boundaries are the character-sizing ones and no chunk carries a token count.
 pub(crate) fn chunk_text_with_heading_source(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+    heading_source: Option<&str>,
+    heading_scope: HeadingScope,
+    stop: &dyn Fn() -> bool,
+    memo: &super::vectors::EmbeddingMemo,
+) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result =
+        chunk_with_configured_sizing(text, config, page_boundaries, heading_source, heading_scope, stop, memo)?;
+    if tokenizer_failure_since(mark).is_none() {
+        return Ok(result);
+    }
+    let by_characters = ChunkingConfig {
+        sizing: crate::core::config::ChunkSizing::Characters,
+        ..config.clone()
+    };
+    chunk_with_configured_sizing(
+        text,
+        &by_characters,
+        page_boundaries,
+        heading_source,
+        heading_scope,
+        stop,
+        memo,
+    )
+}
+
+fn chunk_with_configured_sizing(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
@@ -116,7 +178,10 @@ pub(crate) fn chunk_text_with_heading_source(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
+    let failure_mark = tokenizer_failure_mark();
     let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
+    // Sizes measured while the backend was failing may be character counts, so count again.
+    measured_sizes = measured_sizes.filter(|_| tokenizer_failure_since(failure_mark).is_none());
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
@@ -170,12 +235,12 @@ pub(crate) fn chunk_text_with_heading_source(
                 counter
                     .get_or_insert_with(|| resolve_token_counter(&config.sizing))
                     .as_ref()
-                    .map(|count| count(&chunk.content))
+                    .and_then(|count| count(&chunk.content))
             };
         }
     } else if let Some(counter) = resolve_token_counter(&config.sizing) {
         for chunk in &mut chunks {
-            chunk.metadata.token_count = Some(counter(&chunk.content));
+            chunk.metadata.token_count = counter(&chunk.content);
         }
     }
 

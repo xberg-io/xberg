@@ -3353,6 +3353,7 @@ pub(crate) async fn recognize_formula_regions_for_test(
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
+        reopen: crate::pdf::native::PdfReopen::default(),
         cancel_token: None,
     };
     let warnings = recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context)

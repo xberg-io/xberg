@@ -429,7 +429,7 @@ fn try_code_chunks(
         .iter()
         .enumerate()
         .map(|(chunk_index, chunk)| {
-            let token_count = token_counter.as_ref().map(|counter| counter(&chunk.text));
+            let token_count = token_counter.as_ref().and_then(|counter| counter(&chunk.text));
             Chunk {
                 content: chunk.text.clone(),
                 chunk_type: classify_code_chunk(&chunk.node_types),
@@ -643,8 +643,17 @@ fn execute_chunking_with_memo(
         let _stage_span =
             crate::telemetry::spans::pipeline_stage_span(crate::telemetry::conventions::stages::CHUNKING).entered();
 
+        let failure_mark = crate::chunking::tokenizer_failure_mark();
+
         #[cfg(feature = "tree-sitter")]
-        if let Some(code_chunks) = try_code_chunks(result, &chunking_config.sizing) {
+        if let Some(mut code_chunks) = try_code_chunks(result, &chunking_config.sizing) {
+            // A failing backend leaves no chunk with a count, as in the text chunkers.
+            if crate::chunking::tokenizer_failure_since(failure_mark).is_some() {
+                for chunk in &mut code_chunks {
+                    chunk.metadata.token_count = None;
+                }
+            }
+            crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
             result.chunks = Some(code_chunks);
 
             let resolved_config = chunking_config.resolve_preset();
@@ -738,7 +747,7 @@ fn execute_chunking_with_memo(
             effective_page_boundaries.map(|boundaries| clamp_boundaries_to_text(boundaries, chunk_input));
         let effective_page_boundaries = clamped_boundaries.as_deref();
 
-        match crate::chunking::chunk_text_with_heading_source(
+        let chunked = crate::chunking::chunk_text_with_heading_source(
             chunk_input,
             chunking_config,
             effective_page_boundaries,
@@ -746,7 +755,10 @@ fn execute_chunking_with_memo(
             heading_scope(result),
             &|| time_limit_reached(config),
             memo,
-        ) {
+        );
+        crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
+
+        match chunked {
             Ok(chunking_result) => {
                 result.chunks = Some(chunking_result.chunks);
 
@@ -969,8 +981,16 @@ pub(super) fn execute_final_chunking(
             .vector_stages
             .as_ref()
             .map_or(config, |split| &split.chunking_pass);
+        let failure_mark = crate::chunking::tokenizer_failure_mark();
         execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
+        let final_pass_failed = crate::chunking::tokenizer_failure_since(failure_mark).is_some();
         if let Some(mut processed) = processed {
+            // The warning says token_count is unset: counts the provisional pass measured must not stand beside it.
+            if final_pass_failed {
+                for chunk in &mut processed {
+                    chunk.metadata.token_count = None;
+                }
+            }
             match result.chunks.as_mut() {
                 Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
                     // Fresh chunking reads redacted content when anything was masked, so keep its
@@ -2481,6 +2501,296 @@ mod tests {
             Some(code_text.split_whitespace().count()),
             "code chunk token_count must be populated from the registered tokenizer backend"
         );
+    }
+
+    /// Counts words, but reports zero (a failed host-language call) for text containing `fail_on`.
+    #[cfg(feature = "chunking-tokenizers")]
+    struct FlakyWordTokenizer {
+        name: &'static str,
+        fail_on: Option<&'static str>,
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::Plugin for FlakyWordTokenizer {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::TokenizerBackend for FlakyWordTokenizer {
+        fn count_tokens(&self, text: &str) -> usize {
+            // The registration probe counts "a" and must succeed.
+            if text != "a" && self.fail_on.is_some_and(|needle| text.contains(needle)) {
+                return 0;
+            }
+            text.split_whitespace().count()
+        }
+    }
+
+    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[test]
+    fn failing_tokenizer_backend_is_reported_for_code_chunks() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer {
+            name: "failing-code-tokenizer",
+            fail_on: Some("fn"),
+        }))
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "failing-code-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = make_code_result();
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("code chunks must be produced");
+        assert_eq!(chunks[0].metadata.token_count, None);
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+        assert!(result.processing_warnings[0].message.contains("failing-code-tokenizer"));
+    }
+
+    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[test]
+    fn partially_failing_tokenizer_backend_leaves_every_code_chunk_count_unset() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::types::metadata::{CodeChunkInfo, FormatMetadata};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer {
+            name: "partly-failing-code-tokenizer",
+            fail_on: Some("fn"),
+        }))
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "partly-failing-code-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = make_code_result();
+        let Some(FormatMetadata::Code(code)) = result.metadata.format.as_mut() else {
+            panic!("code metadata");
+        };
+        code.chunks.push(CodeChunkInfo {
+            text: "let value = 1;".to_string(),
+            context_path: vec![],
+            node_types: vec!["let_declaration".to_string()],
+            byte_start: 13,
+            byte_end: 27,
+        });
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("code chunks must be produced");
+        assert_eq!(chunks.len(), 2);
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
+            "{chunks:#?}"
+        );
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+    }
+
+    /// Run chunking twice, as the provisional and final pipeline passes do (#4353).
+    #[cfg(feature = "chunking-tokenizers")]
+    fn chunk_twice_with_tokenizer(
+        name: &'static str,
+        fail_on: Option<&'static str>,
+        content: &str,
+        chunker_type: crate::chunking::ChunkerType,
+    ) -> ExtractedDocument {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer { name, fail_on })).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 60,
+                overlap: 0,
+                chunker_type,
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: name.to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: content.to_string(),
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        execute_chunking(&mut result, &config, None).unwrap();
+        execute_chunking(&mut result, &config, None).unwrap();
+        result
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn failing_tokenizer_backend_is_reported_once_and_leaves_token_count_unset() {
+        use crate::chunking::ChunkerType;
+
+        let content = "Sentence number one of the sample text. ".repeat(12);
+        for (name, chunker_type) in [
+            ("failing-text-tokenizer", ChunkerType::Text),
+            ("failing-markdown-tokenizer", ChunkerType::Markdown),
+            ("failing-semantic-tokenizer", ChunkerType::Semantic),
+        ] {
+            let result = chunk_twice_with_tokenizer(name, Some(""), &content, chunker_type);
+
+            let chunks = result.chunks.expect("chunks must still be produced");
+            assert!(!chunks.is_empty());
+            for chunk in &chunks {
+                assert_eq!(chunk.metadata.token_count, None, "{name}: {:?}", chunk.content);
+            }
+            let reported: Vec<_> = result
+                .processing_warnings
+                .iter()
+                .filter(|warning| warning.source == "chunking" && warning.message.contains(name))
+                .collect();
+            assert_eq!(reported.len(), 1, "{:?}", result.processing_warnings);
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn partially_failing_tokenizer_backend_leaves_every_count_unset_and_sizes_by_characters() {
+        let content = format!(
+            "{}\n\nThis paragraph holds the word POISON once.",
+            "Plain words only in this paragraph here."
+        );
+        let result = chunk_twice_with_tokenizer(
+            "partially-failing-tokenizer",
+            Some("POISON"),
+            &content,
+            crate::chunking::ChunkerType::Text,
+        );
+
+        let chunks = result.chunks.expect("chunks must be produced");
+        assert!(chunks.len() > 1, "{chunks:?}");
+        for chunk in &chunks {
+            assert_eq!(chunk.metadata.token_count, None, "{:?}", chunk.content);
+            assert!(chunk.content.chars().count() <= 60, "{:?}", chunk.content);
+        }
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+    }
+
+    /// Counts words until `broken` is set, then reports zero for everything but the registration probe.
+    #[cfg(feature = "chunking-tokenizers")]
+    struct SwitchTokenizer {
+        broken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::Plugin for SwitchTokenizer {
+        fn name(&self) -> &str {
+            "switch-tokenizer"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::TokenizerBackend for SwitchTokenizer {
+        fn count_tokens(&self, text: &str) -> usize {
+            if text != "a" && self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                return 0;
+            }
+            text.split_whitespace().count()
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn a_final_pass_that_fails_discards_the_counts_of_the_provisional_pass() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        let broken = std::sync::Arc::new(AtomicBool::new(false));
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(SwitchTokenizer { broken: broken.clone() }))
+            .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 60,
+                overlap: 0,
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "switch-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: "A short sentence of five words.".to_string(),
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+
+        let provisional = execute_provisional_chunking(&mut result, &config, None, true).unwrap();
+        let counted = result.chunks.as_ref().expect("provisional chunks");
+        assert!(counted.iter().all(|chunk| chunk.metadata.token_count.is_some()));
+        broken.store(true, Ordering::SeqCst);
+        execute_final_chunking(&mut result, &config, None, provisional, false).unwrap();
+
+        let chunks = result.chunks.expect("chunks must be produced");
+        assert!(!chunks.is_empty());
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
+            "{chunks:#?}"
+        );
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn healthy_tokenizer_backend_reports_no_warning() {
+        let content = "Sentence number one of the sample text.\n\n\n\n".repeat(12);
+        let result = chunk_twice_with_tokenizer(
+            "healthy-tokenizer",
+            None,
+            &content,
+            crate::chunking::ChunkerType::Markdown,
+        );
+
+        assert!(
+            result.processing_warnings.is_empty(),
+            "{:?}",
+            result.processing_warnings
+        );
+        let chunks = result.chunks.expect("chunks must be produced");
+        assert!(chunks.iter().all(|chunk| chunk.metadata.token_count.is_some()));
     }
 
     #[test]
