@@ -57,6 +57,12 @@ pub(crate) fn build_foreign_heading_map(markdown: &str) -> HeadingMap {
 /// Longest stretch of a chunk's first line searched for in the heading source.
 const ALIGN_LEAD_BYTES: usize = 48;
 
+/// Shortest first line trusted as an anchor; shorter ones ("1.", "Total") repeat across a page.
+const ALIGN_MIN_LEAD_BYTES: usize = 12;
+
+/// Farthest a found anchor may lie from the proportional estimate before it is taken for a repeat.
+const ALIGN_MAX_DRIFT_BYTES: usize = 16 * 1024;
+
 /// Maps byte offsets of a chunked plain text into the Markdown rendering holding its headings.
 ///
 /// Both texts are cut into the same pages. A plain offset lands in its page's window of the
@@ -110,16 +116,20 @@ impl<'a> HeadingAlignment<'a> {
             self.window = index;
             self.cursor = start;
         }
+        let estimate = (start + byte_start.saturating_sub(plain_start)).min(end);
         let first_line = content.trim_start().lines().next().unwrap_or("").trim();
         let lead = &first_line[..first_line.floor_char_boundary(ALIGN_LEAD_BYTES)];
-        let window = self.markdown.get(self.cursor.min(end)..end).unwrap_or("");
-        if !lead.is_empty()
-            && let Some(found) = window.find(lead)
-        {
-            self.cursor += found;
-            return self.cursor;
+        if lead.len() >= ALIGN_MIN_LEAD_BYTES {
+            let from = self.cursor.min(end);
+            if let Some(found) = self.markdown.get(from..end).and_then(|window| window.find(lead)) {
+                let at = from + found;
+                if at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES {
+                    self.cursor = at;
+                    return at;
+                }
+            }
         }
-        (start + byte_start.saturating_sub(plain_start)).min(end)
+        estimate
     }
 }
 
@@ -473,17 +483,32 @@ mod tests {
         assert_eq!(path_of(&paths, "body alpha"), ["Intro", "Alpha heading"], "{paths:#?}");
     }
 
-    /// A heading source cut into other pages than the chunked text cannot be mapped, so no
-    /// heading of its own offsets is trusted: headings come from the chunked text, which has none.
+    /// A heading source cut into other pages than the chunked text cannot be mapped, so its
+    /// headings are resolved at the chunks' plain offsets instead of being dropped.
     #[test]
     fn should_not_guess_when_the_page_counts_of_the_two_renderings_differ() {
         let plain_pages = pages_at(&[0, PLAIN.find("Beta heading").expect("heading")], PLAIN.len());
         let markdown_pages = pages_at(&[0], MARKDOWN.len());
         for markdown in [Some(markdown_pages.as_slice()), None] {
             let paths = heading_paths(Some(&plain_pages), markdown, crate::chunking::HeadingScope::Document);
-            assert!(paths.iter().all(|(_, path)| path.is_empty()), "{paths:#?}");
+            assert!(paths.iter().any(|(_, path)| !path.is_empty()), "{paths:#?}");
         }
         assert!(HeadingAlignment::new(PLAIN.len(), None, MARKDOWN, Some(&markdown_pages)).is_none());
+    }
+
+    #[test]
+    fn should_not_move_the_cursor_on_a_short_repeated_first_line() {
+        let markdown = format!(
+            "{}\n1.\n1.\n{}\nsome longer distinctive line\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        );
+        let mut alignment = HeadingAlignment::new(markdown.len(), None, &markdown, None).expect("no pages");
+        let estimate = 10;
+        assert_eq!(alignment.markdown_offset(estimate, "1."), estimate);
+        assert_eq!(alignment.cursor, 0);
+        let want = markdown.find("some longer distinctive line").expect("line");
+        assert_eq!(alignment.markdown_offset(want, "some longer distinctive line"), want);
     }
 
     #[test]

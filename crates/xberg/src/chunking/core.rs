@@ -202,13 +202,13 @@ fn chunk_with_configured_sizing(
 
     if config.chunker_type == ChunkerType::Markdown {
         // A heading source apart from the chunked text has its own offsets; chunks are mapped into
-        // it by page. Cut into other pages than the text, it cannot be mapped, so the headings
-        // come from the text itself.
+        // it by page. Cut into other pages than the text, it cannot be mapped: its headings are then
+        // resolved at the chunk's plain offsets, which is approximate but keeps the heading path.
         let mut alignment = heading_source
             .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, heading_source_boundaries));
-        let heading_map = match (&alignment, heading_source) {
-            (Some(_), Some(source)) => build_foreign_heading_map(source),
-            _ => build_heading_map(text),
+        let heading_map = match heading_source {
+            Some(source) => build_foreign_heading_map(source),
+            None => build_heading_map(text),
         };
         if !heading_map.is_empty() {
             let scoping_boundaries = if alignment.is_some() {
