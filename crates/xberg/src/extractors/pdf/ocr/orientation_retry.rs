@@ -122,12 +122,9 @@ impl OrientationRetry {
         *self
             .cached_model_ready
             .get_or_init(|| async {
-                tokio::task::spawn_blocking(|| {
-                    let detector = tesseract_detector();
-                    detector.prepare_cached() || detector.prepare_fetching()
-                })
-                .await
-                .unwrap_or(false)
+                tokio::task::spawn_blocking(|| tesseract_detector().prepare_fetching())
+                    .await
+                    .unwrap_or(false)
             })
             .await
     }
@@ -956,14 +953,18 @@ mod tests {
 
         fn run_first_use_child(name: &str, offline: bool, hold: bool) -> LocalHub {
             let cache = tempfile::TempDir::new().unwrap();
-            let hub = LocalHub::start(hold.then(|| cache.path().to_path_buf()));
+            run_child_in_cache(name, cache.path(), offline, hold)
+        }
+
+        fn run_child_in_cache(name: &str, cache: &std::path::Path, offline: bool, hold: bool) -> LocalHub {
+            let hub = LocalHub::start(hold.then(|| cache.to_path_buf()));
             crate::utils::test_support::run_child_test(
                 &format!("extractors::pdf::ocr::orientation_retry::tests::first_use::{name}"),
                 CACHE_ROOT,
-                cache.path(),
+                cache,
                 |command| {
                     command
-                        .env("HF_HOME", cache.path())
+                        .env("HF_HOME", cache)
                         .env("HF_ENDPOINT", &hub.endpoint)
                         .env_remove("HF_HUB_CACHE")
                         .env_remove("HUGGINGFACE_HUB_CACHE")
@@ -1055,6 +1056,55 @@ mod tests {
                 .build()
                 .unwrap()
                 .block_on(missing_model_warns_once_per_document(1));
+        }
+
+        /// The pinned model is already in the cache, as on a machine that ran an explicit rotation
+        /// before. The retry finds it ready and sends the hub no request. The model comes from
+        /// `XBERG_ORIENTATION_TEST_MODEL`; without it the test is skipped unless `XBERG_REQUIRE_MODELS=1`. ~keep
+        #[test]
+        fn a_cached_model_is_ready_with_no_hub_request() {
+            let Some(model) = std::env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
+                assert_ne!(
+                    std::env::var("XBERG_REQUIRE_MODELS").as_deref(),
+                    Ok("1"),
+                    "provide the pinned orientation model"
+                );
+                return;
+            };
+            let cache = tempfile::TempDir::new().unwrap();
+            let cached = cache.path().join(
+                "hub/models--xberg-io--paddleocr-onnx-models/snapshots/bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8/v2/classifiers",
+            );
+            std::fs::create_dir_all(&cached).unwrap();
+            std::fs::copy(model, cached.join(MODEL_FILE)).unwrap();
+            let hub = run_child_in_cache(
+                "a_cached_model_is_ready_with_no_hub_request_child",
+                cache.path(),
+                false,
+                false,
+            );
+            assert_eq!(
+                hub.requests.lock().unwrap().len(),
+                0,
+                "a cached model needs no request: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_cached_model_is_ready_with_no_hub_request"]
+        fn a_cached_model_is_ready_with_no_hub_request_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+                    assert!(retry.classifier_ready().await, "a cached model is ready");
+                });
         }
 
         #[test]
