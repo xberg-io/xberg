@@ -311,7 +311,10 @@ async fn streamed_shared_urls_stop_fetching_after_cancellation() {
 
     let token = xberg::cancellation::CancellationToken::new();
     let mut config = url_config(UrlExtractionMode::Document);
-    config.cancel_token = Some(token.clone());
+    #[allow(deprecated)]
+    {
+        config.cancel_token = Some(token.clone());
+    }
     let delivered: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
     let sink_delivered = Arc::clone(&delivered);
     let _ = Engine::new_default()

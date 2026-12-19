@@ -115,7 +115,9 @@ pub(super) async fn retry(
     check_cancelled(cancel)?;
     let mut config = effective.clone();
     config.tesseract_config.get_or_insert_default().psm = Some(VALUE_COLUMN_RETRY_PSM);
-    let result = backend.process_image_owned(bytes, &config).await;
+    let result = backend
+        .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
+        .await;
     check_cancelled(cancel)?;
     match result {
         Ok(mut candidate) if improves(&primary, &candidate) => {

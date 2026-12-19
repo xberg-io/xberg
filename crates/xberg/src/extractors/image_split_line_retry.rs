@@ -224,7 +224,9 @@ pub(super) async fn retry(
         async || {
             let mut config = effective.clone();
             config.tesseract_config.get_or_insert_default().psm = Some(SPLIT_LINE_RETRY_PSM);
-            backend.process_image_owned(bytes, &config).await
+            backend
+                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
+                .await
         },
         primary,
     )

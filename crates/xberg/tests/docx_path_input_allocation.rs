@@ -104,6 +104,7 @@ async fn docx_extraction_does_not_copy_input_it_has_no_need_to() {
     let content = std::fs::read(&path).unwrap();
     let token = CancellationToken::new();
     token.cancel();
+    #[allow(deprecated)]
     let cancelled = ExtractionConfig {
         cancel_token: Some(token),
         ..config
