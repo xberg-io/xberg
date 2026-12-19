@@ -1698,8 +1698,11 @@ impl RstExtractor {
             }
             let mut row = vec![String::new(); col_starts.len()];
             let mut display_col = 0usize;
+            let mut col_idx = 0usize;
             for ch in line.chars() {
-                let col_idx = col_starts.iter().rposition(|&start| start <= display_col).unwrap_or(0);
+                while col_starts.get(col_idx + 1).is_some_and(|&start| start <= display_col) {
+                    col_idx += 1;
+                }
                 row[col_idx].push(ch);
                 display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
             }
@@ -2048,6 +2051,42 @@ Second paragraph.
             "the simple table must still be extracted: {:?}",
             doc.tables
         );
+    }
+
+    /// Text that falls in the margin between two columns stays in the column it started in.
+    #[test]
+    fn test_simple_table_margin_text_keeps_every_character() {
+        let lines = ["===  ===", "\u{e9}\u{e9}\u{e9} yyy", "===  ==="];
+        assert_eq!(
+            RstExtractor::parse_simple_table_cells(&lines),
+            vec![vec!["\u{e9}\u{e9}\u{e9} y".to_string(), "yy".to_string()]]
+        );
+    }
+
+    /// A combining mark is zero display columns wide, so it does not push later text right.
+    #[test]
+    fn test_simple_table_combining_mark_takes_no_column() {
+        let lines = ["===  ===", "e\u{301}ee yyy", "===  ==="];
+        assert_eq!(
+            RstExtractor::parse_simple_table_cells(&lines),
+            vec![vec!["e\u{301}ee y".to_string(), "yy".to_string()]]
+        );
+    }
+
+    #[test]
+    fn test_simple_table_with_many_columns_is_extracted() {
+        let columns = 20_000;
+        let separator = vec!["="; columns].join(" ");
+        let data = vec!["x"; columns].join(" ");
+        let rst = format!("{separator}\n{data}\n{separator}\n");
+        let started = std::time::Instant::now();
+        let doc = RstExtractor::build_internal_document(&rst, false);
+        // A per-character scan of every column start took ~4.6s here; the cursor takes well under 0.1s.
+        assert!(started.elapsed().as_secs() < 2, "took {:?}", started.elapsed());
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(doc.tables[0].cells.len(), 1);
+        assert_eq!(doc.tables[0].cells[0].len(), columns);
+        assert!(doc.tables[0].cells[0].iter().all(|cell| cell == "x"));
     }
 
     /// Each paragraph's text with the URL of every link annotation in it.
