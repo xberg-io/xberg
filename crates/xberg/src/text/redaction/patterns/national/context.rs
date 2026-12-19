@@ -232,8 +232,41 @@ mod tests {
 
     #[test]
     fn a_keyword_inside_a_word_of_its_own_script_still_needs_a_boundary() {
-        assert!(!on_word_boundaries("номерIdNr1", 10, 14));
+        // Each side is decided on its own: a script change opens only the side it borders.
+        assert!(!on_word_boundaries("номерIdNrx", 10, 14));
+        assert!(!on_word_boundaries("xIdNrномер", 1, 5));
         assert!(!on_word_boundaries("xIdNr", 1, 5));
         assert!(!on_word_boundaries("IdNrx", 0, 4));
+    }
+
+    #[test]
+    fn a_digit_still_closes_a_keyword_set_against_another_script() {
+        assert!(!on_word_boundaries("номерIdNr1", 10, 14));
+        assert!(!on_word_boundaries("1IdNrномер", 1, 5));
+    }
+
+    #[test]
+    fn a_latin_extended_neighbour_is_part_of_the_latin_word() {
+        assert!(!on_word_boundaries("éIdNr", 2, 6));
+        assert!(!on_word_boundaries("IdNré", 0, 4));
+        assert!(on_word_boundaries("é IdNr é", 3, 7));
+    }
+
+    #[test]
+    fn a_greek_or_cyrillic_neighbour_opens_a_latin_keyword_on_that_side_only() {
+        assert!(on_word_boundaries("жIdNr ", 2, 6));
+        assert!(on_word_boundaries(" IdNrж", 1, 5));
+        assert!(on_word_boundaries("ωIdNr ", 2, 6));
+        assert!(on_word_boundaries(" IdNrω", 1, 5));
+        assert!(!on_word_boundaries("жIdNrx", 2, 6));
+        assert!(!on_word_boundaries("xIdNrж", 1, 5));
+    }
+
+    #[test]
+    fn a_cyrillic_keyword_set_against_latin_text_is_a_whole_word() {
+        let text = "xномер";
+        assert!(on_word_boundaries(text, 1, text.len()));
+        let text = "номерx";
+        assert!(on_word_boundaries(text, 0, text.len() - 1));
     }
 }
