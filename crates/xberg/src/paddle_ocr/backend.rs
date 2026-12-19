@@ -966,7 +966,7 @@ impl PaddleOcrBackend {
     /// detector, and the angle classifier only when the read runs it.
     ///
     /// Keyed by [`shared_models_key`] (version, tier and whether the read runs the classifier) so a
-    /// per-request override (`OcrConfig.paddle_ocr_config`) resolves a detection model
+    /// per-request override (`OcrConfig.paddle_ocr_settings`) resolves a detection model
     /// matching its recognition model rather than the backend default (issue #1279).
     fn get_or_init_shared_paths(
         model_manager: &ModelManager,
@@ -1982,11 +1982,8 @@ impl OcrBackend for PaddleOcrBackend {
             });
         }
 
-        let effective_config: Arc<PaddleOcrConfig> = match crate::core::config::ocr::resolve_paddle_ocr_settings(
-            config.paddle_ocr_settings.as_ref(),
-            config.paddle_ocr_config.as_ref(),
-        )? {
-            Some(overridden) => Arc::new(overridden),
+        let effective_config: Arc<PaddleOcrConfig> = match config.paddle_ocr_settings.as_ref() {
+            Some(overridden) => Arc::new(overridden.clone()),
             None => Arc::clone(&self.config),
         };
         let cache_dir = effective_config.checked_cache_dir()?;
@@ -2158,26 +2155,23 @@ impl OcrBackend for PaddleOcrBackend {
         OcrBackendType::PaddleOCR
     }
 
-    /// PaddleOCR never derives a page-level aggregate confidence: per-element `text_score`
-    /// exists but no page-level number is written.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
-    }
-
-    /// The raster the PDF OCR pipeline hands a backend is in the page's raw MediaBox axes,
-    /// which for a `/Rotate`d page is sideways. PaddleOCR does not reliably recognise sideways
-    /// text on scanned `/Rotate 90` pages (#4511), and `auto_rotate` is opt-in, so the pipeline
-    /// must rotate the raster upright before calling `process_image` (matching Tesseract, #2172).
-    fn page_orientation_handling(&self) -> crate::plugins::PageOrientationHandling {
-        crate::plugins::PageOrientationHandling::RequiresUpright
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            // PaddleOCR never derives a page-level aggregate confidence: per-element `text_score`
+            // exists but no page-level number is written.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            // The raster the PDF OCR pipeline hands a backend is in the page's raw MediaBox axes,
+            // which for a `/Rotate`d page is sideways. PaddleOCR does not reliably recognise sideways
+            // text on scanned `/Rotate 90` pages (#4511), and `auto_rotate` is opt-in, so the pipeline
+            // must rotate the raster upright before calling `process_image` (matching Tesseract, #2172).
+            page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            table_detection: self.config.enable_table_detection,
+            ..Default::default()
+        }
     }
 
     fn supported_languages(&self) -> Vec<String> {
         super::SUPPORTED_LANGUAGES.iter().map(|s| s.to_string()).collect()
-    }
-
-    fn supports_table_detection(&self) -> bool {
-        self.config.enable_table_detection
     }
 
     #[cfg_attr(alef, alef(skip))]
@@ -2241,11 +2235,7 @@ pub(crate) struct RequiredModelSet {
 impl RequiredModelSet {
     /// `base` is the backend's configuration; `config` may override it per request.
     pub(crate) fn resolve(base: &PaddleOcrConfig, config: &OcrConfig) -> Result<Self> {
-        let effective = crate::core::config::ocr::resolve_paddle_ocr_settings(
-            config.paddle_ocr_settings.as_ref(),
-            config.paddle_ocr_config.as_ref(),
-        )?
-        .unwrap_or_else(|| base.clone());
+        let effective = config.paddle_ocr_settings.clone().unwrap_or_else(|| base.clone());
         let (paddle_lang, _warnings) = super::select_paddle_language(&config.effective_languages());
         Ok(Self {
             manager: ModelManager::new(effective.checked_cache_dir()?),
@@ -3616,7 +3606,7 @@ mod tests {
     fn paddle_ocr_backend_requires_upright_page_orientation() {
         let backend = PaddleOcrBackend::default();
         assert_eq!(
-            backend.page_orientation_handling(),
+            backend.capabilities().page_orientation_handling,
             crate::plugins::PageOrientationHandling::RequiresUpright
         );
     }
@@ -3844,7 +3834,7 @@ mod tests {
     fn test_paddle_ocr_table_detection_disabled_by_default() {
         let backend = PaddleOcrBackend::new().unwrap();
         assert!(
-            !backend.supports_table_detection(),
+            !backend.capabilities().table_detection,
             "paddle has no table-vs-prose discriminator, so enabling it by default fabricates \
              wide garbage tables out of ordinary prose -- measured 390 fabricated rows on a \
              document containing no tables at all"
@@ -3855,7 +3845,7 @@ mod tests {
     fn test_paddle_ocr_table_detection_enabled() {
         let config = PaddleOcrConfig::default().with_table_detection(true);
         let backend = PaddleOcrBackend::with_config(config).unwrap();
-        assert!(backend.supports_table_detection());
+        assert!(backend.capabilities().table_detection);
     }
 
     #[test]
@@ -3875,64 +3865,6 @@ mod tests {
 
         let result = backend.process_image(&[], &config).await;
         assert!(result.is_err(), "Should error on empty image");
-    }
-
-    #[tokio::test]
-    async fn test_paddle_ocr_process_image_rejects_invalid_legacy_config() {
-        let backend = PaddleOcrBackend::new().unwrap();
-        let config = OcrConfig {
-            backend: "paddle-ocr".to_string(),
-            auto_rotate: Some(true),
-            paddle_ocr_config: Some(serde_json::json!({"det_db_thresh": "not a number"})),
-            ..Default::default()
-        };
-
-        match backend.process_image(b"not an image", &config).await {
-            Err(crate::XbergError::Validation { message, .. }) => assert!(
-                message.contains("Failed to deserialize paddle_ocr_config"),
-                "the page must reject the legacy override: {message}"
-            ),
-            other => panic!("expected a paddle_ocr_config validation error, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn should_process_unknown_legacy_config_keys_past_backend_validation() {
-        let backend = PaddleOcrBackend::new().unwrap();
-        let config = OcrConfig {
-            backend: "paddle-ocr".to_string(),
-            paddle_ocr_config: Some(serde_json::json!({
-                "model_tier": "server",
-                "vendor_extension": true
-            })),
-            ..Default::default()
-        };
-
-        let error = backend
-            .process_image(b"not an image", &config)
-            .await
-            .expect_err("invalid image bytes must still fail after config parsing");
-        if let crate::XbergError::Validation { message, .. } = error {
-            assert!(
-                !message.contains("Failed to deserialize paddle_ocr_config"),
-                "unknown legacy keys must not fail backend config parsing: {message}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_paddle_ocr_probe_rejects_invalid_legacy_config() {
-        let backend = PaddleOcrBackend::new().unwrap();
-        let config = OcrConfig {
-            backend: "paddle-ocr".to_string(),
-            paddle_ocr_config: Some(serde_json::json!({"use_angle_cls": "yes"})),
-            ..Default::default()
-        };
-
-        let check = backend.probe(&config);
-
-        assert!(matches!(check.status, crate::doctor::ProbeStatus::Fail), "{check:?}");
-        assert!(check.message.contains("Failed to deserialize paddle_ocr_config"));
     }
 
     #[test]

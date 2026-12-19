@@ -307,7 +307,7 @@ impl PageOcrContext<'_> {
                 &ocr_result,
                 (encoded_batch[offset].2, encoded_batch[offset].3),
                 &base_ocr_config.effective_thresholds(),
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
             )
         {
             return Err(sparse_glyph_read::declined());

@@ -3552,7 +3552,6 @@ pub(super) fn single_stage_pipeline_for_layout(
                 Some(ocr_config.language.clone())
             },
             tesseract_config: ocr_config.tesseract_config.clone(),
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
             backend_options: ocr_config.backend_options.clone(),

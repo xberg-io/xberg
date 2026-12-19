@@ -168,7 +168,6 @@ async fn assert_cancellation_wins(trigger: StopTrigger) {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,

@@ -54,13 +54,11 @@ async fn extract_detached(pdf: &[u8]) -> ExtractedDocument {
     let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
     std::fs::write(tessdata.path().join("eng.traineddata"), english).expect("install the bundled model");
 
-    #[expect(deprecated, reason = "OcrPipelineStage still requires the legacy PaddleOCR field")]
     let stage = OcrPipelineStage {
         backend: "tesseract".into(),
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,

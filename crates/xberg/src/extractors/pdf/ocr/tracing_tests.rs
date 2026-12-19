@@ -116,8 +116,11 @@ impl OcrBackend for TestBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
@@ -437,8 +440,11 @@ impl OcrBackend for CountingBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
@@ -558,8 +564,11 @@ impl OcrBackend for FailingTraceBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

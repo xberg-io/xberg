@@ -1530,7 +1530,7 @@ min_reliable_language_chunk_ratio = 0.2
 
 ### Multi-Backend Pipeline
 
-Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (highest first) with quality-based fallback. Each stage's output is scored; if it meets `pipeline_min_quality`, it is accepted, otherwise the next stage runs. Each stage (`OcrPipelineStage`) has a `backend` and `priority` (default `100`), plus optional `language`, `tesseract_config`, `paddle_ocr_config`, `vlm_config`, and `backend_options`.
+Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (highest first) with quality-based fallback. Each stage's output is scored; if it meets `pipeline_min_quality`, it is accepted, otherwise the next stage runs. Each stage (`OcrPipelineStage`) has a `backend` and `priority` (default `100`), plus optional `language`, `tesseract_config`, `paddle_ocr_settings`, `vlm_config`, and `backend_options`.
 
 When `pipeline` is set, the top-level `backend`, `vlm_fallback`, and `backend_options` are ignored — configure each stage directly instead.
 
@@ -1569,7 +1569,6 @@ let ocr = OcrConfig {
                 priority: 100,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 vlm_config: None,
                 backend_options: None,
             },
@@ -1578,7 +1577,6 @@ let ocr = OcrConfig {
                 priority: 50,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 vlm_config: None,
                 backend_options: None,
             },

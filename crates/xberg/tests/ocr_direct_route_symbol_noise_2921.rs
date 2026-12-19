@@ -53,8 +53,11 @@ impl OcrBackend for ScriptedBackend {
         document.tables = self.tables.clone();
         Ok(document)
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 

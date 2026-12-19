@@ -37,8 +37,11 @@ impl OcrBackend for DocumentProcessingOcrBackend {
         Ok(document)
     }
 
-    fn supports_document_processing(&self) -> bool {
-        self.supports_doc_override
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            document_processing: self.supports_doc_override,
+            ..Default::default()
+        }
     }
 
     async fn process_document(

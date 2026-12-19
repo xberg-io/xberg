@@ -222,10 +222,11 @@ isolated_env_test! {
     ] {
         let mut config = ExtractionConfig {
             ocr: Some(OcrConfig {
-                paddle_ocr_config: Some(serde_json::json!({
-                    "model_version": "pp-ocrv6",
-                    "drop_score": 0.7,
-                })),
+                paddle_ocr_settings: Some(crate::paddle_ocr::PaddleOcrConfig {
+                    model_version: "pp-ocrv6".to_string(),
+                    drop_score: 0.7,
+                    ..Default::default()
+                }),
                 ..OcrConfig::default()
             }),
             ..ExtractionConfig::default()

@@ -327,13 +327,6 @@ fn any_explicit_ocr_setting_keeps_the_tesseract_read() {
             },
         ),
         (
-            "paddle_ocr_config",
-            OcrConfig {
-                paddle_ocr_config: Some(serde_json::json!({})),
-                ..Default::default()
-            },
-        ),
-        (
             "tessdata_path",
             OcrConfig {
                 tessdata_path: Some("/opt/tessdata".into()),
