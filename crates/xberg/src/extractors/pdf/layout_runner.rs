@@ -2425,7 +2425,7 @@ mod tests {
         }
 
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(
@@ -2458,7 +2458,7 @@ mod tests {
     async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
         let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);

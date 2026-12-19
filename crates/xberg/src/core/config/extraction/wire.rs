@@ -138,6 +138,8 @@ pub(super) struct ExtractionConfigWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) captioning: Option<super::super::captioning::CaptioningConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) image_classification: Option<super::super::image_classification::ImageClassificationConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) qr_codes: Option<bool>,
     #[serde(default)]
     pub(super) spreadsheet_options: Option<super::types::SpreadsheetConfig>,
@@ -341,6 +343,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             page_classification: w.page_classification,
             chunk_classification: w.chunk_classification,
             captioning: w.captioning,
+            image_classification: w.image_classification,
             qr_codes: w.qr_codes,
             spreadsheet_options: w.spreadsheet_options,
             ocr_mode,

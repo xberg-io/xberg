@@ -72,7 +72,9 @@ async fn the_mixed_route_reads_a_user_password_pdf_only_with_the_configured_pass
     ] {
         for passwords in [Some(PASSWORD), None] {
             let mut config = mixed_route_config(BACKEND, pipeline);
-            config.force_ocr_pages = forced.then(|| vec![1]);
+            if forced {
+                config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
+            }
             let config = with_passwords(config, passwords);
             let run = extract_mixed_ocr_native(&page, &one_page(&page), &[1], &pdf, &config, None).await;
             outcomes.push((name, passwords, run));
