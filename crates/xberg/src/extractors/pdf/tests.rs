@@ -11441,7 +11441,7 @@ mod formula_provider_and_warnings {
             ..Default::default()
         };
         ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ocr: Some(crate::core::config::OcrConfig::default()),
             layout: Some(LayoutDetectionConfig {
                 formula_model: Some(FormulaModel::LatexOcr),
@@ -11519,7 +11519,6 @@ mod formula_provider_and_warnings {
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -11727,7 +11726,7 @@ mod formula_provider_and_warnings {
     async fn native_extraction_reads_the_provider_its_layout_cpu_retry_ended_on() {
         begin();
         let mut config = config(None, None);
-        config.force_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = None;
         config.use_layout_for_markdown = true;
         // A page of native text: its first line lies inside the first formula region of `inputs()`, so the
@@ -11785,7 +11784,7 @@ mod formula_provider_and_warnings {
     async fn native_extraction_keeps_the_configured_provider_when_the_layout_model_runs_on_cpu_for_auto() {
         begin();
         let mut config = config(None, None);
-        config.force_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = None;
         config.use_layout_for_markdown = true;
         let content = build_two_page_text_pdf();
@@ -11854,8 +11853,7 @@ mod formula_provider_and_warnings {
         let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
         crate::plugins::ensure_ocr_backends_initialized();
         let mut config = config(None, None);
-        config.force_ocr = false;
-        config.force_ocr_pages = Some(vec![2]);
+        config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![2] };
         config.use_cache = false;
         config.use_layout_for_markdown = true;
         config.ocr = Some(crate::core::config::OcrConfig {
