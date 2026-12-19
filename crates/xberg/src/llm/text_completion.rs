@@ -37,10 +37,12 @@ pub async fn complete_text(
     })];
     super::client::apply_request_time_params(&mut request, llm_config)?;
 
-    let response = client
-        .chat(request)
-        .await
-        .map_err(|e| crate::XbergError::parsing(format!("LLM text completion request failed ({source}): {e}")))?;
+    let response = client.chat(request).await.map_err(|e| {
+        crate::XbergError::parsing_with_source(
+            format!("LLM text completion request failed ({source}): {e}"),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
+    })?;
 
     let usage = super::usage::extract_usage_from_chat(&response, source);
 
