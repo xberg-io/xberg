@@ -15,7 +15,9 @@ pub struct PathContent {
     /// Bounding box of the path, intersected with the active PDF clipping
     /// region when extracted. `operations` retain the original unclipped
     /// page-space geometry, so `bbox` may be tighter than the points in
-    /// `operations`.
+    /// `operations`. A non-rectangular clip counts as its bounding box, and
+    /// [`rendered_bbox`](Self::rendered_bbox) may exceed the clip because it
+    /// adds the stroke width to this box.
     pub bbox: Rect,
     /// Path operations
     pub operations: Vec<PathOperation>,

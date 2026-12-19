@@ -85,6 +85,33 @@ impl ClipRegion {
     }
 }
 
+/// Rendered bbox grown for miter spikes. The miter limit is not tracked, so a mitered stroke is
+/// tested at the PDF default limit of 10; keeping a path that just misses is safe, dropping a
+/// visible one is not.
+fn miter_reach_bbox(path: &PathContent) -> Rect {
+    let rendered = path.rendered_bbox();
+    let segments = path
+        .operations
+        .iter()
+        .filter(|op| matches!(op, PathOperation::LineTo(..) | PathOperation::CurveTo(..)))
+        .count();
+    let has_join = segments > 1
+        || path
+            .operations
+            .iter()
+            .any(|op| matches!(op, PathOperation::Rectangle(..) | PathOperation::ClosePath));
+    if path.line_join != LineJoin::Miter || !has_join {
+        return rendered;
+    }
+    let grow = path.stroke_width * 0.5 * 9.0;
+    Rect::new(
+        rendered.x - grow,
+        rendered.y - grow,
+        rendered.width + 2.0 * grow,
+        rendered.height + 2.0 * grow,
+    )
+}
+
 /// Intersect `bbox` with `clip`, preserving zero-width/zero-height lines that lie on or inside
 /// `clip` while rejecting positive-area rectangles that only touch at an edge.
 fn clip_bbox(bbox: Rect, clip: Rect) -> Option<Rect> {
@@ -283,6 +310,8 @@ pub struct PathExtractor {
     ctm: Matrix,
     /// Active clipping region stack in page space (saved/restored by `q`/`Q`).
     clip_stack: Vec<ClipRegion>,
+    /// Stack length below which `Q` must not pop: the frame of the Form XObject being drawn.
+    clip_floor: usize,
     /// Clipping path bbox queued by `W`/`W*`, applied after the next painting operator (§8.5.4).
     pending_clip: Option<Rect>,
     /// Page resources for XObject resolution
@@ -340,6 +369,7 @@ impl PathExtractor {
             current_dash: (Vec::new(), 0.0),
             ctm: Matrix::identity(),
             clip_stack: vec![ClipRegion::Unclipped],
+            clip_floor: 1,
             pending_clip: None,
             resources: None,
             xobject_processing_stack: Vec::new(),
@@ -732,9 +762,25 @@ impl PathExtractor {
     }
 
     pub(crate) fn restore_clip(&mut self) {
-        if self.clip_stack.len() > 1 {
+        if self.clip_stack.len() > self.clip_floor {
             self.clip_stack.pop();
         }
+        self.pending_clip = None;
+    }
+
+    /// Open the clip frame of a Form XObject. A `Q` inside the Form cannot pop below it, and
+    /// [`Self::leave_form_clip`] drops whatever `q` the Form left unbalanced.
+    pub(crate) fn enter_form_clip(&mut self) -> (usize, usize) {
+        let saved = (self.clip_stack.len(), self.clip_floor);
+        self.save_clip();
+        self.clip_floor = self.clip_stack.len();
+        saved
+    }
+
+    pub(crate) fn leave_form_clip(&mut self, (depth, floor): (usize, usize)) {
+        self.clip_stack.truncate(depth.max(1));
+        self.clip_floor = floor;
+        self.pending_clip = None;
     }
 
     fn commit_pending_clip(&mut self) {
@@ -982,8 +1028,12 @@ impl PathExtractor {
         if let ClipRegion::Rect(clip) = active_clip {
             // Fall back to `rendered_bbox()` only when a stroke's centerline misses `clip`
             // but its stroke width reaches into it, preserving the visible clipped strip. ~keep
-            let clipped = clip_bbox(raw_bbox, clip)
-                .or_else(|| path.has_stroke().then(|| clip_bbox(path.rendered_bbox(), clip)).flatten());
+            let clipped = clip_bbox(raw_bbox, clip).or_else(|| {
+                if !path.has_stroke() {
+                    return None;
+                }
+                clip_bbox(path.rendered_bbox(), clip).or_else(|| clip_bbox(miter_reach_bbox(&path), clip))
+            });
             let Some(bbox) = clipped else {
                 self.end_path();
                 return;
