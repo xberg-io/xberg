@@ -3,7 +3,7 @@
 //! - `hu.tax_id`: adóazonosító jel, ten digits starting with 8 and a modulus 11 check digit. A keyword
 //!   (`adóazonosító`) must be nearby.
 //! - `hu.taj`: TAJ number, nine digits written `123 456 788` with a modulus 10 check digit. A keyword
-//!   (`TAJ`) must be nearby.
+//!   (`TAJ szám`) must be nearby.
 //!
 //! Test numbers carry check digits computed with the published rule; none belongs to a real person.
 
@@ -21,7 +21,10 @@ static RE_TAJ: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3}\b").expect("taj regex compiles"));
 
 const TAJ_KEYWORDS: &[&str] = &[
-    "TAJ",
+    "TAJ szám",
+    "TAJ-szám",
+    "TAJ szam",
+    "TAJ-szam",
     "társadalombiztosítási azonosító",
     "tarsadalombiztositasi azonosito",
 ];
@@ -98,7 +101,7 @@ mod tests {
     #[test]
     fn taj_matches_a_valid_number_and_reports_its_identifier() {
         assert_eq!(texts("TAJ szám: 123 456 788"), vec!["123 456 788"]);
-        assert_eq!(texts("TAJ 123-456-788"), vec!["123-456-788"]);
+        assert_eq!(texts("TAJ-szám 123-456-788"), vec!["123-456-788"]);
         assert_eq!(
             found("TAJ szám: 123 456 788"),
             vec![(
@@ -112,6 +115,7 @@ mod tests {
     #[test]
     fn taj_does_not_match_a_wrong_check_or_without_its_keyword() {
         assert!(texts("Ref 123 456 788").is_empty(), "Ref 123 456 788");
-        assert!(texts("TAJ 123 456 789").is_empty(), "TAJ 123 456 789");
+        assert!(texts("TAJ szám 123 456 789").is_empty(), "TAJ szám 123 456 789");
+        assert!(texts("Taj Mahal 123 456 788").is_empty(), "Taj Mahal 123 456 788");
     }
 }

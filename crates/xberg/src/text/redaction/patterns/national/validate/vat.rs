@@ -92,8 +92,9 @@ pub(crate) fn es(raw: &str) -> bool {
     }
 }
 
-/// Netherlands: nine digits that pass the 11-test (weights 9 down to 2 and -1), the letter `B` and
-/// a two-digit sequence.
+/// Netherlands: nine digits, the letter `B` and a two-digit sequence. The nine digits pass the
+/// 11-test (weights 9 down to 2 and -1), or, for the sole-proprietor numbers issued from 2020, the
+/// whole `NL` number read as ISO 7064 MOD 97-10 (letters `A`=10 to `Z`=35) leaves remainder 1.
 pub(crate) fn nl(raw: &str) -> bool {
     let Some(body) = body(raw, &["NL"]) else {
         return false;
@@ -109,7 +110,21 @@ pub(crate) fn nl(raw: &str) -> bool {
         return false;
     }
     let sum = i64::from(weighted_sum(&digits[..8], &[9, 8, 7, 6, 5, 4, 3, 2]));
-    digits.iter().any(|&d| d != 0) && (sum - i64::from(digits[8])) % 11 == 0
+    digits.iter().any(|&d| d != 0) && ((sum - i64::from(digits[8])) % 11 == 0 || nl_mod_97(&body))
+}
+
+/// Whether `NL` followed by `body` read as an integer, letters mapped to 10-35, leaves remainder 1
+/// modulo 97.
+fn nl_mod_97(body: &str) -> bool {
+    "NL".chars().chain(body.chars()).try_fold(0u32, |rest, c| {
+        let value = c.to_digit(36)?;
+        let shifted = if value < 10 {
+            rest * 10 + value
+        } else {
+            rest * 100 + value
+        };
+        Some(shifted % 97)
+    }) == Some(1)
 }
 
 /// Belgium: ten digits starting with 0 or 1 whose last two are 97 minus the first eight modulo 97.
@@ -343,6 +358,7 @@ mod tests {
         ("ESQ5881850A", es),
         ("ES12345678Z", es),
         ("NL111222333B01", nl),
+        ("NL100000024B01", nl),
         ("BE0123456749", be),
         ("ATU13585627", at),
         ("PL5260250274", pl),
@@ -384,6 +400,7 @@ mod tests {
         ("ES12345678A", es),
         ("NL111222334B01", nl),
         ("NL111222333C01", nl),
+        ("NL100000025B01", nl),
         ("BE0123456748", be),
         ("ATU13585628", at),
         ("PL5260250275", pl),

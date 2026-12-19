@@ -28,7 +28,13 @@ const NISS_KEYWORDS: &[&str] = &["NISS", "segurança social", "seguranca social"
 static RE_CITIZEN_CARD: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{8} ?[0-9] ?[A-Z0-9]{2}[0-9]\b").expect("citizen card regex compiles"));
 
-const CITIZEN_CARD_KEYWORDS: &[&str] = &["cartão de cidadão", "cartao de cidadao", "CC", "bilhete de identidade"];
+const CITIZEN_CARD_KEYWORDS: &[&str] = &[
+    "cartão de cidadão",
+    "cartao de cidadao",
+    "número de identificação civil",
+    "numero de identificacao civil",
+    "bilhete de identidade",
+];
 
 /// Portuguese detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 3] = [

@@ -15,7 +15,7 @@ use regex::Regex;
 static RE_PERSONAL_CODE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{6}-?[0-9]{5}\b").expect("personal code regex compiles"));
 
-const PERSONAL_CODE_KEYWORDS: &[&str] = &["personas kods", "personal code"];
+const PERSONAL_CODE_KEYWORDS: &[&str] = &["personas kods", "personas koda"];
 
 /// Latvian detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
