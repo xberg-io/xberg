@@ -643,9 +643,11 @@ mod tests {
         let found = phones("Tel: 01 23 45 67 89", &["FR"]);
         assert!(found.contains(&(5, 19, "01 23 45 67 89".to_string())), "{found:?}");
         assert!(!phones("Tel: 01 23 45 67 89", &[]).iter().any(|m| m.0 == 5 && m.1 == 19));
-        assert!(!phones("Tel: 01 23 45 67 89", &["ES"])
-            .iter()
-            .any(|m| m.0 == 5 && m.1 == 19));
+        assert!(
+            !phones("Tel: 01 23 45 67 89", &["ES"])
+                .iter()
+                .any(|m| m.0 == 5 && m.1 == 19)
+        );
     }
 
     #[test]
@@ -659,9 +661,11 @@ mod tests {
         let found = phones("Call +33 1 23 45 67 89 now", &["FR"]);
         assert!(found.contains(&(5, 22, "+33 1 23 45 67 89".to_string())), "{found:?}");
         // Eight national digits are not a French number.
-        assert!(!phones("Call +33 1 23 45 67 8 now", &["FR"])
-            .iter()
-            .any(|m| m.2.starts_with("+33")));
+        assert!(
+            !phones("Call +33 1 23 45 67 8 now", &["FR"])
+                .iter()
+                .any(|m| m.2.starts_with("+33"))
+        );
     }
 
     #[test]

@@ -80,7 +80,7 @@ mod tests {
         assert_eq!(rank("CZ", slovak), 1);
         assert_eq!(rank("SK", slovak), 0);
         let czech = "Příjmení Novák, RČ 850512/3451";
-        assert_eq!(span(czech), (23, 34));
+        assert_eq!(span(czech), (24, 35));
         assert_eq!(rank("SK", czech), 1);
         assert_eq!(rank("CZ", czech), 0);
     }
