@@ -277,6 +277,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** deskew again rotates any page with a nonzero estimated skew instead of skipping tilts under 1.5 degrees. The floor lost words on real scans and on `ocr_image.pbm`, so cached OCR results are invalidated (#4597).
 - **llm:** an extraction whose LLM stage the provider rejects the same way on every retry (a bad request, an exceeded context window, a content-policy block or a missing model, HTTP 400, 404, 405, 413 or 422) is cached again, instead of calling the provider on every run. Authentication, rate-limit, quota, server and network errors still keep the result out of the cache (#4467).
 - **pdf:** `extract_paths` honours the `W` and `W*` clipping operators: path bounding boxes are intersected with the clip's bounding box, and paths with nothing visible are dropped (#4519).
 - **pdf:** a CMYK ICC profile whose first `A2B0` table qcms cannot read as a 4-input, 3-output `mft1` or `mft2` table, such as an `mAB` or `mBA` table, gets no transform and falls back to the device conversion, so a debug build no longer aborts on it (#4518, #4526).

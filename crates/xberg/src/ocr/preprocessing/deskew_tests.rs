@@ -28,14 +28,14 @@ fn skew_after_default_preprocessing(degrees: f32) -> f32 {
 }
 
 #[test]
-fn should_leave_a_slightly_tilted_page_unrotated_by_deskew() {
+fn should_rotate_a_slightly_tilted_page_upright_by_deskew() {
     let upright = skew_after_default_preprocessing(0.0);
     assert!(
         upright.abs() < 0.2,
         "the synthetic page must read as upright, got {upright}"
     );
     let skew = skew_after_default_preprocessing(0.7);
-    assert!(skew.abs() > 0.4, "a 0.7 degree tilt must survive deskew, got {skew}");
+    assert!(skew.abs() < 0.2, "a 0.7 degree tilt must be corrected, got {skew}");
 }
 
 #[test]
