@@ -60,7 +60,7 @@ fn rich_config(output_format: OutputFormat) -> ExtractionConfig {
         output_format,
         include_document_structure: true,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()

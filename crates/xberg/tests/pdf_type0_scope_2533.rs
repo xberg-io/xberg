@@ -189,11 +189,11 @@ fn extract(
 ) -> xberg::Result<ExtractedDocument> {
     let config = ExtractionConfig {
         output_format: format,
-        disable_ocr: matches!(mode, Mode::Native),
-        force_ocr: matches!(mode, Mode::Forced),
-        force_ocr_pages: match mode {
-            Mode::Selected(page) => Some(vec![page]),
-            _ => None,
+        ocr_mode: match mode {
+            Mode::Native => xberg::OcrMode::Disabled,
+            Mode::Forced => xberg::OcrMode::Force,
+            Mode::Selected(page) => xberg::OcrMode::ForcePages { pages: vec![page] },
+            Mode::Automatic => xberg::OcrMode::Auto,
         },
         ..base.clone()
     };

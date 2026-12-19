@@ -76,7 +76,7 @@ async fn extract(bytes: &[u8], structure: bool) -> ExtractedDocument {
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         include_document_structure: structure,
         ..Default::default()
     };

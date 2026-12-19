@@ -32,7 +32,7 @@ fn tesseract_reads_a_title_layer_and_scan_after_its_render_exceeds_native_worksp
     let run =
         |config: &ExtractionConfig| helpers::extract_bytes_document_blocking(SCAN, "application/pdf", config).unwrap();
     let native = run(&ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config.clone()
     });
     assert_eq!(native.content.trim(), "Signed Native Source Title");

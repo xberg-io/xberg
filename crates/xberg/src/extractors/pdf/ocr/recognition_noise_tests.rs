@@ -701,8 +701,11 @@ fn confidence_semantics_comes_from_the_backend_object_not_its_name() {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(ExtractedDocument::default())
         }
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Uncalibrated
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Uncalibrated,
+                ..Default::default()
+            }
         }
     }
 
@@ -722,7 +725,7 @@ fn confidence_semantics_comes_from_the_backend_object_not_its_name() {
     }
 
     let backend: Arc<dyn OcrBackend> = Arc::new(DeceptivelyNamedBackend);
-    let semantics = backend.confidence_semantics();
+    let semantics = backend.capabilities().confidence_semantics;
     assert_eq!(
         semantics,
         ConfidenceSemantics::Uncalibrated,

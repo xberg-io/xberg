@@ -35,8 +35,11 @@ async fn pruned_page_returns_its_unpruned_text_for_stage_scoring() {
                 ..Default::default()
             })
         }
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Uncalibrated
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Uncalibrated,
+                ..Default::default()
+            }
         }
     }
 

@@ -36,7 +36,7 @@ fn effective_input_config_owns_merged_config_when_input_has_overrides() {
     let base = ExtractionConfig::default();
     let input = ExtractInput {
         config: Some(crate::core::config::FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(crate::OcrMode::Force),
             ..Default::default()
         }),
         ..ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)
@@ -45,7 +45,7 @@ fn effective_input_config_owns_merged_config_when_input_has_overrides() {
     let effective = effective_input_config(&input, &base).unwrap();
 
     assert!(matches!(effective, Cow::Owned(_)));
-    assert!(effective.force_ocr);
+    assert!(effective.ocr_mode.forces_all());
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
     };
     let input = ExtractInput {
         config: Some(crate::core::config::FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(crate::OcrMode::Force),
             ..Default::default()
         }),
         ..ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)
@@ -108,7 +108,7 @@ fn content_cache_key_changes_when_per_input_config_changes() {
     let without_override = ExtractInput::from_bytes(b"same bytes".to_vec(), "text/plain", None);
     let with_override = ExtractInput {
         config: Some(crate::core::config::FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(crate::OcrMode::Force),
             ..Default::default()
         }),
         ..without_override.clone()
@@ -926,13 +926,13 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
     });
     let mut input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     input.config = Some(crate::core::config::FileExtractionConfig {
-        force_ocr: Some(true),
+        ocr_mode: Some(crate::OcrMode::Force),
         ..Default::default()
     });
 
     let resolved = resolve_batch_input_config(&input, &base, 2).unwrap();
 
-    assert!(resolved.force_ocr, "the per-input override is applied");
+    assert!(resolved.ocr_mode.forces_all(), "the per-input override is applied");
     assert_eq!(
         resolved.concurrency.as_ref().and_then(|c| c.max_concurrent_ocr),
         Some(3),

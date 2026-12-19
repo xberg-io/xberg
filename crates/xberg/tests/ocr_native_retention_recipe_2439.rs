@@ -149,7 +149,7 @@ async fn observe_recipe() -> RecipeObservation {
     let native = run(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -250,7 +250,7 @@ async fn should_keep_one_exact_native_recipe_page_when_system_ocr_repeats_its_wo
     let native = run(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )

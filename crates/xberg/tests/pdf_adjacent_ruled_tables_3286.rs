@@ -35,7 +35,7 @@ fn extract(compressed_pdf: &[u8], output_format: OutputFormat) -> ExtractedDocum
     let mut pdf = Vec::new();
     GzDecoder::new(compressed_pdf).read_to_end(&mut pdf).unwrap();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format,

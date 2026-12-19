@@ -21,7 +21,7 @@ async fn extract_page(stem: &str, digest: &str) -> ExtractedDocument {
     );
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,

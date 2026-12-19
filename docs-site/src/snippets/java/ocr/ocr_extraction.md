@@ -5,6 +5,7 @@ import io.xberg.ExtractedDocument;
 import io.xberg.ExtractionConfig;
 import io.xberg.ExtractionResult;
 import io.xberg.OcrConfig;
+import io.xberg.OcrMode;
 import io.xberg.Xberg;
 import io.xberg.XbergRsException;
 import java.util.List;
@@ -13,7 +14,7 @@ public class Main {
     public static void main(String[] args) {
         try {
             ExtractionConfig config = ExtractionConfig.builder()
-                .withForceOcr(true)
+                .withOcrMode(new OcrMode.Force())
                 .withOcr(OcrConfig.builder()
                     .withBackend("tesseract")
                     .withLanguage(List.of("eng"))

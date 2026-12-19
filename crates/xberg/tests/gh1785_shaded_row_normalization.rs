@@ -47,7 +47,7 @@ fn config_with_normalization(normalize_shaded_rows: bool) -> ExtractionConfig {
             }),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     }

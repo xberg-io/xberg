@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:adcc9602c18f9cdc52d243fb43af9d30f000be080a694515370b494e2f69d328'
+tree = 'sha256:f27310bd24861de9f98ffc362301ba7078074c583b0885bd5b653c9c66bf6b6f'
 
 [[include]]
 name = 'xberg-bindings'
@@ -215,7 +215,7 @@ digest = 'sha256:fbc7d452c7171e71341578b6c7a56fc2c87031c0ce15d35884bc3260e04ff68
 name = 'extraction-pipeline-patterns'
 source = '.ai-rulez/skills/extraction-pipeline-patterns/SKILL.md'
 commit = ''
-digest = 'sha256:1b7b7f94ee0ee2233d41b80f1e9974283932d69f6b9b14447847921ccbf49809'
+digest = 'sha256:a9ff2075f19a12fca4be8784437640a077ac14ace44ae85562105f78d9c2943e'
 
 [[served]]
 name = 'feature-flag-conventions'
@@ -233,7 +233,7 @@ digest = 'sha256:0cbc2e97ebac4504be69a13b5572b6690ad66e3638a746071ef7d53f85ba29c
 name = 'format-specific-extraction'
 source = '.ai-rulez/skills/format-specific-extraction/SKILL.md'
 commit = ''
-digest = 'sha256:184f8deb84806cc593b1a661af56a72ad6b049d1bade1956bb331abf104ffe2e'
+digest = 'sha256:67cedfa6e876e6b124c718d256a01723ec57946990317e005a590d38eefcc9fd'
 
 [[served]]
 name = 'gcloud-conventions'
@@ -281,7 +281,7 @@ digest = 'sha256:d78be30b9b194c4cf8f94351f473e5085cf17f45adaf0560cbd2122f285e56d
 name = 'ocr-pipeline-and-quality'
 source = '.ai-rulez/skills/ocr-pipeline-and-quality/SKILL.md'
 commit = ''
-digest = 'sha256:68a7d50ae4cba9c83540cef9a35fc535a84e1a36491a6f6accf7cd48401d01a9'
+digest = 'sha256:6e65c72f619469d7d5ac6e8f3ff99f2f071ee1c32203b7e6ea619e12454ae227'
 
 [[served]]
 name = 'owasp-quick-reference'
@@ -299,7 +299,7 @@ digest = 'sha256:2700d984ba10baa2e16ed19b48cc8fd5f7351776f2ce03f6712394d3912f91c
 name = 'pdf-backends'
 source = '.ai-rulez/skills/pdf-backends/SKILL.md'
 commit = ''
-digest = 'sha256:96c003728950c10e77e232b1f098ac0da18a8e552a8faf04b014718ce3d5bfe9'
+digest = 'sha256:68716aa862d47f62ce19823b9ff1e3bbc71862af029629da114d0192b4323225'
 
 [[served]]
 name = 'plugin-architecture-patterns'
@@ -712,7 +712,7 @@ digest = 'sha256:816d9e036b0ee4fbe759d361cbfc9c117e690ef5041ef72801383e2ec97aed5
 kind = 'skill'
 id = 'extraction-pipeline-patterns'
 path = 'skills/extraction-pipeline-patterns'
-digest = 'sha256:e78f9f11da1c30ad347cbcb2f83bb154db1515cca32db5a1ef4294ea912ac28e'
+digest = 'sha256:6db441b9d9ae074e3e1716089b95a74658ae60d1025f7416fa9567ac406d6372'
 
 [[item]]
 kind = 'skill'
@@ -724,7 +724,7 @@ digest = 'sha256:fafdc174e9036c981116d0921eaf9ce284f67e4b9ec21d169dc6a38776f8ef7
 kind = 'skill'
 id = 'format-specific-extraction'
 path = 'skills/format-specific-extraction'
-digest = 'sha256:76d289d571469f5140dc8453ad542c0bc42347bd4dd834a65c258011a6aa5aa3'
+digest = 'sha256:574ddbe7095af006e2efe70724436e7d98a62ece99f1bf21a0b21673e8dc6e30'
 
 [[item]]
 kind = 'skill'
@@ -736,13 +736,13 @@ digest = 'sha256:3df5d0f1cd2bc8dde3511bad614fb2d0456fe314f2edb4e5dc0eb605233cfe8
 kind = 'skill'
 id = 'ocr-pipeline-and-quality'
 path = 'skills/ocr-pipeline-and-quality'
-digest = 'sha256:43c0a942b849f4d7c5b893bf8d02efe0ff420a36e9d656cfb254e451fbbf958d'
+digest = 'sha256:6a5d03ad2edecbf91cdd1385aced54d55736e97d3146bbd0c2f34ab595b3a20a'
 
 [[item]]
 kind = 'skill'
 id = 'pdf-backends'
 path = 'skills/pdf-backends'
-digest = 'sha256:7735bf6275bd638ba5985b85766674024f464efde91379252dd7b210f7c06475'
+digest = 'sha256:28556882cb4c6a5a373207b9ffdcb824b0f54274dfb4e4b647c8b51fa20c9b0e'
 
 [[item]]
 kind = 'skill'

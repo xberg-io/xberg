@@ -194,7 +194,7 @@ fn test_no_overrides_leaves_config_unchanged() {
     assert!(config.chunking.is_none());
     assert!(config.use_cache);
     assert!(config.enable_quality_processing);
-    assert!(!config.force_ocr);
+    assert!(!config.ocr_mode.forces_all());
     assert!(config.language_detection.is_none());
     assert!(config.pages.is_none());
     assert!(config.images.is_none());

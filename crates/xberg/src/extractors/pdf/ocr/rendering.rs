@@ -545,7 +545,7 @@ pub(super) async fn recover_image_xobjects(
     let verdict = super::scoring::ocr_recognition_noise_decision(
         &outcome.text,
         &thresholds,
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         outcome.mean_confidence,
     );
     // A dimension-clamped render is illegible by construction (the clamp leaves a handful of

@@ -15,7 +15,7 @@ pub enum FormulaModel {
     /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
     /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. With no
     /// `ocr.vlm_config` it reads nothing: formula regions keep their text layer and a warning is
-    /// logged. `disable_ocr` stops only page OCR, not these reads. PDF only: the image route
+    /// logged. `OcrMode::Disabled` stops only page OCR, not these reads. PDF only: the image route
     /// keeps the region's OCR text.
     Vlm,
 }
@@ -362,7 +362,7 @@ pub struct LayoutDetectionConfig {
     /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
     /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
     /// regions included. `None` keeps that selection. Either way a document's region requests go
-    /// as one batch of `ocr.vlm_config.max_concurrency` (default 1). `disable_ocr` stops only page
+    /// as one batch of `ocr.vlm_config.max_concurrency` (default 1). `OcrMode::Disabled` stops only page
     /// OCR, not these reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_regions: Option<VlmRegionConfig>,

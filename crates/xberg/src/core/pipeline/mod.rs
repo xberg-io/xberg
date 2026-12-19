@@ -2295,6 +2295,24 @@ fn table_is_nfc(table: &crate::types::Table) -> bool {
 #[cfg(feature = "quality")]
 fn nfc_table(table: &mut crate::types::Table) {
     nfc_in_place(&mut table.markdown);
+    let crate::types::Table {
+        cells,
+        cell_annotations,
+        ..
+    } = table;
+    for in_cell in cell_annotations.chunk_by_mut(|left, right| (left.row, left.col) == (right.row, right.col)) {
+        let Some(cell) = in_cell
+            .first()
+            .and_then(|record| cells.get_mut(record.row as usize)?.get_mut(record.col as usize))
+        else {
+            continue;
+        };
+        let mut annotations: Vec<_> = in_cell.iter().map(|record| record.annotation.clone()).collect();
+        nfc_annotated_text(cell, &mut annotations);
+        for (record, annotation) in in_cell.iter_mut().zip(annotations) {
+            record.annotation = annotation;
+        }
+    }
     for cell in table
         .cells
         .iter_mut()

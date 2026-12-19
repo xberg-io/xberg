@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'lib.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `alef_dart_runtime`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
+// These functions are ignored because they are not marked as `pub`: `alef_dart_runtime`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacks`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacks`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `capabilities`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
 /// Extract content from a single bytes or URI input.
 Future<ExtractionResult> extract({
@@ -333,6 +333,20 @@ Future<bool> verifyExcerpt({
   excerpt: excerpt,
   sourceText: sourceText,
 );
+
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized `Table` fields (`cells`, `has_header` and
+/// `cell_annotations`), so it returns the same text before and after a JSON round trip. Every row
+/// is padded to the widest row, and `|` and line breaks inside a cell are escaped. An empty grid
+/// renders as the empty string.
+///
+/// A table with `cell_annotations` is written by the document renderer, which also escapes
+/// Markdown punctuation in its cells, whatever `ExtractionConfig.escape_markdown` was.
+/// Annotations of other kinds than the ones `Table.cell_annotations` lists, and ranges that do
+/// not fit their cell, are not applied.
+Future<String> tableToMarkdown({required Table table}) =>
+    RustLib.instance.api.crateTableToMarkdown(table: table);
 
 /// Set the `OrtSessionOptions` used for ONNX sessions built from now on.
 ///
@@ -673,6 +687,10 @@ Future<OcrBackendCapabilities> createOcrBackendCapabilitiesFromJson({
   required String json,
 }) =>
     RustLib.instance.api.crateCreateOcrBackendCapabilitiesFromJson(json: json);
+
+Future<RendererCapabilities> createRendererCapabilitiesFromJson({
+  required String json,
+}) => RustLib.instance.api.crateCreateRendererCapabilitiesFromJson(json: json);
 
 Future<TokenReductionConfig> createTokenReductionConfigFromJson({
   required String json,
@@ -1101,6 +1119,10 @@ Future<DocumentSummary> createDocumentSummaryFromJson({required String json}) =>
 Future<Table> createTableFromJson({required String json}) =>
     RustLib.instance.api.crateCreateTableFromJson(json: json);
 
+Future<TableCellAnnotation> createTableCellAnnotationFromJson({
+  required String json,
+}) => RustLib.instance.api.crateCreateTableCellAnnotationFromJson(json: json);
+
 Future<TableCellStyle> createTableCellStyleFromJson({required String json}) =>
     RustLib.instance.api.crateCreateTableCellStyleFromJson(json: json);
 
@@ -1382,6 +1404,9 @@ Future<NerBackendKind> createNerBackendKindFromJson({required String json}) =>
 Future<VlmFallbackPolicy> createVlmFallbackPolicyFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreateVlmFallbackPolicyFromJson(json: json);
+
+Future<OcrMode> createOcrModeFromJson({required String json}) =>
+    RustLib.instance.api.crateCreateOcrModeFromJson(json: json);
 
 Future<OcrStrategy> createOcrStrategyFromJson({required String json}) =>
     RustLib.instance.api.crateCreateOcrStrategyFromJson(json: json);
@@ -1903,10 +1928,12 @@ Future<RendererDartImpl> createRendererDartImpl({
   required String pluginName,
   required String pluginVersion,
   required FutureOr<String> Function(ExtractedDocument) renderResult,
+  required FutureOr<RendererCapabilities> Function() capabilities,
 }) => RustLib.instance.api.crateCreateRendererDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
   renderResult: renderResult,
+  capabilities: capabilities,
 );
 
 /// Register a Dart implementation as a `Renderer` plugin.
@@ -8629,9 +8656,10 @@ class ExtractionConfig {
   /// OCR configuration.
   ///
   /// `None` does not run OCR for documents that already have usable text. Under
-  /// `OcrStrategy::Auto`, a PDF with no text layer at all (a scan) is still routed
+  /// [`OcrMode::Auto`], a PDF with no text layer at all (a scan) is still routed
   /// to OCR with default settings so it is not returned empty (#1338). Set
-  /// [`Self::disable_ocr`] to hard-disable OCR regardless of the detected content.
+  /// [`Self::ocr_mode`] to [`OcrMode::Disabled`] to hard-disable OCR regardless of the
+  /// detected content.
   final OcrConfig? ocr;
 
   /// Tesseract model set (`"fast"` or `"best"`) for any OCR this extraction performs,
@@ -8641,35 +8669,18 @@ class ExtractionConfig {
   /// `OcrConfig::tessdata_model` for how a set is resolved.
   final TessdataModel? tessdataModel;
 
-  /// Force OCR even for searchable PDFs
-  final bool forceOcr;
-
-  /// Which pages get OCR'd when neither `force_ocr` nor `force_ocr_pages` applies.
+  /// Which pages get OCR'd, and whether OCR runs at all.
   ///
-  /// Defaults to [`OcrStrategy::Auto`], which OCRs only pages whose native text
-  /// fails a quality check. Only applies to PDF documents. Cannot be
-  /// [`OcrStrategy::ScannedPages`] while `disable_ocr` is `true`.
-  final OcrStrategy ocrStrategy;
-
-  /// Force OCR on specific pages only (1-indexed page numbers, must be >= 1).
-  ///
-  /// When set, only the listed pages are OCR'd regardless of text layer quality.
-  /// Unlisted pages use native text extraction. Ignored when `force_ocr` is `true`.
-  /// Only applies to PDF documents. Duplicates are automatically deduplicated.
-  /// An `ocr` config is recommended for backend/language selection; defaults are used if absent.
-  final Int64List? forceOcrPages;
-
-  /// Disable OCR entirely, even for images.
-  ///
-  /// When `true`, OCR is skipped for all document types. Images return metadata
-  /// only (dimensions, format, EXIF) without text extraction. PDFs use only
-  /// native text extraction without OCR fallback.
-  ///
-  /// Cannot be `true` simultaneously with `force_ocr`.
-  final bool disableOcr;
+  /// Defaults to [`OcrMode::Auto`], which OCRs only pages whose native text fails a
+  /// quality check. Replaces the 1.x `force_ocr`, `force_ocr_pages`, `disable_ocr` and
+  /// `ocr_strategy` switches. Those are still read from config files and other input that the
+  /// Rust core parses; a config object built in another language does not have them, and most
+  /// bindings ignore them without an error. Page selection applies to PDF documents;
+  /// [`OcrMode::Disabled`] applies to every document type.
+  final OcrMode ocrMode;
 
   /// Whether a PDF whose native text layer is empty or near-empty falls back to OCR
-  /// under [`OcrStrategy::Auto`] (GH#1752).
+  /// under [`OcrMode::Auto`] (GH#1752).
   ///
   /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
   /// exactly the behaviour shipped before this field existed: with an `ocr` block the
@@ -8684,7 +8695,7 @@ class ExtractionConfig {
   /// `Some(false)` suppresses the fallback even when an `ocr` block is present.
   final bool? ocrNearEmptyFallback;
 
-  /// Whether [`OcrStrategy::ScannedPages`] folds the per-page text-quality gate into its
+  /// Whether [`OcrMode::ScannedPages`] folds the per-page text-quality gate into its
   /// page selection, on top of the pages scan detection flagged (GH#1752).
   ///
   /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
@@ -9054,10 +9065,7 @@ class ExtractionConfig {
     required this.enableQualityProcessing,
     this.ocr,
     this.tessdataModel,
-    required this.forceOcr,
-    required this.ocrStrategy,
-    this.forceOcrPages,
-    required this.disableOcr,
+    required this.ocrMode,
     this.ocrNearEmptyFallback,
     this.ocrScannedPageQualityGate,
     this.ocrEmbeddedImages,
@@ -9117,10 +9125,7 @@ class ExtractionConfig {
       enableQualityProcessing.hashCode ^
       ocr.hashCode ^
       tessdataModel.hashCode ^
-      forceOcr.hashCode ^
-      ocrStrategy.hashCode ^
-      forceOcrPages.hashCode ^
-      disableOcr.hashCode ^
+      ocrMode.hashCode ^
       ocrNearEmptyFallback.hashCode ^
       ocrScannedPageQualityGate.hashCode ^
       ocrEmbeddedImages.hashCode ^
@@ -9182,10 +9187,7 @@ class ExtractionConfig {
           enableQualityProcessing == other.enableQualityProcessing &&
           ocr == other.ocr &&
           tessdataModel == other.tessdataModel &&
-          forceOcr == other.forceOcr &&
-          ocrStrategy == other.ocrStrategy &&
-          forceOcrPages == other.forceOcrPages &&
-          disableOcr == other.disableOcr &&
+          ocrMode == other.ocrMode &&
           ocrNearEmptyFallback == other.ocrNearEmptyFallback &&
           ocrScannedPageQualityGate == other.ocrScannedPageQualityGate &&
           ocrEmbeddedImages == other.ocrEmbeddedImages &&
@@ -9511,7 +9513,7 @@ class FictionBookMetadata {
 ///
 /// // Override just OCR forcing for a specific file
 /// let config = FileExtractionConfig {
-///     force_ocr: Some(true),
+///     ocr_mode: Some(xberg::OcrMode::Force),
 ///     ..Default::default()
 /// };
 /// ```
@@ -9525,17 +9527,8 @@ class FileExtractionConfig {
   /// Override OCR configuration for this file (None in the Option = use batch default).
   final OcrConfig? ocr;
 
-  /// Override force OCR for this file.
-  final bool? forceOcr;
-
-  /// Override the OCR page-selection strategy for this file.
-  final OcrStrategy? ocrStrategy;
-
-  /// Override force OCR pages for this file (1-indexed page numbers).
-  final Int64List? forceOcrPages;
-
-  /// Override disable OCR for this file.
-  final bool? disableOcr;
+  /// Override the OCR mode for this file (`None` inherits the batch mode whole).
+  final OcrMode? ocrMode;
 
   /// Override chunking configuration for this file.
   final ChunkingConfig? chunking;
@@ -9639,10 +9632,7 @@ class FileExtractionConfig {
     this.mimeDetectionPolicy,
     this.enableQualityProcessing,
     this.ocr,
-    this.forceOcr,
-    this.ocrStrategy,
-    this.forceOcrPages,
-    this.disableOcr,
+    this.ocrMode,
     this.chunking,
     this.contentFilter,
     this.images,
@@ -9680,10 +9670,7 @@ class FileExtractionConfig {
       mimeDetectionPolicy.hashCode ^
       enableQualityProcessing.hashCode ^
       ocr.hashCode ^
-      forceOcr.hashCode ^
-      ocrStrategy.hashCode ^
-      forceOcrPages.hashCode ^
-      disableOcr.hashCode ^
+      ocrMode.hashCode ^
       chunking.hashCode ^
       contentFilter.hashCode ^
       images.hashCode ^
@@ -9723,10 +9710,7 @@ class FileExtractionConfig {
           mimeDetectionPolicy == other.mimeDetectionPolicy &&
           enableQualityProcessing == other.enableQualityProcessing &&
           ocr == other.ocr &&
-          forceOcr == other.forceOcr &&
-          ocrStrategy == other.ocrStrategy &&
-          forceOcrPages == other.forceOcrPages &&
-          disableOcr == other.disableOcr &&
+          ocrMode == other.ocrMode &&
           chunking == other.chunking &&
           contentFilter == other.contentFilter &&
           images == other.images &&
@@ -10098,7 +10082,7 @@ enum FormulaModel {
   /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
   /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. With no
   /// `ocr.vlm_config` it reads nothing: formula regions keep their text layer and a warning is
-  /// logged. `disable_ocr` stops only page OCR, not these reads. PDF only: the image route
+  /// logged. `OcrMode::Disabled` stops only page OCR, not these reads. PDF only: the image route
   /// keeps the region's OCR text.
   vlm,
 }
@@ -12362,7 +12346,7 @@ class LayoutDetectionConfig {
   /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
   /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
   /// regions included. `None` keeps that selection. Either way a document's region requests go
-  /// as one batch of `ocr.vlm_config.max_concurrency` (default 1). `disable_ocr` stops only page
+  /// as one batch of `ocr.vlm_config.max_concurrency` (default 1). `OcrMode::Disabled` stops only page
   /// OCR, not these reads.
   final VlmRegionConfig? vlmRegions;
 
@@ -14115,7 +14099,7 @@ class OcrConfidence {
 class OcrConfig {
   /// Whether OCR is enabled.
   ///
-  /// Setting `enabled: false` is a shorthand for `disable_ocr: true` on the parent
+  /// Setting `enabled: false` is a shorthand for [`OcrMode::Disabled`] on the parent
   /// [`ExtractionConfig`](crate::core::config::ExtractionConfig). Images return
   /// metadata only; PDFs use native text extraction without OCR fallback.
   ///
@@ -14146,12 +14130,6 @@ class OcrConfig {
   /// Output format for OCR results (optional, for format conversion)
   final OutputFormat? outputFormat;
 
-  /// Legacy PaddleOCR configuration JSON.
-  ///
-  /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-  /// [`Self::paddle_ocr_settings`] for typed access.
-  final String? paddleOcrConfig;
-
   /// Typed PaddleOCR-specific configuration (optional).
   ///
   /// Any `PaddleOcrConfig` field can be set here; unset fields keep their defaults. In a config
@@ -14165,6 +14143,10 @@ class OcrConfig {
   /// model_version = "pp-ocrv5"
   /// model_tier = "server"
   /// ```
+  ///
+  /// The 1.x key `paddle_ocr_config` is still read from JSON, TOML and YAML input and sets this
+  /// field, with camelCase keys accepted and unknown keys ignored; when both keys are present,
+  /// `paddle_ocr_settings` wins.
   ///
   /// The `XBERG_OCR_MODEL_VERSION` / `XBERG_OCR_MODEL_TIER` environment variables set the same two
   /// keys for env-configured servers (issue #1279).
@@ -14361,7 +14343,7 @@ class OcrConfig {
   /// page at a scan resolution (PNG, BMP, GIF and TIFF images, and HEIC, which reaches OCR as
   /// PNG, never qualify). The request must use `backend = "tesseract"` and leave every other
   /// OCR choice unset: no `tesseract_config` (even a default one), `element_config`,
-  /// `paddle_ocr_settings`, `paddle_ocr_config`, `tessdata_path`, `tessdata_bytes`,
+  /// `paddle_ocr_settings`, `tessdata_path`, `tessdata_bytes`,
   /// `numeric_repair`, backend tuning, `pipeline`, `vlm_fallback`, layout detection or
   /// `include_document_structure`, and one Latin-script language. Tesseract must have read
   /// between 1 and 80 words with word confidences that fail the sparse-text robustness check.
@@ -14378,7 +14360,6 @@ class OcrConfig {
     required this.language,
     this.tesseractConfig,
     this.outputFormat,
-    this.paddleOcrConfig,
     this.paddleOcrSettings,
     this.backendOptions,
     this.elementConfig,
@@ -14405,7 +14386,6 @@ class OcrConfig {
       language.hashCode ^
       tesseractConfig.hashCode ^
       outputFormat.hashCode ^
-      paddleOcrConfig.hashCode ^
       paddleOcrSettings.hashCode ^
       backendOptions.hashCode ^
       elementConfig.hashCode ^
@@ -14434,7 +14414,6 @@ class OcrConfig {
           language == other.language &&
           tesseractConfig == other.tesseractConfig &&
           outputFormat == other.outputFormat &&
-          paddleOcrConfig == other.paddleOcrConfig &&
           paddleOcrSettings == other.paddleOcrSettings &&
           backendOptions == other.backendOptions &&
           elementConfig == other.elementConfig &&
@@ -14701,6 +14680,50 @@ class OcrMetadata {
           tableCols == other.tableCols;
 }
 
+@freezed
+sealed class OcrMode with _$OcrMode {
+  const OcrMode._();
+
+  /// OCR only when the native text layer fails a quality check (default).
+  ///
+  /// A scanner's invisible OCR sidecar passes that check, so scanned pages
+  /// carrying one are extracted natively. Use [`OcrMode::ScannedPages`]
+  /// to OCR them instead.
+  const factory OcrMode.auto() = OcrMode_Auto;
+
+  /// Additionally OCR every page that looks like a scan.
+  ///
+  /// Pages are graded on raster coverage, whether the text layer is invisible
+  /// or absent, the image codec, and the producer. Pages at or above
+  /// `min_confidence` are OCR'd; the rest keep native text and still go through
+  /// the `Auto` quality check.
+  ///
+  /// Detects that a text layer came from a scanner, not whether it is accurate,
+  /// so a page carrying a good sidecar is OCR'd too.
+  const factory OcrMode.scannedPages({
+    /// Minimum scan confidence, in `[0.0, 1.0]`. Configuration validation rejects
+    /// non-finite or out-of-range values. See [`DEFAULT_SCANNED_MIN_CONFIDENCE`]
+    /// for how to pick one.
+    required double minConfidence,
+  }) = OcrMode_ScannedPages;
+
+  /// OCR exactly these pages regardless of text-layer quality; other pages keep native text.
+  ///
+  /// Page numbers are 1-indexed, must be at least 1 and are deduplicated. Only applies to
+  /// PDF documents.
+  const factory OcrMode.forcePages({
+    /// The 1-indexed pages to OCR.
+    required Int64List pages,
+  }) = OcrMode_ForcePages;
+
+  /// OCR every page even when the document has a searchable text layer.
+  const factory OcrMode.force() = OcrMode_Force;
+
+  /// Skip OCR for every document type. Images return metadata only and PDFs use native
+  /// text extraction without an OCR fallback.
+  const factory OcrMode.disabled() = OcrMode_Disabled;
+}
+
 /// A page whose OCR failed while extraction of the document continued.
 ///
 /// The warning in `ExtractedDocument::processing_warnings` stays available. One warning
@@ -14790,15 +14813,10 @@ class OcrPipelineStage {
   /// Tesseract-specific config override for this stage.
   final TesseractConfig? tesseractConfig;
 
-  /// Legacy PaddleOCR config JSON for this stage.
-  ///
-  /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-  /// [`Self::paddle_ocr_settings`] for typed access.
-  final String? paddleOcrConfig;
-
   /// Typed PaddleOCR config for this stage.
   ///
-  /// When both PaddleOCR fields are set, this typed field takes precedence.
+  /// The 1.x key `paddle_ocr_config` is still read from JSON, TOML and YAML input and sets this
+  /// field; when both keys are present, `paddle_ocr_settings` wins.
   final PaddleOcrConfig? paddleOcrSettings;
 
   /// VLM config override for this pipeline stage.
@@ -14823,7 +14841,6 @@ class OcrPipelineStage {
     required this.priority,
     this.language,
     this.tesseractConfig,
-    this.paddleOcrConfig,
     this.paddleOcrSettings,
     this.vlmConfig,
     this.backendOptions,
@@ -14835,7 +14852,6 @@ class OcrPipelineStage {
       priority.hashCode ^
       language.hashCode ^
       tesseractConfig.hashCode ^
-      paddleOcrConfig.hashCode ^
       paddleOcrSettings.hashCode ^
       vlmConfig.hashCode ^
       backendOptions.hashCode;
@@ -14849,7 +14865,6 @@ class OcrPipelineStage {
           priority == other.priority &&
           language == other.language &&
           tesseractConfig == other.tesseractConfig &&
-          paddleOcrConfig == other.paddleOcrConfig &&
           paddleOcrSettings == other.paddleOcrSettings &&
           vlmConfig == other.vlmConfig &&
           backendOptions == other.backendOptions;
@@ -15206,25 +15221,11 @@ sealed class OcrStrategy with _$OcrStrategy {
   const OcrStrategy._();
 
   /// OCR only when the native text layer fails a quality check (default).
-  ///
-  /// A scanner's invisible OCR sidecar passes that check, so scanned pages
-  /// carrying one are extracted natively. Use [`OcrStrategy::ScannedPages`]
-  /// to OCR them instead.
   const factory OcrStrategy.auto() = OcrStrategy_Auto;
 
   /// Additionally OCR every page that looks like a scan.
-  ///
-  /// Pages are graded on raster coverage, whether the text layer is invisible
-  /// or absent, the image codec, and the producer. Pages at or above
-  /// `min_confidence` are OCR'd; the rest keep native text and still go through
-  /// the `Auto` quality check.
-  ///
-  /// Detects that a text layer came from a scanner, not whether it is accurate,
-  /// so a page carrying a good sidecar is OCR'd too.
   const factory OcrStrategy.scannedPages({
-    /// Minimum scan confidence, in `[0.0, 1.0]`. Configuration validation rejects
-    /// non-finite or out-of-range values. See [`DEFAULT_SCANNED_MIN_CONFIDENCE`]
-    /// for how to pick one.
+    /// Minimum scan confidence, in `[0.0, 1.0]`.
     required double minConfidence,
   }) = OcrStrategy_ScannedPages;
 }
@@ -16255,7 +16256,7 @@ class PageOcrConfidence {
 ///
 /// # PDF-route-only
 ///
-/// Only the PDF OCR routes call `OcrBackend::page_orientation_handling` (the `--force-ocr`
+/// Only the PDF OCR routes read `OcrCapabilities::page_orientation_handling` (the `--force-ocr`
 /// route via `extract_with_ocr` and the scanned-pages route via `extract_mixed_ocr_native`).
 /// The raw-image route (`crate::extractors::image`) never calls it: there is no `/Rotate` to
 /// consult, and orientation there is handled by the PP-LCNet document-orientation classifier
@@ -16264,7 +16265,7 @@ class PageOcrConfidence {
 /// # Cost of the default
 ///
 /// The trait default is `RequiresUpright` (deliberately the least capable option, see
-/// [`OcrBackend::page_orientation_handling`]). A backend that does not declare therefore pays,
+/// [`OcrCapabilities::page_orientation_handling`]). A backend that does not declare therefore pays,
 /// on every page with `/Rotate != 0`, a re-encode plus rotation of the raster in
 /// `upright_raster_for_backend` and a bounding-box round-trip back through
 /// `undo_upright_raster_correction`. That is the safe direction to be wrong in, but it is not
@@ -16881,6 +16882,16 @@ class PdfConfig {
   /// Native backend only. Default: `false`.
   final bool keepWhiteText;
 
+  /// Append a list of the extracted annotations to `content`.
+  ///
+  /// Applies when [`Self::extract_annotations`] is set. Plain text, Markdown,
+  /// Djot and HTML `content` end with the list, and JSON `content` carries the
+  /// annotations. Set to `false` to return them in
+  /// `ExtractedDocument.annotations` only, so that `content`, and the chunks
+  /// made from it, do not hold them.
+  /// Default: `true`.
+  final bool annotationsInContent;
+
   const PdfConfig({
     required this.extractImages,
     required this.extractTables,
@@ -16898,6 +16909,7 @@ class PdfConfig {
     required this.extractVectorGeometry,
     this.planRegions,
     required this.keepWhiteText,
+    required this.annotationsInContent,
   });
 
   @override
@@ -16917,7 +16929,8 @@ class PdfConfig {
       backend.hashCode ^
       extractVectorGeometry.hashCode ^
       planRegions.hashCode ^
-      keepWhiteText.hashCode;
+      keepWhiteText.hashCode ^
+      annotationsInContent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -16939,7 +16952,8 @@ class PdfConfig {
           backend == other.backend &&
           extractVectorGeometry == other.extractVectorGeometry &&
           planRegions == other.planRegions &&
-          keepWhiteText == other.keepWhiteText;
+          keepWhiteText == other.keepWhiteText &&
+          annotationsInContent == other.annotationsInContent;
 }
 
 /// A form field extracted from a PDF's AcroForm or XFA structure.
@@ -16968,9 +16982,9 @@ class PdfFormField {
   /// Raw field-flags bitmask (read-only, required, multiline, …).
   final PlatformInt64 flags;
 
-  /// 1-indexed page the field's widget appears on. Currently always `None` for
-  /// AcroForm fields; page assignment is a deferred enhancement requiring spatial
-  /// analysis of widget annotations per page.
+  /// 1-indexed page of the field's widget, from the page whose `/Annots` holds it or else
+  /// from its `/P` entry. `None` for a widget on no page, for a field whose widgets are on
+  /// different pages, and for XFA-only fields.
   final PlatformInt64? page;
 
   /// Widget bounding box on its page, if known.
@@ -18636,6 +18650,42 @@ enum RelationshipKind {
   crossReference,
 }
 
+/// What the output of a [`Renderer`] keeps of a document.
+///
+/// The extraction pipeline reads this to decide whether the OCR text of an embedded picture
+/// goes into the document `content` and the page content. The default is what the plain
+/// rendering keeps: the text of paragraphs and of pictures. A field left out of the JSON form
+/// takes its default; an unknown field is an error.
+class RendererCapabilities {
+  /// The output holds the text of the paragraphs of the document.
+  final bool paragraphText;
+
+  /// The output holds the OCR text of a picture that has an image element.
+  final bool pictureText;
+
+  /// The output is written from the content of the pages of the document.
+  final bool pageContent;
+
+  const RendererCapabilities({
+    required this.paragraphText,
+    required this.pictureText,
+    required this.pageContent,
+  });
+
+  @override
+  int get hashCode =>
+      paragraphText.hashCode ^ pictureText.hashCode ^ pageContent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RendererCapabilities &&
+          runtimeType == other.runtimeType &&
+          paragraphText == other.paragraphText &&
+          pictureText == other.pictureText &&
+          pageContent == other.pageContent;
+}
+
 /// A single document returned by the reranker, with its position in the input and score.
 ///
 /// `index` maps back to the caller's original document list, so metadata arrays
@@ -19945,6 +19995,22 @@ class Table {
   /// could be determined.
   final List<String>? columns;
 
+  /// Whether the first row of `cells` can be a header row.
+  ///
+  /// `false` when the extractor proved the table has none (native-PDF, Org and Typst tables
+  /// without a header row, CSV without a detected header): Markdown then has an empty header row
+  /// and no cell is marked as a header. `true` does not by itself declare a header; `columns`
+  /// does. Absent in JSON from earlier releases, which reads as `true`.
+  final bool hasHeader;
+
+  /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
+  /// cells, for the cells that have one.
+  ///
+  /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
+  /// `table_to_markdown` applies these on top of it. Entries are ordered by row and
+  /// column.
+  final List<TableCellAnnotation> cellAnnotations;
+
   const Table({
     required this.cells,
     required this.markdown,
@@ -19953,6 +20019,8 @@ class Table {
     this.tableId,
     required this.cellStyles,
     this.columns,
+    required this.hasHeader,
+    required this.cellAnnotations,
   });
 
   @override
@@ -19963,7 +20031,9 @@ class Table {
       boundingBox.hashCode ^
       tableId.hashCode ^
       cellStyles.hashCode ^
-      columns.hashCode;
+      columns.hashCode ^
+      hasHeader.hashCode ^
+      cellAnnotations.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -19976,7 +20046,9 @@ class Table {
           boundingBox == other.boundingBox &&
           tableId == other.tableId &&
           cellStyles == other.cellStyles &&
-          columns == other.columns;
+          columns == other.columns &&
+          hasHeader == other.hasHeader &&
+          cellAnnotations == other.cellAnnotations;
 }
 
 /// Individual table cell with content and optional styling.
@@ -20018,6 +20090,38 @@ class TableCell {
           rowSpan == other.rowSpan &&
           colSpan == other.colSpan &&
           isHeader == other.isHeader;
+}
+
+/// An inline annotation of a single table cell's text, located by grid position.
+///
+/// `annotation` holds byte offsets into `cells[row][col]`. See [`Table::cell_annotations`].
+class TableCellAnnotation {
+  /// Zero-indexed row of the annotated cell.
+  final PlatformInt64 row;
+
+  /// Zero-indexed column of the annotated cell.
+  final PlatformInt64 col;
+
+  /// The annotated byte range and its kind.
+  final TextAnnotation annotation;
+
+  const TableCellAnnotation({
+    required this.row,
+    required this.col,
+    required this.annotation,
+  });
+
+  @override
+  int get hashCode => row.hashCode ^ col.hashCode ^ annotation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TableCellAnnotation &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          col == other.col &&
+          annotation == other.annotation;
 }
 
 /// The paragraph style a single table cell's text carries, located by grid position.

@@ -11,7 +11,7 @@ use xberg::{ExtractionConfig, OutputFormat};
 fn byte_index_cells_span_their_eight_source_bit_columns() {
     let bytes = source_pdf();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         include_document_structure: true,
         output_format: OutputFormat::Html,

@@ -89,7 +89,7 @@ from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
     ocr=OcrConfig(backend="tesseract", language="eng"),
-    force_ocr=True,
+    ocr_mode="force",
 )
 
 output = await extract(ExtractInput(kind="uri", uri="scanned.pdf"), config)
@@ -163,7 +163,7 @@ config = ExtractionConfig(
             min_confidence=50.0,
         ),
     ),
-    force_ocr=False,
+    ocr_mode="auto",
     chunking=ChunkingConfig(
         max_chars=1000,
         max_overlap=200,

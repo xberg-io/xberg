@@ -297,7 +297,7 @@ Configuration precedence (highest to lowest):
 # Basic extraction settings
 use_cache = true
 enable_quality_processing = true
-force_ocr = false
+ocr_mode = { mode = "auto" }
 
 # OCR configuration
 [ocr]

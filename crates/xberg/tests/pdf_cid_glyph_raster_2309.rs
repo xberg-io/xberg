@@ -51,7 +51,11 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
         for force_ocr in [false, true] {
             let config = ExtractionConfig {
                 use_cache: false,
-                force_ocr,
+                ocr_mode: if force_ocr {
+                    xberg::OcrMode::Force
+                } else {
+                    xberg::OcrMode::Auto
+                },
                 output_format: OutputFormat::Plain,
                 pages: Some(PageConfig {
                     extract_pages: true,
@@ -196,12 +200,12 @@ fn single_page_automatic_ocr_keeps_native_text_when_type0_ink_is_missing() {
             helpers::extract_bytes_document_blocking(bytes, "application/pdf", config).unwrap()
         };
         let native = extract(&ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         });
         let automatic = extract(&config);
         let forced = extract(&ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config
         });
         assert_eq!(
@@ -254,7 +258,7 @@ fn mixed_automatic_ocr_of_redp5110_page_3_keeps_every_native_word() {
             &bytes,
             "application/pdf",
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..config.clone()
             },
         )
