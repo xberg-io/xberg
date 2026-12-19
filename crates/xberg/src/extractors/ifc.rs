@@ -280,12 +280,14 @@ fn decode_step_escapes(text: &str) -> String {
             if width == 4 {
                 let units: Vec<u16> = hex
                     .as_bytes()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter_map(|quad| u16::from_str_radix(std::str::from_utf8(quad).ok()?, 16).ok())
                     .collect();
                 out.extend(char::decode_utf16(units).map(|unit| unit.unwrap_or('\u{FFFD}')));
             } else {
-                out.extend(hex.as_bytes().chunks_exact(8).map(|group| {
+                out.extend(hex.as_bytes().as_chunks::<8>().0.iter().map(|group| {
                     std::str::from_utf8(group)
                         .ok()
                         .and_then(|digits| u32::from_str_radix(digits, 16).ok())

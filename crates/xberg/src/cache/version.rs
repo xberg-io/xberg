@@ -230,7 +230,6 @@
 /// Invalidate cached results from builds before the r2b extraction batch, whose output the batch changed (#4272). ~keep
 /// Invalidate cached chunks whose heading path was resolved at plain offsets in a Markdown rendering, and LLM results the provider rejected permanently (#4452, #4467). ~keep
 /// Invalidate cached tables with no `has_header` or `cell_annotations`, and PDFs whose ruled band without a header row had its first data row rendered as one (#4265). ~keep
-
 /// Invalidate cached PDFs whose AcroForm fields were stored without their page (#4349). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 128;
 
