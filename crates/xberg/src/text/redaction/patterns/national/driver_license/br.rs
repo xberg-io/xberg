@@ -11,11 +11,14 @@ use regex::Regex;
 
 pub(super) static CANDIDATE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[0-9]{11}\b").expect("br cnh regex compiles"));
 
+/// The matcher folds ASCII case only, so the capitals of accented keywords are spelled out.
 pub(super) const KEYWORDS: &[&str] = &[
     "CNH",
     "Carteira Nacional de Habilitação",
     "Carteira Nacional de Habilitacao",
     "habilitação",
+    "HABILITAÇÃO",
+    "CARTEIRA NACIONAL DE HABILITAÇÃO",
     "habilitacao",
     "carteira de motorista",
     "registro CNH",
@@ -63,5 +66,62 @@ mod tests {
         assert_eq!(found("CNH: 02650306461", "BR"), one("02650306461", "br.driver_license"));
         assert_eq!(found("Número 02650306461", "BR"), vec![]);
         assert_eq!(found("CNH: 02650306460", "BR"), vec![]);
+    }
+
+    // Vectors below are computed from the algorithm documented above, not from a DENATRAN specimen,
+    // so they share its "no specimen" caveat: they pin each branch of this implementation.
+    #[test]
+    fn accepts_a_first_remainder_of_ten_as_zero_with_the_second_sum_adjusted() {
+        // First weighted sum is 10 modulo 11; second sum is 6, so 6 + 11 - 2 = 15 gives 4.
+        assert!(validate("00000012304"));
+        assert!(!validate("00000012314"));
+        assert!(!validate("00000012305"));
+    }
+
+    #[test]
+    fn wraps_the_adjusted_second_sum_into_range() {
+        // Adjusted case with a second sum of 0: 0 + 11 - 2 = 9.
+        assert!(validate("00009812309"));
+        // Adjusted case with a second sum of 1: 1 + 11 - 2 = 10, which reads as 0.
+        assert!(validate("00002312300"));
+        assert!(!validate("00002312301"));
+    }
+
+    #[test]
+    fn reads_a_second_remainder_of_ten_as_zero_and_zero_remainders_as_they_are() {
+        // Unadjusted case with a second sum of 10.
+        assert!(validate("00000812390"));
+        assert!(!validate("00000812391"));
+        // Unadjusted case with a second sum of 0.
+        assert!(validate("00001012340"));
+    }
+
+    #[test]
+    fn an_eleven_digit_cpf_is_not_a_licence() {
+        assert_eq!(found("CPF 02650306461", "BR"), vec![]);
+        assert_eq!(found("CPF: 02650306461", "BR"), vec![]);
+    }
+
+    #[test]
+    fn each_brazilian_keyword_matches_in_either_case() {
+        for keyword in [
+            "CNH",
+            "cnh",
+            "Carteira Nacional de Habilitação",
+            "CARTEIRA NACIONAL DE HABILITAÇÃO",
+            "Carteira Nacional de Habilitacao",
+            "habilitação",
+            "HABILITAÇÃO",
+            "habilitacao",
+            "carteira de motorista",
+            "Carteira de Motorista",
+            "registro CNH",
+        ] {
+            assert_eq!(
+                found(&format!("{keyword}: 02650306461"), "BR"),
+                one("02650306461", "br.driver_license"),
+                "{keyword}"
+            );
+        }
     }
 }

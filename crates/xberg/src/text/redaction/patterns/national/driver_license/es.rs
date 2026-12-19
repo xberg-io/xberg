@@ -10,13 +10,17 @@ use regex::Regex;
 pub(super) static CANDIDATE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(?:[0-9]{8}|[XYZ][0-9]{7})-?[A-Z]\b").expect("es driver licence regex compiles"));
 
+/// The matcher folds ASCII case only, so the capitals of accented keywords are spelled out.
 pub(super) const KEYWORDS: &[&str] = &[
     "permiso de conducir",
     "permiso de conducción",
+    "PERMISO DE CONDUCCIÓN",
     "carnet de conducir",
     "carné de conducir",
+    "CARNÉ DE CONDUCIR",
     "licencia de conducir",
     "licencia de conducción",
+    "LICENCIA DE CONDUCCIÓN",
     "carnet de conductor",
 ];
 
@@ -80,6 +84,42 @@ mod tests {
             one("X1234567L", "es.driver_license")
         );
         assert_eq!(found("Referencia 12345678Z", "ES"), vec![]);
+    }
+
+    #[test]
+    fn each_spanish_keyword_matches_in_either_case() {
+        for keyword in [
+            "permiso de conducir",
+            "PERMISO DE CONDUCIR",
+            "Permiso de conducción",
+            "PERMISO DE CONDUCCIÓN",
+            "carnet de conducir",
+            "Carné de conducir",
+            "CARNÉ DE CONDUCIR",
+            "licencia de conducir",
+            "Licencia de conducción",
+            "LICENCIA DE CONDUCCIÓN",
+            "carnet de conductor",
+        ] {
+            assert_eq!(
+                found(&format!("{keyword}: 12345678Z"), "ES"),
+                one("12345678Z", "es.driver_license"),
+                "{keyword}"
+            );
+        }
+    }
+
+    #[test]
+    fn matches_the_hyphenated_dni_and_nie_forms() {
+        assert_eq!(
+            found("permiso de conducir 12345678-Z", "ES"),
+            one("12345678-Z", "es.driver_license")
+        );
+        assert_eq!(
+            found("permiso de conducir X1234567-L", "ES"),
+            one("X1234567-L", "es.driver_license")
+        );
+        assert_eq!(found("permiso de conducir 12345678-A", "ES"), vec![]);
     }
 
     #[test]

@@ -13,6 +13,11 @@ pub(super) static CANDIDATE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\b[A-Z9]{5} ?[0-9]{6} ?[A-Z9]{2}[0-9][A-Z]{2}\b").expect("gb driver number regex compiles")
 });
 
+/// The printed number: the sixteen characters, compact, followed by the two issue digits.
+pub(super) static CANDIDATE_WITH_ISSUE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b[A-Z9]{5}[0-9]{6}[A-Z9]{2}[0-9][A-Z]{2}[0-9]{2}\b").expect("gb printed driver number regex compiles")
+});
+
 pub(super) const KEYWORDS: &[&str] = &[
     "driving licence",
     "driving license",
@@ -51,10 +56,15 @@ pub(super) fn validate(raw: &str) -> bool {
         && (bytes[12].is_ascii_uppercase() || bytes[12] == b'9')
 }
 
+/// The printed form: a valid sixteen-character number and two issue digits.
+pub(super) fn validate_with_issue(raw: &str) -> bool {
+    raw.len() == 18 && validate(&raw[..16])
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{found, one};
-    use super::validate;
+    use super::{validate, validate_with_issue};
 
     #[test]
     fn accepts_a_full_number_a_padded_surname_and_a_spaced_form() {
@@ -98,5 +108,38 @@ mod tests {
     fn does_not_match_a_number_inside_a_longer_token_or_with_a_bad_date() {
         assert_eq!(found("XMORGA657054SM9IJ", "GB"), vec![]);
         assert_eq!(found("MORGA657324SM9IJ", "GB"), vec![]);
+    }
+
+    #[test]
+    fn matches_the_spaced_form_through_the_scanner() {
+        assert_eq!(
+            found("Licence MORGA 657054 SM9IJ issued.", "GB"),
+            one("MORGA 657054 SM9IJ", "gb.driver_license")
+        );
+        assert_eq!(
+            found("Licence MORGA657054 SM9IJ issued.", "GB"),
+            one("MORGA657054 SM9IJ", "gb.driver_license")
+        );
+    }
+
+    #[test]
+    fn the_printed_number_with_issue_digits_reports_only_the_sixteen_characters() {
+        assert!(validate_with_issue("MORGA657054SM9IJ01"));
+        assert!(!validate_with_issue("MORGA657324SM9IJ01"));
+        assert_eq!(
+            found("Driving licence MORGA657054SM9IJ01", "GB"),
+            one("MORGA657054SM9IJ", "gb.driver_license")
+        );
+        assert_eq!(
+            found("Licence MORGA657054SM9IJ 01", "GB"),
+            one("MORGA657054SM9IJ", "gb.driver_license")
+        );
+    }
+
+    #[test]
+    fn issue_digits_of_the_wrong_count_or_a_bad_date_do_not_match() {
+        assert_eq!(found("MORGA657054SM9IJ0", "GB"), vec![]);
+        assert_eq!(found("MORGA657054SM9IJ012", "GB"), vec![]);
+        assert_eq!(found("MORGA657324SM9IJ01", "GB"), vec![]);
     }
 }

@@ -9,14 +9,7 @@ use regex::Regex;
 pub(super) static CANDIDATE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[A-Z][A-Z0-9][0-9]{7}[A-Z]\b").expect("it driver licence regex compiles"));
 
-pub(super) const KEYWORDS: &[&str] = &[
-    "patente",
-    "patente di guida",
-    "numero patente",
-    "n. patente",
-    "driving licence",
-    "driving license",
-];
+pub(super) const KEYWORDS: &[&str] = &["patente", "patente di guida", "numero patente", "n. patente"];
 
 pub(super) fn validate(raw: &str) -> bool {
     let bytes = raw.as_bytes();
@@ -50,5 +43,22 @@ mod tests {
         assert_eq!(found("Codice RM1234567A", "IT"), vec![]);
         assert_eq!(found("Patente RM12345678A", "IT"), vec![]);
         assert_eq!(found("Patente RM1111111A", "IT"), vec![]);
+    }
+
+    #[test]
+    fn each_italian_keyword_matches_in_either_case() {
+        for keyword in ["patente", "PATENTE", "Patente di guida", "Numero patente", "N. patente"] {
+            assert_eq!(
+                found(&format!("{keyword}: RM1234567A"), "IT"),
+                one("RM1234567A", "it.driver_license"),
+                "{keyword}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_english_licence_words_do_not_match() {
+        assert_eq!(found("Driving licence RM1234567A", "IT"), vec![]);
+        assert_eq!(found("Driving license RM1234567A", "IT"), vec![]);
     }
 }

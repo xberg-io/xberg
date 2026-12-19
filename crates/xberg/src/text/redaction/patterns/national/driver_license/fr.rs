@@ -6,14 +6,14 @@ use regex::Regex;
 pub(super) static CANDIDATE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{12}\b").expect("fr driver licence regex compiles"));
 
+/// French terms only, with the accented capital spelled out because the matcher folds ASCII case.
 pub(super) const KEYWORDS: &[&str] = &[
     "permis de conduire",
     "numéro de permis",
+    "NUMÉRO DE PERMIS",
     "numero de permis",
     "n° de permis",
     "no de permis",
-    "driving licence",
-    "driving license",
 ];
 
 pub(super) fn validate(raw: &str) -> bool {
@@ -42,5 +42,36 @@ mod tests {
         assert_eq!(found("Commande 123456789012", "FR"), vec![]);
         assert_eq!(found("Permis de conduire 111111111111", "FR"), vec![]);
         assert_eq!(found("Permis de conduire 12345678901", "FR"), vec![]);
+    }
+
+    #[test]
+    fn each_french_keyword_matches_in_either_case() {
+        for keyword in [
+            "permis de conduire",
+            "PERMIS DE CONDUIRE",
+            "Numéro de permis",
+            "NUMÉRO DE PERMIS",
+            "numero de permis",
+            "N° de permis",
+            "N° DE PERMIS",
+            "No de permis",
+        ] {
+            assert_eq!(
+                found(&format!("{keyword} : 123456789012"), "FR"),
+                one("123456789012", "fr.driver_license"),
+                "{keyword}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_english_licence_words_do_not_match() {
+        for text in [
+            "Driving licence 123456789012",
+            "Driving license 123456789012",
+            "Licence number 123456789012",
+        ] {
+            assert_eq!(found(text, "FR"), vec![], "{text}");
+        }
     }
 }
