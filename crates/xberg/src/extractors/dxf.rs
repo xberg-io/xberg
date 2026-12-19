@@ -759,6 +759,8 @@ fn parse_binary_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
                 break;
             }
             BinaryNext::UnknownCode(code) => {
+                // The record before the unknown code is complete, unlike one cut inside a value.
+                parser.finish_record();
                 parser.pending = None;
                 parser.summary.warnings.push(format!(
                     "Binary DXF holds group code {code}, whose value size is unknown; reading stopped there"
