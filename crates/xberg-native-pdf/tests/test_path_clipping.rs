@@ -225,7 +225,10 @@ fn stroke_whose_width_reaches_into_the_clip_is_kept() {
 fn stroke_whose_width_misses_the_clip_is_dropped() {
     // A 1 pt horizontal stroke at y=51 spans y=50.5..51.5, completely outside y=0..50.
     let paths = paths_of(b"0 0 50 50 re W n 1 w 10 51 m 40 51 l S\n");
-    assert!(paths.is_empty(), "expected stroke outside clip to be dropped, got {paths:?}");
+    assert!(
+        paths.is_empty(),
+        "expected stroke outside clip to be dropped, got {paths:?}"
+    );
 }
 
 #[test]
@@ -235,7 +238,11 @@ fn page_clip_survives_an_inner_q_pair() {
         let paths = paths_of(content.as_bytes());
         assert_eq!(paths.len(), 1, "{operator}");
         let bbox = paths[0].bbox;
-        assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 10.0, 100.0, 100.0), "{operator}");
+        assert_eq!(
+            (bbox.x, bbox.y, bbox.width, bbox.height),
+            (10.0, 10.0, 100.0, 100.0),
+            "{operator}"
+        );
     }
 }
 
@@ -251,5 +258,36 @@ fn malformed_re_with_missing_operands_produces_empty_clip() {
     // identical to a valid zero-area `10 0 0 0 re`, which per ISO 32000 §8.5.4 clips
     // subsequent paths to empty.
     let paths = paths_of(b"10 re W n 0 0 100 100 re f\n");
-    assert!(paths.is_empty(), "expected zero-area clip from malformed `re` to hide fill, got {paths:?}");
+    assert!(
+        paths.is_empty(),
+        "expected zero-area clip from malformed `re` to hide fill, got {paths:?}"
+    );
+}
+
+#[test]
+fn form_with_unbalanced_q_does_not_leak_clip() {
+    let paths = paths_with_form("/Fm Do 0 0 100 100 re f", "0 0 10 10 re W n q");
+    assert_eq!(heights(&paths), [100.0]);
+}
+
+#[test]
+fn form_with_extra_q_does_not_pop_caller_clip() {
+    let paths = paths_with_form("q 0 0 50 50 re W n /Fm Do 0 0 100 100 re f Q", "Q Q 0 0 100 100 re f");
+    assert_eq!(heights(&paths), [50.0, 50.0]);
+}
+
+#[test]
+fn miter_join_stroke_reaching_into_the_clip_is_kept() {
+    // Centerline y=55..56 with a 2 pt width ends 1 pt short of the clip, but a miter spike at the
+    // 50,56 corner can reach it, so the default miter join keeps the path and a round join does not.
+    let miter = paths_of(b"0 0 50 50 re W n 2 w 10 55 m 30 55 l 50 56 l S\n");
+    assert_eq!(miter.len(), 1, "{miter:?}");
+    let round = paths_of(b"0 0 50 50 re W n 2 w 1 j 10 55 m 30 55 l 50 56 l S\n");
+    assert!(round.is_empty(), "{round:?}");
+}
+
+#[test]
+fn clip_pending_discarded_by_restore() {
+    let paths = paths_of(b"0 0 10 10 re W q Q n 0 0 100 100 re f\n");
+    assert_eq!(heights(&paths), [100.0]);
 }

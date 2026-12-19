@@ -1028,7 +1028,7 @@ impl PdfDocument {
         };
 
         state_stack.save();
-        extractor.save_clip();
+        let clip_frame = extractor.enter_form_clip();
 
         if extractor.has_current_path() {
             extractor.end_path();
@@ -1235,7 +1235,7 @@ impl PdfDocument {
 
         state_stack.restore();
         extractor.update_from_path_state(state_stack.current());
-        extractor.restore_clip();
+        extractor.leave_form_clip(clip_frame);
 
         extractor.pop_xobject();
 
