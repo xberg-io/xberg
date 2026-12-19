@@ -1086,3 +1086,23 @@ fn an_exponent_at_the_ink_edge_of_a_padded_base_reads_as_its_superscript() {
     unmeasured[0].lines[0].segments[0].set_ink_x_range(None);
     assert_eq!(raised(unmeasured), Vec::<String>::new());
 }
+
+/// A kept boundary holds the first segment of the paragraph after it, not only the last segment of the
+/// paragraph before it: the same paragraph is not kept apart from a different one that follows it.
+#[test]
+fn a_kept_boundary_names_both_paragraphs_it_lies_between() {
+    let page = vec![
+        segment("first paragraph", 40.0, 90.0, 700.0, 11.0),
+        segment("second paragraph", 40.0, 90.0, 600.0, 11.0),
+        segment("third paragraph", 40.0, 90.0, 500.0, 11.0),
+    ];
+    let gaps = compute_paragraph_gap_ys(&page);
+    let paragraphs = blocks_to_paragraphs(page, &[(11.0, None)], &gaps);
+    assert_eq!(paragraphs.len(), 3, "three paragraphs far apart");
+    let last_of_first = paragraphs[0].lines[0].segments.last().expect("a segment");
+    let first_of_second = paragraphs[1].lines[0].segments.first().expect("a segment");
+    let kept = [RowBreak::between(last_of_first, first_of_second)];
+
+    assert!(keeps_apart(&kept, &paragraphs[0], &paragraphs[1]));
+    assert!(!keeps_apart(&kept, &paragraphs[0], &paragraphs[2]));
+}

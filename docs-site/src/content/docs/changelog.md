@@ -261,6 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a list of words set beside another list, a side note and a cell of a diagram are no longer read as one paragraph with the column next to them. A paragraph at the foot of a column runs on into the next column only when the next column starts at least a font size above that foot and a wrapped line of the paragraph ran out of room (#4549).
 - **pdf:** `extract_paths` honours the `W` and `W*` clipping operators: path bounding boxes are intersected with the clip's bounding box, and paths with nothing visible are dropped (#4519).
 - **pdf:** a CMYK ICC profile whose first `A2B0` table qcms cannot read as a 4-input, 3-output `mft1` or `mft2` table, such as an `mAB` or `mBA` table, gets no transform and falls back to the device conversion, so a debug build no longer aborts on it (#4518, #4526).
 - **pdf:** a Form XObject with an unbalanced `q` or an extra `Q` no longer leaks its clip to the page or pops the caller's clip, `Q` drops a clip queued by a pending `W`, and a mitered stroke whose join reaches into the clip is kept. A non-rectangular clip counts as its bounding box (#4534).
