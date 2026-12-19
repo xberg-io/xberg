@@ -913,6 +913,7 @@ impl OcrBackend for CancellingBackend {
 /// The first stage of a two-stage pipeline cancels the extraction during the fallback for the
 /// whole document. A typed cancellation stops the extraction (#3175) rather than returning the
 /// native text with an OCR failure record.
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn a_cancelled_whole_document_fallback_returns_cancelled() {

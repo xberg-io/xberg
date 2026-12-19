@@ -107,6 +107,7 @@ fn page_limit_applies_when_extract_pages_is_disabled() {
     );
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[tokio::test]
 async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
     use xberg::cancellation::CancellationToken;

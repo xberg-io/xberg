@@ -821,6 +821,7 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
     });
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 fn should_leave_no_scope_after_cancellation() {
     run_extraction_test(async {

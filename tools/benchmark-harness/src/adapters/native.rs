@@ -7,7 +7,7 @@ use super::layout_failures::layout_failure_in_document;
 
 use crate::adapter::FrameworkAdapter;
 use crate::adapters::subprocess::SubprocessAdapter;
-use crate::extract_xberg_file;
+use crate::extract_xberg_file_with_options;
 use crate::monitoring::{ResourceMonitor, ResourceStats};
 use crate::types::{
     BatchCapability, BatchEntryPoint, BatchTimingScope, BenchmarkResult, ErrorKind, FrameworkCapabilities,
@@ -680,15 +680,16 @@ impl FrameworkAdapter for NativeAdapter {
     ) -> Result<BenchmarkResult> {
         let file_size = std::fs::metadata(file_path).map_err(Error::Io)?.len();
 
-        let mut config = self.extraction_config_for(force_ocr, ocr_language);
+        let config = self.extraction_config_for(force_ocr, ocr_language);
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        config.cancel_token = Some(cancel_token.clone());
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
 
         let start = Instant::now();
 
         let extraction_start = Instant::now();
 
-        let timed_result = tokio::time::timeout(timeout, extract_xberg_file(file_path, &config)).await;
+        let timed_result =
+            tokio::time::timeout(timeout, extract_xberg_file_with_options(file_path, &config, &options)).await;
         let timed_out = timed_result.is_err();
         let extraction_result = match timed_result {
             Ok(inner) => inner.map_err(|e| Error::Benchmark(format!("Extraction failed: {}", e))),
@@ -772,9 +773,9 @@ impl FrameworkAdapter for NativeAdapter {
         if file_paths.is_empty() {
             return Ok(Vec::new());
         }
-        let mut config = self.config.clone();
+        let config = self.config.clone();
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        config.cancel_token = Some(cancel_token.clone());
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
         let inputs = build_batch_inputs(file_paths, force_ocr, ocr_languages, &config)?;
 
         reject_zero_timeout(timeout, &cancel_token)?;
@@ -787,7 +788,11 @@ impl FrameworkAdapter for NativeAdapter {
 
         let start = Instant::now();
 
-        let timed_result = tokio::time::timeout(timeout, self.engine.extract_batch(inputs, &config)).await;
+        let timed_result = tokio::time::timeout(
+            timeout,
+            self.engine.extract_batch_with_options(inputs, &config, &options),
+        )
+        .await;
         let timed_out = timed_result.is_err();
         // Keep the whole envelope: output.errors carries per-input failures (with
         // their original index) that must not be dropped, or successful results
