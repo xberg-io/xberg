@@ -251,7 +251,9 @@ fn should_keep_an_exponent_before_a_subscript_that_starts_after_it() {
         stack_seg("E", 100.0, 8.67, 11.96, 100.0),
         stack_seg("n", 109.37, 5.14, 7.97, 104.34),
         stack_seg("C", 114.31, 4.98, 9.96, 97.01),
-        stack_seg("tail", 130.0, 20.0, 11.96, 100.0),
+        // The tail sits 5.7pt after the stack. At 10pt or more it would be a column to the right, and a
+        // tail on the baseline of the stack does not rise a font size above it, so it would not join.
+        stack_seg("tail", 125.0, 20.0, 11.96, 100.0),
     ];
     let (text, runs) = marked_script_runs(segments);
     assert!(text.replace(' ', "").starts_with("EnC"), "{text:?}");
