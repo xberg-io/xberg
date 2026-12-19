@@ -34,7 +34,8 @@ Chosen option: "A handwritten ISO 10303-21 lexer shared by IFC and STEP; GML thr
 * An IFC root entity is recognised by shape (a keyword starting `IFC`, a 22-character first string and a name at the third position), not by a table of the EXPRESS hierarchy, so entities of schemas newer than the reader are still named.
 * `crates/xberg/src/extractors/gml.rs` reads GML 2, 3.1 and 3.2 with `roxmltree` after the XML extractor's streaming parse has enforced depth and entity limits; it reports reference systems, the first envelope, feature types and counts, geometry types and a bounded feature table, and keeps the file's text nodes beside the summary as `gpx.rs` does. A document is typed as GML (`application/gml+xml`) when its root is in the GML namespace or is a `FeatureCollection` that binds `gml` to it.
 * Bounds: input above `max_content_size` is rejected; 5,000,000 instances are read and the rest counted; 500,000 names, property sets and properties are kept; parameter lists nest to 32 levels with an iterative resynchronisation after a failure; 100,000 values per instance; strings are cut at 4,096 bytes; listings hold 1,000 rows. A malformed instance is skipped with a processing warning and a truncated file keeps what was read.
-* Out of scope: DWG, as decided in ADR-0027. Binary DXF is read by the DXF extractor over its existing entity layer, and IGES by a handwritten fixed-column reader (`.igs`, `.iges`, `model/iges`), as ADR-0027 planned.
+* Binary DXF is read by the DXF extractor over its existing entity layer, as ADR-0027 planned. IGES, which ADR-0027 deferred as low demand, is read by a handwritten fixed-column reader (`.igs`, `.iges`, `model/iges`) bounded like the DXF reader: entity, record, text and section caps, each ending in a warning.
+* Out of scope: DWG, as decided in ADR-0027.
 
 This amends ADR-0027, whose point 3 left IFC and STEP undecided.
 
