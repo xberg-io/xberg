@@ -7,11 +7,27 @@ use crate::core::config::OcrConfig;
 use crate::plugins::Plugin;
 use crate::types::ExtractedDocument;
 use async_trait::async_trait;
+use bytes::Bytes;
 use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(not(feature = "tokio-runtime"))]
 use crate::XbergError;
+
+/// Share a rendered raster with an [`OcrBackend::process_image_owned`] call without copying it.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
+    struct Shared(Arc<Vec<u8>>);
+    impl AsRef<[u8]> for Shared {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_slice()
+        }
+    }
+    Bytes::from_owner(Shared(Arc::clone(data)))
+}
 
 /// OCR backend types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
@@ -298,12 +314,12 @@ pub trait OcrBackend: Plugin {
     /// copying the image buffer.
     ///
     /// Excluded from the polyglot binding surface: it is an owned-buffer perf
-    /// override whose `Arc<Vec<u8>>` parameter has no binding representation, and
+    /// override whose `Bytes` parameter has no binding representation, and
     /// foreign backends satisfy the trait through [`Self::process_image`] via this
     /// default delegation.
     #[cfg_attr(alef, alef(skip))]
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
-        self.process_image(image_bytes.as_slice(), config).await
+    async fn process_image_owned(&self, image_bytes: Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
+        self.process_image(&image_bytes[..], config).await
     }
 
     /// Process a file and extract text via OCR.

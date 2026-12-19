@@ -37,7 +37,9 @@ pub(super) async fn retry(
     retry_order_read(baseline, backend.name(), cancel, || async {
         let mut config = config.clone();
         config.tesseract_config.get_or_insert_default().psm = Some(3);
-        backend.process_image_owned(raster, &config).await
+        backend
+            .process_image_owned(crate::plugins::shared_image_bytes(&raster), &config)
+            .await
     })
     .await
 }

@@ -450,7 +450,11 @@ async fn retry_with(
     let (selected, adopted) = tracing::Instrument::instrument(
         read_if_better(
             cancel,
-            async || paddle.process_image_owned(bytes, &config).await,
+            async || {
+                paddle
+                    .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
+                    .await
+            },
             primary,
             &thresholds,
         ),

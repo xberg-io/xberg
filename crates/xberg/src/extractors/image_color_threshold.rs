@@ -79,7 +79,9 @@ pub(super) async fn retry(
                 .tesseract_config
                 .get_or_insert_with(Default::default)
                 .thresholding_method = 2;
-            backend.process_image_owned(Arc::clone(&bytes), &config).await
+            backend
+                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
+                .await
         },
         primary,
     )

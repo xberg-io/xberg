@@ -455,7 +455,7 @@ async fn read_mask(
         ..Default::default()
     });
     super::enable_image_ocr_elements(&mut config, true);
-    let evidence = backend.process_image_owned(Arc::new(bytes), &config).await?;
+    let evidence = backend.process_image_owned(bytes::Bytes::from(bytes), &config).await?;
     Ok(certify_words(&evidence, mask))
 }
 

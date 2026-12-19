@@ -2870,7 +2870,7 @@ async fn process_whole_image_ocr(
     } else {
         std::borrow::Cow::Borrowed(effective_config)
     };
-    let primary_bytes = std::sync::Arc::clone(&image_bytes);
+    let primary_bytes = crate::plugins::shared_image_bytes(&image_bytes);
     #[cfg(feature = "ocr")]
     let primary = match standalone.table_rows {
         Some(tesseract) => {
@@ -2930,7 +2930,7 @@ async fn process_whole_image_ocr(
     } else {
         sparse_image_ocr_fallback_config(effective_config.as_ref())
     };
-    let fallback_bytes = std::sync::Arc::clone(&image_bytes);
+    let fallback_bytes = crate::plugins::shared_image_bytes(&image_bytes);
     #[cfg(feature = "ocr")]
     let fallback_result = match standalone.sparse_retry.filter(|_| standard_retry) {
         // The retry would only decode the image to be refused, and its failure keeps the primary. ~keep
@@ -7658,7 +7658,7 @@ mod tests {
                 enable_image_ocr_elements(&mut effective, true);
                 let image = std::sync::Arc::new(image);
                 let baseline = backend
-                    .process_image_owned(std::sync::Arc::clone(&image), &effective)
+                    .process_image_owned(crate::plugins::shared_image_bytes(&image), &effective)
                     .await
                     .expect("PSM 11 baseline must complete");
                 let selected = process_whole_image_ocr_with_sparse_retry(

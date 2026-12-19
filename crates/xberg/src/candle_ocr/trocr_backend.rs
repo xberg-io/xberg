@@ -256,10 +256,11 @@ impl OcrBackend for TrocrBackend {
             1,
             u64::try_from(image_bytes.len()).unwrap_or(u64::MAX),
         )?;
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let options = Self::parse_options(config)?;
         let variant = options.variant.unwrap_or(self.variant);
@@ -328,7 +329,7 @@ impl OcrBackend for TrocrBackend {
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
-        self.process_image_owned(Arc::new(bytes), config).await
+        self.process_image_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, lang: &str) -> bool {
