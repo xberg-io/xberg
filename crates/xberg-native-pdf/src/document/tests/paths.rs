@@ -571,27 +571,31 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
         (
             format!("{bottom} q 0 0 612 792 re W* n Q {rect} EMC"),
             Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
         ),
-        (rect.to_owned(), None),
+        (rect.to_owned(), None, 1),
         (
             format!("/Artifact << /Type /Pagination /Attached [/Top] >> BDC {rect} EMC"),
             None,
+            1,
         ),
         (
             format!("/Artifact << /Type /Pagination /Subtype /Footer >> BDC {rect} EMC"),
             None,
+            1,
         ),
-        (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None),
-        (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None),
-        (format!("{bottom} {rect}"), None),
-        (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None),
-        (format!("/OC BMC {bottom} {rect} EMC EMC"), None),
+        (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None, 1),
+        (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None, 0),
+        (format!("{bottom} {rect}"), None, 1),
+        (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None, 1),
+        (format!("/OC BMC {bottom} {rect} EMC EMC"), None, 1),
         (
             format!("/OC /Unresolved BDC EMC {bottom} {rect} EMC"),
             Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
         ),
     ];
-    for (stream, expected) in cases {
+    for (stream, expected, expected_normal_paths) in cases {
         let document = pagination_separator_test_doc("4 0 R", stream.as_bytes(), "");
         assert_eq!(
             document.bottom_pagination_separator_bounds(0).unwrap(),
@@ -599,8 +603,10 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
             "{stream}"
         );
         let normal_paths = document.extract_paths(0).unwrap();
-        assert_eq!(normal_paths.len(), 1, "{stream}");
-        assert!(normal_paths[0].artifact_type.is_none(), "{stream}");
+        assert_eq!(normal_paths.len(), expected_normal_paths, "{stream}");
+        for path in &normal_paths {
+            assert!(path.artifact_type.is_none(), "{stream}");
+        }
     }
 }
 

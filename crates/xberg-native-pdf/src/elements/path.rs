@@ -12,7 +12,10 @@ use crate::layout::Color;
 /// This represents vector graphics such as lines, curves, and shapes.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PathContent {
-    /// Bounding box of the path
+    /// Bounding box of the path, intersected with the active PDF clipping
+    /// region when extracted. `operations` retain the original unclipped
+    /// page-space geometry, so `bbox` may be tighter than the points in
+    /// `operations`.
     pub bbox: Rect,
     /// Path operations
     pub operations: Vec<PathOperation>,
