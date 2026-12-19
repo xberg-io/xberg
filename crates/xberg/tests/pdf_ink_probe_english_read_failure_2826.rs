@@ -9,7 +9,7 @@ mod helpers;
 use helpers::pdf_picture::{PicturePlacement, with_full_page_picture};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -75,7 +75,6 @@ fn a_layer_over_a_picture_the_english_read_fails_on_is_read_as_a_scan() {
             ..Default::default()
         }),
         ocr: Some(OcrConfig::default()),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     };
     let flyer = with_full_page_picture(GENUINE_ARABIC, PicturePlacement::Background);

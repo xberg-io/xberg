@@ -53,15 +53,15 @@ pub(crate) fn render_selected_pages_for_ocr(
 pub(super) fn open_pdf_for_page_ocr(
     content: &bytes::Bytes,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    open_pdf_for_page_ocr_limited(content, None)
+    open_pdf_for_page_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn open_pdf_for_page_ocr_limited(
     content: &bytes::Bytes,
-    limit: Option<usize>,
+    reopen: &crate::pdf::native::PdfReopen,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc = crate::pdf::native::open_page_prefix(content.clone(), limit).map_err(|e| crate::XbergError::Parsing {
+    let doc = reopen.open(content.clone()).map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to open PDF for rendering: {}", e),
         source: None,
     })?;
@@ -109,9 +109,9 @@ pub(super) struct PreRenderedPageGeometry {
 pub(super) fn pre_rendered_page_geometry(
     content: &bytes::Bytes,
     page_count: usize,
-    limit: Option<usize>,
+    reopen: &crate::pdf::native::PdfReopen,
 ) -> PreRenderedPageGeometry {
-    match crate::pdf::native::open_page_prefix(content.clone(), limit) {
+    match reopen.open(content.clone()) {
         Ok(doc) => PreRenderedPageGeometry {
             rotations: crate::pdf::render::get_page_rotations(&doc, page_count),
             dimensions_pt: (0..page_count).map(|page| page_dimensions_pt(&doc, page)).collect(),
@@ -164,23 +164,23 @@ pub(super) fn pre_rendered_page_source_dpi(
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 #[cfg(test)]
 pub(super) fn open_pdf_for_full_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
-    open_pdf_for_full_ocr_limited(content, None)
+    open_pdf_for_full_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn open_pdf_for_full_ocr_limited(
     content: &bytes::Bytes,
-    limit: Option<usize>,
+    reopen: &crate::pdf::native::PdfReopen,
 ) -> crate::Result<FullPdfRenderState> {
-    let (document, count, rotations) = open_pdf_for_full_ocr_unshared(content, limit)?;
+    let (document, count, rotations) = open_pdf_for_full_ocr_unshared(content, reopen)?;
     Ok((std::sync::Arc::new(document), count, rotations))
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn open_pdf_for_full_ocr_unshared(
     content: &bytes::Bytes,
-    limit: Option<usize>,
+    reopen: &crate::pdf::native::PdfReopen,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc = crate::pdf::native::open_page_prefix(content.clone(), limit).map_err(|e| crate::XbergError::Parsing {
+    let doc = reopen.open(content.clone()).map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to open PDF for OCR streaming: {:?}", e),
         source: None,
     })?;
@@ -545,7 +545,7 @@ pub(super) async fn recover_image_xobjects(
     let verdict = super::scoring::ocr_recognition_noise_decision(
         &outcome.text,
         &thresholds,
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         outcome.mean_confidence,
     );
     // A dimension-clamped render is illegible by construction (the clamp leaves a handful of
@@ -1060,11 +1060,11 @@ pub(super) async fn recover_page_text_from_image_xobjects(
 pub(super) fn fallback_render_document<'a>(
     memo: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_limit: Option<usize>,
+    page_reopen: &crate::pdf::native::PdfReopen,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
     memo.get_or_insert_with(|| {
         let bytes = content?;
-        match open_pdf_for_full_ocr_unshared(bytes, page_limit) {
+        match open_pdf_for_full_ocr_unshared(bytes, page_reopen) {
             Ok((doc, _, _)) => Some(doc),
             Err(error) => {
                 tracing::debug!("force_ocr fallback: reopening the PDF for XObject recovery failed: {error}");
@@ -1091,10 +1091,10 @@ pub(super) fn whole_page_raster_for_ocr_page(
     lazy_pdf_render_state: Option<&FullPdfRenderState>,
     fallback_pdf_state: &mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_limit: Option<usize>,
+    page_reopen: &crate::pdf::native::PdfReopen,
     page_idx: usize,
 ) -> bool {
-    ocr_page_document(lazy_pdf_render_state, fallback_pdf_state, content, page_limit)
+    ocr_page_document(lazy_pdf_render_state, fallback_pdf_state, content, page_reopen)
         .is_some_and(|doc| crate::pdf::scan_detect::full_page_raster_density(doc, page_idx).is_some())
 }
 
@@ -1114,12 +1114,12 @@ pub(super) fn single_block_for_ocr_page(
     lazy_pdf_render_state: Option<&FullPdfRenderState>,
     fallback_pdf_state: &mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_limit: Option<usize>,
+    page_reopen: &crate::pdf::native::PdfReopen,
     page_idx: usize,
 ) -> bool {
     let listed = single_block_pages.is_some_and(|pages| u32::try_from(page_number).is_ok_and(|n| pages.contains(&n)));
     listed
-        && !ocr_page_document(lazy_pdf_render_state, fallback_pdf_state, content, page_limit)
+        && !ocr_page_document(lazy_pdf_render_state, fallback_pdf_state, content, page_reopen)
             .is_some_and(|doc| crate::pdf::scan_detect::carries_scan_raster(doc, page_idx))
 }
 
@@ -1130,11 +1130,11 @@ fn ocr_page_document<'a>(
     lazy_pdf_render_state: Option<&'a FullPdfRenderState>,
     fallback_pdf_state: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_limit: Option<usize>,
+    page_reopen: &crate::pdf::native::PdfReopen,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
     match lazy_pdf_render_state {
         Some((doc, _, _)) => Some(doc),
-        None => fallback_render_document(fallback_pdf_state, content, page_limit),
+        None => fallback_render_document(fallback_pdf_state, content, page_reopen),
     }
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]

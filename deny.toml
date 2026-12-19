@@ -160,6 +160,7 @@ skip = [
   { crate = "toml_datetime@0.7.5+spec-1.1.0", reason = "via toml" },
   { crate = "tower-http@0.6.11", reason = "via reqwest, tower-http" },
   { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "via getrandom, mio" },
+  { crate = "walkdir@3.1.1", reason = "via tract-linalg, tract-nnef and the e2e harness; the rest of the graph is on 2.5" },
   { crate = "weezl@0.1.12", reason = "via gif, tiff" },
   { crate = "windows-link@0.2.1", reason = "via backtrace, chrono, jiff, jni and others" },
   { crate = "windows-sys@0.48.0", reason = "via colored (xet-runtime)" },

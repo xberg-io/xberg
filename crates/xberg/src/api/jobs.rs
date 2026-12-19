@@ -253,7 +253,7 @@ impl JobStore {
     /// Return the cancellation token of a pending or running job.
     ///
     /// Pass the returned token's clone to the extraction call (via
-    /// `ExtractionConfig::cancel_token`) so it observes cancellation at its
+    /// `ExtractOptions::with_cancel`) so it observes cancellation at its
     /// next checkpoint.
     pub fn cancellation_token(&self, job_id: &str) -> Option<CancellationToken> {
         self.active.lock().get(job_id).map(|job| job.token.clone())

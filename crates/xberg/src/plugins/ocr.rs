@@ -7,11 +7,27 @@ use crate::core::config::OcrConfig;
 use crate::plugins::Plugin;
 use crate::types::ExtractedDocument;
 use async_trait::async_trait;
+use bytes::Bytes;
 use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(not(feature = "tokio-runtime"))]
 use crate::XbergError;
+
+/// Share a rendered raster with an [`OcrBackend::process_image_owned`] call without copying it.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
+    struct Shared(Arc<Vec<u8>>);
+    impl AsRef<[u8]> for Shared {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_slice()
+        }
+    }
+    Bytes::from_owner(Shared(Arc::clone(data)))
+}
 
 /// OCR backend types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
@@ -37,7 +53,7 @@ pub enum OcrBackendType {
 /// scale was once applied unconditionally to sceptre's output and rejected every page of a
 /// 16-page document, emptying it. This descriptor exists so gating code can ask a backend what
 /// its number means instead of assuming.
-// `Default` is `Uncalibrated`, matching `OcrBackend::confidence_semantics`'s trait default
+// `Default` is `Uncalibrated`, matching `OcrCapabilities::default`'s `confidence_semantics`
 // exactly. It reinforces that invariant rather than competing with it: the one value it is
 // never safe to fall back to is `Legibility`, which would let an undeclared backend inherit
 // Tesseract's gate threshold. `serde` and `Default` are required because the `Legibility`
@@ -63,12 +79,11 @@ pub enum ConfidenceSemantics {
 ///
 /// Rotated-page handling is a backend capability, not a universal guarantee. An A/B run this
 /// session against `/Rotate 270` scanned pages showed the three handled cases genuinely differ:
-/// Tesseract reconstructs correct reading order on a sideways raster outright; PaddleOCR
-/// recognises the rotated text correctly (it warps each detected quad upright before running
-/// recognition) but leaves its block list in raw raster `(y, x)` order, so the caller must
-/// reorder; sceptre produces character garbage on the same sideways raster and only reads
-/// correctly once the page is rendered upright first. A caller that skips an upright-render step
-/// for a backend that actually needs one gets silent garbage, not an error.
+/// a `SelfCorrecting` backend reconstructs correct reading order on a sideways raster outright;
+/// a `RecognisesRotatedText` backend recognises rotated text correctly but leaves its block list
+/// in raw raster `(y, x)` order, so the caller or backend must reorder; `RequiresUpright`
+/// backends (including Tesseract, PaddleOCR, and sceptre) need the page rendered upright first,
+/// because a sideways raster produces garbled output or silent garbage rather than an error.
 ///
 /// # Only one variant is discriminated (#657)
 ///
@@ -83,18 +98,17 @@ pub enum ConfidenceSemantics {
 /// `RecognisesRotatedText`'s actual remedy is not this enum. The block-order fix is the
 /// `backend_options["page_rotation_degrees"]` hint injected by
 /// `ocr_config_with_page_rotation_hint` (`crate::extractors::pdf::ocr`) **unconditionally, for
-/// every backend**, which `PaddleOcrBackend::process_image` reads back
-/// (`page_rotation_degrees_from_backend_options` -> `residual_rotation_for_reorder` ->
-/// `reorder_blocks_for_page_rotation`, `crate::paddle_ocr::backend`) and applies internally.
-/// Declaring `RecognisesRotatedText` therefore changes nothing on its own; a backend in that
-/// class must also read the hint. Conversely, gating that hint on this enum would remove a
-/// field from Tesseract's `OcrConfig` and hence from the OCR cache key
-/// (`hash(image + language + config)`), invalidating every cached page — do not do it without
-/// its own A/B.
+/// every backend**. A backend declaring `RecognisesRotatedText` must read that hint and reorder
+/// its blocks internally; declaring `RecognisesRotatedText` changes nothing on its own.
+/// (`PaddleOcrBackend` previously used this pattern, but now declares `RequiresUpright` so the
+/// PDF OCR pipeline pre-rotates `/Rotate`d pages upright before recognition.) Conversely, gating
+/// that hint on this enum would remove a field from Tesseract's `OcrConfig` and hence from the
+/// OCR cache key (`hash(image + language + config)`), invalidating every cached page — do not do
+/// it without its own A/B.
 ///
 /// # PDF-route-only
 ///
-/// Only the PDF OCR routes call `OcrBackend::page_orientation_handling` (the `--force-ocr`
+/// Only the PDF OCR routes read `OcrCapabilities::page_orientation_handling` (the `--force-ocr`
 /// route via `extract_with_ocr` and the scanned-pages route via `extract_mixed_ocr_native`).
 /// The raw-image route (`crate::extractors::image`) never calls it: there is no `/Rotate` to
 /// consult, and orientation there is handled by the PP-LCNet document-orientation classifier
@@ -103,7 +117,7 @@ pub enum ConfidenceSemantics {
 /// # Cost of the default
 ///
 /// The trait default is `RequiresUpright` (deliberately the least capable option, see
-/// [`OcrBackend::page_orientation_handling`]). A backend that does not declare therefore pays,
+/// [`OcrCapabilities::page_orientation_handling`]). A backend that does not declare therefore pays,
 /// on every page with `/Rotate != 0`, a re-encode plus rotation of the raster in
 /// `upright_raster_for_backend` and a bounding-box round-trip back through
 /// `undo_upright_raster_correction`. That is the safe direction to be wrong in, but it is not
@@ -114,7 +128,7 @@ pub enum ConfidenceSemantics {
 // `serde_json::from_str::<PageOrientationHandling>(&json)` and falls back to `Default::default()`
 // on an uninitialised vtable slot, a failing host callback, or a null result. Whether a variant
 // carries a payload makes no difference to that. `RequiresUpright` is the default so it matches
-// `OcrBackend::page_orientation_handling`'s trait default exactly. ~keep
+// `OcrCapabilities::default`'s `page_orientation_handling` exactly. ~keep
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 pub enum PageOrientationHandling {
     /// Reconstructs reading order regardless of page rotation — safe to hand a
@@ -126,6 +140,39 @@ pub enum PageOrientationHandling {
     /// Requires an upright raster; rotated text produces garbage.
     #[default]
     RequiresUpright,
+}
+
+/// What an [`OcrBackend`] can do beyond plain text recognition, returned by
+/// [`OcrBackend::capabilities`].
+///
+/// Every field defaults to the least capable and least trusting value: a backend that declares
+/// nothing is treated as one that detects no tables, has no document-level path, emits plain
+/// text, reports an [`ConfidenceSemantics::Uncalibrated`] confidence and needs an upright raster
+/// ([`PageOrientationHandling::RequiresUpright`]).
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct OcrCapabilities {
+    /// The backend detects and extracts tables.
+    pub table_detection: bool,
+    /// The backend has an optimized document-level path ([`OcrBackend::process_document`]).
+    ///
+    /// PDF extraction uses it only when both effective page margins are zero; nonzero margins
+    /// require per-page image processing so geometry can be filtered correctly.
+    pub document_processing: bool,
+    /// The backend emits structured markdown (tables, headings, lists) in one pass, so downstream
+    /// layout reconstruction is skipped. Classical OCR backends return plain text per detected
+    /// region; end-to-end VLM backends (PaddleOCR-VL, GOT-OCR 2.0) set this.
+    pub emits_structured_markdown: bool,
+    /// How the backend's page-level confidence must be interpreted. The default is deliberately
+    /// not [`ConfidenceSemantics::Legibility`]: a backend that reports *some* number is not
+    /// thereby safe to gate on, and a threshold calibrated for one backend's scale must not be
+    /// inherited silently. Override only after validating that the number tracks legibility.
+    pub confidence_semantics: ConfidenceSemantics,
+    /// How the backend copes with a page raster whose text is not upright. The default is
+    /// deliberately the least capable option; override only after validating the backend on a
+    /// rotated page. See [`PageOrientationHandling`].
+    pub page_orientation_handling: PageOrientationHandling,
 }
 
 /// Trait for OCR backend plugins.
@@ -300,12 +347,12 @@ pub trait OcrBackend: Plugin {
     /// copying the image buffer.
     ///
     /// Excluded from the polyglot binding surface: it is an owned-buffer perf
-    /// override whose `Arc<Vec<u8>>` parameter has no binding representation, and
+    /// override whose `Bytes` parameter has no binding representation, and
     /// foreign backends satisfy the trait through [`Self::process_image`] via this
     /// default delegation.
     #[cfg_attr(alef, alef(skip))]
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
-        self.process_image(image_bytes.as_slice(), config).await
+    async fn process_image_owned(&self, image_bytes: Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
+        self.process_image(&image_bytes[..], config).await
     }
 
     /// Process a file and extract text via OCR.
@@ -435,56 +482,100 @@ pub trait OcrBackend: Plugin {
         self.supports_language(language)
     }
 
-    /// Optional: Check if the backend supports table detection.
+    /// Declare what this backend can do beyond plain text recognition.
     ///
-    /// Defaults to `false`. Override if your backend can detect and extract tables.
+    /// Defaults to [`OcrCapabilities::default`], the least capable and least trusting answer for
+    /// every field. Override it to set only the fields that differ, for example
+    /// `OcrCapabilities { table_detection: true, ..Default::default() }`.
+    ///
+    /// The default reads the per-capability hooks below, which exist only so a plugin written in
+    /// another language against the five-method API keeps working: the generated bridges bind the
+    /// old method names and inherit this default, which maps them. Rust backends override this
+    /// method instead, and Rust callers read it: the hooks of a built-in backend return the
+    /// defaults.
+    ///
+    /// Excluded from the polyglot binding surface: a generated host interface would require it, so
+    /// every existing plugin would stop compiling.
+    #[cfg_attr(alef, alef(skip))]
+    #[allow(deprecated)]
+    fn capabilities(&self) -> OcrCapabilities {
+        OcrCapabilities {
+            table_detection: self.supports_table_detection(),
+            document_processing: self.supports_document_processing(),
+            emits_structured_markdown: self.emits_structured_markdown(),
+            confidence_semantics: self.confidence_semantics(),
+            page_orientation_handling: self.page_orientation_handling(),
+        }
+    }
+
+    /// Host-language compatibility hook for [`OcrCapabilities::table_detection`]; Rust backends
+    /// override [`OcrBackend::capabilities`] instead.
+    #[cfg_attr(not(alef), doc(hidden))]
+    #[cfg_attr(
+        not(alef),
+        deprecated(
+            since = "2.0.0",
+            note = "read `capabilities()`, which every built-in backend overrides"
+        )
+    )]
     fn supports_table_detection(&self) -> bool {
-        false
+        OcrCapabilities::default().table_detection
     }
 
-    /// Check if the backend supports direct document-level processing (e.g. for PDFs).
-    ///
-    /// Defaults to `false`. Override if the backend has optimized document processing.
-    /// PDF extraction uses this optimized path only when both effective page margins
-    /// are zero; nonzero margins require per-page image processing so geometry can be
-    /// filtered correctly.
+    /// Host-language compatibility hook for [`OcrCapabilities::document_processing`]; Rust
+    /// backends override [`OcrBackend::capabilities`] instead.
+    #[cfg_attr(not(alef), doc(hidden))]
+    #[cfg_attr(
+        not(alef),
+        deprecated(
+            since = "2.0.0",
+            note = "read `capabilities()`, which every built-in backend overrides"
+        )
+    )]
     fn supports_document_processing(&self) -> bool {
-        false
+        OcrCapabilities::default().document_processing
     }
 
-    /// Declare that this backend emits structured markdown directly (tables, headings, lists)
-    /// and downstream layout reconstruction should be skipped.
-    ///
-    /// Defaults to `false` — classical OCR backends (Tesseract, PaddleOCR classical) return
-    /// plain text per detected region. End-to-end VLM backends (PaddleOCR-VL, GOT-OCR 2.0)
-    /// emit markdown in one forward pass and should override this to `true`.
+    /// Host-language compatibility hook for [`OcrCapabilities::emits_structured_markdown`]; Rust
+    /// backends override [`OcrBackend::capabilities`] instead.
+    #[cfg_attr(not(alef), doc(hidden))]
+    #[cfg_attr(
+        not(alef),
+        deprecated(
+            since = "2.0.0",
+            note = "read `capabilities()`, which every built-in backend overrides"
+        )
+    )]
     fn emits_structured_markdown(&self) -> bool {
-        false
+        OcrCapabilities::default().emits_structured_markdown
     }
 
-    /// Declare how this backend's reported page-level confidence must be interpreted.
-    ///
-    /// Defaults to [`ConfidenceSemantics::Uncalibrated`]. This default is deliberately the
-    /// least trusting option, not [`ConfidenceSemantics::Legibility`]: a new backend that
-    /// reports *some* confidence number is not thereby safe to gate on, and defaulting to
-    /// `Legibility` would let the next backend silently inherit a threshold calibrated for a
-    /// different backend's scale — exactly the failure this type exists to prevent (see the
-    /// type's doc comment). Override this only after validating that the reported number
-    /// tracks legibility on a known scale.
+    /// Host-language compatibility hook for [`OcrCapabilities::confidence_semantics`]; Rust
+    /// backends override [`OcrBackend::capabilities`] instead.
+    #[cfg_attr(not(alef), doc(hidden))]
+    #[cfg_attr(
+        not(alef),
+        deprecated(
+            since = "2.0.0",
+            note = "read `capabilities()`, which every built-in backend overrides"
+        )
+    )]
     fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Uncalibrated
+        OcrCapabilities::default().confidence_semantics
     }
 
-    /// Declare how this backend copes with a page raster whose text is not upright.
-    ///
-    /// Defaults to [`PageOrientationHandling::RequiresUpright`]. This default is deliberately
-    /// the least capable option, not [`PageOrientationHandling::SelfCorrecting`]: a new backend
-    /// must not silently inherit Tesseract's ability to reconstruct reading order on a rotated
-    /// raster and then quietly emit garbage the first time it faces one (see the type's doc
-    /// comment for the measured A/B behind this). Override this only after validating the
-    /// backend's actual behaviour on a rotated page.
+    /// Host-language compatibility hook for [`OcrCapabilities::page_orientation_handling`]; Rust
+    /// backends override [`OcrBackend::capabilities`] instead.
+    #[cfg_attr(not(alef), doc(hidden))]
+    #[cfg_attr(
+        not(alef),
+        deprecated(
+            since = "2.0.0",
+            note = "read `capabilities()`, which every built-in backend overrides"
+        )
+    )]
     fn page_orientation_handling(&self) -> PageOrientationHandling {
-        PageOrientationHandling::RequiresUpright
+        OcrCapabilities::default().page_orientation_handling
     }
 
     /// Process a document file directly via OCR.
@@ -582,6 +673,34 @@ pub fn register_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<()> {
     let mut registry = registry.write();
 
     registry.register(backend)
+}
+
+/// Register an OCR backend, replacing and shutting down any backend of the same name.
+///
+/// [`register_ocr_backend`] overwrites a backend of the same name without calling its
+/// `shutdown()`. Use this function to swap a backend, for example to override a built-in one
+/// such as `"tesseract"`, and release the old one's resources.
+///
+/// The new backend is validated and initialized first; if that fails, the previous backend stays
+/// registered. If the displaced backend's `shutdown()` fails, the new backend is already
+/// registered and the error is returned.
+///
+/// # Returns
+///
+/// `Ok(true)` when a backend was replaced, `Ok(false)` when the name was not registered.
+///
+/// # Errors
+///
+/// - `XbergError::Validation` - Invalid backend name (empty or contains whitespace)
+/// - Any error from the new backend's `initialize()` or the displaced backend's `shutdown()`
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<bool> {
+    use crate::plugins::registry::get_ocr_backend_registry;
+
+    let registry = get_ocr_backend_registry();
+    let mut registry = registry.write();
+
+    registry.replace(backend)
 }
 
 /// Unregister an OCR backend by name.

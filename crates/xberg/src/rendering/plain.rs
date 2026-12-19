@@ -235,23 +235,31 @@ fn render_text_plain(elem: &InternalElement, depth: u16, out: &mut String, last_
     if matches!(elem.kind, ElementKind::Paragraph) || (is_heading && depth > 0) {
         out.push_str(&"  ".repeat(depth as usize));
     }
-    out.push_str(&elem.text);
     if is_heading {
+        out.push_str(&elem.text_with_source_label());
         append_heading_attributes_plain(elem, out);
         out.push('\n');
     } else {
+        out.push_str(&elem.text);
         out.push_str("\n\n");
     }
 }
 
 fn append_heading_attributes_plain(elem: &InternalElement, out: &mut String) {
+    use crate::types::internal::{
+        LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE,
+    };
+
     let Some(attrs) = elem.public_attributes() else { return };
     let mut filtered: Vec<_> = attrs
         .iter()
         .filter(|(key, value)| {
             !key.starts_with("xmlns")
                 && !value.is_empty()
-                && key.as_str() != crate::types::internal::STYLE_NAME_ATTRIBUTE
+                && !matches!(
+                    key.as_str(),
+                    STYLE_NAME_ATTRIBUTE | LIST_ITEM_SOURCE_LABEL_ATTRIBUTE | SOURCE_HEADING_LEVEL_ATTRIBUTE
+                )
         })
         .collect();
     filtered.sort_by_key(|(key, _)| key.as_str());

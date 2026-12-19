@@ -309,7 +309,6 @@ pub fn test_config_with_ocr() -> xberg::core::config::ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }
@@ -357,6 +356,14 @@ impl xberg::plugins::Plugin for FixedLineRenderer {
 impl xberg::plugins::Renderer for FixedLineRenderer {
     fn render_result(&self, _result: &ExtractedDocument) -> Result<String> {
         Ok(self.line.to_string())
+    }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            paragraph_text: false,
+            picture_text: false,
+            page_content: false,
+        }
     }
 }
 

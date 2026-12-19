@@ -738,7 +738,7 @@ mod tests {
                 max_content_size: 10,
                 ..Default::default()
             }),
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             pdf_options: Some(crate::core::config::PdfConfig {
                 passwords: Some(vec!["secret".to_string()]),
                 extract_metadata: false,

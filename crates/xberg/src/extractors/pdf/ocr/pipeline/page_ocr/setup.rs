@@ -67,7 +67,9 @@ pub(super) async fn prepare<'a>(
         {
             page_ocr_hints
                 .as_ref()
-                .filter(|_| config.force_ocr && has_layout_detections && base_ocr_config.auto_rotate.is_none())
+                .filter(|_| {
+                    config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none()
+                })
                 .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
         }
         #[cfg(not(feature = "pdf"))]
@@ -151,7 +153,7 @@ pub(super) async fn prepare<'a>(
         && forced_khmer_retry_allowed(config, base_ocr_config);
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     let forced_khmer_supplements = ahash::AHashMap::new();
-    let backend_confidence_semantics = backend.confidence_semantics();
+    let backend_confidence_semantics = backend.capabilities().confidence_semantics;
     // Owned up front: the per-page summaries below outlive the borrow-heavy OCR loop, and
     // the backend that actually produced a page is part of what `ocr_confidence` reports. ~keep
     let backend_name = backend.name().to_string();
@@ -162,13 +164,13 @@ pub(super) async fn prepare<'a>(
     // Only meaningful with the `pdf` feature: without it there is no `/Rotate` to correct for
     // (`page_rotation_degrees` is always `0` below), so nothing reads this in that build.
     #[cfg(feature = "pdf")]
-    let orientation_handling = backend.page_orientation_handling();
+    let orientation_handling = backend.capabilities().page_orientation_handling;
 
     let structured_ocr_config;
     let ocr_config = {
         let cfg = ensure_elements_enabled(base_ocr_config);
         #[cfg(all(feature = "ocr", feature = "layout-detection"))]
-        let cfg = if layout_detections.is_some() || backend.emits_structured_markdown() {
+        let cfg = if layout_detections.is_some() || backend.capabilities().emits_structured_markdown {
             inject_layout_config_to_backend(&cfg, config)
         } else {
             cfg
@@ -178,9 +180,9 @@ pub(super) async fn prepare<'a>(
     };
 
     #[cfg(not(feature = "layout-detection"))]
-    let supports_doc = backend.supports_document_processing();
+    let supports_doc = backend.capabilities().document_processing;
     #[cfg(feature = "layout-detection")]
-    let supports_doc = backend.supports_document_processing() && layout_detections.is_none();
+    let supports_doc = backend.capabilities().document_processing && layout_detections.is_none();
 
     #[cfg(feature = "pdf")]
     let page_margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
@@ -277,7 +279,7 @@ pub(super) async fn prepare<'a>(
     #[cfg(feature = "pdf")]
     let lazy_pdf_render_state = if !use_document_processing && images.is_none() {
         content
-            .map(|bytes| open_pdf_for_full_ocr_limited(bytes, pdf_page_limit(config)))
+            .map(|bytes| open_pdf_for_full_ocr_limited(bytes, &pdf_reopen(config)))
             .transpose()?
     } else {
         None
@@ -362,7 +364,7 @@ pub(super) async fn prepare<'a>(
     // only when it rendered the pages itself (#1753).
     #[cfg(feature = "pdf")]
     let external_image_page_geometry: Option<PreRenderedPageGeometry> = if images.is_some() {
-        content.map(|c| pre_rendered_page_geometry(c, total_pages, pdf_page_limit(config)))
+        content.map(|c| pre_rendered_page_geometry(c, total_pages, &pdf_reopen(config)))
     } else {
         None
     };
@@ -591,6 +593,8 @@ pub(super) async fn prepare<'a>(
     // Opened on first blank page only; see `fallback_render_document`.
     #[cfg(feature = "pdf")]
     let fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
+    #[cfg(feature = "pdf")]
+    let page_reopen = pdf_reopen(config);
 
     // Judged per page just before the OCR text is accepted, so a drawing page contributes
     // nothing instead of contributing invented words. See `is_ocr_recognition_noise`.
@@ -720,6 +724,8 @@ pub(super) async fn prepare<'a>(
         external_image_page_geometry,
         #[cfg(feature = "pdf")]
         fallback_pdf_state,
+        #[cfg(feature = "pdf")]
+        page_reopen,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",

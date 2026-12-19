@@ -707,7 +707,7 @@ pub(super) fn retain_unreadable_script_pages(
     let Some(route) = route(ocr) else {
         return Vec::new();
     };
-    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
+    let document = match super::pdf_reopen(config).open(content.clone()) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped: the PDF could not be opened to check for pictures");
@@ -860,7 +860,7 @@ pub(super) fn native_script_pages(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let Ok(document) = crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) else {
+    let Ok(document) = super::pdf_reopen(config).open(content.clone()) else {
         return Vec::new();
     };
     candidates

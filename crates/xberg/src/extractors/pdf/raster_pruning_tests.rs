@@ -152,7 +152,7 @@ async fn ocr_input_sizes(
 
     let content = bytes::Bytes::from(one_page_pdf());
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: name.to_string(),
@@ -269,7 +269,7 @@ async fn ocr_renders_its_own_page_when_the_gate_skipped_it() {
 /// model.
 async fn rasters_around_release(mut config: ExtractionConfig) -> (usize, usize) {
     config.use_layout_for_markdown = true;
-    config.disable_ocr = true;
+    config.ocr_mode = crate::OcrMode::Disabled;
     config.use_cache = false;
     RASTERS_AROUND_RELEASE.set(None);
 

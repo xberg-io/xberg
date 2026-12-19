@@ -185,7 +185,7 @@ fn render_pdf(bytes: &[u8], dpi: u32, security_limits: &SecurityLimits) -> Resul
             &document,
             page_idx,
             Some(dpi as i32),
-            Some(security_limits),
+            Some(security_limits.max_content_size),
         )
         .map_err(|e| RasterizeError::Pdf(format!("failed to render page {}: {e}", page_idx + 1)))?;
 

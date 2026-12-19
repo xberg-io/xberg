@@ -77,7 +77,7 @@ async fn run_vlm_ocr(model: &str, api_key: String) {
             vlm_config: Some(llm(model, api_key)),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
     let result = extract_uri_document(HELLO_PNG, None, &config)
@@ -237,7 +237,7 @@ async fn test_vlm_fallback_always_routes_to_vlm() {
             vlm_config: Some(llm("openai/gpt-4o-mini", api_key)),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         extraction_timeout_secs: Some(300),
         ..Default::default()
     };
@@ -272,7 +272,7 @@ async fn test_vlm_fallback_on_low_quality() {
             vlm_config: Some(llm("openai/gpt-4o-mini", api_key)),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         extraction_timeout_secs: Some(300),
         ..Default::default()
     };
@@ -312,7 +312,7 @@ async fn test_vlm_fallback_disabled_does_not_call_llm() {
             vlm_config: None,
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         extraction_timeout_secs: Some(300),
         ..Default::default()
     };

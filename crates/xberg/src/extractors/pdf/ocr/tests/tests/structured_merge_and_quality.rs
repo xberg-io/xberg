@@ -1174,8 +1174,11 @@ async fn test_process_document_propagation() {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             panic!("Should not call process_image");
         }
-        fn supports_document_processing(&self) -> bool {
-            true
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: true,
+                ..Default::default()
+            }
         }
         async fn process_document(&self, path: &Path, _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             assert!(path.to_string_lossy().contains("test.pdf"));
@@ -1399,8 +1402,11 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 

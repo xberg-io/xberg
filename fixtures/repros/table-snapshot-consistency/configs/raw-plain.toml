@@ -1,5 +1,5 @@
 use_cache = false
-disable_ocr = true
+ocr_mode = { mode = "disabled" }
 enable_quality_processing = false
 include_document_structure = false
 output_format = "plain"

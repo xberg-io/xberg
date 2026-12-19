@@ -81,7 +81,10 @@ pub(crate) async fn embed_via_llm<T: AsRef<str>>(
     };
 
     let response = client.embed(request).await.map_err(|e| {
-        crate::XbergError::embedding(format!("LLM embedding request failed (model={}): {e}", config.model))
+        crate::XbergError::embedding_with_source(
+            format!("LLM embedding request failed (model={}): {e}", config.model),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
     })?;
 
     let usage = super::usage::extract_usage_from_embedding(&response, "embeddings");

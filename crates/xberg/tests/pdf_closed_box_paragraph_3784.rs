@@ -40,7 +40,7 @@ fn a_label_beside_a_closed_box_table_stays_on_the_page() {
     }
     let book = std::fs::read(get_test_file_path(BOOK)).unwrap();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

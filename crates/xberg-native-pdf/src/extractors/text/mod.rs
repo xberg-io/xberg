@@ -12,6 +12,7 @@ use crate::content::graphics_state::{GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
 use crate::content::parse_and_execute_text_only;
 use crate::content::parse_content_stream;
+use crate::content::parser::parse_and_execute_text_only_with_fonts;
 use crate::error::Result;
 use crate::extract_log_debug;
 use crate::fonts::FontInfo;
@@ -1052,7 +1053,9 @@ pub(crate) fn is_monospace_font(font_name: &str) -> bool {
         "consolas",
         "menlo",
         "fira code", // does NOT match "Fira Sans" (proportional) ~keep
+        "firacode",
         "source code",
+        "sourcecode",
         "inconsolata",
         "cmtt", // pdfTeX Computer Modern Typewriter ~keep
         "texgyrecursor",
@@ -2926,6 +2929,7 @@ mod clustering;
 mod font_provenance;
 mod marked_content;
 mod operators;
+pub(crate) use operators::ext_g_state_font;
 mod ordering_snap;
 mod redraw;
 mod run;

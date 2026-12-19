@@ -90,8 +90,7 @@ function buildExtractionConfig(outputFormat: XbergOutputFormat, options: IDataOb
 
   const config: Writable<ExtractionConfig> = {
     outputFormat,
-    forceOcr: enableOcr ? options.forceOcr === true : false,
-    disableOcr: !enableOcr,
+    ocrMode: { mode: !enableOcr ? "disabled" : options.forceOcr === true ? "force" : "auto" },
     enableQualityProcessing: options.enableQualityProcessing === true,
   };
 

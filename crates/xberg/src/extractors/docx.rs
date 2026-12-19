@@ -9,10 +9,11 @@ use crate::extraction::office_metadata;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
-use crate::types::internal::{InternalDocument, STYLE_NAME_ATTRIBUTE};
+use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::{
-    DocxMetadata, FormatMetadata, Metadata, PageBoundary, PageContent, PageInfo, PageStructure, PageUnitType, Table,
+    DocxMetadata, FormatMetadata, GridCell, Metadata, PageBoundary, PageContent, PageInfo, PageStructure, PageUnitType,
+    Table, TableGrid,
 };
 use ahash::AHashMap;
 use async_trait::async_trait;
@@ -185,11 +186,29 @@ fn build_internal_document(
                         open_list_count = 0;
                     }
                     let heading_idx = (!text.trim().is_empty()).then(|| {
-                        let idx = builder.push_heading(level, &text, Some(current_page), None);
+                        let heading = builder.push_heading(level, &text, Some(current_page), None);
                         if !annotations.is_empty() {
-                            builder.set_annotations(idx, annotations.clone());
+                            builder.set_annotations(heading, annotations.clone());
                         }
-                        idx
+                        if let Some(label) = doc.list_labels.get(idx) {
+                            builder.set_list_item_source_label(heading, label.as_str());
+                        }
+                        // `level` stops at 6; Word goes to 9. A `Title` style keeps level 1 whatever
+                        // outline level it inherits, so it was not capped.
+                        if level == 6
+                            && let Some(source_level) = paragraph
+                                .style
+                                .as_deref()
+                                .and_then(|s| doc.resolve_outline_level(s))
+                                .filter(|outline| (6..=8).contains(outline))
+                        {
+                            builder.merge_attribute(
+                                heading,
+                                SOURCE_HEADING_LEVEL_ATTRIBUTE,
+                                (source_level + 1).to_string(),
+                            );
+                        }
+                        heading
                     });
                     heading_idx.or_else(|| push_formulas(&mut builder, &math_formulas, current_page))
                 } else if is_quote_style {
@@ -383,7 +402,9 @@ fn build_internal_document(
                     ),
                 };
                 if !cells.is_empty() {
-                    let element_index = builder.push_annotated_table(
+                    let element_index = push_docx_table(
+                        &mut builder,
+                        grid_table,
                         &cells,
                         annotations,
                         &converted.cell_styles,
@@ -601,6 +622,92 @@ fn attach_word_list_labels(document: &mut InternalDocument, labels: &AHashMap<u3
     }
 }
 
+/// Push `table`'s converted grid. A cell's paragraphs are separate lines, and a merged table keeps
+/// its spans in a retained grid, which the document structure and HTML output read.
+#[allow(clippy::too_many_arguments)] // ~keep: the arguments of `push_annotated_table` and the source table
+fn push_docx_table(
+    builder: &mut InternalDocumentBuilder,
+    table: &crate::extraction::docx::parser::Table,
+    cells: &[Vec<String>],
+    annotations: crate::rendering::table_math::EncodedCellAnnotations,
+    cell_styles: &[crate::types::TableCellStyle],
+    columns: Option<Vec<String>>,
+    page: Option<u32>,
+    markdown: Option<String>,
+) -> u32 {
+    let spans = table.merged_cell_spans();
+    // A retained grid is used only when every row has its width, and a source row can be shorter.
+    let padded;
+    let cells = if spans.is_some() {
+        let width = cells.iter().map(Vec::len).max().unwrap_or(0);
+        padded = cells
+            .iter()
+            .map(|row| {
+                let mut row = row.clone();
+                row.resize(width, String::new());
+                row
+            })
+            .collect::<Vec<_>>();
+        padded.as_slice()
+    } else {
+        cells
+    };
+    let grid = spans.map(|spans| merged_table_grid(&spans, cells, cell_styles, columns.as_deref()));
+    let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page, markdown);
+    if cells.iter().flatten().any(|cell| cell.contains('\n')) {
+        builder.merge_attribute(
+            element_index,
+            crate::types::internal::HARD_LINE_BREAKS_ATTRIBUTE,
+            String::new(),
+        );
+    }
+    if let Some(grid) = grid {
+        let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
+        builder.merge_attribute(
+            element_index,
+            crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE,
+            encoded,
+        );
+    }
+    element_index
+}
+
+fn merged_table_grid(
+    spans: &[crate::extraction::docx::parser::CellSpan],
+    cells: &[Vec<String>],
+    cell_styles: &[crate::types::TableCellStyle],
+    columns: Option<&[String]>,
+) -> TableGrid {
+    // `columns` is the header row's text, so this is `Table::has_header_row`. ~keep
+    let has_header_row = columns.is_some_and(|columns| columns.iter().any(|column| !column.trim().is_empty()));
+    let mut styles: AHashMap<(u32, u32), &crate::types::TableCellStyle> = AHashMap::with_capacity(cell_styles.len());
+    for style in cell_styles {
+        styles.entry((style.row, style.col)).or_insert(style);
+    }
+    let grid_cells = spans
+        .iter()
+        .map(|span| {
+            let style = styles.get(&(span.row, span.col)).copied();
+            GridCell {
+                content: cells[span.row as usize][span.col as usize].clone(),
+                row: span.row,
+                col: span.col,
+                row_span: span.row_span,
+                col_span: span.col_span,
+                is_header: span.row == 0 && has_header_row,
+                bbox: None,
+                heading_level: style.and_then(|style| style.heading_level),
+                style_name: style.and_then(|style| style.style_name.clone()),
+            }
+        })
+        .collect();
+    TableGrid {
+        rows: cells.len() as u32,
+        cols: cells.first().map_or(0, Vec::len) as u32,
+        cells: grid_cells,
+    }
+}
+
 /// Push a header's or footer's paragraphs and tables (#85 — headers/footers now
 /// parse tables via the shared body element loop, where they previously couldn't).
 fn push_header_footer_content(
@@ -625,7 +732,7 @@ fn push_header_footer_content(
             crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
         if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{annotations:?}")) {
             let columns = table.declares_header_row().then(|| cells[0].clone());
-            let idx = builder.push_annotated_table(&cells, annotations, &[], columns, None, None);
+            let idx = push_docx_table(builder, table, &cells, annotations, &[], columns, None, None);
             builder.set_layer(idx, layer);
         }
     }
@@ -4300,6 +4407,29 @@ mod tests {
             result.images.is_none(),
             "Images should be None when extraction is disabled"
         );
+    }
+
+    #[test]
+    fn should_keep_a_multi_paragraph_cell_on_one_markdown_row() {
+        use crate::extraction::docx::parser::{Paragraph, Run, Table as DocxTable, TableCell, TableRow};
+
+        let paragraphs = ["One", "Two"]
+            .map(|text| {
+                let mut paragraph = Paragraph::new();
+                paragraph.add_run(Run::new(text.to_string()));
+                paragraph
+            })
+            .to_vec();
+        let mut table = DocxTable::new();
+        table.rows.push(TableRow {
+            cells: vec![TableCell {
+                paragraphs,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        assert_eq!(table.to_markdown(), "| One<br>Two |\n| ---------- |");
     }
 
     #[test]

@@ -38,7 +38,7 @@ pub(crate) fn embedded_gap_placement(
     )?;
     let fonts = simple_font_resources(doc, page_index)?;
     let (name, bbox) = last_opaque_panel(&bytes, |font| fonts.contains_key(font))?;
-    if doc.get_page_content_data(page_index).ok()? != bytes {
+    if *doc.get_page_content_shared(page_index).ok()? != bytes {
         return None;
     }
     drop(bytes);

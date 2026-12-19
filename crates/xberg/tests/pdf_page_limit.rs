@@ -107,6 +107,7 @@ fn page_limit_applies_when_extract_pages_is_disabled() {
     );
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[tokio::test]
 async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
     use xberg::cancellation::CancellationToken;
@@ -688,8 +689,11 @@ fn truncated_pdf_only_sends_the_first_render_to_ocr() {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn supports_document_processing(&self) -> bool {
-            true
+        fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+            xberg::plugins::OcrCapabilities {
+                document_processing: true,
+                ..Default::default()
+            }
         }
         async fn process_document(&self, _: &std::path::Path, _: &OcrConfig) -> Result<ExtractedDocument> {
             panic!("a truncated extraction must not send the original document to OCR");
@@ -704,8 +708,8 @@ fn truncated_pdf_only_sends_the_first_render_to_ocr() {
     let backend = Arc::new(RecordingBackend(AtomicUsize::new(0)));
     register_ocr_backend(backend.clone()).unwrap();
     let mut cfg = config("native");
-    cfg.disable_ocr = false;
-    cfg.force_ocr = true;
+    cfg.ocr_mode = xberg::OcrMode::Auto;
+    cfg.ocr_mode = xberg::OcrMode::Force;
     cfg.ocr = Some(OcrConfig {
         backend: backend.name().into(),
         ..Default::default()

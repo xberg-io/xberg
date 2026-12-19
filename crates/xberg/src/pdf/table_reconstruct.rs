@@ -53,7 +53,7 @@ const FOOTER_MIN_ALPHA_PERCENT: usize = 70;
 const NUMERIC_COLUMN_MIN_NUMERIC_PERCENT: usize = 60;
 
 #[cfg(feature = "pdf")]
-use super::hierarchy::SegmentData;
+use super::hierarchy::{SegmentData, has_oblique_overlay};
 #[cfg(feature = "pdf")]
 use super::structure::lines::{leading_opener_touches, segments_are_touching, trailing_marker_touches};
 
@@ -211,8 +211,9 @@ struct RotationLift {
 #[cfg(feature = "pdf")]
 fn rotation_lifts_for_page(segments: &[SegmentData], page_height: f32) -> Vec<RotationLift> {
     let mut lifts: Vec<RotationLift> = Vec::new();
+    let overlay = has_oblique_overlay(segments);
     for seg in segments {
-        if seg.is_unrotated() {
+        if seg.is_unrotated() || (overlay && seg.is_oblique()) {
             continue;
         }
         let (advance, cross) = seg.upright_origin();
@@ -269,10 +270,54 @@ pub(crate) fn page_has_lifted_rotation_frame(segments: &[SegmentData], page_heig
         .any(|lift| lift.advance_offset > 0.0 || lift.top_offset > 0.0)
 }
 
+/// The page-space box of a table whose words come from turned text.
+///
+/// `frame` is the box as computed from the words, which lie in the turned run's lifted upright
+/// frame rather than on the page. Returns `None` when unrotated words make up most of what `frame`
+/// holds, or no single rotation does: the caller's own box then stands.
+#[cfg(feature = "pdf")]
+pub(crate) fn turned_table_page_box(
+    segments: &[SegmentData],
+    page_height: f32,
+    frame: &crate::types::BoundingBox,
+) -> Option<crate::types::BoundingBox> {
+    let lifts = rotation_lifts_for_page(segments, page_height);
+    let (image_top, image_bottom) = (f64::from(page_height) - frame.y1, f64::from(page_height) - frame.y0);
+    let mut rotations = Vec::new();
+    for segment in segments {
+        // Text well off every quarter turn, a diagonal watermark, is no table's text: it has no
+        // say in where the table lies. A skewed text layer stays within ten degrees. ~keep
+        if (10.0..=80.0).contains(&segment.rotation_degrees.rem_euclid(90.0)) {
+            continue;
+        }
+        let (advance_offset, top_offset) = lift_for_rotation(&lifts, segment.rotation_degrees);
+        for word in split_segment_to_words_lifted(segment, page_height, advance_offset, top_offset) {
+            let x = f64::from(word.left) + f64::from(word.width) / 2.0;
+            let y = f64::from(word.top) + f64::from(word.height) / 2.0;
+            if x >= frame.x0 && x <= frame.x1 && y >= image_top && y <= image_bottom {
+                rotations.push(segment.rotation_degrees);
+            }
+        }
+    }
+    let degrees = crate::pdf::hierarchy::majority_rotation(rotations)?;
+    let (advance_offset, top_offset) = lift_for_rotation(&lifts, degrees);
+    let (advance_offset, top_offset) = (f64::from(advance_offset), f64::from(top_offset));
+    let lifted = crate::types::BoundingBox {
+        x0: frame.x0 - advance_offset,
+        y0: frame.y0 + top_offset,
+        x1: frame.x1 - advance_offset,
+        y1: frame.y1 + top_offset,
+    };
+    Some(crate::pdf::hierarchy::turn_box(&lifted, degrees))
+}
+
 /// Convert a page's segments to word-level `HocrWord`s for table extraction.
 ///
 /// Splits multi-word segments into individual words with proportional bounding
 /// boxes, ensuring each word can be independently matched to table cells.
+///
+/// The oblique segments of a page whose other text outweighs them give no words (see
+/// [`has_oblique_overlay`]).
 ///
 /// GH#1358: before per-segment conversion, computes each rotation's page-wide
 /// lift (see [`rotation_lifts_for_page`]) so a rotated table's columns/rows
@@ -290,9 +335,15 @@ pub(crate) fn project_segment_words(
     sources: Option<&mut Vec<Option<usize>>>,
 ) -> Vec<HocrWord> {
     let lifts = rotation_lifts_for_page(segments, page_height);
+    let overlay = has_oblique_overlay(segments);
     let per_segment_words: Vec<Vec<HocrWord>> = segments
         .iter()
         .map(|seg| {
+            // An overlaid watermark is never a table cell. Its empty group keeps the
+            // segment indices `sources` reports. ~keep
+            if overlay && seg.is_oblique() {
+                return Vec::new();
+            }
             let (advance_offset, top_offset) = lift_for_rotation(&lifts, seg.rotation_degrees);
             split_segment_to_words_lifted(seg, page_height, advance_offset, top_offset)
         })
@@ -3145,8 +3196,26 @@ const LINE_NUMBERED_LISTING_MIN_ROWS: usize = 3;
 /// the rows must also read as code: at least half carry a code token, and one a token no
 /// prose or figure carries (`::`, `=>`, a `:symbol`, a `snake_case` name, `def`, a comment).
 fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
-    let rows: Vec<(u32, String)> = table_cells
+    let printed_rows: Vec<&Vec<String>> = table_cells
         .iter()
+        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .collect();
+    let Some(gutter) = printed_rows
+        .first()
+        .and_then(|row| row.iter().position(|cell| !cell.trim().is_empty()))
+    else {
+        return false;
+    };
+    // A wrapped line has no number: its gutter cell is empty, though its code can be digits. It is
+    // one run of text; a row that fills several cells without a number is a table's. ~keep
+    let numbered = |row: &&&Vec<String>| row.get(gutter).is_some_and(|cell| !cell.trim().is_empty());
+    let wrapped_rows = printed_rows
+        .iter()
+        .filter(|row| !numbered(row) && row.iter().filter(|cell| !cell.trim().is_empty()).count() == 1)
+        .count();
+    let rows: Vec<(u32, String)> = printed_rows
+        .iter()
+        .filter(numbered)
         .filter_map(|row| {
             let text = row
                 .iter()
@@ -3159,12 +3228,8 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
             Some((number, rest.to_string()))
         })
         .collect();
-    let numbered_rows = table_cells
-        .iter()
-        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-        .count();
     if rows.len() < LINE_NUMBERED_LISTING_MIN_ROWS
-        || rows.len() != numbered_rows
+        || rows.len() + wrapped_rows != printed_rows.len()
         || rows.windows(2).any(|pair| pair[0].0.checked_add(1) != Some(pair[1].0))
     {
         return false;
@@ -3179,7 +3244,7 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
 /// identifier used as code: beside a keyword, or carrying a call, assignment or member
 /// access. A bare `snake_case` key heads a parameter table's rows, and a `#` is a numero
 /// sign as often as a comment, so neither is strong on its own.
-fn has_code_token(text: &str, strong_only: bool) -> bool {
+pub(crate) fn has_code_token(text: &str, strong_only: bool) -> bool {
     const STRONG_OPERATORS: [&str; 3] = ["::", "=>", "->"];
     const WEAK_KEYWORDS: [&str; 7] = ["end", "do", "class", "return", "import", "self", "nil"];
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -3720,6 +3785,86 @@ mod tests {
         let words = split_segment_to_words(&seg, 800.0);
         assert_eq!(words[0].top, 288);
         assert_eq!(words[0].height, 12);
+    }
+
+    /// The geometric and layout table paths read their words through `segments_to_words`.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_diagonal_watermark_gives_no_table_words_and_lifts_no_frame() {
+        let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
+        let mut watermark = make_seg("SPECIMEN", 300.0, 400.0, 200.0, 30.0);
+        watermark.rotation_degrees = 135.0;
+        let segments = [body.clone(), watermark.clone()];
+
+        let words = segments_to_words(&segments, 800.0);
+
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["Upright", "ledger", "body", "text"]);
+        assert!(!page_has_lifted_rotation_frame(&segments, 800.0));
+        assert_eq!(segments_to_words(&[watermark], 800.0).len(), 1);
+    }
+
+    /// A watermark whose upright origin is negative would lift the page's frame; the overlay must not.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_watermark_with_a_negative_origin_lifts_no_frame_only_while_the_body_outweighs_it() {
+        let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
+        let mut watermark = make_seg("SPECIMEN", 500.0, 100.0, 200.0, 30.0);
+        watermark.rotation_degrees = 135.0;
+
+        assert!(
+            rotation_lifts_for_page(std::slice::from_ref(&watermark), 800.0)
+                .iter()
+                .any(|lift| lift.advance_offset > 0.0),
+            "the fixture must lift when it stands alone"
+        );
+        assert!(page_has_lifted_rotation_frame(std::slice::from_ref(&watermark), 800.0));
+        assert!(!page_has_lifted_rotation_frame(
+            &[body.clone(), watermark.clone()],
+            800.0
+        ));
+
+        let mut heavy = watermark.clone();
+        heavy.text = "SPECIMEN COPY DO NOT USE OR COPY".to_string();
+        assert!(page_has_lifted_rotation_frame(&[body, heavy], 800.0));
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_diagonal_watermark_does_not_move_the_box_of_a_turned_table() {
+        let mut cell = make_seg("alpha beta", 100.0, 300.0, 60.0, 10.0);
+        cell.rotation_degrees = 90.0;
+        let words = segments_to_words(std::slice::from_ref(&cell), 800.0);
+        let frame = crate::types::BoundingBox {
+            x0: words.iter().map(|word| word.left).min().map_or(0.0, f64::from) - 1.0,
+            y0: 800.0 - f64::from(words[0].top + words[0].height) - 1.0,
+            x1: words
+                .iter()
+                .map(|word| word.left + word.width)
+                .max()
+                .map_or(0.0, f64::from)
+                + 1.0,
+            y1: 800.0 - f64::from(words[0].top) + 1.0,
+        };
+        let alone = turned_table_page_box(std::slice::from_ref(&cell), 800.0, &frame).expect("a turned box");
+
+        // Three 45-degree words whose upright positions are those of the cell's. ~keep
+        let (advance, cross) = cell.upright_origin();
+        let (sin, cos) = 45.0_f32.to_radians().sin_cos();
+        let mut segments = vec![cell];
+        segments.extend((0..3).map(|_| {
+            let mut mark = make_seg(
+                "MARK",
+                advance * cos - cross * sin,
+                advance * sin + cross * cos,
+                40.0,
+                10.0,
+            );
+            mark.rotation_degrees = 45.0;
+            mark
+        }));
+
+        assert_eq!(turned_table_page_box(&segments, 800.0, &frame), Some(alone));
     }
 
     #[cfg(feature = "pdf")]
@@ -6006,6 +6151,33 @@ mod tests {
             &["21", "author.save # this will pass validation"],
         ]);
         assert!(looks_like_code_listing(&fused));
+        let wrapped = grid_of(&[
+            &["23", "# you can pass options to the library via `opts`", ""],
+            &["", "", "parameter"],
+            &["24", "def get_token!(params) do", ""],
+            &["25", "OAuth2.Client.get_token!(client(), params)", ""],
+        ]);
+        assert!(looks_like_code_listing(&wrapped), "a wrapped line carries no number");
+        let digits = grid_of(&[
+            &["1", "def options, do: [port:", ""],
+            &["", "", "8080"],
+            &["2", "]", ""],
+            &["3", "end", ""],
+        ]);
+        let blank_id = grid_of(&[
+            &["1", "a -> b", "north"],
+            &["", "c -> d", "south"],
+            &["2", "e -> f", "east"],
+            &["3", "g -> h", "west"],
+        ]);
+        assert!(
+            !looks_like_code_listing(&blank_id),
+            "a table row with a blank id fills its other cells"
+        );
+        assert!(
+            looks_like_code_listing(&digits),
+            "a wrapped line of digits is not a line number"
+        );
     }
 
     #[test]

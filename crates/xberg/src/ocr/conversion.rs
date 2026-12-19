@@ -521,16 +521,25 @@ fn tesseract_block_type_name(block_type: xberg_tesseract::TessPolyBlockType) -> 
 /// confidence. ~keep
 #[cfg(feature = "ocr")]
 pub(crate) fn tesseract_elements_with_lines<K: PartialEq>(words: Vec<(K, OcrElement)>) -> Vec<OcrElement> {
+    let letter_spaced_pitch = crate::table_core::word_spacing::letter_spaced_pitch(
+        words.chunk_by(|(left, _), (right, _)| left == right).map(|line| {
+            line.iter().map(|(_, word)| {
+                let (left, _, width, _) = word.geometry.to_aabb();
+                let glyphs = word.text.chars().filter(|character| !character.is_whitespace()).count();
+                (f64::from(left), f64::from(left) + f64::from(width), glyphs)
+            })
+        }),
+    );
     let mut elements = words
         .chunk_by(|(left, _), (right, _)| left == right)
-        .map(tesseract_line_element)
+        .map(|line| tesseract_line_element(line, letter_spaced_pitch))
         .collect::<Vec<_>>();
     elements.extend(words.into_iter().map(|(_, word)| word));
     elements
 }
 
 #[cfg(feature = "ocr")]
-fn tesseract_line_element<K>(words: &[(K, OcrElement)]) -> OcrElement {
+fn tesseract_line_element<K>(words: &[(K, OcrElement)], letter_spaced_pitch: Option<f64>) -> OcrElement {
     let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0u32, 0u32);
     let (mut weighted_recognition, mut word_count) = (0.0, 0usize);
     for (_, word) in words {
@@ -543,12 +552,25 @@ fn tesseract_line_element<K>(words: &[(K, OcrElement)]) -> OcrElement {
         weighted_recognition += word.confidence.recognition * count as f64;
         word_count += count;
     }
+    let letter_spaced_pitch = crate::table_core::word_spacing::line_letter_spaced_pitch(
+        words.iter().map(|(_, word)| {
+            let (left, _, width, _) = word.geometry.to_aabb();
+            let glyphs = word.text.chars().filter(|character| !character.is_whitespace()).count();
+            (f64::from(left), f64::from(left) + f64::from(width), glyphs)
+        }),
+        letter_spaced_pitch,
+    );
     let mut text = String::new();
     let mut previous: Option<&OcrElement> = None;
     for (_, word) in words {
         if let Some(previous) = previous {
-            let gap = crate::table_core::word_spacing::box_gap(previous.geometry.to_aabb(), word.geometry.to_aabb());
-            if !crate::table_core::word_spacing::joins_without_space(&previous.text, &word.text, Some(gap)) {
+            let gap = Some(crate::table_core::word_spacing::box_gap(
+                previous.geometry.to_aabb(),
+                word.geometry.to_aabb(),
+            ));
+            if !crate::table_core::word_spacing::joins_without_space(&previous.text, &word.text, gap)
+                && !crate::table_core::word_spacing::joins_letter_spaced(gap, letter_spaced_pitch)
+            {
                 text.push(' ');
             }
         }

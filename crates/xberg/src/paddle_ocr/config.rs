@@ -187,7 +187,7 @@ pub enum PaddleInferenceBackend {
 }
 
 impl PaddleOcrConfig {
-    /// Deserialize the deprecated raw JSON field while preserving its unknown-key tolerance and
+    /// Deserialize the value of the 1.x `paddle_ocr_config` key while preserving its unknown-key tolerance and
     /// the camelCase keys accepted by the former hand-written Node binding. ~keep
     pub(crate) fn from_legacy_value(value: &serde_json::Value) -> serde_json::Result<Self> {
         let mut value = Self::canonicalize_legacy_fields(value);

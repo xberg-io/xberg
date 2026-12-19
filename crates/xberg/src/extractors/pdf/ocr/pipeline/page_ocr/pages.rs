@@ -109,6 +109,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
             mut fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -305,7 +307,7 @@ impl PageOcrContext<'_> {
                 &ocr_result,
                 (encoded_batch[offset].2, encoded_batch[offset].3),
                 &base_ocr_config.effective_thresholds(),
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
             )
         {
             return Err(sparse_glyph_read::declined());
@@ -513,7 +515,7 @@ impl PageOcrContext<'_> {
                 max_working_bytes: super::hidden_layer::preview_byte_limit(config),
                 cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
             };
-            let additions = if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            let additions = if !config.requests_scanned_pages()
                 && config
                     .pdf_options
                     .as_ref()
@@ -878,7 +880,7 @@ impl PageOcrContext<'_> {
             let render_doc = match lazy_pdf_render_state.as_ref() {
                 Some((doc, _, _)) => Some(doc.as_ref()),
                 None => xobject_document
-                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, pdf_page_limit(config))),
+                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, &page_reopen)),
             };
             if let Some(render_doc) = render_doc
                 && let Some(recovery) = recover_page_text_from_image_xobjects(
@@ -1551,6 +1553,8 @@ impl PageOcrContext<'_> {
                 external_image_page_geometry,
                 #[cfg(feature = "pdf")]
                 fallback_pdf_state,
+                #[cfg(feature = "pdf")]
+                page_reopen,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
@@ -1877,6 +1881,8 @@ impl PageOcrContext<'_> {
             external_image_page_geometry,
             #[cfg(feature = "pdf")]
             fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",

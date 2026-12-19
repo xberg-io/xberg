@@ -81,6 +81,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
                 fallback_pdf_state: _,
+            #[cfg(feature = "pdf")]
+                page_reopen: _,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -847,7 +849,7 @@ impl PageOcrContext<'_> {
             && accumulated_formulas.is_empty()
             && accumulated_llm_usage.is_empty()
             && page_failures.is_empty()
-            && config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !config.requests_scanned_pages()
             && super::document::native_preservation_is_automatic(config, 1)
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;

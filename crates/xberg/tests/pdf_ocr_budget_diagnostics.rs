@@ -152,8 +152,11 @@ fn extract_with_payload(
             }),
             ..Default::default()
         }),
-        force_ocr: !mixed,
-        force_ocr_pages: mixed.then(|| vec![1]),
+        ocr_mode: if mixed {
+            xberg::OcrMode::ForcePages { pages: vec![1] }
+        } else {
+            xberg::OcrMode::Force
+        },
         security_limits: Some(SecurityLimits {
             max_content_size: budget,
             ..Default::default()
@@ -324,7 +327,7 @@ fn extract_recorded_retry(text: &'static str, payload: Payload) -> (ExtractedDoc
             }),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr_embedded_images: Some(false),
         security_limits: Some(SecurityLimits {
             max_content_size: 1024 * 1024,

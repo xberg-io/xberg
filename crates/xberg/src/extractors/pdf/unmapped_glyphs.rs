@@ -422,7 +422,7 @@ mod tests {
             ..ExtractionConfig::default()
         };
         let switched_off = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..ExtractionConfig::default()
         };
 
