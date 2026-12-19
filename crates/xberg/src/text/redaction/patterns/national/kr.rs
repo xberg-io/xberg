@@ -99,6 +99,18 @@ mod tests {
     }
 
     #[test]
+    fn a_hangul_keyword_set_against_a_particle_still_counts() {
+        assert_eq!(
+            found("주민등록번호는 900101-1234567 입니다"),
+            hit("900101-1234567", "kr.resident_registration_number_unchecked")
+        );
+        assert_eq!(
+            found("내주민번호900101-1234567"),
+            hit("900101-1234567", "kr.resident_registration_number_unchecked")
+        );
+    }
+
+    #[test]
     fn an_impossible_date_does_not_match_even_with_a_keyword() {
         assert_eq!(found("주민등록번호: 901301-1234567"), vec![]);
     }

@@ -4,7 +4,9 @@
 //!   ISO 7064 MOD 11-2 check character.
 //! - `cn.unified_social_credit_code`: the 18-character code of an organisation (GB 32100-2015).
 //!
-//! Both fire without a keyword. Word boundaries are ASCII-only so that a number set directly
+//! Both fire without a keyword; a code must start with a registration authority code of
+//! GB 32100-2015 (1, 5, 9 or Y) and contain a letter, since a mod 31 check over an all-digit
+//! string passes about one in thirty-one random numbers. Word boundaries are ASCII-only so that a number set directly
 //! against Chinese text is still found.
 //!
 //! Test numbers are the standard's example or carry check characters computed with the published
@@ -24,7 +26,8 @@ static RE_RESIDENT_ID: Lazy<Regex> = Lazy::new(|| {
 });
 
 static RE_USCC: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?-u:\b)[0-9A-HJ-NP-RT-UW-Y]{2}[0-9]{6}[0-9A-HJ-NP-RT-UW-Y]{10}(?-u:\b)").expect("uscc regex compiles")
+    Regex::new(r"(?-u:\b)[159Y][0-9A-HJ-NP-RT-UW-Y][0-9]{6}[0-9A-HJ-NP-RT-UW-Y]{10}(?-u:\b)")
+        .expect("uscc regex compiles")
 });
 
 const RESIDENT_ID_KEYWORDS: &[&str] = &["身份证", "身份证号", "公民身份号码", "resident identity card"];
@@ -88,6 +91,18 @@ mod tests {
     fn resident_id_with_a_wrong_check_or_embedded_in_digits_does_not_match() {
         assert_eq!(found("身份证 110105194912310021", PiiCategory::NationalId), vec![]);
         assert_eq!(found("身份证 111010519491231002X", PiiCategory::NationalId), vec![]);
+    }
+
+    #[test]
+    fn unified_social_credit_code_needs_a_registration_authority_code_and_a_letter() {
+        assert_eq!(
+            found("统一社会信用代码：21350100M000100Y4A", PiiCategory::TaxId),
+            vec![]
+        );
+        assert_eq!(
+            found("统一社会信用代码：913501001234567800", PiiCategory::TaxId),
+            vec![]
+        );
     }
 
     #[test]

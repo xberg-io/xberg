@@ -29,10 +29,11 @@ const USCC_WEIGHTS: [u32; 17] = [1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8,
 /// Unified social credit code, per GB 32100-2015: 18 characters of [`USCC_ALPHABET`], a register
 /// code, an organisation type code, a six-digit administrative region code, a nine-character
 /// organisation code and a check character equal to `31 - (sum % 31)` (0 when 31) over the first
-/// 17 character values weighted by powers of three modulo 31.
+/// 17 character values weighted by powers of three modulo 31. A code with no letter is rejected:
+/// the check alone passes about one all-digit string in thirty-one.
 pub(crate) fn uscc(raw: &str) -> bool {
     let b = raw.as_bytes();
-    if b.len() != 18 || !b[2..8].iter().all(u8::is_ascii_digit) {
+    if b.len() != 18 || !b[2..8].iter().all(u8::is_ascii_digit) || !b.iter().any(u8::is_ascii_alphabetic) {
         return false;
     }
     let mut values = [0u32; 17];
@@ -76,5 +77,6 @@ mod tests {
         assert!(!uscc("91350100M000100Z43"));
         assert!(!uscc("91A50100M000100Y43"));
         assert!(!uscc("91350100M000100Y4"));
+        assert!(!uscc("913501001234567800"));
     }
 }

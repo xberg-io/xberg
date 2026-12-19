@@ -26,12 +26,17 @@ fn dated_digits(raw: &str) -> Option<Vec<u32>> {
 
 /// Resident registration number with its check digit, per the Ministry of the Interior and
 /// Safety: `YYMMDD-GNNNNNC`. The first twelve digits weighted 2,3,4,5,6,7,8,9,2,3,4,5 give a check
-/// digit of `(11 - sum % 11) % 10`.
+/// digit of `(11 - sum % 11) % 10`. A foreign resident (seventh digit 5-8) adds 2 to that digit
+/// modulo 10: `((11 - sum % 11) % 10 + 2) % 10`.
 pub(crate) fn resident_registration_number(raw: &str) -> bool {
     let Some(digits) = dated_digits(raw) else {
         return false;
     };
-    (11 - weighted_sum(&digits[..12], &[2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5]) % 11) % 10 == digits[12]
+    let mut check = (11 - weighted_sum(&digits[..12], &[2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5]) % 11) % 10;
+    if (5..=8).contains(&digits[6]) {
+        check = (check + 2) % 10;
+    }
+    check == digits[12]
 }
 
 /// Resident registration number by structure alone: numbers issued since October 2020 carry a
@@ -48,6 +53,16 @@ mod tests {
     fn rrn_accepts_a_number_with_a_computed_check_digit() {
         assert!(resident_registration_number("900101-1234568"));
         assert!(resident_registration_number("9001011234568"));
+    }
+
+    #[test]
+    fn rrn_applies_the_foreign_resident_offset_to_seventh_digits_five_to_eight() {
+        // 900101-523456: sum 156, 156 % 11 = 2, (11 - 2) % 10 = 9, (9 + 2) % 10 = 1.
+        assert!(resident_registration_number("900101-5234561"));
+        assert!(!resident_registration_number("900101-5234569"));
+        // 050505-700000: sum 131, 131 % 11 = 10, (11 - 10) % 10 = 1, (1 + 2) % 10 = 3.
+        assert!(resident_registration_number("050505-7000003"));
+        assert!(!resident_registration_number("050505-7000001"));
     }
 
     #[test]
