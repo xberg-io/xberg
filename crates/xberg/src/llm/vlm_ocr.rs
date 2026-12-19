@@ -234,12 +234,15 @@ pub(crate) async fn vlm_ocr(
     request.max_tokens = params.max_tokens.or(request.max_tokens);
 
     let response = client.chat(request).await.map_err(|e| {
-        crate::XbergError::ocr(format!(
-            "VLM OCR request failed: model={}, language={}, image_size={}KB: {e}",
-            config.model,
-            language,
-            image_bytes.len() / 1024
-        ))
+        crate::XbergError::ocr_with_source(
+            format!(
+                "VLM OCR request failed: model={}, language={}, image_size={}KB: {e}",
+                config.model,
+                language,
+                image_bytes.len() / 1024
+            ),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
     })?;
 
     let usage = super::usage::extract_usage_from_chat(&response, "vlm_ocr");

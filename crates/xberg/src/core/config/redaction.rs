@@ -458,10 +458,10 @@ impl RedactionConfig {
     }
 }
 
-/// Countries that have national identifier detectors in this build.
+/// Countries that have country-specific detectors or tables in this build.
 #[cfg(feature = "redaction")]
 fn supported_countries() -> Vec<&'static str> {
-    crate::text::redaction::patterns::national::supported_countries()
+    crate::text::redaction::patterns::supported_countries()
 }
 
 /// Upper-case a country code and map the non-ISO aliases `UK` and `EL`.
@@ -503,7 +503,7 @@ pub(crate) fn normalize_countries(countries: &[String]) -> Result<Vec<String>> {
         let supported = well_formed;
         if !supported {
             let (shown, reason) = if well_formed {
-                (code.as_str(), "has no national identifier detectors")
+                (code.as_str(), "has no country-specific detectors")
             } else {
                 (raw.as_str(), "is not an ISO 3166-1 alpha-2 code")
             };
@@ -561,14 +561,9 @@ mod tests {
     #[cfg(feature = "redaction")]
     #[test]
     fn uk_is_validated_as_gb() {
-        let message = with_countries(&["uk"])
-            .validate()
-            .expect_err("no British detectors yet")
-            .to_string();
-        assert!(
-            message.contains("`GB` has no national identifier detectors"),
-            "{message}"
-        );
+        let config = with_countries(&["uk"]);
+        config.validate().expect("GB has phone and postal tables");
+        assert_eq!(config.normalized_countries().expect("valid"), vec!["GB".to_string()]);
     }
 
     #[cfg(not(feature = "redaction"))]
@@ -603,7 +598,7 @@ mod tests {
             .expect_err("ZZ has no detectors")
             .to_string();
         assert!(
-            message.contains("RedactionConfig.countries[1]: `ZZ` has no national identifier detectors"),
+            message.contains("RedactionConfig.countries[1]: `ZZ` has no country-specific detectors"),
             "{message}"
         );
         let supported = super::supported_countries();

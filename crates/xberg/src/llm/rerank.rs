@@ -60,7 +60,10 @@ pub(crate) async fn rerank_via_llm(
     };
 
     let response = client.rerank(request).await.map_err(|e| {
-        crate::XbergError::reranking(format!("LLM rerank request failed (model={}): {e}", config.model))
+        crate::XbergError::reranking_with_source(
+            format!("LLM rerank request failed (model={}): {e}", config.model),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
     })?;
 
     let usage = extract_rerank_usage(&response, &config.model);

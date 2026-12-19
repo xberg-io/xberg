@@ -228,7 +228,8 @@
 /// Invalidate cached RST simple tables whose cells held non-ASCII text or ran past the last separator (#4485). ~keep
 /// Invalidate cached Markdown chunks whose repeated table header was cut, missing or stale across a mid-row split (#4354). ~keep
 /// Invalidate cached results from builds before the r2b extraction batch, whose output the batch changed (#4272). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 125;
+/// Invalidate cached chunks whose heading path was resolved at plain offsets in a Markdown rendering, and LLM results the provider rejected permanently (#4452, #4467). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 126;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
