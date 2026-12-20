@@ -118,23 +118,27 @@ where
                     .and_then(|v| v.as_str())
                     .map(|s| s.eq_ignore_ascii_case("true"))
                     .unwrap_or(false);
-                let lang_list: Vec<String> = languages.split(',').map(|s| format!("\"{s}\"")).collect();
-                let force_ocr_str = if force_ocr { "true" } else { "false" };
                 Ok(GetPromptResult::new(vec![PromptMessage::new_text(
                     Role::User,
-                    format!(
-                        "Extract content from {path} using OCR.\n\
-                         Use the extract tool with:\n\
-                         - input={{\"kind\":\"uri\",\"uri\":\"{path}\"}}\n\
-                         - config={{\"enable_ocr\":true,\"force_ocr\":{force_ocr_str},\
-                           \"ocr\":{{\"language\":[{langs}]}}}}\n\
-                         OCR languages: {languages}",
-                        langs = lang_list.join(","),
-                    ),
+                    extract_with_ocr_text(&path, &languages, force_ocr),
                 )])
                 .into())
             })
         },
+    )
+}
+
+/// The `extract_with_ocr` message, with a config the `extract` tool accepts.
+fn extract_with_ocr_text(path: &str, languages: &str, force_ocr: bool) -> String {
+    let langs: Vec<String> = languages.split(',').map(|s| format!("\"{s}\"")).collect();
+    let langs = langs.join(",");
+    let mode = if force_ocr { "force" } else { "auto" };
+    format!(
+        "Extract content from {path} using OCR.\n\
+         Use the extract tool with:\n\
+         - input={{\"kind\":\"uri\",\"uri\":\"{path}\"}}\n\
+         - config={{\"ocr_mode\":{{\"mode\":\"{mode}\"}},\"ocr\":{{\"language\":[{langs}]}}}}\n\
+         OCR languages: {languages}"
     )
 }
 
@@ -273,6 +277,25 @@ mod tests {
         let args = prompt.arguments.expect("extract_with_ocr should have arguments");
         let path_arg = args.iter().find(|a| a.name == "path").expect("path argument missing");
         assert_eq!(path_arg.required, Some(true));
+    }
+
+    #[test]
+    fn extract_with_ocr_names_a_config_the_tool_accepts() {
+        for (force_ocr, expected) in [(true, crate::OcrMode::Force), (false, crate::OcrMode::Auto)] {
+            let text = extract_with_ocr_text("scan.pdf", "eng,deu", force_ocr);
+            let config = text
+                .lines()
+                .find_map(|line| line.strip_prefix("- config="))
+                .expect("the prompt names a config");
+            let config = super::super::format::build_config(
+                &crate::ExtractionConfig::default(),
+                Some(serde_json::from_str(config).expect("the config is JSON")),
+            )
+            .expect("the extract tool accepts the config");
+
+            assert_eq!(config.ocr_mode, expected);
+            assert_eq!(config.ocr.expect("an ocr block").language, ["eng", "deu"]);
+        }
     }
 
     #[test]

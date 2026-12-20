@@ -8,7 +8,10 @@
 use crate::content::graphics_state::{GraphicsState, SoftMaskForm, SoftMaskSubtype};
 use crate::document::{PdfDocument, ResolvedObject};
 use crate::error::Result;
+use crate::fonts::FontInfo;
 use crate::object::Object;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How the parser follows a reference. The renderers resolve through the document; path
 /// extraction resolves through its failure ledger, so a failed load is recorded and not
@@ -78,6 +81,16 @@ impl ExtGStateFont {
     pub(crate) fn key(&self) -> Option<String> {
         let reference = self.reference.as_reference()?;
         Some(format!("~gs {} {}", reference.id, reference.generation))
+    }
+
+    /// Register `info`, this state's loaded font, in a map keyed by resource name and return the
+    /// name to select it by, as a `Tf` would.
+    pub(crate) fn register(&self, fonts: &mut HashMap<String, Arc<FontInfo>>, info: Arc<FontInfo>) -> Option<String> {
+        let (key, vacant) = self.free_key(|key| fonts.get(key).cloned(), &info)?;
+        if vacant {
+            fonts.insert(key.clone(), info);
+        }
+        Some(key)
     }
 
     /// The key to register this font under: [`Self::key`], extended until it names nothing in
@@ -207,7 +220,7 @@ fn finite_number(obj: &Object, doc: &impl ObjectResolver) -> Option<f32> {
 
 /// Classify an ExtGState `/Font` value: `[fontRef size]`, the font an indirect reference to a
 /// dictionary. Anything else is ignored, leaving the font in force. ~keep
-fn parse_font(font: &Object, doc: &impl ObjectResolver) -> Option<ExtGStateFont> {
+pub(crate) fn parse_font(font: &Object, doc: &impl ObjectResolver) -> Option<ExtGStateFont> {
     let parsed = (|| {
         let [reference, size] = font.as_array()?.as_slice() else {
             return None;
@@ -361,12 +374,15 @@ mod tests {
         buf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
         let pages_off = buf.len();
         buf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+        let number_off = buf.len();
+        buf.extend_from_slice(b"3 0 obj\n42\nendobj\n");
         let xref_off = buf.len();
-        buf.extend_from_slice(b"xref\n0 3\n0000000000 65535 f \n");
+        buf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
         buf.extend_from_slice(format!("{:010} 00000 n \n", cat_off).as_bytes());
         buf.extend_from_slice(format!("{:010} 00000 n \n", pages_off).as_bytes());
+        buf.extend_from_slice(format!("{:010} 00000 n \n", number_off).as_bytes());
         buf.extend_from_slice(
-            format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref_off).as_bytes(),
+            format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref_off).as_bytes(),
         );
         PdfDocument::from_bytes(buf).expect("fixture PDF parses")
     }
@@ -377,6 +393,34 @@ mod tests {
             m.insert((*k).to_string(), v.clone());
         }
         Object::Dictionary(m)
+    }
+
+    #[test]
+    fn a_font_entry_takes_only_an_indirect_reference_to_a_dictionary() {
+        let doc = fixture_doc();
+        let font_of = |reference: Object| {
+            let entry = dict(&[("Font", Object::Array(vec![reference, Object::Integer(8)]))]);
+            parse_ext_g_state_inner(&entry, &doc).expect("parses").font
+        };
+        let pages = Object::Reference(crate::object::ObjectRef::new(2, 0));
+        assert!(font_of(pages).is_some(), "the control entry parses");
+        assert!(font_of(dict(&[("Type", Object::Name("Font".into()))])).is_none());
+        let kids_count = Object::Reference(crate::object::ObjectRef::new(3, 0));
+        assert!(font_of(kids_count).is_none());
+    }
+
+    #[test]
+    fn the_synthetic_font_key_names_the_object_and_steps_past_a_taken_name() {
+        let state = ExtGStateFont {
+            reference: Object::Reference(crate::object::ObjectRef::new(5, 0)),
+            size: 8.0,
+        };
+        assert_eq!(state.key().as_deref(), Some("~gs 5 0"));
+        let (font, other) = (Arc::new(1), Arc::new(2));
+        let taken = |key: &str| (key == "~gs 5 0").then(|| Arc::clone(&other));
+        assert_eq!(state.free_key(taken, &font), Some(("~gs 5 0'".to_string(), true)));
+        let held = |key: &str| (key == "~gs 5 0").then(|| Arc::clone(&font));
+        assert_eq!(state.free_key(held, &font), Some(("~gs 5 0".to_string(), false)));
     }
 
     #[test]

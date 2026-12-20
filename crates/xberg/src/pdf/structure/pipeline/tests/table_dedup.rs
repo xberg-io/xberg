@@ -647,6 +647,46 @@ fn a_segment_that_only_a_later_table_carries_is_suppressed() {
     );
 }
 
+/// The heading `242 St` of a timetable, turned a quarter turn inside the table's box: the grid lost
+/// its number, and the body's `2:42` with the `St` of the next heading must not stand in for it.
+#[test]
+fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 200.0, 200.0),
+        &[&["238 St", "Van St"], &["2:36", "2:42"], &["1,914", "19.14"]],
+    ))
+    .expect("box");
+    let turned = |text: &str, x: f32| rotated_seg(text, x, 150.0, 30.0, 90.0);
+    let filtered = filter_segments_by_table_bboxes(
+        vec![turned("238 St", 50.0), turned("242 St", 100.0)],
+        std::slice::from_ref(&table),
+    );
+    let kept: Vec<&str> = filtered.iter().map(|segment| segment.text.as_str()).collect();
+    assert_eq!(kept, ["242 St"]);
+
+    for (text, carried) in [
+        ("2:42", true),
+        ("(2:42)", true),
+        ("1,914", true),
+        ("242", false),
+        ("2.42", false),
+        ("1914", false),
+    ] {
+        assert_eq!(segment_is_carried(&turned(text, 100.0), [&table]), carried, "{text}");
+    }
+}
+
+/// The TeX of `(−1+2αF)` spells a hyphen where the cell prints a minus sign: a formula's words are
+/// compared by their glyphs, so the table still carries it.
+#[test]
+fn should_carry_a_formula_whose_tex_spells_the_sign_between_its_digits_otherwise() {
+    use crate::pdf::native::math_latex::sentinels::{INLINE_CLOSE, INLINE_OPEN};
+    let table = table_coverage(&cell_table(1, (0.0, 0.0, 200.0, 200.0), &[&["rate", "1\u{2212}2 F"]])).expect("box");
+    let formula = printed_at(&format!("{INLINE_OPEN}(1-2\\alpha_{{F}}){INLINE_CLOSE}"), 10.0, 10.0);
+    assert!(segment_is_carried(&formula, [&table]));
+}
+
 /// A formula the math pass rebuilt from glyphs inside a table spells its TeX, not the cell words, but
 /// the table carries the same words: the formula is not printed again after the table.
 #[test]

@@ -218,7 +218,7 @@ fn test_ocr_path_table_document() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 

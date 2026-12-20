@@ -78,7 +78,7 @@ async fn should_give_a_forced_page_the_ocr_text_without_the_text_layer() {
     }];
     let config = |forced: Option<Vec<u32>>| ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: forced,
+        ocr_mode: forced.map_or(crate::OcrMode::Auto, |pages| crate::OcrMode::ForcePages { pages }),
         ocr: Some(OcrConfig {
             backend: BACKEND.to_string(),
             ..Default::default()

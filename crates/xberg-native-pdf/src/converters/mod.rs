@@ -1,15 +1,13 @@
 //! Shared text-shaping helpers for the extraction pipeline.
 //!
 //! This module used to host the Markdown / HTML / Office output converters.
-//! Those are gone; what remains is the post-processing and whitespace
-//! normalisation the text extractors themselves depend on, plus
+//! Those are gone; what remains is the whitespace normalisation the text
+//! extractors themselves depend on, plus
 //! [`ConversionOptions`], which is still the options bag threaded through
 //! extraction, XFA and the parallel page walker.
 
-pub mod text_post_processor;
 pub mod whitespace;
 
-pub use text_post_processor::TextPostProcessor;
 pub use whitespace::{normalize_whitespace, remove_page_artifacts};
 
 // Re-export BoldMarkerBehavior from pipeline config (single source of truth) ~keep

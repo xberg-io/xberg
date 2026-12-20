@@ -22,7 +22,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
 fn scanned_confidence(path: &std::path::Path) -> (f64, bool) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read fixture {path:?}: {e}"));
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pdf_options: Some(PdfConfig {

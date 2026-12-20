@@ -124,4 +124,28 @@ mod tests {
         let result = svc.call(req).await.expect("extraction should succeed");
         assert!(result.content.contains("tempfile content"));
     }
+
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_request_token_reaches_the_extraction_it_cancels() {
+        let mut probe = crate::cancellation::probe::Probe::register("service-request");
+        let token = crate::cancellation::CancellationToken::new();
+        let request = ExtractionRequest::bytes(
+            probe.content().as_bytes().to_vec(),
+            "text/plain",
+            ExtractionConfig::default(),
+        )
+        .with_cancel(token.clone());
+        let call = tokio::spawn(ExtractionService::new().call(request));
+
+        let seen = probe.token().await;
+        token.cancel();
+
+        assert!(
+            seen.is_cancelled(),
+            "the request's token must be the one the extraction observes"
+        );
+        call.abort();
+    }
 }

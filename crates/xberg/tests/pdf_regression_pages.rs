@@ -234,7 +234,10 @@ impl Route {
     /// The issue that keeps `name` out of this route's snapshots, if any.
     fn known_defect(self, name: &str) -> Option<&'static str> {
         match self {
-            Route::Native => None,
+            Route::Native => {
+                let _ = name;
+                None
+            }
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
             Route::OcrLayout => OCR_KNOWN_DEFECTS
                 .iter()
@@ -286,7 +289,7 @@ models, and XBERG_STAGED_LAYOUT_DIR names the staged copy."
         };
         match self {
             Route::Native => ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..base
             },
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]

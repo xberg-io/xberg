@@ -540,29 +540,8 @@ impl PdfDocument {
         Some(&bytes[..len.min(bytes.len())])
     }
 
-    /// Scan the file to find an object by its header.
-    ///
-    /// This is a fallback method used when an object is not in the xref table
-    /// but is referenced by critical structures (like Pages from Catalog).
-    /// Some PDFs have incomplete xref tables that are missing entries for
-    /// objects that actually exist in the file.
-    fn scan_for_object(&self, obj_ref: ObjectRef) -> Result<u64> {
-        {
-            let scan_cache = self.scanned_object_offsets.lock_or_recover();
-            if let Some(offsets) = scan_cache.as_ref() {
-                if let Some(&offset) = offsets.get(&obj_ref.id) {
-                    return Ok(offset);
-                }
-                return Err(Error::ObjectNotFound(obj_ref.id, obj_ref.generation));
-            }
-        }
-
-        tracing::info!(target: LOG_TARGET,
-            "Building object offset map from file scan (triggered by object {} {})",
-            obj_ref.id,
-            obj_ref.generation
-        );
-
+    /// The offset of the first `N G obj` header for every object number in the file body.
+    fn scan_object_offsets(&self) -> HashMap<u32, u64> {
         let content: &[u8] = &self.source_bytes;
 
         let mut offsets = HashMap::new();
@@ -616,6 +595,41 @@ impl PdfDocument {
             // Reset pos to just after the start to avoid infinite loop ~keep
             pos = start + 1;
         }
+        offsets
+    }
+
+    /// The highest object number with a header in the file body, found by scanning when the xref
+    /// omits objects. The scan is shared with [`Self::scan_for_object`]: it runs once per document.
+    pub(crate) fn highest_scanned_object_id(&self) -> u32 {
+        let mut cache = self.scanned_object_offsets.lock_or_recover();
+        let offsets = cache.get_or_insert_with(|| self.scan_object_offsets());
+        offsets.keys().copied().max().unwrap_or(0)
+    }
+
+    /// Scan the file to find an object by its header.
+    ///
+    /// This is a fallback method used when an object is not in the xref table
+    /// but is referenced by critical structures (like Pages from Catalog).
+    /// Some PDFs have incomplete xref tables that are missing entries for
+    /// objects that actually exist in the file.
+    fn scan_for_object(&self, obj_ref: ObjectRef) -> Result<u64> {
+        {
+            let scan_cache = self.scanned_object_offsets.lock_or_recover();
+            if let Some(offsets) = scan_cache.as_ref() {
+                if let Some(&offset) = offsets.get(&obj_ref.id) {
+                    return Ok(offset);
+                }
+                return Err(Error::ObjectNotFound(obj_ref.id, obj_ref.generation));
+            }
+        }
+
+        tracing::info!(target: LOG_TARGET,
+            "Building object offset map from file scan (triggered by object {} {})",
+            obj_ref.id,
+            obj_ref.generation
+        );
+
+        let offsets = self.scan_object_offsets();
 
         tracing::debug!(target: LOG_TARGET, "File scan found {} objects", offsets.len());
 

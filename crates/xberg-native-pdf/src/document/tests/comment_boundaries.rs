@@ -32,7 +32,6 @@ fn qualify_comment(comment: &str, ending: &str) {
     assert_eq!(token(source.as_bytes()), Ok((&b""[..], Token::Integer(42))));
 }
 
-#[allow(deprecated)]
 fn all_parser_views(stream: &str) -> [Vec<Operator>; 3] {
     let mut streamed = Vec::new();
     parse_and_execute_text_only(stream.as_bytes(), |operator| {

@@ -180,7 +180,11 @@ fn a_filled_line_the_page_does_not_hold_the_same_number_of_times_stays_in_both()
     let mut structured = flat_ocr_page_document("Total 100");
     finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
     assert_eq!(flat, "TOTAL 100\n\nTotal 100\nTotal 100");
-    let elements: Vec<String> = structured.elements.iter().map(|element| element.text.to_string()).collect();
+    let elements: Vec<String> = structured
+        .elements
+        .iter()
+        .map(|element| element.text.to_string())
+        .collect();
     assert_eq!(elements, ["TOTAL 100", "Total 100"]);
 }
 

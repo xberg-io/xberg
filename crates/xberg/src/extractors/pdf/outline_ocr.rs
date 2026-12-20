@@ -1,5 +1,5 @@
 use super::extraction::OutlinedPages;
-use crate::core::config::{ExtractionConfig, OcrStrategy};
+use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
 use crate::types::PageBoundary;
 use xberg_native_pdf::PdfDocument;
@@ -27,9 +27,9 @@ const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
 /// reads it when an automatic OCR backend is registered. ~keep
 pub(super) fn requested(config: &ExtractionConfig) -> bool {
     !(config.effective_disable_ocr()
-        || config.ocr_strategy != OcrStrategy::Auto
-        || config.force_ocr
-        || config.force_ocr_pages.is_some()
+        || config.requests_scanned_pages()
+        || config.ocr_mode.forces_all()
+        || config.requested_ocr_pages().is_some()
         || config.ocr_near_empty_fallback == Some(false))
         && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered())
 }
@@ -104,7 +104,7 @@ fn native_allowance(body: Option<usize>, nonspace: usize) -> (usize, bool) {
 /// when the page cannot be read or has no spans.
 fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
     let (_, bottom, _, top) = doc.get_page_media_box(index).ok()?;
-    let spans = doc.extract_spans(index).ok()?;
+    let spans = doc.extract_spans_shared(index).ok()?;
     if spans.is_empty() {
         return None;
     }

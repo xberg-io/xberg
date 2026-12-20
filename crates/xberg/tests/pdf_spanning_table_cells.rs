@@ -47,7 +47,7 @@ fn pdf_with_content(content: String) -> Vec<u8> {
 fn row_spanning_label_is_retained_once_at_every_vertical_position() {
     for y in [645, 635, 625] {
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             pdf_options: Some(PdfConfig {
@@ -93,7 +93,7 @@ fn neighbouring_description_rules_do_not_erase_alignment_cells() {
         ));
         for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
             let config = ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 use_cache: false,
                 enable_quality_processing: false,
                 include_document_structure: true,

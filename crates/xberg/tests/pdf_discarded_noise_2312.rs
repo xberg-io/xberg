@@ -27,12 +27,12 @@ fn discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure() 
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let config = discard_noise_config(models.path(), output_format);
         let native = extract(&ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         });
         assert_eq!(native.content.trim(), "SECTION TITLE");
         let forced = extract(&ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         });
         assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
@@ -70,7 +70,7 @@ fn a_same_colour_native_title_does_not_replace_discarded_ocr() {
         helpers::extract_bytes_document_blocking(SOURCE, "application/pdf", config).unwrap()
     };
     let native = extract(&ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config.clone()
     });
     assert_eq!(native.content.trim(), "SECTION TITLE");

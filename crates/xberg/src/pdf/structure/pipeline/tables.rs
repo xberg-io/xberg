@@ -73,10 +73,71 @@ pub(super) fn stitch_fragmented_tables(
     page_numbers.sort_unstable();
     for page_number in page_numbers {
         if let Some(page_tables) = by_page.remove(&page_number) {
-            result.extend(stitch_page_tables(page_tables, all_page_segments));
+            result.extend(stitch_by_reading_frame(page_tables, all_page_segments));
         }
     }
     result
+}
+
+/// Fragments whose boxes were moved into a reading frame: the table, ruled, complete.
+type OwnedFragments = Vec<(crate::types::Table, bool, bool)>;
+
+/// Stitch one page's fragments, comparing those of turned text in that text's upright frame: page
+/// `y` does not order them. Trailing-row recovery scans down the page, so it is left to upright ones.
+fn stitch_by_reading_frame(
+    fragments: Vec<(&crate::types::Table, bool, bool)>,
+    all_page_segments: &[Vec<SegmentData>],
+) -> Vec<crate::types::Table> {
+    let mut upright = Vec::with_capacity(fragments.len());
+    let mut turned: Vec<(f32, OwnedFragments)> = Vec::new();
+    for (table, ruled, complete) in fragments {
+        let Some((degrees, bbox)) = turned_fragment(table, all_page_segments) else {
+            upright.push((table, ruled, complete));
+            continue;
+        };
+        let mut framed = table.clone();
+        framed.bounding_box = Some(crate::pdf::hierarchy::turn_box(&bbox, -degrees));
+        match turned.iter_mut().find(|(rotation, _)| *rotation == degrees) {
+            Some((_, group)) => group.push((framed, ruled, complete)),
+            None => turned.push((degrees, vec![(framed, ruled, complete)])),
+        }
+    }
+
+    let mut output = stitch_page_tables(upright, all_page_segments);
+    for (degrees, group) in turned {
+        let group = group
+            .iter()
+            .map(|(table, ruled, complete)| (table, *ruled, *complete))
+            .collect();
+        output.extend(stitch_page_tables(group, &[]).into_iter().map(|mut table| {
+            table.bounding_box = table
+                .bounding_box
+                .map(|bbox| crate::pdf::hierarchy::turn_box(&bbox, degrees));
+            table
+        }));
+    }
+    output
+}
+
+/// The rotation of the text a fragment holds, with its page box, when that text is mostly turned
+/// by quarter turns. At any other angle each turn takes the box of the rotated corners, so the
+/// round trip would leave the table a larger box than it has. ~keep
+fn turned_fragment(
+    table: &crate::types::Table,
+    all_page_segments: &[Vec<SegmentData>],
+) -> Option<(f32, crate::types::BoundingBox)> {
+    let bbox = table.bounding_box?;
+    let segments = all_page_segments.get(table.page_number.checked_sub(1)? as usize)?;
+    if segments.iter().all(SegmentData::is_unrotated) {
+        return None;
+    }
+    let degrees = crate::pdf::hierarchy::majority_rotation(
+        segments
+            .iter()
+            .filter(|segment| covered_fraction(segment, &bbox) >= 0.5)
+            .map(|segment| segment.rotation_degrees),
+    )?;
+    (degrees % 90.0 == 0.0).then_some((degrees, bbox))
 }
 
 /// Assign a stable, deterministic `table_id` to every table in `tables`, in the given order.
@@ -272,12 +333,14 @@ pub(super) fn recover_trailing_continuation_rows(
     let x_lo = (bbox.x0 - TABLE_STITCH_X_TOLERANCE_PTS) as f32;
     let x_hi = (bbox.x1 + TABLE_STITCH_X_TOLERANCE_PTS) as f32;
     let mut search_floor = bbox.y0 as f32;
+    let overlay = crate::pdf::hierarchy::has_oblique_overlay(page_segments);
 
     for _ in 0..TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS {
         let band_words: Vec<crate::pdf::table_reconstruct::HocrWord> = page_segments
             .iter()
             .filter(|seg| {
                 !seg.text.trim().is_empty()
+                    && !(overlay && seg.is_oblique())
                     && seg.y + seg.height <= search_floor + TABLE_STITCH_Y_GAP_TOLERANCE_PTS as f32
                     && seg.x + seg.width >= x_lo
                     && seg.x <= x_hi
@@ -799,6 +862,9 @@ pub(super) struct TableCoverage {
     /// For each normalized word, the rows whose cells hold it, so a segment's words meet in one row
     /// by walking the shortest list instead of every row.
     pub(super) word_rows: ahash::AHashMap<String, Vec<u32>>,
+    /// [`Self::word_rows`] by each word's glyphs alone, for a formula: its TeX does not spell the
+    /// marks a cell prints.
+    pub(super) glyph_rows: ahash::AHashMap<String, Vec<u32>>,
     /// For each run, every place a cell has it: the cell in `cell_runs` and the position in it, so a
     /// piece is tested only where its first run occurs instead of in every cell.
     pub(super) run_index: ahash::AHashMap<String, Vec<(u32, u32)>>,
@@ -841,7 +907,7 @@ impl TableCoverage {
             for word in row
                 .iter()
                 .flat_map(|cell| cell.split_whitespace())
-                .map(normalize_for_table_coverage)
+                .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
             {
                 *word_counts.entry(word).or_default() += 1;
@@ -849,16 +915,21 @@ impl TableCoverage {
             let this_row_words: ahash::AHashSet<String> = row
                 .iter()
                 .flat_map(|cell| cell.split_whitespace())
-                .map(normalize_for_table_coverage)
+                .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
                 .collect();
             words.extend(this_row_words.iter().cloned());
             row_words.push(this_row_words);
         }
         let mut word_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
+        let mut glyph_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
         for (row, row_words) in row_words.iter().enumerate() {
             for word in row_words {
                 word_rows.entry(word.clone()).or_default().push(row as u32);
+                let rows = glyph_rows.entry(normalize_for_table_coverage(word)).or_default();
+                if rows.last() != Some(&(row as u32)) {
+                    rows.push(row as u32);
+                }
             }
         }
         let mut run_index: ahash::AHashMap<String, Vec<(u32, u32)>> = ahash::AHashMap::new();
@@ -880,6 +951,7 @@ impl TableCoverage {
             cell_runs,
             row_cells,
             word_rows,
+            glyph_rows,
             run_index,
             grid,
         }
@@ -988,22 +1060,40 @@ impl TableCoverage {
     /// `row_holds` says whether one row holds the normalized text as a substring, so a caller that
     /// has read the rows once can answer it without reading them again.
     pub(super) fn carries_with(&self, text: &str, row_holds: impl FnOnce(&str) -> bool) -> bool {
+        self.carries_words(text, table_coverage_word, &self.word_rows, row_holds)
+    }
+
+    /// [`Self::carries_with`] for the words a formula's TeX spells.
+    pub(super) fn carries_spelled_formula(&self, spelled: &str) -> bool {
+        self.carries_words(spelled, normalize_for_table_coverage, &self.glyph_rows, |normalized| {
+            self.rows.iter().any(|row| row.contains(normalized))
+        })
+    }
+
+    /// `word_rows` lists, in order, the rows that hold each word as `as_word` writes it.
+    fn carries_words(
+        &self,
+        text: &str,
+        as_word: fn(&str) -> String,
+        word_rows: &ahash::AHashMap<String, Vec<u32>>,
+        row_holds: impl FnOnce(&str) -> bool,
+    ) -> bool {
         let normalized = normalize_for_table_coverage(text);
         if normalized.is_empty() {
             return true;
         }
         let text_words: Vec<String> = text
             .split_whitespace()
-            .map(normalize_for_table_coverage)
+            .map(as_word)
             .filter(|word| !word.is_empty())
             .collect();
         if normalized.chars().count() < MIN_CROSS_CELL_RUN_GLYPHS {
             // A marker or a sign splits one printed cell into several segments while the grid holds
             // it whole, so a piece made of whole runs of one cell is that cell's text. ~keep
-            return text_words.iter().all(|word| self.words.contains(word))
+            return text_words.iter().all(|word| word_rows.contains_key(word))
                 || self.cell_spells(&alphanumeric_runs(text));
         }
-        row_holds(&normalized) || self.row_holds_every_word(&text_words)
+        row_holds(&normalized) || one_row_holds_every_word(word_rows, &text_words)
     }
 
     /// Whether one cell's runs contain `piece` as consecutive whole runs, as a cell's own runs
@@ -1083,23 +1173,22 @@ impl TableCoverage {
                 .any(|&row| holds_words(row as usize) || cell_spells(row as usize)),
         )
     }
+}
 
-    /// Whether one row holds every word, read through the shortest list of rows that hold one.
-    pub(super) fn row_holds_every_word(&self, words: &[String]) -> bool {
-        let mut shortest: Option<&Vec<u32>> = None;
-        for word in words {
-            let Some(rows) = self.word_rows.get(word) else {
-                return false;
-            };
-            if shortest.is_none_or(|best| rows.len() < best.len()) {
-                shortest = Some(rows);
-            }
-        }
-        shortest.is_some_and(|rows| {
-            rows.iter()
-                .any(|&row| words.iter().all(|word| self.row_words[row as usize].contains(word)))
-        })
-    }
+/// Whether one row holds every word, read through the shortest list of rows that hold one.
+fn one_row_holds_every_word(word_rows: &ahash::AHashMap<String, Vec<u32>>, words: &[String]) -> bool {
+    let Some(lists) = words
+        .iter()
+        .map(|word| word_rows.get(word))
+        .collect::<Option<Vec<&Vec<u32>>>>()
+    else {
+        return false;
+    };
+    lists.iter().min_by_key(|rows| rows.len()).is_some_and(|shortest| {
+        shortest
+            .iter()
+            .any(|row| lists.iter().all(|rows| rows.binary_search(row).is_ok()))
+    })
 }
 
 /// A maximal run of letters or of digits with the separator that precedes it.
@@ -1180,6 +1269,27 @@ pub(super) fn normalize_for_table_coverage(text: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// A whitespace-separated word as the cells and the page are compared word by word: its
+/// [`normalize_for_table_coverage`] glyphs, with whatever is printed between two digits kept. A
+/// cell `2:42` does not hold the number `242`: on an MTA timetable the body's `2:42` and the `St`
+/// of another heading stood in for the heading `242 St`, which was then printed nowhere. ~keep
+pub(super) fn table_coverage_word(word: &str) -> String {
+    let mut normalized = String::with_capacity(word.len());
+    let mut between = String::new();
+    for character in word.chars() {
+        if !character.is_alphanumeric() {
+            between.push(character);
+            continue;
+        }
+        if character.is_numeric() && normalized.ends_with(char::is_numeric) {
+            normalized.push_str(&between);
+        }
+        between.clear();
+        normalized.extend(character.to_lowercase());
+    }
+    normalized
 }
 
 pub(super) fn table_bboxes_by_page(tables: &[crate::types::Table]) -> ahash::AHashMap<usize, Vec<TableCoverage>> {
@@ -1284,7 +1394,7 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
                     && covers(other, table)
             })
             .flat_map(|other| other.text.split_whitespace())
-            .map(normalize_for_table_coverage)
+            .map(table_coverage_word)
             .filter(|word| !word.is_empty() && !own.contains(word))
             .collect()
     };
@@ -1299,7 +1409,7 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
             let text = seg.text.trim();
             let words: Vec<String> = text
                 .split_whitespace()
-                .map(normalize_for_table_coverage)
+                .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
                 .collect();
             let placeable = seg.is_unrotated()
@@ -1446,23 +1556,24 @@ pub(super) fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox
     if seg.height <= 0.0 {
         return 0.0;
     }
-    let inter_bottom = seg.y.max(bb.y0 as f32);
-    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
+    let (left, bottom, right, top) = seg.page_rect();
+    let inter_bottom = bottom.max(bb.y0 as f32);
+    let inter_top = top.min(bb.y1 as f32);
     // Negative when the run lies outside the box: the half-area threshold then rejects it. ~keep
-    let height_share = (inter_top - inter_bottom) / seg.height;
-    if seg.width == 0.0 {
+    let height_share = (inter_top - inter_bottom) / (top - bottom);
+    if seg.width == 0.0 && seg.is_unrotated() {
         return if (bb.x0 as f32..=bb.x1 as f32).contains(&seg.x) {
             height_share
         } else {
             0.0
         };
     }
-    let inter_left = seg.x.max(bb.x0 as f32);
-    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
-    if seg.width < 0.0 || inter_left >= inter_right {
+    let inter_left = left.max(bb.x0 as f32);
+    let inter_right = right.min(bb.x1 as f32);
+    if seg.width <= 0.0 || inter_left >= inter_right {
         return 0.0;
     }
-    (inter_right - inter_left) / seg.width * height_share
+    (inter_right - inter_left) / (right - left) * height_share
 }
 
 /// Whether a table covers at least half of a segment and carries its text.
@@ -1502,9 +1613,7 @@ pub(super) fn covers_and_carries_with(
         let incomplete_copy = seg_text.contains("\\frac")
             && formula_runs.len() >= MIN_FORMULA_CELL_RUNS
             && table.holds_more_than(&formula_runs) == Some(true);
-        let carried = table.carries_with(&spelled, |normalized| {
-            table.rows.iter().any(|row| row.contains(normalized))
-        });
+        let carried = table.carries_spelled_formula(&spelled);
         // Joined, a formula must match one cell's runs with their separators, from its first
         // operator to its last: its words alone drop the operators (`x2+y3` against a cell
         // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints, and a
@@ -1800,9 +1909,17 @@ pub(super) fn seam_holders(words: &[Vec<String>], holders: &[(&TableCoverage, &W
 /// Apply all 5 text repair passes in a single traversal over a segment's text.
 ///
 /// Returns `Cow::Borrowed` if nothing changed, `Cow::Owned` otherwise.
-pub(super) fn fused_text_repairs<'a>(text: &'a str, witnesses: &TextRepairWitnesses) -> Cow<'a, str> {
+///
+/// A monospace face gives every glyph the same advance, so a space in it is a real word boundary
+/// and never the gap a decomposed ligature leaves; the ligature-space weld is skipped for it, or
+/// `of inbound` read `ofinbound`.
+pub(super) fn fused_text_repairs<'a>(text: &'a str, witnesses: &TextRepairWitnesses, monospace: bool) -> Cow<'a, str> {
     let t1 = normalize_text_encoding(text);
-    let t2 = repair_ligature_spaces(&t1, &witnesses.words);
+    let t2 = if monospace {
+        Cow::Borrowed(&*t1)
+    } else {
+        repair_ligature_spaces(&t1, &witnesses.words)
+    };
     let t3 = expand_ligatures(&t2, witnesses.ocr_text);
     let t3b = collapse_spaced_hyphens(&t3);
     let t4 = normalize_unicode_text(&t3b);

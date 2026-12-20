@@ -133,7 +133,7 @@ async fn extract_surfaces_glyph_drop_warning_through_public_api() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 

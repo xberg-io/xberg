@@ -102,7 +102,7 @@ async fn test_ocr_simple_english_image_async() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -148,7 +148,7 @@ async fn test_ocr_image_without_text_async() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 

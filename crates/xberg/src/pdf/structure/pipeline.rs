@@ -84,6 +84,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
 mod loose_entries;
+mod numbered_listing;
 mod prose_rows;
 mod script_evidence;
 mod stray_scripts;
@@ -1349,12 +1350,56 @@ fn segments_to_paragraphs_with_folio(
     accepted_folio: &mut Option<FolioBounds>,
 ) -> Vec<PdfParagraph> {
     let segments = place_script_stacks_after_bases(order_segments_in_reading_frames(segments));
+    let mut chunks = numbered_listing::split(segments);
+    if let [numbered_listing::Chunk::Prose(_)] = chunks.as_slice()
+        && let Some(numbered_listing::Chunk::Prose(segments)) = chunks.pop()
+    {
+        return prose_to_paragraphs(
+            segments,
+            heading_map,
+            paragraph_gap_ys,
+            witnesses,
+            isolated_folio_frame,
+            accepted_folio,
+        );
+    }
+
+    let mut paragraphs = Vec::new();
+    for (index, chunk) in chunks.into_iter().enumerate() {
+        match chunk {
+            numbered_listing::Chunk::Listing(listing) => paragraphs.push(listing),
+            // Only the run that opens the page can hold its folio. ~keep
+            numbered_listing::Chunk::Prose(segments) => paragraphs.extend(prose_to_paragraphs(
+                segments,
+                heading_map,
+                paragraph_gap_ys,
+                witnesses,
+                isolated_folio_frame.filter(|_| index == 0),
+                accepted_folio,
+            )),
+        }
+    }
+    paragraphs
+}
+
+fn prose_to_paragraphs(
+    mut segments: Vec<SegmentData>,
+    heading_map: &[(f32, Option<u8>)],
+    paragraph_gap_ys: &[f32],
+    witnesses: &TextRepairWitnesses,
+    isolated_folio_frame: Option<PageBandFrame>,
+    accepted_folio: &mut Option<FolioBounds>,
+) -> Vec<PdfParagraph> {
+    numbered_listing::demote_inline_monospace(&mut segments);
     let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
     let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
-    *accepted_folio =
+    let folio =
         merge_native_continuations_keeping_apart(&mut paragraphs, paragraph_gap_ys, isolated_folio_frame, &row_breaks);
+    if isolated_folio_frame.is_some() {
+        *accepted_folio = folio;
+    }
     synchronize_paragraph_text_metadata(&mut paragraphs);
     paragraphs
 }
@@ -2542,6 +2587,60 @@ fn compute_paragraph_gap_ys(segments: &[SegmentData]) -> Vec<f32> {
         }
     }
     gaps
+}
+
+/// Where the printed lines of turned text that lose their leading cells to a table now start.
+///
+/// Those cells are what opened each row: without them the rows share one left edge and one line
+/// pitch, and read as a single paragraph. ~keep
+fn table_cut_row_starts(segments: &[SegmentData], table_bboxes: &[TableCoverage]) -> Vec<(f32, f32)> {
+    let turned = crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees));
+    if turned.is_none() || table_bboxes.is_empty() {
+        return Vec::new();
+    }
+    let (cut, kept): (Vec<&SegmentData>, Vec<&SegmentData>) = segments
+        .iter()
+        .partition(|&segment| filter_segments_by_table_bboxes(vec![segment.clone()], table_bboxes).is_empty());
+    cut.into_iter()
+        .filter_map(|cut| {
+            kept.iter()
+                .filter(|kept| {
+                    kept.has_same_rotation(cut)
+                        && (kept.upright_baseline() - cut.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+                        && kept.upright_advance_extent().0 > cut.upright_advance_extent().0
+                })
+                .min_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0))
+                .map(|kept| (kept.x, kept.y))
+        })
+        .collect()
+}
+
+/// Start a new paragraph at each of `row_starts`. Bold lines stay together: they are the wrapped
+/// lines of column heads, whose first column the table also takes. ~keep
+fn split_at_table_cut_rows(paragraphs: &mut Vec<PdfParagraph>, row_starts: &[(f32, f32)]) {
+    if row_starts.is_empty() {
+        return;
+    }
+    let opens_row = |line: &PdfLine| {
+        !line.is_bold
+            && line
+                .segments
+                .iter()
+                .any(|segment| row_starts.contains(&(segment.x, segment.y)))
+    };
+    let mut split = Vec::with_capacity(paragraphs.len());
+    for mut paragraph in std::mem::take(paragraphs) {
+        while let Some(at) = paragraph.lines.iter().skip(1).position(opens_row) {
+            let mut rest = paragraph.clone();
+            rest.lines = paragraph.lines.split_off(at + 1);
+            paragraph.block_bbox = None;
+            rest.block_bbox = None;
+            split.push(std::mem::replace(&mut paragraph, rest));
+        }
+        split.push(paragraph);
+    }
+    synchronize_paragraph_text_metadata(&mut split);
+    *paragraphs = split;
 }
 
 /// One visual line of a page, as clustered by [`compute_paragraph_gap_ys_in_shared_frame`].
@@ -6334,6 +6433,14 @@ fn build_document_structure_with_native(
         words: collect_word_witnesses(&all_page_segments),
         ocr_text,
     };
+    let page_frames: Vec<Option<Option<f32>>> = all_page_segments
+        .iter()
+        .map(|segments| {
+            (!segments.is_empty()).then(|| {
+                crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees))
+            })
+        })
+        .collect();
     let page_inputs: Vec<PageInput> = (0..page_count)
         .map(|i| {
             let heuristic_segments = std::mem::take(&mut all_page_segments[i]);
@@ -6394,6 +6501,7 @@ fn build_document_structure_with_native(
         let page_work = || {
             // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let cut_row_starts = table_cut_row_starts(&input.heuristic_segments, &input.table_bboxes);
             #[cfg(not(feature = "layout-detection"))]
             let projection = ();
             // The projection reads the segments the page keeps, so the table filter runs once, here,
@@ -6415,13 +6523,14 @@ fn build_document_structure_with_native(
                     })
             };
             let mut accepted_folio = None;
-            let paragraphs = process_single_page_with_folio(
+            let mut paragraphs = process_single_page_with_folio(
                 input,
                 &heading_map,
                 doc_body_font_size,
                 &witnesses,
                 &mut accepted_folio,
             );
+            split_at_table_cut_rows(&mut paragraphs, &cut_row_starts);
             (paragraphs, accepted_folio, projection)
         };
         // wasm32 runs the pages on the calling thread, which already has both. ~keep
@@ -6651,6 +6760,7 @@ fn build_document_structure_with_native(
         effective_image_positions,
         &witnesses.hyphens,
         !ocr_text,
+        &page_frames,
     );
     #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
     mark_native_math_formulas(&mut doc);
@@ -6764,6 +6874,8 @@ pub(super) fn finalize_element_hyphens(elem: &mut crate::types::internal::Intern
 fn normalize_annotated_element_text(elem: &mut crate::types::internal::InternalElement, ocr_text: bool) {
     for step in 0..3 {
         let repaired = match step {
+            // Code keeps `!params` and `#comment`, as in the unannotated path. ~keep
+            0 if elem.kind == crate::types::internal::ElementKind::Code => continue,
             0 => repair_contextual_ligatures_mapped(&elem.text, true),
             1 => expand_ligatures_mapped(&elem.text, true, ocr_text),
             _ => normalize_unicode_text_mapped(&elem.text, true),
@@ -6776,7 +6888,12 @@ fn normalize_annotated_element_text(elem: &mut crate::types::internal::InternalE
 }
 
 fn normalize_unannotated_element_text(elem: &mut crate::types::internal::InternalElement, ocr_text: bool) {
-    let t1 = repair_contextual_ligatures(&elem.text);
+    // Code writes `!params` and `#comment`, which the broken-ligature repair reads as `fi`. ~keep
+    let t1 = if elem.kind == crate::types::internal::ElementKind::Code {
+        Cow::Borrowed(elem.text.as_str())
+    } else {
+        repair_contextual_ligatures(&elem.text)
+    };
     let t2 = expand_ligatures(&t1, ocr_text);
     let t3 = normalize_unicode_text(&t2);
     if let Cow::Owned(normalized) = t3 {
@@ -8231,6 +8348,14 @@ fn deduplicate_paragraphs(
             if glyphs.is_empty() || !page_tables.iter().any(|table| table.cell_text.contains(&glyphs)) {
                 continue;
             }
+            // A copy a table's box covers is the table's to suppress at assembly: letting it stand
+            // for the page's copies would drop the ones the table does not cover along with it.
+            if page_tables
+                .iter()
+                .any(|table| super::assembly::paragraph_is_covered_by_box(para, table.bbox))
+            {
+                continue;
+            }
             if !seen.insert((para.layout_region_path, text)) {
                 to_remove.push(idx);
             }
@@ -8710,7 +8835,9 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     witnesses: &TextRepairWitnesses,
 ) {
     let bullet_glyphs = source_bullet_glyphs(paragraphs);
-    apply_to_all_segments(paragraphs, |text| fused_text_repairs(text, witnesses));
+    apply_to_all_segments(paragraphs, |text, monospace| {
+        fused_text_repairs(text, witnesses, monospace)
+    });
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
     split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);
     synchronize_paragraph_text_metadata(paragraphs);

@@ -183,7 +183,7 @@ fn ocr_config(keep_native_content: bool) -> ExtractionConfig {
 /// A config that reads the text layer only, with pages on.
 fn text_layer_config() -> ExtractionConfig {
     ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -279,7 +279,7 @@ fn a_page_not_sent_to_ocr_carries_no_native_content() {
     let pdf = pdf_with_pages(&[FixturePage::Text(LONG_LINE), FixturePage::Text(SHORT_LINE)]);
     let text_layer = text_layer_of_pages(&pdf);
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![2] },
         ..ocr_config(true)
     };
 
@@ -332,7 +332,7 @@ fn forced_ocr_keeps_the_text_layer_it_replaces() {
     let text_layer = text_layer_of_pages(&pdf);
     assert!(text_layer[0].contains(LONG_LINE));
     let forced = |keep_native_content: bool| ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..ocr_config(keep_native_content)
     };
 

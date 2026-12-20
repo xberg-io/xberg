@@ -185,7 +185,6 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -198,7 +197,7 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
             pipeline,
             ..Default::default()
         }),
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![2] },
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()
@@ -380,7 +379,7 @@ fn a_whole_document_run_records_every_failed_page() {
             backend: "tesseract".to_string(),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()
@@ -638,7 +637,6 @@ fn two_stage_pipeline() -> OcrPipelineConfig {
         priority,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -675,7 +673,7 @@ fn extract_two_pages_with_two_stages() -> ExtractedDocument {
             pipeline: Some(two_stage_pipeline()),
             ..Default::default()
         }),
-        force_ocr_pages: Some(vec![1, 2]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1, 2] },
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()
@@ -735,7 +733,7 @@ fn extract_selected_pages_that_no_stage_reads(pages: Vec<u32>) -> ExtractedDocum
             pipeline: Some(two_stage_pipeline()),
             ..Default::default()
         }),
-        force_ocr_pages: Some(pages),
+        ocr_mode: xberg::OcrMode::ForcePages { pages },
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()
@@ -809,7 +807,7 @@ fn a_page_the_returned_stage_failed_on_has_one_record() {
             pipeline: Some(pipeline),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()
@@ -913,6 +911,7 @@ impl OcrBackend for CancellingBackend {
 /// The first stage of a two-stage pipeline cancels the extraction during the fallback for the
 /// whole document. A typed cancellation stops the extraction (#3175) rather than returning the
 /// native text with an OCR failure record.
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn a_cancelled_whole_document_fallback_returns_cancelled() {

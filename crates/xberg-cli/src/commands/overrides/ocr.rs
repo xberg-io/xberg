@@ -122,17 +122,19 @@ impl ExtractionOverrides {
     /// was silently discarded while OCR still ran, using whatever backend the
     /// default config carries instead of the one requested.
     #[cfg(feature = "ocr-surface")]
+    #[allow(deprecated)]
     pub(super) fn apply_ocr(&self, config: &mut ExtractionConfig) {
+        // ~keep Flags layer over the switches one by one, so a contradiction with the config
+        // file survives to extraction, which rejects it.
+        let mut switches = config.ocr_switches();
         if self.ocr == Some(false) {
             config.ocr = None;
-            config.disable_ocr = true;
-            config.force_ocr = false;
-            config.ocr_strategy = xberg::OcrStrategy::Auto;
-            config.force_ocr_pages = None;
+            switches = Default::default();
+            switches.disable_ocr = true;
         } else {
             if self.ocr == Some(true) {
                 config.ocr.get_or_insert_with(OcrConfig::default).enabled = true;
-                config.disable_ocr = false;
+                switches.disable_ocr = false;
             } else if self.has_ocr_field_flag() {
                 config.ocr.get_or_insert_with(OcrConfig::default);
             }
@@ -152,19 +154,23 @@ impl ExtractionOverrides {
         if self.ocr != Some(false)
             && let Some(force_ocr_flag) = self.force_ocr
         {
-            config.force_ocr = force_ocr_flag;
+            switches.force_ocr = force_ocr_flag;
         }
         if self.ocr.is_none()
             && let Some(disable_ocr_flag) = self.disable_ocr
         {
-            config.disable_ocr = disable_ocr_flag;
+            switches.disable_ocr = disable_ocr_flag;
         }
-        if self.ocr != Some(false) && self.ocr_scanned_pages {
-            config.ocr_strategy = xberg::OcrStrategy::ScannedPages {
+        let scanned_pages = self.ocr != Some(false) && self.ocr_scanned_pages;
+        if scanned_pages {
+            switches.ocr_strategy = xberg::OcrStrategy::ScannedPages {
                 min_confidence: self
                     .scanned_min_confidence
                     .unwrap_or(xberg::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE),
             };
+        }
+        config.set_ocr_switches(switches);
+        if scanned_pages {
             // The mixed OCR route (`extract_mixed_ocr_native`) needs per-page byte boundaries
             // to locate a detected scan within the native text and splice OCR output back in.
             // Boundaries are only tracked by the PDF backend when `config.pages` is
@@ -249,7 +255,6 @@ impl ExtractionOverrides {
                 language: vec!["eng".to_string()],
                 tesseract_config: None,
                 output_format: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 element_config: None,
                 quality_thresholds: None,

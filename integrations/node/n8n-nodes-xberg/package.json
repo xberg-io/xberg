@@ -1,7 +1,7 @@
 {
   "name": "@xberg-io/n8n-nodes-xberg",
-  "version": "1.6.0",
-  "description": "n8n community node for Xberg — extract text, tables, and metadata from 112 document formats with optional OCR.",
+  "version": "2.0.0",
+  "description": "n8n community node for Xberg — extract text, tables, and metadata from 115 document formats with optional OCR.",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
@@ -50,7 +50,7 @@
     ]
   },
   "dependencies": {
-    "@xberg-io/xberg": "1.6.0"
+    "@xberg-io/xberg": "2.0.0"
   },
   "peerDependencies": {
     "n8n-workflow": ">=2.16.0 <3"

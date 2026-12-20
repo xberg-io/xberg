@@ -38,6 +38,8 @@ pub mod offsets;
 pub mod validation;
 
 pub use backend::NerBackend;
+#[cfg(feature = "ner-onnx")]
+pub use gline::{GLINER_MODELS_REPO, GLINER_MODELS_REVISION, GlinerManifestEntry, get_or_init_backend};
 
 use crate::Result;
 use crate::types::entity::Entity;

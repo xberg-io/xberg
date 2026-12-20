@@ -232,7 +232,7 @@ impl Plugin for PaddleOcrVlBackend {
 }
 
 impl PaddleOcrVlBackend {
-    async fn process_image_inner(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_inner(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         let options = self.parse_options(config)?;
         // A non-OCR task (table/formula/chart) is expected to emit markup, so the
         // bare-LaTeX rule in `filter_implausible_lines` must not apply to it (GH#1676).
@@ -308,15 +308,12 @@ impl PaddleOcrVlBackend {
 /// The native PaddleOCR backend does. That comparison does not transfer,
 /// for two independent reasons, and copying it here would introduce a real defect:
 ///
-/// 1. **No block list to reorder.** `PaddleOcrBackend`'s fix
-///    (`page_rotation_degrees_from_backend_options` -> `residual_rotation_for_reorder` ->
-///    `reorder_blocks_for_page_rotation`) exists because its two-stage detector+recognizer
-///    warps each detected text quad upright internally but leaves its *block list* in raw
-///    raster `(y, x)` order, so the caller must reorder. This backend
+/// 1. **No block list to reorder.** This backend
 ///    (`xberg_candle_ocr::models::PaddleOcrVlEngine::process_image`) is a single-pass
 ///    vision-language model that autoregressively decodes one markdown string per page
 ///    (`CandleOcrOutput { content, .. }`, no bounding boxes) — there is no block list here to
-///    reorder.
+///    reorder (and `PaddleOcrBackend` itself now also uses `RequiresUpright` rather than
+///    post-OCR block reordering).
 /// 2. **Reading the hint under `RequiresUpright` would double-rotate.** `page_rotation_degrees`
 ///    is injected into `backend_options` *unconditionally* by
 ///    `ocr_config_with_page_rotation_hint` whenever a page carries a `/Rotate` value —
@@ -349,10 +346,11 @@ impl OcrBackend for PaddleOcrVlBackend {
             1,
             u64::try_from(image_bytes.len()).unwrap_or(u64::MAX),
         )?;
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_inner(image_bytes, config).await
     }
 
@@ -364,7 +362,7 @@ impl OcrBackend for PaddleOcrVlBackend {
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
-        self.process_image_owned(Arc::new(bytes), config).await
+        self.process_image_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -385,13 +383,13 @@ impl OcrBackend for PaddleOcrVlBackend {
         OcrBackendType::Candle
     }
 
-    fn emits_structured_markdown(&self) -> bool {
-        true
-    }
-
-    /// PaddleOCR-VL reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            emits_structured_markdown: true,
+            // PaddleOCR-VL reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
@@ -610,7 +608,7 @@ mod tests {
         image::DynamicImage::new_rgb8(1, 1)
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
             .unwrap();
-        let jpeg = Arc::new(jpeg.into_inner());
+        let jpeg = bytes::Bytes::from(jpeg.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let config = OcrConfig {
             backend_options: Some(serde_json::json!({
@@ -644,7 +642,7 @@ mod tests {
     #[test]
     fn test_paddleocr_vl_emits_structured_markdown() {
         let backend = PaddleOcrVlBackend::default_task();
-        assert!(backend.emits_structured_markdown());
+        assert!(backend.capabilities().emits_structured_markdown);
     }
 
     #[test]
@@ -802,16 +800,15 @@ mod tests {
     /// `OcrBackend` impl's doc comment), so it must stay on the inherited `RequiresUpright`
     /// default rather than declaring `SelfCorrecting`/`RecognisesRotatedText` without also
     /// adding raster-level rotation handling. This test passes today — there is no bug in the
-    /// current code, only a hazard in copying `crate::paddle_ocr::backend`'s block-reorder fix
-    /// here — and exists to fail the moment someone flips the declared capability without also
-    /// working out how a single-pass VLM with no bounding boxes is supposed to honour
+    /// current code — and exists to fail the moment someone flips the declared capability without
+    /// also working out how a single-pass VLM with no bounding boxes is supposed to honour
     /// `page_rotation_degrees`.
     #[test]
     fn should_stay_on_requires_upright_until_rotation_handling_is_measured() {
         let backend = PaddleOcrVlBackend::default_task();
         let dynamic: &dyn OcrBackend = &backend;
         assert_eq!(
-            dynamic.page_orientation_handling(),
+            dynamic.capabilities().page_orientation_handling,
             crate::plugins::PageOrientationHandling::RequiresUpright
         );
     }

@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Xberg;
 
 var config =
-    ExtractionConfig.Default() with { UseCache = false, DisableOcr = true };
+    ExtractionConfig.Default() with { UseCache = false, OcrMode = new OcrMode.Disabled() };
 await ExtractHello(args[0]);
 
 using var process = Process.GetCurrentProcess();

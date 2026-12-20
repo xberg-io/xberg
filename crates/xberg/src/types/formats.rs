@@ -910,5 +910,23 @@ impl Default for ImageDpiConfig {
     }
 }
 
+/// Build the internal DPI/dimension config from the public,
+/// user-facing `ImageExtractionConfig` (issue #209: `target_dpi`, `max_image_dimension`,
+/// `auto_adjust_dpi`, `min_dpi`, and `max_dpi` were parsed into `ImageExtractionConfig`
+/// but never read anywhere — every caller defaulted this struct instead of building it
+/// from the extraction config).
+impl From<&crate::core::config::ImageExtractionConfig> for ImageDpiConfig {
+    fn from(config: &crate::core::config::ImageExtractionConfig) -> Self {
+        let defaults = Self::default();
+        Self {
+            target_dpi: config.target_dpi.unwrap_or(defaults.target_dpi),
+            max_image_dimension: config.max_image_dimension.unwrap_or(defaults.max_image_dimension),
+            auto_adjust_dpi: config.auto_adjust_dpi.unwrap_or(defaults.auto_adjust_dpi),
+            min_dpi: config.min_dpi.unwrap_or(defaults.min_dpi),
+            max_dpi: config.max_dpi.unwrap_or(defaults.max_dpi),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

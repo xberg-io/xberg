@@ -118,10 +118,10 @@ pub(super) async fn route_native_text(
     let config = route.config;
     if config.effective_disable_ocr() || native_text_stopped_by_time_limit(config) {
         Ok((native_text, ExtractionMethod::Native))
-    } else if config.force_ocr {
+    } else if config.ocr_mode.forces_all() {
         route_force_ocr(route, routing, native_text).await
-    } else if let Some(ref ocr_pages) = config.force_ocr_pages {
-        route_force_ocr_pages(route, routing, native_text, ocr_pages).await
+    } else if let Some(ocr_pages) = config.requested_ocr_pages() {
+        route_force_ocr_pages(route, routing, native_text, &ocr_pages).await
     } else if let Some(scanned_pages) = scanned_pages_to_ocr(config, route.pdf_metadata, &native_text, route.boundaries)
         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered())
     {
@@ -479,7 +479,7 @@ pub(super) fn withhold_unreusable_layout(
         .images
         .as_ref()
         .map(|images| {
-            crate::pdf::render::get_page_rotations_from_bytes(content, images.len(), super::pdf_page_limit(config))
+            crate::pdf::render::get_page_rotations_from_bytes(content, images.len(), &super::pdf_reopen(config))
         })
         .unwrap_or_default();
     let rasters_pruned = layout

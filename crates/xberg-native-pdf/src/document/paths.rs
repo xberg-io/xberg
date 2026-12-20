@@ -158,7 +158,7 @@ impl PdfDocument {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
 
-        let content = self.cached_page_content(page_index)?;
+        let content = self.get_page_content_shared(page_index)?;
         if content.len() > byte_limit {
             return Ok(false);
         }
@@ -428,7 +428,7 @@ impl PdfDocument {
         page_index: usize,
         byte_limit: usize,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        if self.cached_page_content(page_index)?.len() > byte_limit {
+        if self.get_page_content_shared(page_index)?.len() > byte_limit {
             return Ok(Vec::new());
         }
         self.walk_page_paths_kept(
@@ -472,7 +472,7 @@ impl PdfDocument {
             };
             (Some(operators), None)
         } else {
-            match self.cached_page_content(page_index) {
+            match self.get_page_content_shared(page_index) {
                 Ok(data) => (None, Some(data)),
                 Err(error) => {
                     tracing::warn!(
@@ -520,10 +520,12 @@ impl PdfDocument {
             match op {
                 Operator::SaveState => {
                     state_stack.save();
+                    extractor.save_clip();
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -1026,6 +1028,7 @@ impl PdfDocument {
         };
 
         state_stack.save();
+        let clip_frame = extractor.enter_form_clip();
 
         if extractor.has_current_path() {
             extractor.end_path();
@@ -1067,10 +1070,12 @@ impl PdfDocument {
             match op {
                 Operator::SaveState => {
                     state_stack.save();
+                    extractor.save_clip();
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -1166,8 +1171,12 @@ impl PdfDocument {
                 }
                 Operator::EndPath => extractor.end_path(),
 
-                Operator::ClipNonZero => extractor.clip_non_zero(),
-                Operator::ClipEvenOdd => extractor.clip_even_odd(),
+                Operator::ClipNonZero => {
+                    extractor.clip_non_zero();
+                }
+                Operator::ClipEvenOdd => {
+                    extractor.clip_even_odd();
+                }
 
                 Operator::Do { name: nested_name } => {
                     if let Err(error) =
@@ -1226,6 +1235,7 @@ impl PdfDocument {
 
         state_stack.restore();
         extractor.update_from_path_state(state_stack.current());
+        extractor.leave_form_clip(clip_frame);
 
         extractor.pop_xobject();
 
