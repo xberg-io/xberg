@@ -139,7 +139,7 @@ impl<'a> PageOcrContext<'a> {
             mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
-            mut band_word_lines,
+            mut band_redrawn_rows,
             mut pages_text_claimed_by_tables,
             mut retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -467,7 +467,7 @@ impl<'a> PageOcrContext<'a> {
                 half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
-                band_word_lines,
+                band_redrawn_rows,
                 pages_text_claimed_by_tables,
                 retry_texts_outside_tables,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

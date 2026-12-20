@@ -526,7 +526,7 @@ mod ink_ownership {
         PdfDocument::from_bytes(page_bytes(under_text, over_text, lost)).unwrap()
     }
 
-    fn page_bytes(under_text: &str, over_text: &str, lost: &[(i32, i32, i32)]) -> Vec<u8> {
+    pub(super) fn page_bytes(under_text: &str, over_text: &str, lost: &[(i32, i32, i32)]) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let prose: String = PROSE
@@ -649,7 +649,7 @@ mod ink_ownership {
         )
     }
 
-    fn native_word_boxes(pdf: &PdfDocument) -> Vec<(String, Rect)> {
+    pub(super) fn native_word_boxes(pdf: &PdfDocument) -> Vec<(String, Rect)> {
         pdf.extract_text_lines(0)
             .unwrap()
             .iter()
@@ -1287,5 +1287,132 @@ call puts",
         let rotated = PdfDocument::from_bytes(bytes).unwrap();
         assert!(!native_word_boxes(&rotated).is_empty());
         assert!(placed(&rotated, &read).is_empty());
+    }
+}
+
+mod redrawn_rows {
+    use super::ink_ownership::{native_word_boxes, page_bytes};
+    use super::*;
+    use crate::types::internal::{OcrWordBox, OcrWordLine};
+
+    const WORKING_BYTES: usize = 64 << 20;
+
+    /// A word of an hOCR line at `placed`, as fractions of the 612 by 792 page with the top edge at zero.
+    fn word_at(text: &str, placed: Rect) -> OcrWordBox {
+        OcrWordBox {
+            text: text.into(),
+            bounds: [
+                placed.x / 612.0,
+                1.0 - (placed.y + placed.height) / 792.0,
+                (placed.x + placed.width) / 612.0,
+                1.0 - placed.y / 792.0,
+            ],
+        }
+    }
+
+    fn line(words: Vec<OcrWordBox>) -> OcrWordLine {
+        OcrWordLine { page: Some(1), words }
+    }
+
+    fn box_of(pdf: &PdfDocument, word: &str) -> Rect {
+        native_word_boxes(pdf)
+            .into_iter()
+            .find(|(text, _)| text == word)
+            .map(|(_, placed)| placed)
+            .expect("the page draws the word")
+    }
+
+    fn redrawn(pdf: &PdfDocument, lines: &[OcrWordLine]) -> ahash::AHashSet<String> {
+        redrawn_row_keys(pdf, 0, lines, WORKING_BYTES, &|| false)
+    }
+
+    fn the_committee(pdf: &PdfDocument) -> OcrWordLine {
+        line(vec![
+            word_at("The", box_of(pdf, "The")),
+            word_at("committee", box_of(pdf, "committee")),
+        ])
+    }
+
+    #[test]
+    fn a_line_read_on_the_glyphs_of_the_layer_over_blank_paper_is_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        assert_eq!(
+            redrawn(&pdf, &[the_committee(&pdf)]),
+            ["the committee".to_owned()].into()
+        );
+    }
+
+    /// Pen ink too faint for the contrast of a visible word still varies the ground under the word: the line
+    /// that reads it is no redrawn row, though `word_ink` takes the word as drawn by the layer alone.
+    #[test]
+    fn a_line_over_faint_pen_ink_is_not_redrawn() {
+        let upright = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let committee = box_of(&upright, "committee");
+        let mark = format!(
+            "q 0.9 g {} {} {} {} re f Q",
+            committee.x + committee.width / 4.0,
+            committee.y + committee.height / 4.0,
+            committee.width / 2.0,
+            committee.height / 2.0
+        );
+        let pdf = PdfDocument::from_bytes(page_bytes(&mark, "", &[])).unwrap();
+        let media = upright_media_box(&pdf, 0).unwrap();
+        let rasters =
+            xberg_native_pdf::rendering::render_text_ink_rasters(&pdf, 0, INK_PROOF_DPI, WORKING_BYTES, || false)
+                .unwrap()
+                .unwrap();
+        let placed = LineBox {
+            left: committee.x,
+            right: committee.x + committee.width,
+            top: committee.y,
+            bottom: committee.y + committee.height,
+        };
+        let scale = INK_PROOF_DPI as f32 / 72.0;
+        assert_eq!(
+            word_ink(&rasters, &placed, media, scale),
+            Some(true),
+            "the control: the mark is below the contrast of a visible word"
+        );
+        assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
+    }
+
+    #[test]
+    fn a_line_with_a_word_on_blank_paper_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let mut row = the_committee(&pdf);
+        row.words.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
+        assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    #[test]
+    fn a_line_with_a_word_without_a_box_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let mut row = the_committee(&pdf);
+        row.words.push(OcrWordBox {
+            text: "met".into(),
+            bounds: [0.0; 4],
+        });
+        assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    /// The word boxes are fractions of the upright page: on a turned page they lie in another frame, so the
+    /// page gives no redrawn row.
+    #[test]
+    fn a_turned_page_gives_no_redrawn_row() {
+        let upright = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let row = the_committee(&upright);
+        assert!(!redrawn(&upright, std::slice::from_ref(&row)).is_empty(), "the control");
+        let mut document = lopdf::Document::load_mem(&page_bytes("", "", &[])).unwrap();
+        let page_id = *document.get_pages().values().next().unwrap();
+        document
+            .get_object_mut(page_id)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", 90_i64);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        let turned = PdfDocument::from_bytes(bytes).unwrap();
+        assert!(redrawn(&turned, &[row]).is_empty());
     }
 }

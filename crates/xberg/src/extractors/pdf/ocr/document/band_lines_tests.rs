@@ -8,7 +8,7 @@ const BODY: &str = "The committee met on Tuesday to discuss the budget for the c
                     Members agreed that the library needs new shelving before the spring.";
 
 fn page_text(layer: &str, read: &str) -> String {
-    let first = band_lines_to_put_first(layer, read, PlainOcrRows::every(), None);
+    let first = band_lines_to_put_first(layer, read, PlainOcrRows::every(), &Default::default());
     first.map_or_else(|| read.to_string(), |first| text_with_layer_first(read, &first))
 }
 
@@ -22,7 +22,7 @@ fn a_band_line_the_ocr_text_lacks_goes_first_without_a_confirming_read() {
 #[test]
 fn a_band_line_the_ocr_text_holds_is_not_put_first_again() {
     let read = format!("{HEADER}\n{BODY}");
-    assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every(), None).is_none());
+    assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every(), &Default::default()).is_none());
 }
 
 /// Pairs of a native row and an OCR row that differ as lines only in `*`, `_`, `#` and cell marks. A
@@ -153,7 +153,12 @@ fn structured_read(rows: &[(crate::types::internal::ElementKind, &str)]) -> crat
 }
 
 fn page_text_of(layer: &str, read: &str, doc: &crate::types::internal::InternalDocument) -> String {
-    let first = band_lines_to_put_first(layer, read, PlainOcrRows::of_page(Some(doc), Some(1)), None);
+    let first = band_lines_to_put_first(
+        layer,
+        read,
+        PlainOcrRows::of_page(Some(doc), Some(1)),
+        &Default::default(),
+    );
     first.map_or_else(|| read.to_string(), |first| text_with_layer_first(read, &first))
 }
 
@@ -229,4 +234,58 @@ fn a_heading_that_lacks_literal_marks_of_a_band_line_stays_beside_it() {
         assert!(text.contains(twin), "the heading keeps its row: {text:?}");
     }
     assert!(by_the_words > 0, "no pair is left to the words rule alone");
+}
+
+/// A framed header and a read that takes its asterisks for letters at both ends.
+const FRAMED: &str = "************************* Running header of a sample page *************************";
+const FRAMED_READ: &str = "AERIS IISA IOI IONO TE Running header ofa sample page FAIR IIIIOIIIIIO IOI IO IO ION";
+
+fn framed_page(read_row: &str, redrawn: &[&str]) -> String {
+    let read = format!("{read_row}\n{BODY}");
+    let redrawn: ahash::AHashSet<String> = redrawn.iter().map(|row| super::line_key(row)).collect();
+    let first = band_lines_to_put_first(FRAMED, &read, PlainOcrRows::every(), &redrawn);
+    first.map_or_else(|| read.clone(), |first| text_with_layer_first(&read, &first))
+}
+
+#[test]
+fn a_redrawn_read_that_holds_the_letters_of_a_band_line_leaves_the_ocr_text() {
+    let text = framed_page(FRAMED_READ, &[FRAMED_READ]);
+    assert!(text.starts_with(FRAMED), "{text:?}");
+    assert_eq!(text.matches("sample page").count(), 1, "{text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
+}
+
+/// A read that is not of glyph ink alone may hold words that the layer did not draw: both rows print.
+#[test]
+fn a_read_that_is_not_redrawn_stays_beside_the_band_line() {
+    let text = framed_page(FRAMED_READ, &[]);
+    assert!(text.starts_with(FRAMED), "{text:?}");
+    assert_eq!(text.matches("sample page").count(), 2, "{text:?}");
+}
+
+/// A layer whose characters are not those its glyphs draw: the redrawn read of the glyphs is the only true
+/// text of the row, so it stays.
+#[test]
+fn a_redrawn_read_without_the_letters_of_the_band_line_stays() {
+    let read = "AERIS IISA IOI Quarterly review of the budget FAIR IIIIOIIIIIO IOI";
+    let text = framed_page(read, &[read]);
+    assert!(text.starts_with(FRAMED), "{text:?}");
+    assert!(text.contains("Quarterly review of the budget"), "{text:?}");
+}
+
+/// The letters and digits of the band line must be one run of the read, in any case and across any space or
+/// mark; a line with no letter or digit is held by no read.
+#[test]
+fn a_read_holds_a_band_line_only_when_its_letters_are_one_run_of_the_read() {
+    assert!(super::holds_native_run(FRAMED_READ, FRAMED));
+    assert!(super::holds_native_run(
+        "RUNNING-HEADER of asample page",
+        "Running header of a sample page"
+    ));
+    assert!(!super::holds_native_run(
+        "Running IOI header of a sample IOI page",
+        FRAMED
+    ));
+    assert!(!super::holds_native_run("Running header", FRAMED));
+    assert!(!super::holds_native_run(FRAMED_READ, "******** ********"));
 }

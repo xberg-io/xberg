@@ -123,7 +123,7 @@ fn page_text(layer: &[&str], ocr: &[&str], kind: Kind) -> String {
         Kind::Plain => PlainOcrRows::every(),
         _ => PlainOcrRows::of_page(Some(&doc), Some(1)),
     };
-    let first = band_lines_to_put_first(&layer, &read, plain, None);
+    let first = band_lines_to_put_first(&layer, &read, plain, &Default::default());
     first.map_or_else(|| read.clone(), |first| text_with_layer_first(&read, &first))
 }
 
@@ -298,7 +298,8 @@ fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
         let mut doc = structured(&rows, Kind::Paragraph);
         let mut text = format!("{}\n{BODY}", rows.join("\n"));
         let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, None).expect("the native rows go first");
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, &Default::default())
+            .expect("the native rows go first");
         super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
         let in_doc = doc
             .elements
@@ -324,7 +325,8 @@ fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_
         let mut doc = structured(&vec!["Page 7"; lines], Kind::Paragraph);
         let mut text = format!("{}\n{BODY}", vec!["Page 7"; reads].join("\n"));
         let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, None).expect("the native rows go first");
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, &Default::default())
+            .expect("the native rows go first");
         assert_eq!(
             first.misread_ocr_rows.len(),
             reads,
@@ -365,7 +367,8 @@ fn bandacc_an_ocr_row_that_only_a_table_cell_holds_stays() {
     let plain = PlainOcrRows::of_page(Some(&structured(&["Page 7"], Kind::Paragraph)), Some(1));
     let mut doc = structured_with_cell(&[]);
     let mut text = format!("Page 7\n{BODY}");
-    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
+    let first =
+        band_lines_to_put_first("Page 7.", &text, plain, &Default::default()).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "the OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
@@ -382,7 +385,8 @@ fn bandacc_an_element_line_and_a_table_cell_of_the_row_take_its_twin_out_at_the_
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("Page 7\n{BODY}\nPage 7");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
+    let first =
+        band_lines_to_put_first("Page 7.", &text, plain, &Default::default()).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     let in_doc = doc
@@ -666,7 +670,7 @@ fn bandpipe_off_the_band_rule_a_row_takes_the_first_ocr_row_of_its_key() {
 fn bandpipe_a_paired_row_takes_no_second_ocr_row() {
     let page = Some(BandPage {
         structured: false,
-        geometry: None,
+        redrawn: &Default::default(),
     });
     let paired = pair_layer_rows("Region Status", "Region Status\nRegion Status", page);
     assert_eq!(
@@ -685,7 +689,7 @@ fn bandpipe_on_a_band_page_each_row_takes_the_ocr_row_with_its_own_pipe_state() 
         "Region | Status\nRegion Status",
         Some(BandPage {
             structured: false,
-            geometry: None,
+            redrawn: &Default::default(),
         }),
     );
     assert_eq!(
@@ -756,7 +760,8 @@ fn bandtable_a_table_row_before_the_paragraph_is_not_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("| Page 7 |\n{BODY}\nPage 7");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
+    let first =
+        band_lines_to_put_first("Page 7.", &text, plain, &Default::default()).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     let in_doc = doc
@@ -778,7 +783,8 @@ fn bandtable_a_paragraph_before_the_table_row_is_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("Page 7\n{BODY}\n| Page 7 |");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
+    let first =
+        band_lines_to_put_first("Page 7.", &text, plain, &Default::default()).expect("the native row goes first");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
     assert_eq!(lines_equal(&text, "| Page 7 |"), 1, "the table row stays: {text:?}");
@@ -862,7 +868,7 @@ fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
     });
     let text = format!("{row}\n{BODY}");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Quarterly planning committee report", &text, plain, None);
+    let first = band_lines_to_put_first("Quarterly planning committee report", &text, plain, &Default::default());
     let printed = first.map(|first| first.lines);
     assert!(printed.is_none(), "the table row covers the native row: {printed:?}");
 }
@@ -878,7 +884,7 @@ fn bandcount_the_structured_page_is_keyed_once_for_all_paired_rows() {
     let mut text = format!("{}\n{BODY}", rows.join("\n"));
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
     let native = vec!["Page 7."; copies].join("\n");
-    let first = band_lines_to_put_first(&native, &text, plain, None).expect("rows go first");
+    let first = band_lines_to_put_first(&native, &text, plain, &Default::default()).expect("rows go first");
     let lines: usize = doc.elements.iter().map(|element| element.text.lines().count()).sum();
     super::STRUCTURED_LINES_KEYED.with(|keyed| keyed.set(0));
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);

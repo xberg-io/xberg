@@ -158,7 +158,7 @@ impl PageOcrContext<'_> {
             mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
-            mut band_word_lines,
+            mut band_redrawn_rows,
             mut pages_text_claimed_by_tables,
             mut retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -658,18 +658,36 @@ impl PageOcrContext<'_> {
             })
             .and_then(|dimensions| dimensions.get(page_idx).copied())
             .filter(|&(width, height)| width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0);
-        // The band pass of a margin-only page reads the words of the hOCR read with their boxes. A corrected
-        // rotation leaves them in another frame, so that page keeps none. ~keep
+        // The band pass of a margin-only page asks which OCR rows read only glyph ink of the text layer. The
+        // word boxes of the hOCR read are fractions of the whole upright page, so a page read rotated, in strips
+        // or from an embedded payload keeps none. ~keep
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         if page_ocr_hints
             .as_ref()
             .is_some_and(|hints| hints.band_kept.contains(&document_page_number))
+            && reads.upright_correction[offset].0 == 0
+            && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata).is_none_or(|angle| angle == 0)
+            && !tall_source_used
+            && !pages_with_recovered_xobject_payload[page_idx]
+            && config
+                .pdf_options
+                .as_ref()
+                .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
             && let Some(document) = ocr_result.ocr_internal_document.as_ref()
+            && let Some(pdf) = detached_page
+                .map(|source| source.document)
+                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
         {
-            band_word_lines.extend(document::unrotated_word_lines(
-                document,
-                &ocr_result.metadata,
-                document_page_number,
-            ));
+            let rows = super::native_word_coverage::redrawn_row_keys(
+                pdf,
+                document_page_idx,
+                &document.ocr_word_lines,
+                super::hidden_layer::preview_byte_limit(config),
+                &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
+            );
+            if !rows.is_empty() {
+                band_redrawn_rows.insert(document_page_number, rows);
+            }
         }
         let has_ocr_structure = crate::extraction::derive::has_ocr_structure(&ocr_result);
         if let Some(document) = ocr_result.ocr_internal_document.as_mut().filter(|_| has_ocr_structure) {
@@ -1641,7 +1659,7 @@ impl PageOcrContext<'_> {
                 half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
-                band_word_lines,
+                band_redrawn_rows,
                 pages_text_claimed_by_tables,
                 retry_texts_outside_tables,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1981,7 +1999,7 @@ impl PageOcrContext<'_> {
             half_turned_pages,
             public_ocr_pages,
             ocr_page_heights,
-            band_word_lines,
+            band_redrawn_rows,
             pages_text_claimed_by_tables,
             retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

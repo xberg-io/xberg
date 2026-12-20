@@ -658,24 +658,99 @@ fn word_ink(
     media: Rect,
     scale: f32,
 ) -> Option<bool> {
+    let ground = ground_spread(rasters, placed, media, scale)?;
+    let glyph_ink = glyph_ink_in(rasters, placed, media, scale);
+    (ground < MIN_VISIBLE_CONTRAST && (glyph_ink || ground <= FLAT_GROUND_SPREAD)).then_some(glyph_ink)
+}
+
+/// How far the page without its glyphs varies under the box, or `None` when the box holds no pixel.
+fn ground_spread(
+    rasters: &xberg_native_pdf::rendering::TextInkRasters,
+    placed: &LineBox,
+    media: Rect,
+    scale: f32,
+) -> Option<u8> {
     let width = rasters.width as usize;
     let (columns, rows) = pixel_window(rasters, placed, media, scale);
     if columns.is_empty() || rows.is_empty() {
         return None;
     }
-    let spread = |raster: &[u8]| {
-        let (mut low, mut high) = (u8::MAX, u8::MIN);
-        for row in rows.clone() {
-            for &value in &raster[row * width + columns.start..row * width + columns.end] {
-                low = low.min(value);
-                high = high.max(value);
-            }
+    let (mut low, mut high) = (u8::MAX, u8::MIN);
+    for row in rows {
+        for &value in &rasters.without_glyphs[row * width + columns.start..row * width + columns.end] {
+            low = low.min(value);
+            high = high.max(value);
         }
-        high.saturating_sub(low)
+    }
+    Some(high.saturating_sub(low))
+}
+
+/// The keys of the OCR rows of a page that read only ink its text layer drew, from the words of each row of
+/// the read with their boxes as fractions of the page (see [`rows_on_glyph_ink_alone`]). A page that is
+/// rotated, cropped or offset, or whose two renders fail, gives none. ~keep
+pub(super) fn redrawn_row_keys(
+    pdf: &PdfDocument,
+    page_index: usize,
+    lines: &[crate::types::internal::OcrWordLine],
+    max_working_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> ahash::AHashSet<String> {
+    if lines.iter().all(|line| line.words.is_empty()) {
+        return ahash::AHashSet::new();
+    }
+    let Some(media) = upright_media_box(pdf, page_index) else {
+        return ahash::AHashSet::new();
     };
-    let ground = spread(&rasters.without_glyphs);
-    let glyph_ink = glyph_ink_in(rasters, placed, media, scale);
-    (ground < MIN_VISIBLE_CONTRAST && (glyph_ink || ground <= FLAT_GROUND_SPREAD)).then_some(glyph_ink)
+    let Ok(Some(rasters)) = xberg_native_pdf::rendering::render_text_ink_rasters(
+        pdf,
+        page_index,
+        INK_PROOF_DPI,
+        max_working_bytes,
+        cancelled,
+    ) else {
+        return ahash::AHashSet::new();
+    };
+    // A word with no box holds zeros: its row cannot be placed, so it is no redrawn row. ~keep
+    let placed = |[left, top, right, bottom]: [f32; 4]| {
+        (right > left && bottom > top).then_some(LineBox {
+            left: left * media.width,
+            right: right * media.width,
+            top: (1.0 - bottom) * media.height,
+            bottom: (1.0 - top) * media.height,
+        })
+    };
+    let rows = lines.iter().filter_map(|line| {
+        let text = line.words.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
+        let boxes = line
+            .words
+            .iter()
+            .map(|word| placed(word.bounds))
+            .collect::<Option<Vec<_>>>()?;
+        Some((text, boxes))
+    });
+    rows_on_glyph_ink_alone(&rasters, media, rows)
+}
+
+/// The keys of the rows whose every word lies on glyph ink of the text layer, over a ground that varies by no
+/// more than [`FLAT_GROUND_SPREAD`] once the glyphs are left out. Such a row reads nothing that the layer did
+/// not draw there. The ground must be flat, not merely below the contrast that [`word_ink`] allows: pen ink
+/// too faint for that contrast is still a written word, and a read of it is content. ~keep
+pub(super) fn rows_on_glyph_ink_alone(
+    rasters: &xberg_native_pdf::rendering::TextInkRasters,
+    media: Rect,
+    rows: impl IntoIterator<Item = (String, Vec<LineBox>)>,
+) -> ahash::AHashSet<String> {
+    let scale = INK_PROOF_DPI as f32 / 72.0;
+    rows.into_iter()
+        .filter(|(_, words)| {
+            !words.is_empty()
+                && words.iter().all(|word| {
+                    ground_spread(rasters, word, media, scale).is_some_and(|ground| ground <= FLAT_GROUND_SPREAD)
+                        && glyph_ink_in(rasters, word, media, scale)
+                })
+        })
+        .map(|(text, _)| super::document::line_key(&text))
+        .collect()
 }
 
 pub(super) fn is_iterator_word(word: &OcrElement) -> bool {

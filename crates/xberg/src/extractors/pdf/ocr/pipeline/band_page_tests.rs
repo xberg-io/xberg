@@ -411,19 +411,19 @@ impl OcrBackend for MacosBackend {
     }
 }
 
-/// The glyph boxes of the native header of the scan and the word boxes of the macOS read share one frame:
-/// the header row of the PDF is the twin of the OCR row that reads its asterisks as letters.
+/// Every word of the macOS header line lies on the glyph ink of the native header over blank paper, so that
+/// line is a redrawn row. The body line reads the scanned image, which the text layer does not draw.
 #[test]
-fn the_native_header_row_of_the_scan_and_the_macos_header_line_pair_by_their_boxes() {
-    let config = ExtractionConfig::default();
-    let mut session = MergeGeometrySession::new(&SCAN_BYTES, &config);
-    let native = session.band_native_rows(1).expect("the scan opens");
+fn the_macos_header_line_of_the_scan_is_a_redrawn_row_and_its_body_line_is_not() {
+    let pdf = xberg_native_pdf::PdfDocument::from_bytes(SCAN).expect("the scan opens");
     let doc = crate::ocr::hocr_parser::parse_hocr_to_internal_document(MACOS_HOCR);
-    let geometry = super::super::document::BandGeometry::new(native, Some(&doc), None);
-    let key = "aeris iisa ioi iono te running header ofa sample page fair iiiioiiiiio ioi io io ion";
-    let words = geometry.ocr_words(key).expect("the read keeps the boxes of its words");
-    let row = geometry.native_row(SCAN_HEADER).expect("the native header is one row");
-    assert!(super::super::document::reads_end_marks_as_letters(words, &row.glyphs));
+    let rows = super::super::native_word_coverage::redrawn_row_keys(&pdf, 0, &doc.ocr_word_lines, 64 << 20, &|| false);
+    let header = "aeris iisa ioi iono te running header ofa sample page fair iiiioiiiiio ioi io io ion";
+    assert!(rows.contains(header), "the header line is redrawn: {rows:?}");
+    assert!(
+        !rows.contains("the committee reviewed the quarterly figures"),
+        "the body line reads the scan: {rows:?}"
+    );
 }
 
 #[tokio::test]

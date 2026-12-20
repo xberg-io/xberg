@@ -1429,6 +1429,8 @@ struct MixedOcrContext<'a> {
     native_words_covered_pages: ahash::AHashSet<u32>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     native_ink_owned_pages: ahash::AHashSet<u32>,
+    /// The redrawn OCR rows of each margin-only page (see `OcrReadEvidence::band_redrawn_rows`).
+    band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     alternative_raster_pages: ahash::AHashSet<u32>,
     page_mean_confidence: ahash::AHashMap<u32, f64>,
@@ -1813,6 +1815,7 @@ impl<'a> MixedOcrContext<'a> {
             native_words_covered_pages: ahash::AHashSet::new(),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             native_ink_owned_pages: ahash::AHashSet::new(),
+            band_redrawn_rows: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             alternative_raster_pages: ahash::AHashSet::new(),
             page_mean_confidence: ahash::AHashMap::new(),
@@ -3365,6 +3368,7 @@ impl MixedOcrContext<'_> {
         if let Some(matched) = read_evidence.matched_layer_occurrences {
             self.matched_layer_occurrences.insert(page_number, matched);
         }
+        self.band_redrawn_rows.extend(read_evidence.band_redrawn_rows);
         if noise_verdicts.iter().any(|verdict| !verdict.discarded) {
             self.noise_verdict_pages.insert(page_number);
         }
@@ -4168,6 +4172,8 @@ impl MixedOcrContext<'_> {
         if geometry_evidence.runs() {
             self.capture_native_coverage(page_idx, correction_degrees, observed_scale_only, &extraction_result);
         }
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        self.capture_band_redrawn_rows(page_idx, correction_degrees, &extraction_result);
         crate::extraction::derive::adopt_public_ocr_document(
             &mut extraction_result,
             self.config.security_limits.as_ref().unwrap_or(&Default::default()),
@@ -4270,6 +4276,50 @@ impl MixedOcrContext<'_> {
         }
         self.ocr_results.insert(page_number, extraction_result.content);
         Ok(())
+    }
+
+    /// Record the redrawn OCR rows of a margin-only page (see `OcrReadEvidence::band_redrawn_rows`). The word
+    /// boxes of the read are fractions of the raster, so a read of a turned, alternative or cropped raster
+    /// records none. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn capture_band_redrawn_rows(
+        &mut self,
+        page_idx: usize,
+        correction_degrees: u32,
+        extraction_result: &crate::types::ExtractedDocument,
+    ) {
+        let page_number = (page_idx + 1) as u32;
+        if correction_degrees != 0
+            || !self.pages.band_kept.contains(&page_number)
+            || self.alternative_raster_pages.contains(&page_number)
+            || self
+                .config
+                .pdf_options
+                .as_ref()
+                .is_some_and(|pdf| pdf.has_nonzero_raw_margins())
+            || super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
+                .is_some_and(|angle| angle != 0)
+        {
+            return;
+        }
+        let Some(document) = extraction_result.ocr_internal_document.as_ref() else {
+            return;
+        };
+        let rows = super::native_word_coverage::redrawn_row_keys(
+            self.render_doc.as_ref(),
+            page_idx,
+            &document.ocr_word_lines,
+            super::hidden_layer::preview_byte_limit(self.config),
+            &|| {
+                self.config
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
+            },
+        );
+        if !rows.is_empty() {
+            self.band_redrawn_rows.insert(page_number, rows);
+        }
     }
 
     /// Capture the native-coverage and layer-occurrence evidence the replacement decision reads.
@@ -5164,6 +5214,7 @@ impl MixedOcrContext<'_> {
         };
         if let Some(layers) = layers {
             let mut geometry = MergeGeometrySession::new(self.content, self.config);
+            let no_redrawn_rows = ahash::AHashSet::new();
             for (page_number, text) in accepted_replacements.iter_mut() {
                 if geometry.cancelled() {
                     break;
@@ -5258,16 +5309,11 @@ impl MixedOcrContext<'_> {
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
-                        let band_geometry = super::document::BandGeometry::new(
-                            geometry.band_native_rows(*page_number)?,
-                            self.structured_ocr_pages.get(page_number),
-                            None,
-                        );
                         super::document::band_lines_to_put_first(
                             source,
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
-                            Some(&band_geometry),
+                            self.band_redrawn_rows.get(page_number).unwrap_or(&no_redrawn_rows),
                         )
                     } else {
                         mixed_layer_lines_to_put_first(
@@ -6476,6 +6522,7 @@ async fn extract_with_ocr_with_unpruned_text(
             content,
             raw_page_paragraphs: &raw_page_paragraphs,
             band_kept: &band_kept,
+            band_redrawn: &read_evidence.band_redrawn_rows,
         },
         text,
         page_texts,
@@ -6769,6 +6816,9 @@ pub(super) struct OcrReadEvidence {
     /// The read words shown at a native word's own place (see `read_words_at_native_place`).
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    /// For each margin-only page, the keys of the OCR rows that read only glyph ink of the text layer over a
+    /// flat ground (see `redrawn_row_keys`).
+    band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
 }
 
 #[cfg(all(
@@ -8581,7 +8631,6 @@ fn with_run_layers_first(
 ) -> crate::Result<(String, Vec<String>, Option<crate::types::internal::InternalDocument>)> {
     if let Some(layers) = layers {
         let boxes = run_merge_geometry(&layers, &run, &page_texts, config)?;
-        let band_native = run_band_native_rows(&layers, &run, config)?;
         let remaining = |page: u32, layer: &str, flat: &str| {
             #[cfg(all(
                 feature = "pdf",
@@ -8619,7 +8668,7 @@ fn with_run_layers_first(
             run.verdicts,
             run.page_index_offset,
             config,
-            &band_native,
+            run.band_redrawn,
             remaining,
         );
         if let Some(warning) = super::super::unmapped_glyphs::lost_glyph_warning(lost, config) {
@@ -8628,24 +8677,6 @@ fn with_run_layers_first(
         }
     }
     Ok((text, page_texts, doc))
-}
-
-/// The native lines of each margin-only page of a whole-document run that has a layer. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn run_band_native_rows(
-    layers: &ahash::AHashMap<u32, String>,
-    run: &RunLayerSources<'_>,
-    config: &ExtractionConfig,
-) -> crate::Result<ahash::AHashMap<u32, Vec<super::document::NativeLine>>> {
-    let mut rows = ahash::AHashMap::new();
-    let Some(content) = run.content else {
-        return Ok(rows);
-    };
-    let mut geometry = MergeGeometrySession::new(content, config);
-    for &page in run.band_kept.iter().filter(|page| layers.contains_key(page)) {
-        rows.insert(page, geometry.band_native_rows(page)?);
-    }
-    Ok(rows)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -8698,6 +8729,8 @@ struct RunLayerSources<'a> {
     content: Option<&'a bytes::Bytes>,
     raw_page_paragraphs: &'a [RunPageParagraphs],
     band_kept: &'a [u32],
+    /// The redrawn OCR rows of each margin-only page of the run (see `OcrReadEvidence::band_redrawn_rows`).
+    band_redrawn: &'a ahash::AHashMap<u32, ahash::AHashSet<String>>,
 }
 
 #[cfg(all(
@@ -8868,50 +8901,6 @@ impl<'a> MergeGeometrySession<'a> {
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
-    }
-
-    /// The native lines of a page with the box of each glyph, as fractions of the page with the bottom edge at
-    /// zero. A page that cannot be read gives no line, and the band pass then pairs no framed row. ~keep
-    fn band_native_rows(&mut self, page_number: u32) -> crate::Result<Vec<super::document::NativeLine>> {
-        #[cfg(feature = "pdf")]
-        {
-            let Some(page_index) = (page_number as usize).checked_sub(1) else {
-                return Ok(Vec::new());
-            };
-            if self.cancelled() {
-                return Ok(Vec::new());
-            }
-            if self.document.is_none() {
-                self.document = Some(open_merge_geometry_document(self.content, self.config)?);
-            }
-            let Some(document) = self.document.as_ref().and_then(Option::as_ref) else {
-                return Ok(Vec::new());
-            };
-            let Ok(page) = document.doc.extract_page_text(page_index) else {
-                return Ok(Vec::new());
-            };
-            if page.page_width <= 0.0 || page.page_height <= 0.0 {
-                return Ok(Vec::new());
-            }
-            let glyphs = page
-                .chars
-                .iter()
-                .filter_map(|glyph| {
-                    let bbox = &glyph.bbox;
-                    super::document::NativeGlyph::of_page_char(
-                        glyph.char,
-                        (bbox.x, bbox.y, bbox.width, bbox.height),
-                        (page.page_width, page.page_height),
-                    )
-                })
-                .collect();
-            Ok(super::document::NativeLine::rows_of(glyphs))
-        }
-        #[cfg(not(feature = "pdf"))]
-        {
-            let _ = page_number;
-            Ok(Vec::new())
-        }
     }
 
     fn page_boxes(
@@ -9535,6 +9524,7 @@ async fn run_ocr_pipeline_stages(
                             not(target_arch = "wasm32")
                         ))]
                         region_replay_raster: read_evidence.region_replay_raster,
+                        band_redrawn_rows: read_evidence.band_redrawn_rows,
                         ..Default::default()
                     }
                 };
@@ -9553,6 +9543,7 @@ async fn run_ocr_pipeline_stages(
                             content: inputs.content,
                             raw_page_paragraphs: &stage_raw_paragraphs,
                             band_kept: &band_kept,
+                            band_redrawn: &selected_read_evidence.band_redrawn_rows,
                         },
                         text,
                         stage_page_texts,
@@ -9683,6 +9674,7 @@ async fn run_ocr_pipeline_stages(
                     content: inputs.content,
                     raw_page_paragraphs: &raw_page_paragraphs,
                     band_kept: &band_kept,
+                    band_redrawn: &read_evidence.band_redrawn_rows,
                 },
                 text,
                 page_texts,

@@ -130,7 +130,7 @@ impl PageOcrContext<'_> {
             mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
-            mut band_word_lines,
+            band_redrawn_rows,
             mut pages_text_claimed_by_tables,
             mut retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -930,10 +930,6 @@ impl PageOcrContext<'_> {
             }
             ocr_doc
         };
-        let ocr_doc = ocr_doc.map(|mut document| {
-            document.ocr_word_lines = std::mem::take(&mut band_word_lines);
-            document
-        });
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         let ocr_doc = if forced_khmer_supplements.is_empty() {
             ocr_doc
@@ -995,6 +991,7 @@ impl PageOcrContext<'_> {
                 native_ink_owned,
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
+                band_redrawn_rows,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
