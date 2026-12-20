@@ -1,14 +1,12 @@
-|  | ∞ ⎡ | 1 ⎤ |
-| --- | --- | --- |
-| p | ≈ ∏ ⎢ 1 − | ⎥ = 0.2888... , |
-| M | ⎣ | 2 j ⎦ |
-|  | j = 1 |  |
-| p M − 1 ≈ 2 p M ≈ 0.5776... , |  |  |
-|  | 4 pM |  |
-| pM | ≈ | ≈ 0.1284... |
-|  | − 2 | 9 |
+∞
 
-and all other probabilities are very small (≤ 0.005) when $M ≥ 10$.
+⎡ 1 ⎤ *p*<sub>*M*</sub> ≈∏<sup>1</sup>− = 0.2888...,
+
+⎢
+
+⎥ ⎣ 2<sup>*j*</sup> ⎦ $j =1$
+
+*p*<sub>*M*</sub> <sub>−1</sub> ≈ 2 *p*<sub>*M*</sub> ≈ 0.5776..., 4 *p*<sub>*M*</sub> *p*<sub>*M*</sub> ≈ ≈ 0.1284... −2 9 and all other probabilities are very small (≤ 0.005) when $M ≥ 10$.
 
 For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…, *N* are evaluated, and the frequencies *F*<sub>*M*</sub>, *F*<sub>*M*</sub> <sub>−1</sub>, and *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> of the values *M*, *M*-1 and of ranks not exceeding *M*-2 are determined:
 
@@ -18,17 +16,10 @@ For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…
 
 To apply the Χ<sup>2</sup>-test, use the classical statistic
 
-2 2 2
-
-# (*F*<sub>*M*</sub>
-
-− 0.2888 *N*) (*F* − 0.5776 *N*) (*N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub>− 0.1336 *N*)
-
-*M* −1
-
-Χ<sup>2</sup> = + + ,
-
-0.2888 *N* 0.5776 *N* 0.13336 *N*
+| ( F M − 0.2888 N ) 2 ( F − − 0.5776 N ) 2 ( N − F M − F M M |  |  | − 0.1336 N ) 2 |  |
+| --- | --- | --- | --- | --- |
+| Χ 2 = | + 1 | + | − 1 | , |
+| 0.2888 N | 0.5776 N |  | 0.13336 N |  |
 
 which, under the null (randomness) hypothesis, has an approximate Χ<sup>2</sup>-distribution with 2 degrees of
 

@@ -6,12 +6,8 @@
 
 **Nearby Sampling Sampling Sampling continuous Nearby continuous streamgage USGS station name method method method streamgage USGS station name round 1 round 2 round 3 USGS station number**
 
-| Site |  |
+| Site number ( fig. 1 ) | USGS station number |
 | --- | --- |
-|  | USGS station |
-| number |  |
-|  | number |
-| ( fig. 1 ) |  |
 | 22 | 01100475 |
 | 23 | 01098704 |
 | 23 | 01098705 |
