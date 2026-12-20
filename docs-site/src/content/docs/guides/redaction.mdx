@@ -132,7 +132,7 @@ The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exac
 | `xx.mrz_td3` | `passport_number` | Strong | none |
 | `xx.mrz_td2`, `xx.mrz_td1` | `identity_document` | Strong | none |
 | `gb.driver_license` | `driver_license` | Strong | driving licence, driver number, DVLA and others |
-| `es.driver_license`, `fr.driver_license`, `it.driver_license`, `nl.driver_license`, `pl.driver_license`, `ie.driver_license`, `br.driver_license` | `driver_license` | Contextual | local-language licence terms |
+| `es.driver_license`, `fr.driver_license`, `pl.driver_license`, `ie.driver_license`, `br.driver_license` | `driver_license` | Contextual | local-language licence terms |
 
 A machine-readable zone of any issuing state (passport of two lines of 44 characters, or a card of two lines of 36 or three of 30) is read when every ICAO 9303 check digit (document number, birth date, expiry date, the personal number where the layout has one, and the composite) verifies; only the document number is reported, without its check digit. Each zone line must start its own line, and the filler is `<` only. These detectors report country `XX`, run under every `countries` filter and are not a supported country. Visa zones and card numbers longer than nine characters are not read. Driver numbers are checked by structure (GB: padded surname, date with the female month offset; ES: the DNI or NIE letter; BR: the two CNH check digits); the others are matched by length and a licence keyword nearby, written in the local language (generic English words are not keywords outside GB). A 36-character card zone is an `identity_document`, never a `passport_number`. Driver numbers issued per state or province (US, CA, AU) are not detected.
 

@@ -6,9 +6,10 @@
 //!   sixteen characters.
 //! - `es.driver_license`: the DNI or NIE of the holder, mod-23 letter checked, behind a keyword.
 //! - `br.driver_license`: the CNH registration number, two modulo-11 check digits, behind a keyword.
-//! - `fr`, `it`, `nl`, `pl`, `ie`: structure only, no public check digit; always behind a keyword.
+//! - `fr`, `pl`, `ie`: structure only, no public check digit; always behind a keyword.
 //!
-//! Not detected: Australian, Canadian and United States numbers, which are issued per state or
+//! Not detected: Italian and Dutch numbers, whose layout this crate could not source from the issuing
+//! authority; Australian, Canadian and United States numbers, which are issued per state or
 //! province with no national layout, and the Danish, Finnish, Norwegian, Swedish and German numbers,
 //! whose layout is not published by the issuing authority.
 
@@ -17,15 +18,13 @@ mod es;
 mod fr;
 mod gb;
 mod ie;
-mod it;
-mod nl;
 mod pl;
 
 use super::{Detector, Tier};
 use crate::types::redaction::PiiCategory;
 
 /// Driver-licence detectors in registry order.
-pub(crate) static DETECTORS: [Detector; 9] = [
+pub(crate) static DETECTORS: [Detector; 7] = [
     Detector {
         id: "gb.driver_license",
         country: "GB",
@@ -69,28 +68,6 @@ pub(crate) static DETECTORS: [Detector; 9] = [
         // Twelve plain digits with no check digit. ~keep
         tier: Tier::Contextual,
         keywords: fr::KEYWORDS,
-    },
-    Detector {
-        id: "it.driver_license",
-        country: "IT",
-        category: PiiCategory::DriverLicense,
-        candidate: &it::CANDIDATE,
-        validate: it::validate,
-        report: None,
-        // The closing letter is not verified, so any letter-digits-letter code passes. ~keep
-        tier: Tier::Contextual,
-        keywords: it::KEYWORDS,
-    },
-    Detector {
-        id: "nl.driver_license",
-        country: "NL",
-        category: PiiCategory::DriverLicense,
-        candidate: &nl::CANDIDATE,
-        validate: nl::validate,
-        report: None,
-        // Ten plain digits with no check digit. ~keep
-        tier: Tier::Contextual,
-        keywords: nl::KEYWORDS,
     },
     Detector {
         id: "pl.driver_license",
