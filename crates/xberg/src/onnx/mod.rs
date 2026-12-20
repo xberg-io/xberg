@@ -654,7 +654,7 @@ fn intra_thread_count(options: &OrtSessionOptions) -> usize {
 /// The build runs inside `catch_unwind` because ORT can panic on a missing or
 /// incompatible native library; such failures map to
 /// [`crate::XbergError::MissingDependency`].
-#[cfg(onnx_retrieval)]
+#[cfg(all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction")))]
 pub(crate) fn build_session(
     model_path: &Path,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -663,12 +663,89 @@ pub(crate) fn build_session(
     build_session_with(&ort_session_options(), accel, err, |b| b.commit_from_file(model_path))
 }
 
+/// Build [`ort_sessions_per_model`](crate::ort_sessions_per_model) sessions of the model at
+/// `model_path`, sharing one `PrepackedWeights` container so the packed weights exist once.
+/// With the default of one session no container is made and the result is exactly
+/// [`build_session`].
+#[cfg(onnx_retrieval)]
+pub(crate) fn build_session_pool(
+    model_path: &Path,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    err: ErrCtor,
+) -> crate::Result<SessionPool> {
+    let options = ort_session_options();
+    let count = crate::ort_sessions_per_model();
+    let weights = (count > 1).then(ort::session::builder::PrepackedWeights::new);
+    let sessions = (0..count)
+        .map(|_| {
+            build_session_with_weights(&options, accel, err, weights.as_ref(), |b| {
+                b.commit_from_file(model_path)
+            })
+        })
+        .collect::<crate::Result<Vec<_>>>()?;
+    Ok(SessionPool::new(sessions))
+}
+
+/// Sessions of one model, each behind its own lock because `Session::run` takes `&mut self`.
+///
+/// [`acquire`](Self::acquire) hands out a free session, so concurrent callers run in parallel up
+/// to the pool size; with one session it is a plain mutex.
+pub(crate) struct SessionPool {
+    sessions: Vec<parking_lot::Mutex<ort::session::Session>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl SessionPool {
+    /// Pool over `sessions`, which must not be empty.
+    pub(crate) fn new(sessions: Vec<ort::session::Session>) -> Self {
+        assert!(!sessions.is_empty(), "a session pool needs at least one session");
+        Self {
+            sessions: sessions.into_iter().map(parking_lot::Mutex::new).collect(),
+            next: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// Whether the model declares an input called `name`; every session of a pool shares them.
+    pub(crate) fn has_input(&self, name: &str) -> bool {
+        self.sessions[0]
+            .lock()
+            .inputs()
+            .iter()
+            .any(|input| input.name() == name)
+    }
+
+    /// Lock a session no other caller is using; when every one is busy, wait for the next in
+    /// rotation so waiters spread over the pool instead of piling on the first.
+    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, ort::session::Session> {
+        let start = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.sessions.len();
+        (0..self.sessions.len())
+            .find_map(|offset| self.sessions[(start + offset) % self.sessions.len()].try_lock())
+            .unwrap_or_else(|| self.sessions[start].lock())
+    }
+}
+
 /// [`build_session`] with explicit options and a caller-supplied commit step
 /// (file or memory), so tests never touch the process-global options.
+#[cfg(any(
+    test,
+    all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction"))
+))]
 pub(crate) fn build_session_with(
     options: &OrtSessionOptions,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     err: ErrCtor,
+    commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
+) -> crate::Result<ort::session::Session> {
+    build_session_with_weights(options, accel, err, None, commit)
+}
+
+/// [`build_session_with`] whose session also shares `weights`, ONNX Runtime's container of
+/// prepacked initializers, with every other session built against the same container.
+pub(crate) fn build_session_with_weights(
+    options: &OrtSessionOptions,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    err: ErrCtor,
+    weights: Option<&ort::session::builder::PrepackedWeights>,
     commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
 ) -> crate::Result<ort::session::Session> {
     let thread_budget = intra_thread_count(options);
@@ -690,19 +767,18 @@ pub(crate) fn build_session_with(
         builder = builder
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
-        builder = builder
-            .with_intra_threads(thread_budget)
-            .map_err(|e| ort::Error::new(e.message()))?;
-        builder = builder
-            .with_inter_threads(1)
-            .map_err(|e| ort::Error::new(e.message()))?;
-        builder = crate::ort_discovery::without_spinning(builder)?;
+        builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
         if !options.memory_pattern {
             builder = builder
                 .with_memory_pattern(false)
                 .map_err(|e| ort::Error::new(e.message()))?;
         }
         builder = crate::ort_discovery::apply_execution_providers(builder, accel)?;
+        if let Some(weights) = weights {
+            builder = builder
+                .with_prepacked_weights(weights)
+                .map_err(|e| ort::Error::new(e.message()))?;
+        }
         if !options.cpu_arena {
             // Only sets the session-wide CPU arena flag; it does not change which
             // execution providers run the graph.
@@ -1101,6 +1177,60 @@ mod tests {
             assert_eq!(run_batch(&mut s, 3, 8), 5.0, "{o:?}");
             assert_eq!(run_batch(&mut s, 17, 8), 5.0, "{o:?}");
         }
+    }
+
+    #[test]
+    fn pooled_sessions_share_prepacked_weights_and_run_concurrently() {
+        if crate::ort_discovery::test_ort_environment("pooled_sessions_share_prepacked_weights_and_run_concurrently")
+            .is_none()
+        {
+            return;
+        }
+        let bytes = tiny_model_bytes(8);
+        let weights = ort::session::builder::PrepackedWeights::new();
+        let sessions = (0..2)
+            .map(|_| {
+                build_session_with_weights(
+                    &OrtSessionOptions::default(),
+                    Some(&cpu_accel()),
+                    embed_err,
+                    Some(&weights),
+                    |b| b.commit_from_memory(&bytes),
+                )
+                .unwrap()
+            })
+            .collect();
+        let pool = SessionPool::new(sessions);
+        assert!(pool.has_input("X"));
+        assert!(!pool.has_input("token_type_ids"));
+
+        // Two callers at once each get a session of their own instead of the second waiting.
+        let mut first = pool.acquire();
+        let mut second = pool.acquire();
+        assert!(!std::ptr::eq(&*first, &*second), "one session handed out twice");
+        assert_eq!(run_batch(&mut first, 3, 8), 5.0);
+        assert_eq!(run_batch(&mut second, 3, 8), 5.0);
+        drop((first, second));
+
+        // With every session busy a caller waits, then proceeds once one is released.
+        let held: Vec<_> = (0..2).map(|_| pool.acquire()).collect();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| run_batch(&mut pool.acquire(), 1, 8));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!waiter.is_finished(), "acquire must block while every session is busy");
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), 5.0);
+        });
+    }
+
+    #[test]
+    fn a_single_session_pool_is_a_plain_lock() {
+        if crate::ort_discovery::test_ort_environment("a_single_session_pool_is_a_plain_lock").is_none() {
+            return;
+        }
+        let pool = SessionPool::new(vec![build_tiny(&OrtSessionOptions::default(), 8).unwrap()]);
+        assert_eq!(run_batch(&mut pool.acquire(), 2, 8), 5.0);
+        assert_eq!(run_batch(&mut pool.acquire(), 2, 8), 5.0);
     }
 
     #[test]

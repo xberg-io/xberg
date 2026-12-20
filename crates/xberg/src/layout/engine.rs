@@ -150,8 +150,10 @@ pub struct LayoutEngine {
 impl LayoutEngine {
     #[cfg(feature = "layout-detection")]
     #[allow(dead_code)]
-    pub(crate) fn matches_config(&self, config: &LayoutEngineConfig, thread_budget: usize) -> bool {
-        self.config == *config && self.thread_budget == thread_budget.max(1)
+    /// Whether this engine was built for `config`. The thread budget is not compared: sessions run
+    /// on the shared ONNX Runtime thread pool, so an engine is reusable at any budget.
+    pub(crate) fn matches_config(&self, config: &LayoutEngineConfig) -> bool {
+        self.config == *config
     }
 
     /// Display name of the loaded detection model, for diagnostics and tests.
@@ -826,8 +828,8 @@ mod cache_key_tests {
         });
 
         assert_eq!(v3_config.backend, ModelBackend::PpDocLayoutV3);
-        assert!(engine.matches_config(&rtdetr_config, 1));
-        assert!(!engine.matches_config(&v3_config, 1));
+        assert!(engine.matches_config(&rtdetr_config));
+        assert!(!engine.matches_config(&v3_config));
     }
 
     #[test]
