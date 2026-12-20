@@ -1039,12 +1039,18 @@ impl ExtractionConfig {
             || self.redaction_runs()
     }
 
-    #[cfg(feature = "redaction")]
+    #[cfg(all(
+        feature = "redaction",
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
     fn redaction_runs(&self) -> bool {
         self.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
     }
 
-    #[cfg(not(feature = "redaction"))]
+    #[cfg(all(
+        not(feature = "redaction"),
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
     fn redaction_runs(&self) -> bool {
         false
     }

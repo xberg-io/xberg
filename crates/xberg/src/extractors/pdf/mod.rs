@@ -542,7 +542,7 @@ impl<'a> PdfSource<'a> {
     /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
     fn to_shared(&self) -> bytes::Bytes {
         match self {
-            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Borrowed(bytes) => crate::core::io::owned_or_copy(None, bytes),
             Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
         }
     }
@@ -550,7 +550,7 @@ impl<'a> PdfSource<'a> {
     /// Take the shared copy of a borrowed source now, so every later reader shares it.
     fn into_copied(self) -> Self {
         match self {
-            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            Self::Borrowed(bytes) => Self::Copied(bytes, crate::core::io::owned_or_copy(None, bytes)),
             source => source,
         }
     }

@@ -82,7 +82,7 @@ async fn run_ppt_extraction(
     #[cfg(feature = "tokio-runtime")]
     if crate::core::batch_mode::is_batch_mode() {
         check_cancelled(config.cancel_token.as_ref())?;
-        let content_owned = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+        let content_owned = crate::core::io::owned_or_copy(owned, content);
         let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
             let _guard = span.entered();

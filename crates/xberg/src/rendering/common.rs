@@ -341,6 +341,7 @@ pub(crate) fn render_annotated_text(
     render_annotated_text_with_plain(text, annotations, emit, |s| s.to_string())
 }
 
+#[cfg(any(feature = "html", test))]
 pub(crate) fn render_annotated_text_with_plain(
     text: &str,
     annotations: &[TextAnnotation],
@@ -577,6 +578,7 @@ pub(crate) fn render_table_markdown_into(out: &mut String, cells: &[Vec<String>]
 
 /// Byte length of what [`render_table_markdown`] returns, counted without building it: for a caller
 /// that only charges the size against a budget.
+#[cfg(any(feature = "sqlite", test))]
 pub(crate) fn table_markdown_len(cells: &[Vec<String>]) -> usize {
     let num_cols = cells.iter().map(|row| row.len()).max().unwrap_or(0);
     if num_cols == 0 {
@@ -593,6 +595,7 @@ pub(crate) fn table_markdown_len(cells: &[Vec<String>]) -> usize {
 }
 
 /// Byte length of `content` after [`push_escaped_cell`].
+#[cfg(any(feature = "sqlite", test))]
 fn escaped_cell_len(content: &str) -> usize {
     let bytes = content.as_bytes();
     if memchr::memchr3(b'|', b'\n', b'\r', bytes).is_none() {
