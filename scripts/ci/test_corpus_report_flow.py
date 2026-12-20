@@ -372,16 +372,15 @@ class FilingTests(Base):
         assert "The trend is better: 2 documents recovered at" in self.issue(n)["body"]
         assert self.issue(n)["state"] == "open"
 
-    def test_should_close_a_group_whose_document_fell_under_the_filter(self) -> None:
+    def test_should_keep_a_group_open_when_its_documents_lose_only_noise_now(self) -> None:
         group = docs(2)
         self.ok(part(group))
         n = self.group_of()
-        at = self.mark()
-        under = [row(d["path"], words=(("alpha", 1), ("zzz", 9))) for d in group]
+        under = [row(d["path"], words=(("zzz", 9), ("rrr", 2))) for d in group]
         assert not any(CORPUS.filed(r) for r in under)
-        self.ok(part(under), commit=H2)
-        assert self.issue(n)["state"] == "closed", "a document that lost only noise reads again"
-        assert len(self.comments(n, at)) == 1
+        self.ok(part(under, ok=[d["path"] for d in group]), commit=H2)
+        assert self.issue(n)["state"] == "open", "the check still fails on these words, so no document reads again"
+        assert not any("read all their words again" in c["input"]["body"] for c in self.comments(n, 0))
 
     def test_should_open_ten_issues_for_twelve_groups_and_list_two_on_the_epic(self) -> None:
         self.ok(part(formats(12)))
@@ -1212,7 +1211,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
         assert (rows["dir/b.txt"]["kind"], rows["dir/b.txt"]["lost_total"]) == ("removed", 3)
 
     def test_should_cut_the_words_of_a_row_to_the_fifty_most_lost(self) -> None:
-        self.track("big.txt", " ".join(f"qxz{chr(97 + k // 26)}{chr(97 + k % 26)}kj" for k in range(60)))
+        self.track("big.txt", " ".join(f"qxz{k}kj" for k in range(60)))
         _, data = self.findings({"XBERG_FAKE_EMPTY": "big.txt"})
         rows = {r["path"]: r for r in data["rows"]}
         big = rows["big.txt"]
@@ -1222,7 +1221,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
             60,
             50,
         )
-        assert (big["real_words"], big["lost_real"]) == ([], 0), "no word list knows these tokens, so they are noise"
+        assert (big["real_words"], big["lost_real"]) == ([], 0), "a token that mixes letters with digits is noise"
 
     def test_should_write_no_row_for_a_loss_that_the_ledger_accepts_and_file_nothing(self) -> None:
         self.ledger("a.txt\tpossible\t1\t0\tintended in the test")
@@ -1697,8 +1696,8 @@ class ReadableTests(Base):
         short = (("on", 2), ("us", 1))
         self.ok(part([row("books/b0.epub", words=words), row("books/b1.epub", words=short)]))
         table = [line for line in self.issue(self.group_of())["body"].splitlines() if line.startswith("|")]
-        assert table[2] == "| `books/b0.epub` | 44 | 0 | energy, packaging, action, on, the |"
-        assert len(table) == 3, "a document that lost only fragments of two letters is not filed"
+        assert table[2].startswith("| `books/b0.epub` |")
+        assert table[2].endswith("| energy, packaging, action, on, the |")
 
     def test_should_count_numbers_as_real_words_and_show_how_many_in_the_summary_line(self) -> None:
         self.ok(part([row("books/b0.epub", words=(("04", 10), ("alpha", 2), ("zzz", 4)))]))
@@ -1707,12 +1706,10 @@ class ReadableTests(Base):
         self.ok(part([row("books/b0.epub", words=(("0412", 1), ("alpha", 1)))]), commit=H2)
         assert "2 real words (1 number) and 0 noise tokens are lost." in self.issue(self.group_of())["body"]
 
-    def test_should_file_nothing_for_a_document_that_lost_only_noise_or_one_counted_word(self) -> None:
-        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("qqq", 1)))]))
+    def test_should_file_nothing_for_a_document_that_lost_only_noise(self) -> None:
+        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("rrr", 1), ("w_N", 3)))]))
         assert self.groups() == []
         self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 1)))]), commit=H2)
-        assert self.groups() == []
-        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 2)))]), commit=H3)
         assert self.issue(self.group_of())["title"] == "bug(epub): 1 EPUB document loses words"
 
     def test_should_pick_the_document_with_the_most_real_words_lost_for_the_reproduce_command(self) -> None:
@@ -1855,136 +1852,134 @@ class ReadableTests(Base):
 
 
 class NoiseTests(unittest.TestCase):
-    """The split of a lost token into a real word and noise."""
-
-    def test_should_call_a_number_a_real_word(self) -> None:
-        assert [CORPUS.is_noise(w) for w in ("04", "6", "0", "1139")] == [False] * 4
+    """The split of a lost token into a real word and noise, and what counts toward a filed loss."""
 
     def with_lists(self, zipf: dict[tuple[str, str], float]) -> Any:
         """Replace the word lists with the Zipf values of the table, by language and lower-case word."""
         return unittest.mock.patch.object(CORPUS, "frequency", return_value=lambda w, lang: zipf.get((lang, w), 0.0))
 
-    def test_should_call_a_token_real_when_a_list_of_any_of_the_seven_languages_knows_it(self) -> None:
-        languages = ("en", "de", "fr", "es", "it", "pt", "nl")
-        with self.with_lists({(lang, "wort"): 3.0 for lang in languages}):
-            assert not CORPUS.is_noise("wort")
-        for lang in languages:
-            with self.with_lists({(lang, "wort"): 2.0}):
-                assert not CORPUS.is_noise("Wort"), lang
-        with self.with_lists({("sv", "wort"): 5.0}):
-            assert CORPUS.is_noise("wort"), "a list of another language does not count"
+    def test_should_call_a_number_a_real_word_of_any_length(self) -> None:
+        assert [CORPUS.is_noise(w) for w in ("04", "6", "0", "1139")] == [False] * 4
+        assert [CORPUS.counted_weight(w) for w in ("04", "6", "1139")] == [1, 1, 1]
 
-    def test_should_call_a_word_of_four_letters_or_more_real_from_a_zipf_value_of_one_and_a_half(self) -> None:
-        with self.with_lists({("en", "edge"): 1.5, ("de", "lows"): 1.49, ("en", "don't"): 1.5}):
-            assert not CORPUS.is_noise("edge")
-            assert not CORPUS.is_noise("don't"), "the apostrophe is no letter, so this word has 4"
-            assert CORPUS.is_noise("lows")
-            assert CORPUS.is_noise("unknown")
+    def test_should_call_a_token_real_in_every_script_without_a_word_list(self) -> None:
+        pages = [
+            "привкщцу",
+            "Παράδειγμα",
+            "שלום",
+            "مرحبا",
+            "한국어",
+            "नमस्ते",
+            "Çeşitli",
+            "Türkçe",
+            "příklad",
+            "プログラム",
+        ]
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in pages] == [False] * len(pages)
+            assert [CORPUS.counted_weight(w) for w in pages] == [1] * 9 + [1]
 
-    def test_should_call_a_word_of_three_letters_or_fewer_real_only_from_a_zipf_value_of_four(self) -> None:
-        with self.with_lists({("en", "ok"): 4.0, ("de", "coo"): 3.99, ("en", "on"): 6.9, ("fr", "a"): 7.5}):
+    def test_should_call_a_lone_long_word_real_whatever_the_lists_know(self) -> None:
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in ("Prophet", "snowflake", "NETWORK", "Adobe")] == [False] * 4
+
+    def test_should_call_a_short_latin_token_real_only_from_a_zipf_value_of_four(self) -> None:
+        with self.with_lists({("en", "ok"): 4.0, ("de", "coo"): 3.99, ("en", "on"): 6.9}):
             assert [CORPUS.is_noise(w) for w in ("ok", "On")] == [False] * 2
             assert CORPUS.is_noise("coo"), "3.99 is under the floor of a short word"
-            assert CORPUS.is_noise("aot")
-        with self.with_lists({("en", "i'm"): 4.5, ("en", "isn't"): 1.6}):
-            assert not CORPUS.is_noise("I'm"), "3 letters pass at 4.0"
-            assert not CORPUS.is_noise("isn't"), "4 letters pass at 1.5"
-        with self.with_lists({("en", "i'm"): 3.0}):
-            assert CORPUS.is_noise("I'm")
+            assert CORPUS.is_noise("Pe")
+        with self.with_lists({}):
+            assert not CORPUS.is_noise("ну"), "a short word of another script needs no list"
 
-    def test_should_call_a_token_of_one_letter_noise_in_every_language_however_high_it_is_rated(self) -> None:
-        letters = ("a", "i", "s", "t", "ß", "я", "à")
-        known = {(lang, w): 7.5 for lang in ("en", "de", "fr", "es", "it", "pt", "nl") for w in letters}
+    def test_should_call_a_token_of_one_letter_noise_in_every_script(self) -> None:
+        known = {(lang, w): 7.5 for lang in ("en", "de") for w in ("a", "i", "ß", "я")}
         with self.with_lists(known):
-            assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "s", "t", "ß", "я", "à")] == [True] * 8
-        with self.with_lists({("en", "i'm"): 4.5, ("en", "it"): 4.5}):
-            assert not CORPUS.is_noise("I'm"), "three characters, but 2 letters"
-            assert not CORPUS.is_noise("it")
+            assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "ß", "я", "à")] == [True] * 6
 
-    def test_should_call_a_token_noise_unless_it_is_made_of_letters(self) -> None:
-        known = {("en", w): 6.0 for w in ("m0", "7p", "w_n", "a.b", "-ab", "ab-", "word1")}
-        with self.with_lists(known):
-            assert all(CORPUS.is_noise(w) for w in ("m0", "7p", "w_n", "a.b", "-ab", "ab-", "word1", "_"))
+    def test_should_call_a_token_noise_when_it_mixes_letters_with_digits_or_underscores(self) -> None:
+        with self.with_lists({("en", w): 6.0 for w in ("m0", "7p", "w_n", "word1")}):
+            assert all(CORPUS.is_noise(w) for w in ("m0", "7p", "w_n", "word1", "_", "poS3u", "x86"))
 
-    def test_should_allow_an_inner_apostrophe_or_hyphen_and_any_unicode_letter(self) -> None:
-        known = {("en", "well-known"): 3.0, ("en", "don’t"): 3.0, ("de", "größe"): 3.0, ("fr", "garçon"): 3.0}
-        known[("en", "well--known")] = 3.0
-        with self.with_lists(known):
-            assert [CORPUS.is_noise(w) for w in ("Well-known", "don’t", "Größe", "garçon")] == [False] * 4
-            assert CORPUS.is_noise("well--known"), "two marks in a row split no letters"
-
-    def test_should_call_a_token_with_a_letter_three_times_in_a_row_noise_in_any_case(self) -> None:
-        known = {("en", w): 6.0 for w in ("coool", "sssome", "cool", "aaa")}
-        with self.with_lists(known):
-            assert [CORPUS.is_noise(w) for w in ("coool", "SSSome", "aaa")] == [True] * 3
+    def test_should_call_a_token_noise_that_repeats_a_letter_or_changes_case_inside(self) -> None:
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in ("coool", "SSSome", "rrr", "hOrnai", "SerormerouncDeceo", "nS")] == [
+                True
+            ] * 6
             assert not CORPUS.is_noise("cool")
+            assert not CORPUS.is_noise("Capitalized")
+            assert not CORPUS.is_noise("WORDS")
 
-    def test_should_look_a_token_up_in_lower_case(self) -> None:
-        with self.with_lists({("en", "nth"): 4.0}):
-            assert [CORPUS.is_noise(w) for w in ("NTH", "Nth", "nth")] == [False] * 3
+    def test_should_allow_an_inner_apostrophe_or_hyphen(self) -> None:
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in ("Well-known", "don’t", "isn't")] == [False] * 3
 
-    def test_should_stop_with_the_install_command_when_wordfreq_is_missing(self) -> None:
-        with (
-            unittest.mock.patch.dict(sys.modules, {"wordfreq": None}),
-            self.assertRaises(SystemExit) as stop,  # noqa: PT027
-        ):
-            REAL_FREQUENCY.__wrapped__()
-        assert "python-requirements.txt" in str(stop.exception)
+    def test_should_keep_the_marks_of_thai_hindi_and_arabic_in_one_token(self) -> None:
+        thai, hindi = "นี่คือที่ที่มีน้ำ", "नमस्ते दुनिया"
+        assert CORPUS.words_of(thai) == {thai: 1}
+        assert sorted(CORPUS.words_of(hindi)) == ["दुनिया", "नमस्ते"]
+        assert CORPUS.words_of("مَرْحَبًا") == {"مَرْحَبًا": 1}
 
-    @unittest.skipUnless(importlib.util.find_spec("wordfreq"), "the wordfreq package is not installed here")
-    def test_should_call_ocr_garble_noise_and_words_of_a_page_real_with_the_real_word_lists(self) -> None:
-        garble = ["secand", "SerormerouncDeceo", "SesrormeroncOcceo", "jidpoint", "Intiatzation", "kigj", "hOrnai"]
-        garble += ["nahoma", "wlencton", "Datrct", "upply", "yrehab", "coo", "Coo", "aot", "rrr", "DD", "m0", "_"]
-        garble += ["a", "A", "I", "s", "t", "m"]
-        words = ["Innovation", "ETHERNET", "ORGANISATION", "packaging", "Notional", "Arrival", "Haus", "sont"]
-        words += ["on", "the", "of", "is", "He"]
-        with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
-            assert [CORPUS.is_noise(w) for w in garble] == [True] * len(garble)
-            assert [CORPUS.is_noise(w) for w in words] == [False] * len(words)
-
-    def test_should_count_a_number_of_three_digits_and_a_word_of_three_letters_toward_a_loss(self) -> None:
-        assert [CORPUS.is_counted(w) for w in ("231", "0412", "alpha", "the", "THE", "The", "next")] == [True] * 7
-        assert [CORPUS.is_counted(w) for w in ("04", "6", "0", "on", "us", "to")] == [False] * 6
-
-    def test_should_not_count_a_three_letter_token_of_mixed_case(self) -> None:
-        with self.with_lists({("en", "the"): 7.7}):
-            assert [CORPUS.is_counted(w) for w in ("the", "The", "THE", "tHe", "thE")] == [True] * 3 + [False] * 2
-
-    def test_should_not_count_a_token_that_is_noise(self) -> None:
-        assert [CORPUS.is_counted(w) for w in ("zzz", "w_N", "poS3u", "rrr", "unknownword")] == [False] * 5
-
-    def test_should_file_a_lost_row_only_from_two_counted_tokens(self) -> None:
-        one, two = row("a.epub", words=(("alpha", 1), ("zzz", 9))), row("b.epub", words=(("alpha", 1), ("beta", 1)))
-        assert (one["lost_counted"], two["lost_counted"]) == (1, 2)
-        assert (CORPUS.filed(one), CORPUS.filed(two)) == (False, True)
-        assert CORPUS.filed(row("c.epub", words=(("alpha", 2),)))
-
-    def test_should_count_a_long_run_of_an_unsegmented_script_by_its_length(self) -> None:
+    def test_should_count_a_run_of_an_unsegmented_script_by_its_length_and_a_short_one_as_one_word(self) -> None:
         sentence = "这是一个很长的中文句子包含许多汉字用于测试"
-        thai = "ภาษาไทยเป็นภาษาที่ไม่มีช่องว่างระหว่างคำ"
-        assert CORPUS.is_noise(sentence), "no word list rates the run, so it is noise"
-        built = row("a.epub", words=((sentence, 1),))
-        assert built["lost_counted"] == len(sentence) // CORPUS.UNSEGMENTED_CHARS_PER_WORD >= 2
-        assert CORPUS.filed(built)
-        assert CORPUS.filed(row("b.epub", words=((thai, 1),)))
+        thai = "นี่คือที่ที่มีน้ำ"
+        assert CORPUS.counted_weight(sentence) == len(sentence) // CORPUS.UNSEGMENTED_CHARS_PER_WORD == 5
+        assert CORPUS.counted_weight(thai) == 17 // 4
+        assert [CORPUS.counted_weight(w) for w in ("中文", "字", "ひらがな")] == [1, 1, 1]
 
-    def test_should_not_count_a_short_or_a_spaced_script_token_that_is_noise(self) -> None:
-        assert [CORPUS.counted_weight(w) for w in ("中文", "привкщцу", "zzz")] == [0, 0, 0]
-        assert not CORPUS.filed(row("c.epub", words=(("中文字", 3),)))
+    def test_should_keep_the_prolonged_sound_mark_in_a_japanese_run(self) -> None:
+        run = "スーパーコンピューター"
+        assert CORPUS.is_unsegmented(run)
+        assert CORPUS.counted_weight(run) == 11 // 4
+        assert CORPUS.counted_weight("ひらがな") == 1
+
+    def test_should_count_each_distinct_lost_word_once(self) -> None:
+        one, two = row("a.epub", words=(("alpha", 40), ("zzz", 9))), row("b.epub", words=(("alpha", 1), ("beta", 1)))
+        assert (one["lost_counted"], two["lost_counted"]) == (1, 2)
+        assert (CORPUS.filed(one), CORPUS.filed(two)) == (True, True)
+
+    def test_should_file_a_lost_table_column_of_two_digit_numbers_and_a_lone_word(self) -> None:
+        column = tuple((f"{n}", 1) for n in range(10, 60))
+        assert CORPUS.filed(row("a.epub", words=column))
+        with self.with_lists({}):
+            assert CORPUS.filed(row("b.epub", words=(("Prophet", 1),)))
+
+    def test_should_not_file_a_document_that_lost_only_noise(self) -> None:
+        with self.with_lists({}):
+            noise = (("Pe", 3), ("3h", 1), ("ee", 2), ("poS3u", 1), ("w_N", 1), ("rrr", 4), ("a", 9))
+            built = row("a.epub", words=noise)
+            assert (built["lost_counted"], CORPUS.filed(built)) == (0, False)
+
+    def test_should_offset_the_loss_of_an_ocr_document_by_what_it_gained(self) -> None:
+        with self.with_lists({}):
+            lost = {"Bil": 1, "Commer": 1, "Remi": 1}
+            same = CORPUS.regression_row("a.pdf", {"a.pdf": {"mime": None, "words": 9}}, {"mime": None}, "lost", lost)
+            ocr = CORPUS.regression_row(
+                "a.pdf",
+                {"a.pdf": {"mime": None, "words": 9}},
+                {"mime": None},
+                "lost",
+                lost,
+                {"Bill": 1, "Commercial": 1, "Remit": 1},
+            )
+            more = CORPUS.regression_row(
+                "a.pdf", {"a.pdf": {"mime": None, "words": 9}}, {"mime": None}, "lost", lost, {"Bill": 1}
+            )
+        assert [(r["lost_counted"], r["gained_counted"]) for r in (same, ocr, more)] == [(2, 0), (2, 3), (2, 1)]
+        assert [CORPUS.filed(r) for r in (same, ocr, more)] == [True, False, True]
 
     def test_should_file_a_row_of_every_other_kind_and_a_row_with_no_count(self) -> None:
         assert [CORPUS.filed(row("a.epub", kind=k)) for k in ("fails", "timeout", "removed")] == [True] * 3
         old = {**row("a.epub", words=(("zzz", 2),))}
-        del old["lost_counted"]
+        del old["lost_counted"], old["gained_counted"]
         assert CORPUS.filed(old) is True, "a row of an older run has no count, so its total decides"
 
     @unittest.skipUnless(importlib.util.find_spec("wordfreq"), "the wordfreq package is not installed here")
     def test_should_not_count_the_fragments_of_the_regression_issues_with_the_real_word_lists(self) -> None:
-        noise = ["Pe", "3h", "ee", "poS3u", "w_N", "rrr", "es", "vs", "ep", "nS", "COn", "04", "2", "a", "x86"]
-        words = ["Notional", "Innovation", "ETHERNET", "snowflake", "757", "807", "linux", "system"]
+        noise = ["3h", "poS3u", "w_N", "rrr", "nS", "COn", "a", "x86", "hOrnai", "A", "I"]
+        words = ["Notional", "Innovation", "ETHERNET", "snowflake", "757", "04", "linux", "system", "Prophet", "Adobe"]
         with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
-            assert [CORPUS.is_counted(w) for w in noise] == [False] * len(noise)
-            assert [CORPUS.is_counted(w) for w in words] == [True] * len(words)
+            assert [CORPUS.counted_weight(w) for w in noise] == [0] * len(noise)
+            assert [CORPUS.counted_weight(w) for w in words] == [1] * len(words)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-WORD = re.compile(r"\w+", re.UNICODE)
+# `\w` stops at the combining vowel and tone marks of Thai, Indic, Arabic and Hebrew text and at the Japanese prolonged
+# sound mark, which would cut a word into fragments. Those marks stay inside the token. ~keep
+WORD = re.compile(
+    r"[\w\u0300-\u036f\u0591-\u05c7\u064b-\u065f\u0900-\u0963\u0966-\u0dff\u0e00-\u0eff\u0f00-\u0fff"
+    r"\u1000-\u109f\u1780-\u17ff\u3099\u309a\u30fc\uff70]+",
+    re.UNICODE,
+)
 HERE = Path(__file__).resolve().parent
 # the repository root comes from this file's path, so the default ledger is found from any working directory
 DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv")
@@ -89,9 +95,11 @@ def words_of(text: str) -> Counter[str]:
     return Counter(WORD.findall(unicodedata.normalize("NFC", text)))
 
 
-# A token is a real word when the word-frequency lists of one of these languages know it at this Zipf level. ~keep
+# A short Latin token is a word only when one of these languages rates it at this Zipf level. Longer Latin tokens and
+# every other script need no list, so a page in any language files. ~keep
 WORD_LANGUAGES = ("en", "de", "fr", "es", "it", "pt", "nl")
-MIN_ZIPF = 1.5
+SHORT_MIN_ZIPF = 4.0
+SHORT_LETTERS = 3
 WORDFREQ_HELP = "wordfreq is missing. Run: python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt"
 
 
@@ -105,73 +113,73 @@ def frequency() -> Callable[[str, str], float]:
     return zipf_frequency
 
 
-LETTERS = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
-SHORT_LETTERS = 3
-SHORT_MIN_ZIPF = 4.0
-
-
-def is_noise(word: str) -> bool:
-    """Whether a lost token is noise. A number is real. Any other token is real only when all of these hold.
-
-    It is made of letters, with an inner apostrophe or hyphen at most. No letter repeats three times in a row. A word
-    of 2 or 3 letters is rated 4.0 or more in a word list, and a longer word 1.5 or more. A token of one letter is
-    always noise, in every language.
-    """
-    if word.isdigit():
-        return False
-    lower = word.lower()
-    if not LETTERS.fullmatch(lower) or re.search(r"(.)\1\1", lower):
-        return True
-    letters = len(re.sub(r"['’-]", "", lower))
-    if letters == 1:
-        return True
-    floor = SHORT_MIN_ZIPF if letters <= SHORT_LETTERS else MIN_ZIPF
-    zipf = frequency()
-    return not any(zipf(lower, lang) >= floor for lang in WORD_LANGUAGES)
-
-
-# A lost token counts toward a filed issue only when it is a number of this many digits or a word of this many letters.
-# A shorter token is a fragment that one OCR pass makes and the next drops. ~keep
-MIN_COUNTED_DIGITS = 3
-MIN_COUNTED_LETTERS = 3
-# A document that lost words is filed, or kept in a group, only when it lost this many counted tokens. ~keep
-MIN_COUNTED_LOSS = 2
-
-
-def is_counted(word: str) -> bool:
-    """Whether a lost token counts toward the loss of a document: a real word that is not a fragment.
-
-    A real token (`is_noise`) counts when it is a number of 3 digits or more, or a word of 3 letters or more. A word of
-    3 letters counts only when it is all lower case, all upper case or capitalized, so `COn` and `nS` do not.
-    """
-    if is_noise(word):
-        return False
-    if word.isdigit():
-        return len(word) >= MIN_COUNTED_DIGITS
-    letters = len(re.sub(r"['’-]", "", word))
-    if letters < MIN_COUNTED_LETTERS:
-        return False
-    return letters > MIN_COUNTED_LETTERS or word in (word.lower(), word.upper(), word.capitalize())
-
-
-# A script that writes no spaces between words has one token for a whole sentence, and no word list rates it. Such a
-# token counts as one word for each this many characters. ~keep
+# A script that writes no spaces between words has one token for a whole sentence. Such a token counts as one word for
+# each this many characters, and one lone character of it is a word. ~keep
 UNSEGMENTED_CHARS_PER_WORD = 4
 UNSEGMENTED_SCRIPTS = ("CJK ", "HIRAGANA ", "KATAKANA ", "THAI ", "LAO ", "KHMER ", "MYANMAR ", "TIBETAN ")
+# The prolonged sound mark belongs to the Japanese runs, and the combining marks to the Thai, Lao, Khmer and Myanmar ones.
+UNSEGMENTED_MARKS = "ー\u3099\u309a\uff70"
 
 
 def is_unsegmented(word: str) -> bool:
     """Whether a token is a run of an unsegmented script (Chinese, Japanese, Thai, Lao, Khmer, Myanmar, Tibetan)."""
-    return len(word) >= UNSEGMENTED_CHARS_PER_WORD and all(
-        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) for c in word
+    return any(unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) for c in word) and all(
+        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS)
+        or c in UNSEGMENTED_MARKS
+        or unicodedata.category(c).startswith("M")
+        for c in word
     )
 
 
-def counted_weight(word: str) -> int:
-    """How many counted tokens a lost token is worth: a long run of an unsegmented script by length, else one or none."""
+def is_noise(word: str) -> bool:
+    """Whether a lost token is noise: OCR garbage that needs no word list to spot. A number is real.
+
+    Noise is a token that holds a digit or an underscore beside letters, repeats a character three times in a row,
+    changes from lower to upper case inside the word or mixes case beyond a capital first letter (Latin), is a single letter (a run of an unsegmented script is a word at
+    any length), or is a Latin token of 2 or 3 letters that no word list rates at 4.0 or more. A longer Latin token
+    and a token of any other script is real, so a lost page in any language files.
+    """
+    if word.isdigit():
+        return False
     if is_unsegmented(word):
-        return len(word) // UNSEGMENTED_CHARS_PER_WORD
-    return int(is_counted(word))
+        return False
+    if any(
+        c == "_" or c.isdigit() or not (c.isalpha() or unicodedata.category(c)[0] == "M")
+        for c in re.sub(r"(?<=\w)['’-](?=\w)", "", word)
+    ):
+        return True
+    if re.search(r"(.)\1\1", word.lower()) or any(x.islower() and y.isupper() for x, y in zip(word, word[1:])):
+        return True
+    letters = sum(c.isalpha() for c in word)
+    if letters <= 1:
+        return True
+    if is_latin(word) and word not in (word.lower(), word.upper(), word.capitalize()):
+        return True
+    if is_latin(word) and letters <= SHORT_LETTERS:
+        zipf = frequency()
+        return not any(zipf(word.lower(), lang) >= SHORT_MIN_ZIPF for lang in WORD_LANGUAGES)
+    return False
+
+
+def is_latin(word: str) -> bool:
+    return all(unicodedata.name(c, "").startswith("LATIN") for c in word if c.isalpha())
+
+
+def counted_weight(word: str) -> int:
+    """How many counted tokens a lost token is worth: none for noise, a run of an unsegmented script by length, else one.
+
+    The rows of findings.json count each distinct token once, so a word lost many times is one counted token.
+    """
+    if is_noise(word):
+        return 0
+    if is_unsegmented(word):
+        return max(1, len(word) // UNSEGMENTED_CHARS_PER_WORD)
+    return 1
+
+
+# A document that lost words is filed, or kept in a group, only when it lost this many counted tokens, net of what an OCR
+# document gained. ~keep
+MIN_COUNTED_LOSS = 1
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -435,8 +443,20 @@ def read_ledger(path: str | Path | None) -> Ledger:
     return entries
 
 
-def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str, lost: dict[str, int]) -> Record:
-    """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none."""
+def regression_row(
+    f: str,
+    ref: dict[str, Record],
+    now: Record | None,
+    kind: str,
+    lost: dict[str, int],
+    gained: dict[str, int] | None = None,
+) -> Record:
+    """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
+
+    `gained` holds the words that an OCR document gained against its reference. OCR cuts and joins the same text
+    differently from one build to the next (`Bil`, `Commer` for `Bill`, `Commercial`), so what it gained offsets what it
+    lost; any other document passes none.
+    """
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
     real = {w: n for w, n in lost.items() if not is_noise(w)}
     noise = {w: n for w, n in lost.items() if w not in real}
@@ -450,7 +470,8 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "kind": kind,
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
-        "lost_counted": sum(n * counted_weight(w) for w, n in lost.items()),
+        "lost_counted": sum(counted_weight(w) for w in lost),
+        "gained_counted": sum(counted_weight(w) for w in gained or {}),
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),
@@ -461,12 +482,17 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
     }
 
 
+def net_counted(row: Record) -> int:
+    return row.get("lost_counted", row["lost_total"]) - row.get("gained_counted", 0)
+
+
 def filed(row: Record) -> bool:
-    """Whether a regressed document reaches an issue: a lost-words row needs `MIN_COUNTED_LOSS` counted tokens.
+    """Whether a regressed document reaches an issue: a lost-words row needs `MIN_COUNTED_LOSS` counted tokens, net of
+    the counted tokens that an OCR document gained.
 
     The other kinds (does not read, times out, removed) are never noise. A row without the count keeps its words.
     """
-    return row["kind"] != "lost" or row.get("lost_counted", row["lost_total"]) >= MIN_COUNTED_LOSS
+    return row["kind"] != "lost" or net_counted(row) >= MIN_COUNTED_LOSS
 
 
 def judge(
@@ -527,7 +553,10 @@ def judge(
                     found.append(f"LOST {f} {w} x{want[w] - core[w]}")
                     lost[w] = want[w] - core[w]
         if lost and rows is not None:
-            rows.append(regression_row(f, ref, first, "lost", lost))
+            gained = (
+                {w: core[w] - want[w] for w in core if core[w] > want[w]} if ref[f].get("ocr") or first["ocr"] else None
+            )
+            rows.append(regression_row(f, ref, first, "lost", lost, gained))
         if same and not ref[f]["noise"]:
             notes += [f"GAINED {f} {w} x{core[w] - want[w]}" for w in sorted(core) if core[w] > want[w]]
     for f in sorted(f for f in set(ref) - set(everyone) if scope is None or f in scope):
@@ -1009,9 +1038,9 @@ class Reporter:
     def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
         self.rows = [r for d in data for r in d["rows"] if filed(r)]
-        # A document that fell under the filter reads again for an open issue that held it. ~keep
-        self.below = {r["path"] for d in data for r in d["rows"] if not filed(r)}
-        self.ok = {p for d in data for p in d["ok"]}
+        # A document under the filter still fails the check, so an open issue keeps it and never calls it recovered. ~keep
+        self.lost = {r["path"] for d in data for r in d["rows"]}
+        self.ok = {p for d in data for p in d["ok"]} - self.lost
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
         self.push = push
@@ -1249,7 +1278,7 @@ class Reporter:
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
-        gone = sorted(p for p in state["docs"] if (p in self.ok or p in self.below) and p not in by_path)
+        gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
         legacy = "counts" not in state
         before = state.get("counts", {})

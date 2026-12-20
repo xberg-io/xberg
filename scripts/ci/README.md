@@ -169,34 +169,42 @@ with no comment unless a document recovered.
 
 #### Real words and noise
 
-A lost token is a real word or noise, counted apart. The rule uses the word lists of the `wordfreq` package
-(`is_noise`):
+A lost token is a real word or noise, counted apart (`is_noise`). The rule needs no word list for any script but
+Latin, so a lost page in any language files:
 
-- A number is real. The summary line shows how many of the real words are numbers, as `(N numbers)`.
-- Any other token is real only when all of these hold. Otherwise it is noise.
-  - It is made of letters (any Unicode letter), with an inner apostrophe or hyphen at most.
-  - No letter repeats three times in a row.
-  - It has more than one letter. A token of one letter is noise in every language, `a` and `I` included.
-  - A word of 2 or 3 letters has `zipf_frequency(token.lower(), language) >= 4.0`. A longer word has a value of
-    `>= 1.5`. The language is one of `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`.
+- A number is real, of any length. The summary line shows how many of the real words are numbers, as `(N numbers)`.
+- A run of Chinese, Japanese (with the prolonged sound mark), Thai, Lao, Khmer, Myanmar or Tibetan text is real at any
+  length. The tokenizer keeps the combining marks of Thai, Indic, Arabic and Hebrew text inside the token.
+- Any other token is noise when it mixes letters with digits or underscores, repeats a character three times in a row,
+  changes from lower to upper case inside the word (`hOrnai`) or mixes case beyond a capital first letter (`COn`), or
+  is a single letter.
+- A Latin token of 2 or 3 letters is also noise unless `zipf_frequency(token.lower(), language) >= 4.0` for one of
+  `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`. Every longer Latin token, and every token of another script, is real.
 
 The package is pinned in `scripts/ci/corpus-baseline/python-requirements.txt`. On a workstation, run
 `python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt` before `corpus-baseline.py run`. The test
 job and the check job of the workflow install it. The tests that run in one process replace the lists with a small
 stand-in, so they need no package.
 
-The word lists contain short strings (`ee`, `rrr`, `coo`) that are rare, so a short token needs a high rating.
 A noise token is still counted and listed. The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
 words, then numbers. `findings.json` keeps both counts for each document.
 
 #### Which losses reach an issue
 
-A document that lost words is filed, or kept in a group, only when it lost at least 2 counted tokens (`is_counted`,
-`MIN_COUNTED_LOSS`). A token counts when it is real (`is_noise`) and is a number of 3 digits or more, or a word of 3
-letters or more. A word of exactly 3 letters counts only when it is all lower case, all upper case or capitalized. The
-shorter tokens (`Pe`, `3h`, `ee`, `04`) are fragments that one OCR pass makes and the next drops, so they never open or
-grow an issue, though `findings.json` keeps them. A document that does not read, times out or is removed is filed as
-before. The check itself still fails on every lost word.
+A document that lost words is filed, or kept in a group, only when it lost at least 1 counted token (`counted_weight`,
+`MIN_COUNTED_LOSS`). Each distinct lost token counts once, so a word lost 40 times is one token. A real token counts 1;
+a run of an unsegmented script counts 1 for each 4 characters. Noise never counts, so a document that lost only `Pe`,
+`3h`, `rrr` or `w_N` opens and grows no issue, though `findings.json` keeps them.
+
+A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
+tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Bil`, `Commer` against
+`Bill`, `Commercial`), so the document is filed only when its lost counted tokens exceed its gained ones. Other documents
+get no credit.
+
+A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
+it recovered. A document that does not read, times out or is removed is filed as before. The check itself fails on every
+lost word. The tokenizer keeps combining marks inside tokens, so a reference from before this change differs for Thai,
+Indic, Arabic and Hebrew documents: rebaseline once.
 
 ## Features
 
