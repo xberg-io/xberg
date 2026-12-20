@@ -3401,7 +3401,7 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
     assert_eq!((typed[0].origin_x, typed[0].origin_y), (10.0, -100.0));
     assert_eq!((typed[0].width, typed[0].height), (612.0, 792.0));
     assert_eq!(
-        serde_json::to_value(&typed[0]).expect("typed frame serializes"),
+        serde_json::to_value(typed[0]).expect("typed frame serializes"),
         *frame,
         "the typed field and the additional key must carry the same record"
     );

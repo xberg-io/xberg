@@ -3296,6 +3296,12 @@ pub(super) fn undo_auto_rotate_document_bboxes(
 /// [`assemble_mixed_ocr_page_document`] built it from -- see that function's doc
 /// comment.
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
+              them into a struct is the better shape but would touch all call sites, so it is \
+              deliberately left as follow-up rather than bundled into a lint fix"
+)]
 pub(super) fn build_mixed_ocr_page_document(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
@@ -3321,12 +3327,6 @@ pub(super) fn build_mixed_ocr_page_document(
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
-              them into a struct is the better shape but would touch all seven call sites, so it is \
-              deliberately left as follow-up rather than bundled into a lint fix"
-)]
 pub(super) fn build_mixed_ocr_page_document_in_page_box(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
