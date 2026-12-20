@@ -424,7 +424,7 @@ pub struct InternalDocument {
     /// document. Never crosses the plugin-bridge JSON wire format.
     #[serde(skip)]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    pub ocr_word_lines: Vec<OcrWordLine>,
+    pub ocr_word_lines: Vec<Vec<OcrWordBox>>,
 }
 
 impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
@@ -660,14 +660,6 @@ impl InternalDocument {
 pub struct OcrWordBox {
     pub text: Box<str>,
     pub bounds: [f32; 4],
-}
-
-/// The words of one line of an hOCR read, and the page of the line. ~keep
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OcrWordLine {
-    pub page: Option<u32>,
-    pub words: Vec<OcrWordBox>,
 }
 
 #[cfg_attr(alef, alef(skip))]

@@ -4,7 +4,7 @@ use crate::cache::version::cache_version_tag;
 use crate::core::config::OutputFormat;
 use crate::core::extractor::cacheability;
 use crate::telemetry::conventions;
-use crate::types::internal::{InternalDocument, OcrWordLine};
+use crate::types::internal::{InternalDocument, OcrWordBox};
 use crate::types::{OcrExtractionResult, formats::RawOcrSourceFrame};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -35,7 +35,7 @@ struct CachedOcrResult {
     ocr_text_claimed_by_tables: bool,
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
-    ocr_word_lines: Vec<OcrWordLine>,
+    ocr_word_lines: Vec<Vec<OcrWordBox>>,
 }
 
 /// Borrowing counterpart of [`CachedOcrResult`] used on the write path.
@@ -51,7 +51,7 @@ struct CachedOcrResultRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
     ocr_text_claimed_by_tables: bool,
-    ocr_word_lines: &'a [OcrWordLine],
+    ocr_word_lines: &'a [Vec<OcrWordBox>],
 }
 
 impl CachedOcrResult {
@@ -894,16 +894,12 @@ mod tests {
 
     #[test]
     fn cached_result_should_preserve_the_word_boxes_of_each_hocr_line() {
-        use crate::types::internal::{OcrWordBox, OcrWordLine};
         let temp_dir = tempfile::tempdir().unwrap();
         let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
-        let lines = vec![OcrWordLine {
-            page: Some(1),
-            words: vec![OcrWordBox {
-                text: "Header".into(),
-                bounds: [0.1, 0.05, 0.3, 0.08],
-            }],
-        }];
+        let lines = vec![vec![OcrWordBox {
+            text: "Header".into(),
+            bounds: [0.1, 0.05, 0.3, 0.08],
+        }]];
         let mut original = result_with_internal_document();
         if let Some(document) = original.internal_document.as_mut() {
             document.ocr_word_lines = lines.clone();

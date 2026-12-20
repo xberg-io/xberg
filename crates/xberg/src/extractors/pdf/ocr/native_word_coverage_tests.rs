@@ -493,7 +493,7 @@ mod ink_ownership {
 
     const PAGE: (f32, f32) = (612.0, 792.0);
     const SCALE: f32 = 2.0;
-    const WORKING_BYTES: usize = 64 << 20;
+    pub(super) const WORKING_BYTES: usize = 64 << 20;
     const PROSE: [&str; 6] = [
         "The committee met on Tuesday to review the plans for the library.",
         "Members asked about the schedule, budget, and planned parking.",
@@ -1291,11 +1291,9 @@ call puts",
 }
 
 mod redrawn_rows {
-    use super::ink_ownership::{native_word_boxes, page_bytes};
+    use super::ink_ownership::{WORKING_BYTES, native_word_boxes, page_bytes};
     use super::*;
-    use crate::types::internal::{OcrWordBox, OcrWordLine};
-
-    const WORKING_BYTES: usize = 64 << 20;
+    use crate::types::internal::OcrWordBox;
 
     /// A word of an hOCR line at `placed`, as fractions of the 612 by 792 page with the top edge at zero.
     fn word_at(text: &str, placed: Rect) -> OcrWordBox {
@@ -1310,10 +1308,6 @@ mod redrawn_rows {
         }
     }
 
-    fn line(words: Vec<OcrWordBox>) -> OcrWordLine {
-        OcrWordLine { page: Some(1), words }
-    }
-
     fn box_of(pdf: &PdfDocument, word: &str) -> Rect {
         native_word_boxes(pdf)
             .into_iter()
@@ -1322,15 +1316,15 @@ mod redrawn_rows {
             .expect("the page draws the word")
     }
 
-    fn redrawn(pdf: &PdfDocument, lines: &[OcrWordLine]) -> ahash::AHashSet<String> {
+    fn redrawn(pdf: &PdfDocument, lines: &[Vec<OcrWordBox>]) -> ahash::AHashSet<String> {
         redrawn_row_keys(pdf, 0, lines, WORKING_BYTES, &|| false)
     }
 
-    fn the_committee(pdf: &PdfDocument) -> OcrWordLine {
-        line(vec![
+    fn the_committee(pdf: &PdfDocument) -> Vec<OcrWordBox> {
+        vec![
             word_at("The", box_of(pdf, "The")),
             word_at("committee", box_of(pdf, "committee")),
-        ])
+        ]
     }
 
     #[test]
@@ -1403,7 +1397,7 @@ mod redrawn_rows {
     fn a_line_with_a_word_on_blank_paper_is_not_redrawn() {
         let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
         let mut row = the_committee(&pdf);
-        row.words.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
+        row.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
         assert!(redrawn(&pdf, &[row]).is_empty());
     }
 
@@ -1411,11 +1405,58 @@ mod redrawn_rows {
     fn a_line_with_a_word_without_a_box_is_not_redrawn() {
         let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
         let mut row = the_committee(&pdf);
-        row.words.push(OcrWordBox {
+        row.push(OcrWordBox {
             text: "met".into(),
             bounds: [0.0; 4],
         });
         assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    /// A row with no word has no box to put on ink: it is no redrawn row, and it keeps the other rows out of
+    /// no set.
+    #[test]
+    fn a_line_with_no_word_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        assert_eq!(
+            redrawn(&pdf, &[Vec::new(), the_committee(&pdf)]),
+            ["the committee".to_owned()].into()
+        );
+    }
+
+    /// A word box of no area is no box: the row of it is no redrawn row wherever the box lies, though a box of
+    /// one pixel wide lies on ink and over a flat ground.
+    #[test]
+    fn a_line_with_a_word_box_of_no_area_on_ink_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let committee = box_of(&pdf, "committee");
+        for step in 0..(committee.width * 2.0) as u32 {
+            let x = (committee.x + step as f32 / 2.0) / 612.0;
+            let thin = OcrWordBox {
+                text: "committee".into(),
+                bounds: [
+                    x,
+                    1.0 - (committee.y + committee.height) / 792.0,
+                    x,
+                    1.0 - committee.y / 792.0,
+                ],
+            };
+            let row = vec![word_at("The", box_of(&pdf, "The")), thin];
+            assert!(redrawn(&pdf, &[row]).is_empty(), "a box of no width at {x}");
+        }
+    }
+
+    fn turned(degrees: i64) -> PdfDocument {
+        let mut document = lopdf::Document::load_mem(&page_bytes("", "", &[])).unwrap();
+        let page_id = *document.get_pages().values().next().unwrap();
+        document
+            .get_object_mut(page_id)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", degrees);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
     }
 
     /// The word boxes are fractions of the upright page: on a turned page they lie in another frame, so the
@@ -1425,17 +1466,111 @@ mod redrawn_rows {
         let upright = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
         let row = the_committee(&upright);
         assert!(!redrawn(&upright, std::slice::from_ref(&row)).is_empty(), "the control");
-        let mut document = lopdf::Document::load_mem(&page_bytes("", "", &[])).unwrap();
-        let page_id = *document.get_pages().values().next().unwrap();
-        document
-            .get_object_mut(page_id)
-            .unwrap()
-            .as_dict_mut()
-            .unwrap()
-            .set("Rotate", 90_i64);
-        let mut bytes = Vec::new();
-        document.save_to(&mut bytes).unwrap();
-        let turned = PdfDocument::from_bytes(bytes).unwrap();
-        assert!(redrawn(&turned, &[row]).is_empty());
+        assert!(redrawn(&turned(90), &[row]).is_empty());
     }
+
+    /// A page turned by half a turn renders at the size of the upright page, with each word at the mirrored
+    /// place: a read of that render gives boxes on its ink. The page is turned all the same, so no rule may
+    /// take those boxes for fractions of the upright page.
+    #[test]
+    fn a_page_turned_by_half_a_turn_gives_no_redrawn_row_for_boxes_on_its_render() {
+        let upright = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let mirrored = |word: &str| {
+            let at = box_of(&upright, word);
+            word_at(
+                word,
+                Rect::new(612.0 - at.x - at.width, 792.0 - at.y - at.height, at.width, at.height),
+            )
+        };
+        let row = vec![mirrored("The"), mirrored("committee")];
+        let half_turn = turned(180);
+        let media = upright_media_box(&half_turn, 0);
+        assert!(media.is_none(), "the control: the page is no upright page");
+        let rasters =
+            xberg_native_pdf::rendering::render_text_ink_rasters(&half_turn, 0, INK_PROOF_DPI, WORKING_BYTES, || false)
+                .unwrap()
+                .unwrap();
+        let on_ink = rows_on_glyph_ink_alone(
+            &rasters,
+            Rect::new(0.0, 0.0, 612.0, 792.0),
+            [(
+                "the committee".to_owned(),
+                row.iter()
+                    .map(|word| LineBox {
+                        left: word.bounds[0] * 612.0,
+                        right: word.bounds[2] * 612.0,
+                        top: (1.0 - word.bounds[3]) * 792.0,
+                        bottom: (1.0 - word.bounds[1]) * 792.0,
+                    })
+                    .collect(),
+            )],
+        );
+        assert!(
+            !on_ink.is_empty(),
+            "the control: the boxes lie on the ink of the turned render"
+        );
+        assert!(redrawn(&half_turn, &[row]).is_empty());
+    }
+
+    /// Two rows of one text are one key: the key is in the set only when both rows read ink alone.
+    #[test]
+    fn two_lines_of_one_text_are_redrawn_only_when_both_are_on_ink() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let on_ink = the_committee(&pdf);
+        let mut off_ink = on_ink.clone();
+        off_ink.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
+        let mut twin = on_ink.clone();
+        for word in &mut twin {
+            word.bounds = [0.4, 0.4, 0.5, 0.45];
+        }
+        assert_eq!(
+            redrawn(&pdf, &[on_ink.clone(), on_ink.clone()]),
+            ["the committee".to_owned()].into(),
+            "the control: two rows on ink"
+        );
+        assert!(redrawn(&pdf, &[on_ink, twin]).is_empty());
+        assert!(redrawn(&pdf, &[off_ink]).is_empty());
+    }
+}
+
+/// Only the page that the band pass keeps, and that is read from its whole raster, is proved for redrawn rows.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn only_a_page_kept_for_its_band_and_read_whole_is_proved_for_redrawn_rows() {
+    use crate::core::config::PdfConfig;
+    use ink_ownership::{WORKING_BYTES, native_word_boxes, page_bytes};
+    let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+    let word = |text: &str| {
+        let placed = native_word_boxes(&pdf)
+            .into_iter()
+            .find(|(word, _)| word == text)
+            .map(|(_, placed)| placed)
+            .expect("the page draws the word");
+        crate::types::internal::OcrWordBox {
+            text: text.into(),
+            bounds: [
+                placed.x / 612.0,
+                1.0 - (placed.y + placed.height) / 792.0,
+                (placed.x + placed.width) / 612.0,
+                1.0 - placed.y / 792.0,
+            ],
+        }
+    };
+    let lines = [vec![word("The"), word("committee")]];
+    let margins = |top, bottom| PdfConfig {
+        top_margin_fraction: top,
+        bottom_margin_fraction: bottom,
+        ..Default::default()
+    };
+    let rows = |band_kept: &[u32], options: Option<&PdfConfig>| {
+        redrawn_rows_of_read((&pdf, 0), (band_kept, 1), options, &lines, WORKING_BYTES, &|| false)
+    };
+    let committee: ahash::AHashSet<String> = ["the committee".to_owned()].into();
+    assert_eq!(rows(&[1], None), committee);
+    assert_eq!(rows(&[3, 1], Some(&margins(None, None))), committee);
+    assert_eq!(rows(&[1], Some(&margins(Some(0.0), Some(0.0)))), committee);
+    assert!(rows(&[], None).is_empty(), "no page is kept");
+    assert!(rows(&[2], None).is_empty(), "another page is kept");
+    assert!(rows(&[1], Some(&margins(Some(0.0001), None))).is_empty());
+    assert!(rows(&[1], Some(&margins(None, Some(0.0001)))).is_empty());
 }

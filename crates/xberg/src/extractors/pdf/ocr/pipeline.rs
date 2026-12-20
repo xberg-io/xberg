@@ -3275,7 +3275,6 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
-                band_kept: self.pages.band_kept.to_vec(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -4174,8 +4173,6 @@ impl MixedOcrContext<'_> {
         if geometry_evidence.runs() {
             self.capture_native_coverage(page_idx, correction_degrees, observed_scale_only, &extraction_result);
         }
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        self.capture_band_redrawn_rows(page_idx, correction_degrees, &extraction_result);
         crate::extraction::derive::adopt_public_ocr_document(
             &mut extraction_result,
             self.config.security_limits.as_ref().unwrap_or(&Default::default()),
@@ -4193,6 +4190,9 @@ impl MixedOcrContext<'_> {
             upright_width,
             upright_height,
         );
+        // After the undo: a read that was turned back has no word boxes left (see `undo_result_rotation`). ~keep
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        self.capture_band_redrawn_rows(page_idx, &extraction_result);
         if let Some(usage) = extraction_result.llm_usage.take() {
             self.accumulated_llm_usage.extend(usage);
         }
@@ -4281,35 +4281,18 @@ impl MixedOcrContext<'_> {
     }
 
     /// Record the redrawn OCR rows of a margin-only page (see `OcrReadEvidence::band_redrawn_rows`). The word
-    /// boxes of the read are fractions of the raster, so a read of a turned, alternative or cropped raster
-    /// records none. ~keep
+    /// boxes of the read are fractions of the raster of the whole page: a read that was turned back has none,
+    /// and a page with raw margins is not read from that raster. ~keep
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    fn capture_band_redrawn_rows(
-        &mut self,
-        page_idx: usize,
-        correction_degrees: u32,
-        extraction_result: &crate::types::ExtractedDocument,
-    ) {
+    fn capture_band_redrawn_rows(&mut self, page_idx: usize, extraction_result: &crate::types::ExtractedDocument) {
         let page_number = (page_idx + 1) as u32;
-        if correction_degrees != 0
-            || !self.pages.band_kept.contains(&page_number)
-            || self.alternative_raster_pages.contains(&page_number)
-            || self
-                .config
-                .pdf_options
-                .as_ref()
-                .is_some_and(|pdf| pdf.has_nonzero_raw_margins())
-            || super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
-                .is_some_and(|angle| angle != 0)
-        {
-            return;
-        }
         let Some(document) = extraction_result.ocr_internal_document.as_ref() else {
             return;
         };
-        let rows = super::native_word_coverage::redrawn_row_keys(
-            self.render_doc.as_ref(),
-            page_idx,
+        let rows = super::native_word_coverage::redrawn_rows_of_read(
+            (self.render_doc.as_ref(), page_idx),
+            (self.pages.band_kept, page_number),
+            self.config.pdf_options.as_ref(),
             &document.ocr_word_lines,
             super::hidden_layer::preview_byte_limit(self.config),
             &|| {
@@ -10296,6 +10279,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
         bbox.y1 = y0.max(y1);
     };
     if let Some(doc) = result.ocr_internal_document.as_mut() {
+        // The word boxes are fractions of the raster as it was read, and are not turned back with the rest. ~keep
+        doc.ocr_word_lines.clear();
         let raw_resize = result.raw_ocr_source_frame.is_some();
         for element in &mut doc.elements {
             if let Some(bbox) = element.bbox.as_mut() {

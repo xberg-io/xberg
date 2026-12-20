@@ -24,7 +24,7 @@ use crate::ocr::table::ExactTableRows;
 use crate::ocr::table::tsv_parser::text_without_underscore_marks;
 use crate::table_core::HocrWord;
 use crate::types::extraction::BoundingBox;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox, OcrWordLine};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
 use crate::types::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElementLevel};
 
 /// What `parse_paragraph` returns: the element with the word boxes of its lines (if any words were found),
@@ -589,11 +589,7 @@ fn parse_hocr_document_with_policy(
 
             if let Some((mut elem, mut word_lines)) = paragraph {
                 words_as_page_fractions(&mut word_lines, page_box);
-                doc.ocr_word_lines.extend(
-                    word_lines
-                        .into_iter()
-                        .map(|words| OcrWordLine { page: elem.page, words }),
-                );
+                doc.ocr_word_lines.extend(word_lines);
                 if let Some(block) = block_extents.last() {
                     elem.attributes
                         .get_or_insert_with(Default::default)
@@ -3551,7 +3547,7 @@ mod word_box_tests {
     fn bounds_of(doc: &InternalDocument) -> Vec<[f32; 4]> {
         doc.ocr_word_lines
             .iter()
-            .flat_map(|line| line.words.iter().map(|word| word.bounds))
+            .flat_map(|line| line.iter().map(|word| word.bounds))
             .collect()
     }
 
@@ -3574,14 +3570,19 @@ mod word_box_tests {
         assert!(doc.ocr_word_lines.is_empty());
     }
 
-    /// Each line of the read keeps the page of its element.
+    /// A page box with no area has no pixel size to divide by: the read keeps no word box, and no fraction is
+    /// infinite or not a number.
     #[test]
-    fn a_word_line_holds_the_page_number_of_its_read() {
-        let hocr = page("bbox 0 0 1000 1000; ppageno 4", "bbox 200 150 300 250; x_wconf 95");
-        let doc = parse_hocr_to_internal_document_with_page_offset(&hocr, None, 1);
-        assert_eq!(doc.ocr_word_lines.len(), 1);
-        assert_eq!(doc.ocr_word_lines[0].page, Some(5));
-        assert_eq!(doc.ocr_word_lines[0].page, doc.elements[0].page);
+    fn a_read_with_a_page_box_of_no_area_keeps_no_word_box() {
+        for page_title in [
+            "bbox 0 0 0 0; ppageno 0",
+            "bbox 100 50 100 1050; ppageno 0",
+            "bbox 100 50 1100 50; ppageno 0",
+        ] {
+            let doc = parse_hocr_to_internal_document(&page(page_title, "bbox 200 150 300 250; x_wconf 95"));
+            assert_eq!(doc.elements.len(), 1, "the control: the text is read");
+            assert!(doc.ocr_word_lines.is_empty(), "{page_title}: {:?}", doc.ocr_word_lines);
+        }
     }
 
     /// Each page of a read has its own page box: the fractions of a later page count from its own box.
@@ -3594,7 +3595,7 @@ mod word_box_tests {
         );
         let doc = parse_hocr_to_internal_document(&hocr);
         assert_eq!(doc.ocr_word_lines.len(), 2);
-        let bounds: Vec<[f32; 4]> = doc.ocr_word_lines.iter().map(|line| line.words[0].bounds).collect();
+        let bounds: Vec<[f32; 4]> = doc.ocr_word_lines.iter().map(|line| line[0].bounds).collect();
         for (got, want) in bounds[0].iter().zip([0.2, 0.15, 0.3, 0.25]) {
             assert!((got - want).abs() < 1e-6, "page 1: {got} against {want}");
         }
@@ -3603,11 +3604,14 @@ mod word_box_tests {
         }
     }
 
-    /// A word whose box has no area gets no bounds, so that no rule reads a position from it.
+    /// A word whose box has no area gets no bounds, so that no rule reads a position from it. The page box
+    /// does not start at the origin: a box of no area does not move with it.
     #[test]
     fn a_word_box_with_no_area_has_zero_bounds() {
-        let hocr = page("bbox 0 0 1000 1000; ppageno 0", "bbox 200 150 200 250; x_wconf 95");
-        let doc = parse_hocr_to_internal_document(&hocr);
-        assert_eq!(bounds_of(&doc), vec![[0.0; 4]]);
+        for word_title in ["bbox 200 150 200 250; x_wconf 95", "bbox 200 150 300 150; x_wconf 95"] {
+            let hocr = page("bbox 100 50 1100 1050; ppageno 0", word_title);
+            let doc = parse_hocr_to_internal_document(&hocr);
+            assert_eq!(bounds_of(&doc), vec![[0.0; 4]], "{word_title}");
+        }
     }
 }

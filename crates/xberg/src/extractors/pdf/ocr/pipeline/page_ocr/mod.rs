@@ -191,9 +191,6 @@ pub(super) struct PageOcrContext<'a> {
     half_turned_pages: Vec<bool>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
-    /// For each page the run puts native band lines first on, the keys of the OCR rows that read only glyph
-    /// ink of the text layer over a flat ground, for the band pass after the run. ~keep
-    band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     pages_text_claimed_by_tables: Vec<bool>,
     retry_texts_outside_tables: Vec<Option<String>>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -316,7 +313,10 @@ pub(super) async fn run<'a>(
     .await?
     {
         setup::PageOcrStart::DocumentLevel(output) => Ok(*output),
-        setup::PageOcrStart::Pages(context) => context.run_batches().await?.finish().await,
+        setup::PageOcrStart::Pages(context) => {
+            let (context, band_redrawn_rows) = context.run_batches().await?;
+            context.finish(band_redrawn_rows).await
+        }
     }
 }
 
@@ -329,6 +329,9 @@ pub(super) struct RenderedBatch<'a> {
 
 /// What a batch's page reads produced, indexed by the page's offset within the batch.
 pub(super) struct BatchReads {
+    /// For each page of the batch that the run puts native band lines first on, the keys of the OCR rows that
+    /// read only glyph ink of the text layer over a flat ground, for the band pass after the run. ~keep
+    pub(super) band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     pub(super) upright_correction: Vec<(u32, u32, u32)>,
     pub(super) results: Vec<Option<crate::types::ExtractedDocument>>,
     pub(super) errors: Vec<Option<(crate::XbergError, String)>>,

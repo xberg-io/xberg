@@ -685,17 +685,40 @@ fn ground_spread(
     Some(high.saturating_sub(low))
 }
 
-/// The keys of the OCR rows of a page that read only ink its text layer drew, from the words of each row of
-/// the read with their boxes as fractions of the page (see [`rows_on_glyph_ink_alone`]). A page that is
-/// rotated, cropped or offset, or whose two renders fail, gives none. ~keep
-pub(super) fn redrawn_row_keys(
-    pdf: &PdfDocument,
-    page_index: usize,
-    lines: &[crate::types::internal::OcrWordLine],
+/// The redrawn rows of the OCR read of `page` (its PDF and index), for the band pass: the one call that both
+/// routes that read a page make. A page that is not kept for its band (`band`: the kept pages and the page
+/// number) has none: its rows are never paired, and the proof costs two renders. A page with raw margins is
+/// not read from its whole raster, so the boxes of its words are not fractions of the page. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn redrawn_rows_of_read(
+    page: (&PdfDocument, usize),
+    band: (&[u32], u32),
+    pdf_options: Option<&crate::core::config::PdfConfig>,
+    lines: &[Vec<crate::types::internal::OcrWordBox>],
     max_working_bytes: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> ahash::AHashSet<String> {
-    if lines.iter().all(|line| line.words.is_empty()) {
+    let (pdf, page_index) = page;
+    let (band_kept, page_number) = band;
+    if !band_kept.contains(&page_number) || pdf_options.is_some_and(|pdf| pdf.has_nonzero_raw_margins()) {
+        return ahash::AHashSet::new();
+    }
+    redrawn_row_keys(pdf, page_index, lines, max_working_bytes, cancelled)
+}
+
+/// The keys of the OCR rows of a page that read only ink its text layer drew, from the words of each row of
+/// the read with their boxes as fractions of the page (see [`rows_on_glyph_ink_alone`]). A page that is
+/// rotated, cropped or offset, or whose two renders fail, gives none. The caller guarantees that the boxes are
+/// fractions of the whole page raster of the read: a read that was turned or cut up has none (the lines of
+/// the document are empty then). ~keep
+pub(super) fn redrawn_row_keys(
+    pdf: &PdfDocument,
+    page_index: usize,
+    lines: &[Vec<crate::types::internal::OcrWordBox>],
+    max_working_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> ahash::AHashSet<String> {
+    if lines.iter().all(Vec::is_empty) {
         return ahash::AHashSet::new();
     }
     let Some(media) = upright_media_box(pdf, page_index) else {
@@ -710,7 +733,7 @@ pub(super) fn redrawn_row_keys(
     ) else {
         return ahash::AHashSet::new();
     };
-    // A word with no box holds zeros: its row cannot be placed, so it is no redrawn row. ~keep
+    // A word with no box holds zeros and cannot be placed. ~keep
     let placed = |[left, top, right, bottom]: [f32; 4]| {
         (right > left && bottom > top).then_some(LineBox {
             left: left * media.width,
@@ -719,14 +742,15 @@ pub(super) fn redrawn_row_keys(
             bottom: (1.0 - top) * media.height,
         })
     };
-    let rows = lines.iter().filter_map(|line| {
-        let text = line.words.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
+    // A row with a word that cannot be placed holds no box at all: it is no redrawn row. ~keep
+    let rows = lines.iter().map(|line| {
+        let text = line.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
         let boxes = line
-            .words
             .iter()
             .map(|word| placed(word.bounds))
-            .collect::<Option<Vec<_>>>()?;
-        Some((text, boxes))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        (text, boxes)
     });
     rows_on_glyph_ink_alone(&rasters, media, rows)
 }
@@ -734,22 +758,27 @@ pub(super) fn redrawn_row_keys(
 /// The keys of the rows whose every word lies on glyph ink of the text layer, over a ground that varies by no
 /// more than [`FLAT_GROUND_SPREAD`] once the glyphs are left out. Such a row reads nothing that the layer did
 /// not draw there. The ground must be flat, not merely below the contrast that [`word_ink`] allows: pen ink
-/// too faint for that contrast is still a written word, and a read of it is content. ~keep
+/// too faint for that contrast is still a written word, and a read of it is content. A row with no box has no
+/// word to place and is no such row. The result holds a key only when every row of that text passes: the band
+/// pass finds a row by its text, so a row of the same text that reads something else keeps the key out. ~keep
 pub(super) fn rows_on_glyph_ink_alone(
     rasters: &xberg_native_pdf::rendering::TextInkRasters,
     media: Rect,
     rows: impl IntoIterator<Item = (String, Vec<LineBox>)>,
 ) -> ahash::AHashSet<String> {
     let scale = INK_PROOF_DPI as f32 / 72.0;
-    rows.into_iter()
-        .filter(|(_, words)| {
-            !words.is_empty()
-                && words.iter().all(|word| {
-                    ground_spread(rasters, word, media, scale).is_some_and(|ground| ground <= FLAT_GROUND_SPREAD)
-                        && glyph_ink_in(rasters, word, media, scale)
-                })
-        })
-        .map(|(text, _)| super::document::line_key(&text))
+    let mut every_row_passes = ahash::AHashMap::<String, bool>::new();
+    for (text, words) in rows {
+        let on_ink = !words.is_empty()
+            && words.iter().all(|word| {
+                ground_spread(rasters, word, media, scale).is_some_and(|ground| ground <= FLAT_GROUND_SPREAD)
+                    && glyph_ink_in(rasters, word, media, scale)
+            });
+        *every_row_passes.entry(super::document::line_key(&text)).or_insert(true) &= on_ink;
+    }
+    every_row_passes
+        .into_iter()
+        .filter_map(|(key, passes)| passes.then_some(key))
         .collect()
 }
 

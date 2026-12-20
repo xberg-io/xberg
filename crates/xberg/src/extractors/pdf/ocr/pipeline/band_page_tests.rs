@@ -68,6 +68,11 @@ fn config() -> ExtractionConfig {
 
 /// The backend as the one stage of an OCR pipeline, as the default macOS build reads a page.
 fn pipeline_config() -> ExtractionConfig {
+    pipeline_config_accepting(0.0)
+}
+
+/// The same pipeline, whose stage read is accepted only at `min_quality`.
+fn pipeline_config_accepting(min_quality: f64) -> ExtractionConfig {
     use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
     let mut config = config();
     if let Some(ocr) = config.ocr.as_mut() {
@@ -82,7 +87,7 @@ fn pipeline_config() -> ExtractionConfig {
                 backend_options: None,
             }],
             quality_thresholds: crate::core::config::OcrQualityThresholds {
-                pipeline_min_quality: 0.0,
+                pipeline_min_quality: min_quality,
                 ..Default::default()
             },
         });
@@ -299,7 +304,14 @@ const FRAMED: &str = "*** Quarterly Review 2025 ***";
 const BAND_LAYER: &str = "*** Quarterly Review 2025 ***\nkestrel harbor finch\n2";
 
 async fn whole_document_read(band_kept: Vec<u32>) -> String {
-    whole_document_read_with(Arc::new(BandBackend(HEADER)), &PAGE_BYTES, BAND_LAYER, band_kept).await
+    whole_document_read_with(
+        Arc::new(BandBackend(HEADER)),
+        &PAGE_BYTES,
+        BAND_LAYER,
+        band_kept,
+        &config(),
+    )
+    .await
 }
 
 /// The one-run whole-document read of `page` by `backend`, whose native layer for page 1 is `layer`.
@@ -308,6 +320,7 @@ async fn whole_document_read_with(
     page: &bytes::Bytes,
     layer: &str,
     band_kept: Vec<u32>,
+    config: &ExtractionConfig,
 ) -> String {
     register_ocr_backend(backend).unwrap();
     let _guard = BackendGuard;
@@ -321,7 +334,7 @@ async fn whole_document_read_with(
         None,
         #[cfg(feature = "layout-detection")]
         None,
-        &config(),
+        config,
         None,
         Some(hints),
     )
@@ -483,11 +496,117 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_re
 #[tokio::test]
 #[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_one_run_whole_document_read() {
-    let text = whole_document_read_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, vec![1]).await;
+    let text = whole_document_read_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, vec![1], &config()).await;
     assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
     assert_eq!(
         words_of(&text, "sample page"),
         3,
         "page 1 prints its header once, pages 2 and 3 their OCR row: {text:?}"
     );
+}
+
+/// The same read through an OCR pipeline whose stage read is accepted, and through one whose stage read
+/// falls short of its quality bar and is kept as the best effort: both routes carry the redrawn rows.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_reads_the_whole_document() {
+    for (route, config) in [
+        ("accepted", pipeline_config_accepting(0.0)),
+        ("best effort", pipeline_config_accepting(2.0)),
+    ] {
+        let text = whole_document_read_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, vec![1], &config).await;
+        assert!(
+            text.contains(SCAN_HEADER),
+            "{route}: the native header is kept: {text:?}"
+        );
+        assert_eq!(
+            words_of(&text, "sample page"),
+            3,
+            "{route}: page 1 prints its header once: {text:?}"
+        );
+    }
+}
+
+/// The text the stages of an OCR pipeline return for the whole document, before the caller puts the layers
+/// first a second time: the stage that ends the run puts them first with the redrawn rows of its own read.
+async fn pipeline_stage_read(config: &ExtractionConfig) -> String {
+    register_ocr_backend(Arc::new(MacosBackend)).unwrap();
+    let _guard = BackendGuard;
+    let hints = PageOcrHints {
+        band_kept: vec![1],
+        native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, SCAN_HEADER.to_owned())]))),
+        ..Default::default()
+    };
+    let pipeline = config
+        .ocr
+        .as_ref()
+        .and_then(|ocr| ocr.pipeline.as_ref())
+        .expect("the config names a pipeline");
+    let output = run_ocr_pipeline(
+        Some(&SCAN_BYTES),
+        None,
+        #[cfg(feature = "layout-detection")]
+        None,
+        config,
+        pipeline,
+        None,
+        Some(hints),
+    )
+    .await
+    .unwrap_or_else(|failed| panic!("the pipeline reads: {:?}", failed.error));
+    output.0
+}
+
+/// A stage read that the pipeline accepts, and one it keeps as the best effort, each print the header of
+/// page 1 once without the second pass of the caller.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_stages_of_a_pipeline_put_the_header_first_once_with_the_rows_of_their_own_read() {
+    for (route, config) in [
+        ("accepted", pipeline_config_accepting(0.0)),
+        ("best effort", pipeline_config_accepting(2.0)),
+    ] {
+        let text = pipeline_stage_read(&config).await;
+        assert!(
+            text.contains(SCAN_HEADER),
+            "{route}: the native header is kept: {text:?}"
+        );
+        assert_eq!(
+            words_of(&text, "sample page"),
+            3,
+            "{route}: page 1 prints its header once: {text:?}"
+        );
+    }
+}
+
+/// A page with raw margins is read from a raster the boxes of the read do not fit: no row is proved to be a
+/// redrawn row, and both rows print on the selected-page route and on the whole-document route.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_header_read_with_letters_for_its_marks_prints_twice_when_the_page_has_raw_margins() {
+    let margins = |config: ExtractionConfig| ExtractionConfig {
+        pdf_options: Some(crate::core::config::PdfConfig {
+            top_margin_fraction: Some(0.0001),
+            ..Default::default()
+        }),
+        ..config
+    };
+    let selected = selected_page_with(
+        Arc::new(MacosBackend),
+        &SCAN_BYTES,
+        SCAN_HEADER,
+        &[1],
+        &margins(config()),
+    )
+    .await;
+    assert_eq!(words_of(&selected, "sample page"), 2, "selected page: {selected:?}");
+    let whole = whole_document_read_with(
+        Arc::new(MacosBackend),
+        &SCAN_BYTES,
+        SCAN_HEADER,
+        vec![1],
+        &margins(config()),
+    )
+    .await;
+    assert_eq!(words_of(&whole, "sample page"), 4, "whole document: {whole:?}");
 }

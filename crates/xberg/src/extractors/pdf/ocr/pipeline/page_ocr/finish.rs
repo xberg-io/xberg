@@ -9,7 +9,10 @@ use crate::plugins::registry::get_ocr_backend_registry;
 
 impl PageOcrContext<'_> {
     /// Assemble the document the page batches read, dropping what the quality gates rejected.
-    pub(super) async fn finish(self) -> OcrRunResult<PageOcrOutput> {
+    pub(super) async fn finish(
+        self,
+        band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
+    ) -> OcrRunResult<PageOcrOutput> {
         let Self {
             mut content,
             mut images,
@@ -130,7 +133,6 @@ impl PageOcrContext<'_> {
             mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
-            band_redrawn_rows,
             mut pages_text_claimed_by_tables,
             mut retry_texts_outside_tables,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
