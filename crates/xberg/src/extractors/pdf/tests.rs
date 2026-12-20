@@ -12182,6 +12182,37 @@ fn formula_model_counts_only_where_formula_recognition_is_compiled_in() {
 
 const OBJECT_STREAM_PDF: &[u8] = include_bytes!("../../../tests/fixtures/pdf/encrypted_objstm_three_pages.pdf");
 
+/// A three-page PDF whose page tree sits in encrypted object streams with an empty user
+/// password, so counting it still requires authenticating with the empty password.
+fn empty_user_object_stream_pdf() -> Vec<u8> {
+    use base64::Engine as _;
+    const BASE64: &str = concat!(
+        "JVBERi0xLjcKJb/3ov4KMSAwIG9iago8PCAvRXh0ZW5zaW9ucyA8PCAvQURCRSA8PCAvQmFzZVZlcnNpb24gLzEuNyAvRXh0ZW5z",
+        "aW9uTGV2ZWwgOCA+PiA+PiAvUGFnZXMgMyAwIFIgL1R5cGUgL0NhdGFsb2cgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL09i",
+        "alN0bSAvTGVuZ3RoIDE5MiAvRmlsdGVyIC9GbGF0ZURlY29kZSAvTiA0IC9GaXJzdCAyMSA+PgpzdHJlYW0Krztrxo5UIiFwwvhs",
+        "qff+SfFumQjtfvg707U603f0H7ruRWmnffTeDEgnE7b75cEURqPwvIFd8VdbmX/DNpGXJYCxgKWi0MRz2OMVTbIUf8c+kog11Kgd",
+        "gYBqlweWEIWqSV1mL5c9rJJU3+G6vPIejWM7kGrCLOVHjeIaoW7eoRn9xFkyQG5XmKpn2g5sTJNJFM5nRO4Ie9eh7bvwDA4qhr5D",
+        "hAZR7UFyhWi88HK0kZVg2dyYdZpaVCLW3m94PtxMZW5kc3RyZWFtCmVuZG9iago3IDAgb2JqCjw8IC9GaWx0ZXIgL0ZsYXRlRGVj",
+        "b2RlIC9MZW5ndGggODAgPj4Kc3RyZWFtCpku9MzrTq89qhlMg242Wt7ZGbHaDWFuYHwCB7yTthGQB/V3XwMgqRb2FHHH0NBFqwAV",
+        "Us62SdfUsyae5DeYrIig+ziWZdO/ZswbKXFvCpiCZW5kc3RyZWFtCmVuZG9iago4IDAgb2JqCjw8IC9DRiA8PCAvU3RkQ0YgPDwg",
+        "L0F1dGhFdmVudCAvRG9jT3BlbiAvQ0ZNIC9BRVNWMyAvTGVuZ3RoIDMyID4+ID4+IC9GaWx0ZXIgL1N0YW5kYXJkIC9MZW5ndGgg",
+        "MjU2IC9PIDw3ZjhiYWQyMjA4ZTVjNWZhMTQ3NTUyNTUyZDc5N2IyMjdiNjA2YjlhMDUzNmE3ZDQxMTk1YjMzYjU4ZTkzNjQ2OTEw",
+        "ZGVhNzA2YjY5YzZmYjZiNmZkMWVjMWUxOTVkNzA+IC9PRSA8YzgwYTE1NWE2ZDQ1ZjI3ZDhjNGIzODUyODdmNjEwMzNiNDA0OTdi",
+        "MmNkZjFjY2I1ZDFlOWQ4YWU4MzVlMTE2Mj4gL1AgLTQgL1Blcm1zIDxjMmIzOWI1OGJjMmE2MTY1OWI3YzgwNWJmNTBmYjQxNz4g",
+        "L1IgNiAvU3RtRiAvU3RkQ0YgL1N0ckYgL1N0ZENGIC9VIDwzZjFmM2Y0ZTY2M2JiNGZjNjM3ZjZkZjUzMmI3NmZmZjc4NWU2MTgy",
+        "ZWY2NGUyNmMzZjRmOTIyNmJmNWY2NjJkMThmMDE1ZTE0MTBlYmJlMGIyM2MzOTU0YzM3YzY1YWY+IC9VRSA8Nzg3ZDE0MTNlZDA3",
+        "ZTY5ZGIwYjFlMzBlOTQ3ODEwODk5NjY2YTg5N2IyNDJiYWQwZmQyN2Y3NTY0NDBmZmZlYz4gL1YgNSA+PgplbmRvYmoKOSAwIG9i",
+        "ago8PCAvVHlwZSAvWFJlZiAvTGVuZ3RoIDQyIC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9EZWNvZGVQYXJtcyA8PCAvQ29sdW1ucyA0",
+        "IC9QcmVkaWN0b3IgMTIgPj4gL1cgWyAxIDIgMSBdIC9Sb290IDEgMCBSIC9TaXplIDEwIC9JRCBbPGYzZjIxZWFkNzEzZTg3YzFj",
+        "MGJkYTM3OTE1N2FiZDQ1Pjw0MzJiMzA5MWUzMmM3MGUzNDBjZDRhNGI1MTVhN2JlYj5dIC9FbmNyeXB0IDggMCBSID4+CnN0cmVh",
+        "bQp4nGNiAAImRgZ+BiYGhmIQqwHEYmBEIv4zLvnLxMA4DSjBpMwAAEr2BHkKZW5kc3RyZWFtCmVuZG9iagpzdGFydHhyZWYKMTEx",
+        "OQolJUVPRgo=",
+    );
+    base64::engine::general_purpose::STANDARD
+        .decode(BASE64)
+        .expect("the empty-user-password object-stream fixture is valid base64")
+}
+
 fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> ExtractionConfig {
     ExtractionConfig {
         security_limits: Some(crate::extractors::security::SecurityLimits {
@@ -12202,7 +12233,7 @@ fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> Extr
 #[cfg(feature = "pdf")]
 fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
     let source = PdfSource::Borrowed(OBJECT_STREAM_PDF);
-    let with_password = page_limited_config(2, Some(vec!["secret".to_string()]));
+    let with_password = page_limited_config(2, Some(vec!["wrong".to_string(), "secret".to_string()]));
     assert_eq!(native_page_count(&source, &with_password), Some(3));
     let error = enforce_page_limit(&source, &with_password).expect_err("3 pages exceed max_pages 2");
     assert!(error.to_string().contains("too many pages"), "{error}");
@@ -12213,6 +12244,68 @@ fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
         )
         .is_ok()
     );
+    let empty_password = empty_user_object_stream_pdf();
+    let empty_source = PdfSource::Borrowed(&empty_password);
+    let no_passwords = page_limited_config(2, None);
+    assert_eq!(native_page_count(&empty_source, &no_passwords), Some(3));
+    let error = enforce_page_limit(&empty_source, &no_passwords).expect_err("3 pages exceed max_pages 2");
+    assert!(error.to_string().contains("too many pages"), "{error}");
+}
+
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+#[test]
+fn the_reopen_helper_authenticates_an_empty_user_password_without_a_configured_password() {
+    let content = bytes::Bytes::from(empty_user_object_stream_pdf());
+    let document = crate::pdf::native::PdfReopen {
+        passwords: Vec::new(),
+        page_limit: None,
+    }
+    .open(content)
+    .expect("the empty user password authenticates");
+    assert_eq!(document.page_count().expect("the page tree reads"), 3);
+}
+
+/// Explicit layout-page selection counts the encrypted object-stream page tree with the
+/// configured passwords before it extracts or enforces `max_pages`.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[tokio::test]
+async fn layout_page_selection_counts_a_user_password_object_stream_pdf_with_configured_passwords() {
+    use crate::core::layout_pages::{LayoutPageSelection, LayoutPagesExtractor};
+    let selection = LayoutPageSelection::new(vec![3]);
+    let extractor = PdfExtractor::new();
+    let config = |passwords| ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        pdf_options: Some(crate::core::config::PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let document = extractor
+        .extract_with_layout_pages(
+            OBJECT_STREAM_PDF,
+            "application/pdf",
+            &config(Some(vec!["wrong".to_string(), "secret".to_string()])),
+            &selection,
+        )
+        .await
+        .expect("the configured password counts all three pages");
+    assert!(
+        !document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("outside the 1-based range")),
+        "page 3 is inside the counted three-page range"
+    );
+    let error = extractor
+        .extract_with_layout_pages(OBJECT_STREAM_PDF, "application/pdf", &config(None), &selection)
+        .await
+        .expect_err("without the password the encrypted page tree cannot be counted");
+    assert!(error.to_string().contains("unable to count PDF pages"), "{error}");
 }
 
 /// A page count nothing can read fails the limit instead of skipping it.

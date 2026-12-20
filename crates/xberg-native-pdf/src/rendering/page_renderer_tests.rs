@@ -861,19 +861,12 @@ fn pipeline_resolve_components_short_circuits_for_device_families() {
 // directly with K paint-op-style invocations and N clip-state changes, and
 // asserting the materialization count equals N — not K.
 //
-// The probe is serialized via `APC_PROBE_LOCK` because it reads / resets a
-// process-wide AtomicU64. No other test in this mod calls
-// `apply_pending_clip`, but the lock keeps the contract safe under future
-// additions and under `cargo test -- --test-threads=1` parity. ~keep
-static APC_PROBE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+// The probe reads and resets its own thread's `APC_MATERIALIZED` counter, so
+// concurrent tests rendering clipped pages on other threads cannot touch it. ~keep
 #[test]
 fn apply_pending_clip_materializes_only_per_clip_state_change() {
     use crate::content::GraphicsStateStack;
-    use std::sync::atomic::Ordering;
     use tiny_skia::{FillRule, PathBuilder, Pixmap, Rect, Transform};
-
-    let _guard = APC_PROBE_LOCK.lock().unwrap();
 
     let pixmap = Pixmap::new(200, 200).expect("pixmap");
     let gs_stack = GraphicsStateStack::new();
@@ -888,13 +881,13 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
     // Scenario A: 1 clip-state change followed by K paint-op-style calls
     // with no pending clip. Only the first call should materialize. ~keep
     const K: usize = 100;
-    APC_MATERIALIZED.store(0, Ordering::Relaxed);
+    reset_apc_materialized();
     let mut clip_stack: Vec<Option<Arc<tiny_skia::Mask>>> = vec![None];
     let mut pending: Option<(tiny_skia::Path, FillRule)> = Some((make_clip_path(), FillRule::Winding));
     for _ in 0..K {
         apply_pending_clip(&mut pending, &mut clip_stack, &pixmap, base_transform, &gs_stack);
     }
-    let after_one_clip = APC_MATERIALIZED.load(Ordering::Relaxed);
+    let after_one_clip = apc_materialized();
     assert_eq!(
         after_one_clip, 1,
         "1 W operator followed by {K} paint ops must materialize the clip \
@@ -904,7 +897,7 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
     // Scenario B: N clip-state changes each followed by K paint ops.
     // Materialization count must equal N, not K*N. ~keep
     const N: usize = 5;
-    APC_MATERIALIZED.store(0, Ordering::Relaxed);
+    reset_apc_materialized();
     let mut clip_stack: Vec<Option<Arc<tiny_skia::Mask>>> = vec![None];
     for _ in 0..N {
         let mut pending: Option<(tiny_skia::Path, FillRule)> = Some((make_clip_path(), FillRule::Winding));
@@ -912,7 +905,7 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
             apply_pending_clip(&mut pending, &mut clip_stack, &pixmap, base_transform, &gs_stack);
         }
     }
-    let after_n_clips = APC_MATERIALIZED.load(Ordering::Relaxed);
+    let after_n_clips = apc_materialized();
     assert_eq!(
         after_n_clips, N as u64,
         "{N} W operators each followed by {K} paint ops must materialize \
@@ -924,8 +917,6 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
 fn save_state_shares_the_clip_until_the_new_level_narrows_it() {
     use crate::content::GraphicsStateStack;
     use tiny_skia::{FillRule, PathBuilder, Pixmap, Rect, Transform};
-
-    let _guard = APC_PROBE_LOCK.lock().unwrap();
 
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let excluded = HashSet::new();
