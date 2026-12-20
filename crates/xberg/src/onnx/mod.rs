@@ -690,13 +690,7 @@ pub(crate) fn build_session_with(
         builder = builder
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
-        builder = builder
-            .with_intra_threads(thread_budget)
-            .map_err(|e| ort::Error::new(e.message()))?;
-        builder = builder
-            .with_inter_threads(1)
-            .map_err(|e| ort::Error::new(e.message()))?;
-        builder = crate::ort_discovery::without_spinning(builder)?;
+        builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
         if !options.memory_pattern {
             builder = builder
                 .with_memory_pattern(false)

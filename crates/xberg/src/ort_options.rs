@@ -34,9 +34,11 @@ pub struct OrtSessionOptions {
     /// return to the system allocator instead of being retained. Applies to the CPU
     /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
     pub cpu_arena: bool,
-    /// Intra-op thread count. `None` (default) uses the standard thread budget
-    /// (`min(cores, 8)` or the cgroup quota). Values below 1, negative ones included, are
-    /// raised to 1. Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+    /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
+    /// Values below 1, negative ones included, are raised to 1. The pool is created with the
+    /// first model load, so set this before then: a later change does not resize it (a warning
+    /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
     /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
     /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
     // ~keep Signed rather than `usize`: every language binding hands over a signed integer,
@@ -78,6 +80,19 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         guard.clone_from(options);
         changed
     };
+    #[cfg(any(ort_session_providers, feature = "ner-onnx"))]
+    if let Some(pool) = crate::ort_discovery::shared_thread_pool_size() {
+        let requested = options
+            .max_threads
+            .map_or(pool, |n| usize::try_from(n.max(1)).unwrap_or(1));
+        if requested != pool {
+            tracing::warn!(
+                pool,
+                requested,
+                "ONNX Runtime's shared thread pool is already running; max_threads takes effect only if set before the first model loads"
+            );
+        }
+    }
     if changed {
         #[cfg(feature = "onnx-runtime")]
         crate::clear_onnx_engine_caches();
