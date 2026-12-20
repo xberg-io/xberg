@@ -129,6 +129,13 @@ impl OrientationRetry {
             .await
     }
 
+    /// Whether the next `prepare_retry` step would pass, without spending it: an exhausted budget must
+    /// not download the classifier for a read that cannot run. ~keep
+    #[cfg(auto_rotate)]
+    fn can_attempt(&self) -> bool {
+        self.attempts.lock().clone().step().is_ok()
+    }
+
     #[cfg(auto_rotate)]
     async fn prepare_retry(
         &self,
@@ -378,6 +385,9 @@ impl OrientationRetry {
             {
                 // A read kept because the classifier is not installed yet must not be served
                 // after it is: the cache context tracks OSD readiness, not the classifier's. ~keep
+                if !self.can_attempt() {
+                    return Ok(original);
+                }
                 if !self.classifier_ready().await {
                     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                     crate::core::extractor::cacheability::invalidate_current();
@@ -1211,6 +1221,50 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[cfg(auto_rotate)]
+    #[tokio::test]
+    async fn an_exhausted_budget_never_fetches_the_classifier_for_a_primary_without_osd() {
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(models.path().join("eng.traineddata"), b"fixture").unwrap();
+        let ocr = OcrConfig {
+            tessdata_path: Some(models.path().into()),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            security_limits: Some(SecurityLimits {
+                max_iterations: 0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+        let scripted = Arc::new(ScriptedBackend {
+            replies: parking_lot::Mutex::new(Default::default()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let result = retry
+            .after_recognition(
+                &backend,
+                Arc::new(png_with_one_red_corner()),
+                (&ocr, &ocr),
+                inverted_primary(),
+                None,
+                RecognitionRecovery::Table,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.content, "zzq xkv");
+        assert!(scripted.rasters.lock().is_empty());
+        assert_eq!(
+            retry.cached_model_ready.get(),
+            None,
+            "the classifier is not looked up or downloaded once no attempt is left"
         );
     }
 

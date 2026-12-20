@@ -552,3 +552,48 @@ async fn a_table_page_turned_but_not_down_never_reads_the_half_turn() {
     assert_eq!(result.tables.len(), 1);
     assert_eq!(result.tables[0].cells, primary.tables[0].cells);
 }
+
+/// `primary` with a confident first-read word `Caption` in place of its first word.
+fn with_confident_caption(mut primary: ExtractedDocument) -> ExtractedDocument {
+    let first = primary.ocr_elements.as_mut().unwrap().first_mut().unwrap();
+    let replaced = std::mem::replace(&mut first.text, "Caption".into());
+    first.confidence.recognition = 0.99;
+    primary.content = if primary.content.contains(&replaced) {
+        primary.content.replacen(&replaced, "Caption", 1)
+    } else {
+        format!("Caption {}", primary.content)
+    };
+    primary
+}
+
+#[tokio::test]
+async fn an_upright_prose_read_without_a_confident_first_read_word_keeps_the_first_read() {
+    let primary = with_confident_caption(garbled_primary(None));
+    let result = retry(primary.clone(), vec![turned_read(&prose_text()), prose()]).await;
+    assert_eq!(result.content, primary.content);
+    assert!(result.content.starts_with("Caption"));
+}
+
+#[tokio::test]
+async fn an_upright_prose_read_holding_a_confident_first_read_word_replaces_the_first_read() {
+    let lines = ["Caption shall pay", LINES[1], LINES[2]];
+    let text = lines.join("\n");
+    let primary = with_confident_caption(garbled_primary(None));
+    let result = retry(primary, vec![turned_read(&text), prose_read(&lines, 0.95)]).await;
+    assert_eq!(result.content, text);
+}
+
+#[tokio::test]
+async fn an_upright_table_read_without_a_confident_first_read_word_keeps_a_table_bearing_first_read() {
+    let primary = with_confident_caption(garbage_table_primary());
+    let result = retry(primary.clone(), vec![turned_read(TABLE_TEXT), table_candidate()]).await;
+    assert_eq!(result.content, primary.content);
+    assert_eq!(result.tables[0].cells, primary.tables[0].cells);
+}
+
+#[tokio::test]
+async fn an_upright_prose_read_without_a_confident_first_read_word_keeps_a_table_bearing_first_read() {
+    let primary = with_confident_caption(garbage_table_primary());
+    let result = retry(primary.clone(), vec![turned_read(&prose_text()), prose()]).await;
+    assert_eq!(result.content, primary.content);
+}

@@ -497,9 +497,34 @@ fn half_turned_text(
         None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
         None => return None,
     };
+    // A plain primary meeting a table keeps the earlier rule that an inverted page owes nothing to its
+    // first read. Prose, and a primary that holds tables, still owe its confident words. ~keep
+    if (candidate.tables.is_empty() || !original.tables.is_empty())
+        && !keeps_confident_first_read(original, &text, thresholds)
+    {
+        return None;
+    }
     let mean = mean_text_conf_of(&candidate.metadata.additional);
     let noise = ocr_recognition_noise_decision(&text, thresholds, confidence, mean);
     (!noise.low_confidence && !noise.fragmented_noise && mean.is_some()).then_some(text)
+}
+
+/// Every token of each confident first-read word occurs in `text`, each occurrence used once. Words found
+/// only in the merged second read are not required.
+fn keeps_confident_first_read(original: &ExtractedDocument, text: &str, thresholds: &OcrQualityThresholds) -> bool {
+    let Some(words) = checked_words(original) else {
+        return false;
+    };
+    let minimum_length = thresholds.min_meaningful_word_len.min(MIN_UNIT_LETTERS);
+    let mut inventory = HashMap::new();
+    for token in text.split_whitespace() {
+        *inventory.entry(token).or_insert(0usize) += 1;
+    }
+    words
+        .into_iter()
+        .filter(|word| protected(word, thresholds, minimum_length))
+        .flat_map(|word| word.text.split_whitespace())
+        .all(|token| take_occurrence(&mut inventory, token))
 }
 
 fn accepts(
@@ -1142,7 +1167,14 @@ mod tests {
         }
         let mut rich = original.clone();
         rich.tables = candidate.tables.clone();
-        let replaced = half_turned(rich.clone(), candidate.clone());
+        assert_eq!(
+            half_turned(rich.clone(), candidate.clone()).content,
+            rich.content,
+            "a table-bearing first read keeps its confident `Caption`, which the upright table omits"
+        );
+        let mut without_caption = primary(&["Cash"]);
+        without_caption.tables = candidate.tables.clone();
+        let replaced = half_turned(without_caption, candidate.clone());
         assert_eq!(replaced.content, candidate.content);
     }
 
