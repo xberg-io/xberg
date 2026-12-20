@@ -137,7 +137,7 @@ impl PdfReopen {
 
 /// Authenticate with the empty password, then each candidate in order; the first that works wins.
 /// An encrypted document nothing opens is an error rather than silently empty text.
-fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, passwords: &[String]) -> Result<()> {
+pub(crate) fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, passwords: &[String]) -> Result<()> {
     if doc.authenticate(b"").unwrap_or(false) {
         return Ok(());
     }

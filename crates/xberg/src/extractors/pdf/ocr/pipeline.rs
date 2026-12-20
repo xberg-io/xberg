@@ -8864,7 +8864,7 @@ fn stage_run_pages(inputs: &PipelineStageInputs<'_>, config: &ExtractionConfig) 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
     let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
-    super::super::authenticate_for_count(&document, super::super::configured_passwords(config));
+    let _ = crate::pdf::native::authenticate_with_passwords(&document, super::super::configured_passwords(config));
     document.page_count().ok()
 }
 
@@ -10469,6 +10469,24 @@ mod low_confidence_retry_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/retry_warning_tests.rs"]
 mod retry_warning_tests;
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    not(target_arch = "wasm32")
+))]
+#[path = "pipeline/count_reopen_tests.rs"]
+mod count_reopen_tests;
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "pipeline/gray_jpeg_reopen_tests.rs"]
+mod gray_jpeg_reopen_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "ocr"))]
 #[path = "pipeline/layer_lost_glyph_tests.rs"]

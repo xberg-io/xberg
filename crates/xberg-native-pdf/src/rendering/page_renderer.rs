@@ -6010,11 +6010,23 @@ fn apply_color_key_mask_to_indices(indices: &[u8], ranges: &[(u32, u32)], rgba: 
     }
 }
 
-// Test-only counter that records how many `apply_pending_clip` calls actually
-// materialized a clip (i.e. did real rasterization work). Used by the
-// regression probe below to lock in the per-paint-op fast path. ~keep
+// Test-only, per-thread counter that records how many `apply_pending_clip` calls actually
+// materialized a clip (i.e. did real rasterization work). It belongs to the test thread alone:
+// other tests render clipped pages in parallel and would otherwise add to it. ~keep
 #[cfg(test)]
-pub(crate) static APC_MATERIALIZED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static APC_MATERIALIZED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_apc_materialized() {
+    APC_MATERIALIZED.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn apc_materialized() -> u64 {
+    APC_MATERIALIZED.with(std::cell::Cell::get)
+}
 
 /// ISO 32000-1 §11.7.4.3 / Table 149 source colour space classes.
 ///
@@ -6813,7 +6825,7 @@ fn apply_pending_clip(
 ) {
     if let Some((path, fill_rule)) = pending_clip.take() {
         #[cfg(test)]
-        APC_MATERIALIZED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        APC_MATERIALIZED.with(|count| count.set(count.get() + 1));
         let gs = gs_stack.current();
         let transform = combine_transforms(base_transform, &gs.ctm);
 
