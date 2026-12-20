@@ -2022,8 +2022,8 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
 fn holds_native_run(read: &str, native: &str) -> bool {
     let fold = |text: &str| -> String {
         text.chars()
-            .flat_map(char::to_lowercase)
             .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
             .collect()
     };
     let native = fold(native);

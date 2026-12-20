@@ -289,3 +289,11 @@ fn a_read_holds_a_band_line_only_when_its_letters_are_one_run_of_the_read() {
     assert!(!super::holds_native_run("Running header", FRAMED));
     assert!(!super::holds_native_run(FRAMED_READ, "******** ********"));
 }
+
+/// A letter keeps every mark its lower case spells: the dotted capital I of the band line is not held by a
+/// read of a plain i.
+#[test]
+fn a_read_without_the_dot_of_a_dotted_capital_i_does_not_hold_the_band_line() {
+    assert!(super::holds_native_run("Office in İstanbul", "İstanbul"));
+    assert!(!super::holds_native_run("Office in Istanbul", "İstanbul"));
+}

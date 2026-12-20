@@ -1376,6 +1376,29 @@ mod redrawn_rows {
         assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
     }
 
+    /// Grain of a scan under the native word leaves no flat ground, so the line is no redrawn row and the
+    /// page keeps both rows. The grain is a checkerboard of one-point squares a few grey levels off white.
+    #[test]
+    fn a_line_over_scan_grain_is_not_redrawn() {
+        let upright = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
+        let committee = box_of(&upright, "committee");
+        let mut grain = String::from("q 0.98 g");
+        for column in 0..committee.width.ceil() as u32 {
+            for row in 0..committee.height.ceil() as u32 {
+                if (column + row) % 2 == 0 {
+                    grain.push_str(&format!(
+                        " {} {} 1 1 re",
+                        committee.x + column as f32,
+                        committee.y + row as f32
+                    ));
+                }
+            }
+        }
+        grain.push_str(" f Q");
+        let pdf = PdfDocument::from_bytes(page_bytes(&grain, "", &[])).unwrap();
+        assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
+    }
+
     #[test]
     fn a_line_with_a_word_on_blank_paper_is_not_redrawn() {
         let pdf = PdfDocument::from_bytes(page_bytes("", "", &[])).unwrap();
