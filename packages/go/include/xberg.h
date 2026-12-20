@@ -16786,6 +16786,13 @@ int32_t xberg_image_preprocessing_config_invert_colors(XBERGAlefHandle handle);
 int32_t xberg_image_preprocessing_config_normalize_shaded_rows(XBERGAlefHandle handle);
 
 /**
+ * Get the `skip_upscale` field from a `ImagePreprocessingConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_preprocessing_config_skip_upscale(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -21448,6 +21455,10 @@ XBERGAlefHandle xberg_paddle_ocr_config_with_det_db_unclip_ratio(XBERGAlefHandle
 
 /**
  * Sets the maximum side length for detection images.
+ *
+ * `length` is clamped to `64..=4096` to bound detection memory. A value of `0`
+ * written through configuration disables downscaling in the engine; use the default
+ * or an explicit bound for large pages.
  * \param length Maximum side length in pixels
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.

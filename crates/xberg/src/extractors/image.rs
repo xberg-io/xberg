@@ -3116,7 +3116,12 @@ fn normalize_image_bytes_for_ocr(
         Err(_) => return Ok(unchanged_ocr_image()),
     };
     let (width, height) = rgb.dimensions();
-    let dpi_config = crate::types::ImageDpiConfig::from(images_config);
+    let mut dpi_config = crate::types::ImageDpiConfig::from(images_config);
+    dpi_config.skip_upscale = ocr_config
+        .tesseract_config
+        .as_ref()
+        .and_then(|config| config.preprocessing.as_ref())
+        .is_some_and(|preprocessing| preprocessing.skip_upscale);
     // GH#1630: an explicit `OcrConfig.backend_options["source_dpi"]` hint wins, then embedded
     // PNG `pHYs` density, then `None` (a resolution guessed from the text size). Shared with
     // `ocr::processor::execution::perform_ocr` (GH#1621: no second density scanner).
@@ -5708,6 +5713,44 @@ mod tests {
                 auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
+        }
+
+        /// #3791: a low-density standalone image keeps its bytes and reports its real source DPI
+        /// when the OCR preprocessing policy sets `skip_upscale`; the default policy still
+        /// upscales it.
+        #[cfg(feature = "ocr-pipeline")]
+        #[test]
+        fn skip_upscale_preprocessing_keeps_a_low_density_standalone_image_unresampled() {
+            let png = png_with_phys_density(100, 100, 3780);
+            let images_config = images_config_targeting(300);
+            let limits = crate::extractors::security::SecurityLimits::default();
+            let skip = crate::core::config::OcrConfig {
+                tesseract_config: Some(crate::types::TesseractConfig {
+                    preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                        skip_upscale: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let normalized =
+                normalize_image_bytes_for_ocr(&png, &images_config, &limits, &skip).expect("skip read succeeds");
+            assert!(
+                normalized.bytes.is_none(),
+                "skip_upscale must not re-encode an unresampled raster"
+            );
+            let metadata = normalized.metadata.expect("metadata records the skip");
+            assert!(metadata.skipped_resize);
+            assert_eq!(metadata.final_dpi, 96);
+            assert_eq!(metadata.target_dpi, 300);
+
+            let default = crate::core::config::OcrConfig::default();
+            let upscaled =
+                normalize_image_bytes_for_ocr(&png, &images_config, &limits, &default).expect("default read succeeds");
+            assert!(upscaled.bytes.is_some(), "default preprocessing still upscales");
+            assert!(!upscaled.metadata.expect("upscale metadata").skipped_resize);
         }
 
         #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]

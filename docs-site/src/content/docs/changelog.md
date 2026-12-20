@@ -82,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **ocr:** `ImagePreprocessingConfig::skip_upscale` keeps a raster below `target_dpi` at its own resolution and reports its real source DPI to Tesseract instead of upscaling it; rasters above `target_dpi` and the dimension clamp still resize. Defaults to `false`; on a 96 DPI scan skipping the upscale raised character error rate from 1.16% to 2.56% (#3791).
+- **pdf:** Rust `ExtractionConfig::render_admission_hook` runs before automatic mixed PDF OCR page rasterization with each page's planned width and height; returning `RenderAdmissionDecision::Skip` leaves the page unrendered and un-OCR'd, and an unset hook keeps existing behavior (#3791).
+- **pdf:** `xberg::pdf::render::pdf_page_proven_source_dpi` and `PdfRenderSession::page_proven_source_dpi` expose the placement-proven source DPI of a scan page so callers can render it at its own resolution (#3791).
 - **api:** `XBERG_REQUEST_TIMEOUT_SECS` puts a deadline on extraction requests (`503` while still queued, `504` once running, which cancels the extraction), and `XBERG_MAX_INPUTS_PER_REQUEST` caps the inputs of one request (`400`). Both are off unless set (#3877).
 - **api:** `/extract-async` admits jobs by input bytes as well as by count: pending and running jobs may hold 1 GiB together (`XBERG_MAX_QUEUED_JOB_BYTES`, `0` disables), beyond which a submission gets `429` (#3877).
 - **ocr:** `ocr.backend_options = {"deskew": true}` levels an image skewed by 0.5 to 5 degrees before PaddleOCR or Sceptre reads it. Off by default; bounding boxes are then relative to the leveled image, so PDF input refuses the option with an error. On synthetic skewed pages it raised PaddleOCR word F1 (0.974 to 0.997 at 1.3 degrees) and lowered Sceptre word F1 (0.905 to 0.831), so enable it for PaddleOCR only after comparing your documents. A non-boolean value is ignored with a warning (#4259).

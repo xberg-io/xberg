@@ -15344,8 +15344,8 @@ public class ImagePreprocessingConfig: ImagePreprocessingConfigRefMut {
     }
 }
 extension ImagePreprocessingConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ target_dpi: Int32, _ auto_rotate: Bool, _ deskew: Bool, _ denoise: Bool, _ contrast_enhance: Bool, _ binarization_method: GenericIntoRustString, _ invert_colors: Bool, _ normalize_shaded_rows: Bool) {
-        self.init(ptr: __swift_bridge__$ImagePreprocessingConfig$new(target_dpi, auto_rotate, deskew, denoise, contrast_enhance, { let rustString = binarization_method.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), invert_colors, normalize_shaded_rows))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ target_dpi: Int32, _ auto_rotate: Bool, _ deskew: Bool, _ denoise: Bool, _ contrast_enhance: Bool, _ binarization_method: GenericIntoRustString, _ invert_colors: Bool, _ normalize_shaded_rows: Bool, _ skip_upscale: Bool) {
+        self.init(ptr: __swift_bridge__$ImagePreprocessingConfig$new(target_dpi, auto_rotate, deskew, denoise, contrast_enhance, { let rustString = binarization_method.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), invert_colors, normalize_shaded_rows, skip_upscale))
     }
 }
 public class ImagePreprocessingConfigRefMut: ImagePreprocessingConfigRef {
@@ -15391,6 +15391,10 @@ extension ImagePreprocessingConfigRef {
 
     public func normalizeShadedRows() -> Bool {
         __swift_bridge__$ImagePreprocessingConfig$normalize_shaded_rows(ptr)
+    }
+
+    public func skipUpscale() -> Bool {
+        __swift_bridge__$ImagePreprocessingConfig$skip_upscale(ptr)
     }
 }
 extension ImagePreprocessingConfig: Vectorizable {
