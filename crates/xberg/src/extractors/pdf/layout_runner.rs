@@ -479,7 +479,6 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
             run_inference: true,
             render_failure: None,
             degraded_render: None,
-            degraded_render: None,
             inference_crop: None,
         };
         let page = assemble_layout_page(page, Some(detection));
