@@ -167,7 +167,10 @@ pub(super) fn group_change_bounds_in(
         let Some(first) = (0..group_width).find(|&column| touched(column)) else {
             continue;
         };
-        let last = (first..group_width).rev().find(|&column| touched(column)).unwrap_or(first);
+        let last = (first..group_width)
+            .rev()
+            .find(|&column| touched(column))
+            .unwrap_or(first);
         let row_bounds = PixelRect {
             left: rect.left() + first,
             top: rect.top() + row,
@@ -332,6 +335,13 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         self.rect
     }
 
+    /// Zero every held pixel in `dest`, which must be the raster the snapshot was taken from.
+    pub(super) fn clear(&self, dest: &mut [u8]) {
+        for (first, bytes) in self.rows() {
+            dest[first * CHANNELS..first * CHANNELS + bytes.len()].fill(0);
+        }
+    }
+
     /// Bytes per held row; never zero, so an empty snapshot yields no rows.
     fn row_bytes(&self) -> usize {
         self.rect.map_or(CHANNELS, |rect| rect.width() * CHANNELS).max(CHANNELS)
@@ -376,7 +386,7 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
     pub(super) fn plane_rows(&self, plane: usize) -> impl Iterator<Item = (usize, &[u8])> {
         let (rect, stride, plane_pixels) = (self.rect, self.stride, self.plane_pixels);
         let row_bytes = rect.map_or(0, |rect| rect.width() * CHANNELS);
-        let rows = rect.map_or(0, |rect| rect.height());
+        let rows = rect.map_or(0, |rect| rect.bottom - rect.top);
         let plane_bytes = rows * row_bytes;
         let start = plane * plane_bytes;
         let data: &[u8] = if plane_bytes > 0 && start + plane_bytes <= self.data.len() {
@@ -492,6 +502,12 @@ impl super::PageRenderer {
         self.rgba_snapshot_bytes
             .fetch_add(snapshot.byte_len(), std::sync::atomic::Ordering::Relaxed);
         snapshot
+    }
+
+    #[cfg(test)]
+    pub(super) fn charge_sidecar_snapshot(&self, bytes: usize) {
+        self.sidecar_snapshot_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

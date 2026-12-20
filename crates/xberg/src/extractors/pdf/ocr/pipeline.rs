@@ -1416,6 +1416,9 @@ struct MixedOcrContext<'a> {
     original_tesseract_raster_pages: ahash::AHashSet<u32>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words_pages: ahash::AHashMap<u32, std::collections::HashSet<String>>,
+    /// The share of a probed page's hidden layer words that lie on a word of the page's read.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: ahash::AHashMap<u32, f64>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     matched_layer_occurrences: ahash::AHashMap<u32, super::document::MatchedLayerOccurrences>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1800,6 +1803,8 @@ impl<'a> MixedOcrContext<'a> {
             original_tesseract_raster_pages: ahash::AHashSet::new(),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             native_placed_words_pages: ahash::AHashMap::new(),
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            hidden_layer_alignment: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             matched_layer_occurrences: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -4183,6 +4188,7 @@ impl MixedOcrContext<'_> {
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         if geometry_evidence.runs() {
             self.capture_native_coverage(page_idx, correction_degrees, observed_scale_only, &extraction_result);
+            self.capture_hidden_layer_alignment(page_idx, correction_degrees, &extraction_result);
         }
         crate::extraction::derive::adopt_public_ocr_document(
             &mut extraction_result,
@@ -4285,6 +4291,29 @@ impl MixedOcrContext<'_> {
         }
         self.ocr_results.insert(page_number, extraction_result.content);
         Ok(())
+    }
+
+    /// Records how much of a probed page's hidden layer lies on the words of the page's read. A read in
+    /// the page's own orientation has its word boxes in the frame of the page.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn capture_hidden_layer_alignment(
+        &mut self,
+        page_idx: usize,
+        correction_degrees: u32,
+        extraction_result: &crate::types::ExtractedDocument,
+    ) {
+        let page_number = (page_idx + 1) as u32;
+        if !self.probing_hidden_layer || correction_degrees != 0 || self.alternative_raster_pages.contains(&page_number)
+        {
+            return;
+        }
+        if let Some(share) = super::native_word_coverage::layer_words_on_read_words(
+            self.render_doc.as_ref(),
+            page_idx,
+            extraction_result,
+        ) {
+            self.hidden_layer_alignment.insert(page_number, share);
+        }
     }
 
     /// Capture the native-coverage and layer-occurrence evidence the replacement decision reads.
@@ -4592,6 +4621,8 @@ impl MixedOcrContext<'_> {
                     self.native_ink_owned_pages.remove(&page_number);
                     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                     self.native_placed_words_pages.remove(&page_number);
+                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    self.hidden_layer_alignment.remove(&page_number);
                     // The render's paragraphs, confidence and word count describe the blank
                     // render, not the recovered text.
                     // A parsed page keeps its own structure, as a parsed page read from the render does. ~keep
@@ -5025,7 +5056,12 @@ impl MixedOcrContext<'_> {
                     // mode 3. A confident read has a calibrated score that clears the default gate and
                     // no low-confidence or dictionary-noise verdict. The fragmentation signal does not
                     // veto it: a table of numbers is mostly short tokens. ~keep
+                    // The layer is a transcript of the picture, not a text of its own, when its words lie on the
+                    // words of the read. A label laid over a picture replaces nothing. ~keep
                     && !(self.probing_hidden_layer
+                        && super::hidden_layer::layer_is_transcript_of_picture(
+                            self.hidden_layer_alignment.get(&page).copied(),
+                        )
                         && self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
@@ -5039,7 +5075,41 @@ impl MixedOcrContext<'_> {
                                 )
                             }))
                 {
-                    accepted_replacements.remove(&page);
+                    // A read that adds words but lacks a native line keeps the page: the missing native
+                    // lines follow it. The noise prune that runs next still removes noise lines. ~keep
+                    let merged = accepted_replacements
+                        .get(&page)
+                        .filter(|_| !self.probing_hidden_layer)
+                        .and_then(|text| {
+                            self.native_text
+                                .get(boundary.byte_start..boundary.byte_end)
+                                .and_then(|native| super::hidden_layer::union_missing_native_lines(native, text))
+                        });
+                    match merged {
+                        Some(merged) => {
+                            // The page document renders instead of the merged text, so it takes the added
+                            // lines itself and keeps its tables and images. Its paragraphs are dropped: the
+                            // rebuild from them would discard those lines. ~keep
+                            let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
+                            let added = merged.strip_prefix(read).unwrap_or_default();
+                            if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
+                                for line in added.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                                    document.push_element(crate::types::internal::InternalElement::text(
+                                        crate::types::internal::ElementKind::OcrText {
+                                            level: crate::types::ocr_elements::OcrElementLevel::Block,
+                                        },
+                                        line,
+                                        0,
+                                    ));
+                                }
+                                self.ocr_page_paragraphs.remove(&page);
+                            }
+                            accepted_replacements.insert(page, merged);
+                        }
+                        None => {
+                            accepted_replacements.remove(&page);
+                        }
+                    }
                 }
             }
         }
@@ -10477,6 +10547,9 @@ mod native_script_kept_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/band_page_tests.rs"]
 mod band_page_tests;
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/sparse_body_merge_tests.rs"]
+mod sparse_body_merge_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/second_site_clean_admission_tests.rs"]

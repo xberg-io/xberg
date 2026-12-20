@@ -33,9 +33,13 @@ impl GroupSidecar {
         let sidecar = renderer.cmyk_sidecar.as_ref()?;
         let dims = sidecar.dims();
         let bounds = renderer.snapshot_bounds(dims.0, dims.1, bounds);
+        let cmyk = RgbaSnapshot::of(sidecar.cmyk(), dims, bounds);
+        let spots = RegionSnapshot::of(sidecar.spot_state(), dims, bounds);
+        #[cfg(test)]
+        renderer.charge_sidecar_snapshot(cmyk.byte_len() + spots.byte_len());
         Some(Self {
-            cmyk: RgbaSnapshot::of(sidecar.cmyk(), dims, bounds),
-            spots: RegionSnapshot::of(sidecar.spot_state(), dims, bounds),
+            cmyk,
+            spots,
             parent_dims: dims,
         })
     }
@@ -54,6 +58,11 @@ impl GroupSidecar {
 
     fn clear_into(&self, sidecar: &mut CmykSidecar) {
         let dims = sidecar.dims();
+        if dims == self.parent_dims {
+            self.cmyk.clear(sidecar.cmyk_mut());
+            self.spots.clear(sidecar.spot_state_mut());
+            return;
+        }
         for (first, bytes) in self.cmyk.rows() {
             if let Some(target) = self.target_index(dims, first) {
                 sidecar.cmyk_mut()[target * 4..target * 4 + bytes.len()].fill(0);
@@ -140,8 +149,7 @@ impl GroupSidecar {
                 composite_process_pixel(
                     source,
                     &parent_row[offset * 4..offset * 4 + 4],
-                    group.data()[pixel * 4 + 3],
-                    parent.data()[pixel * 4 + 3],
+                    (group.data()[pixel * 4 + 3], parent.data()[pixel * 4 + 3]),
                     scale,
                     mode,
                     isolated,
@@ -172,8 +180,7 @@ impl GroupSidecar {
                     composite_spot_pixel(
                         &mut tint_row[offset],
                         &mut alpha_row[offset],
-                        parent_tint_row[offset],
-                        parent_alpha_row[offset],
+                        (parent_tint_row[offset], parent_alpha_row[offset]),
                         scale,
                         isolated,
                         spot_mode,
@@ -184,27 +191,37 @@ impl GroupSidecar {
     }
 
     /// Composite a cropped group whose sidecar is separate from the destination parent sidecar.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn composite_cropped(
         &self,
-        destination: &mut CmykSidecar,
-        parent: &Pixmap,
-        group: &Pixmap,
-        group_sidecar: &CmykSidecar,
-        group_rect: PixelRect,
+        mut planes: CroppedPlanes<'_>,
         invocation: Option<FormInvocation<'_>>,
         isolated: bool,
     ) {
         let mode = invocation.map_or("Normal", |context| context.gs.blend_mode.as_str());
+        self.composite_cropped_process(&mut planes, mode, invocation, isolated);
+        let spot_mode = if BlendModeClass::from_name(mode).spot_dispatch() == SpotBlendDispatch::UseRequested {
+            mode
+        } else {
+            "Normal"
+        };
+        self.composite_cropped_spots(&mut planes, invocation, isolated, spot_mode);
+    }
+
+    fn composite_cropped_process(
+        &self,
+        planes: &mut CroppedPlanes<'_>,
+        mode: &str,
+        invocation: Option<FormInvocation<'_>>,
+        isolated: bool,
+    ) {
         let parent_width = self.parent_dims.0 as usize;
-        let parent_pixels = parent_width * self.parent_dims.1 as usize;
-        let group_pixels = group_rect.width() * group_rect.height();
+        let group_rect = planes.group_rect;
         for (first, parent_row) in self.cmyk.rows() {
             let Some(local) = group_rect.parent_to_local(first, parent_width) else {
                 continue;
             };
-            let source_row = &group_sidecar.cmyk()[local * 4..local * 4 + parent_row.len()];
-            let destination_row = &mut destination.cmyk_mut()[first * 4..first * 4 + parent_row.len()];
+            let source_row = &planes.group_sidecar.cmyk()[local * 4..local * 4 + parent_row.len()];
+            let destination_row = &mut planes.destination.cmyk_mut()[first * 4..first * 4 + parent_row.len()];
             for (offset, background) in parent_row.as_chunks::<4>().0.iter().enumerate() {
                 let pixel = first + offset;
                 let local_pixel = local + offset;
@@ -218,8 +235,10 @@ impl GroupSidecar {
                 composite_process_pixel(
                     &mut source,
                     background,
-                    group.data()[local_pixel * 4 + 3],
-                    parent.data()[pixel * 4 + 3],
+                    (
+                        planes.group.data()[local_pixel * 4 + 3],
+                        planes.parent.data()[pixel * 4 + 3],
+                    ),
                     scale,
                     mode,
                     isolated,
@@ -227,23 +246,30 @@ impl GroupSidecar {
                 destination_row[offset * 4..offset * 4 + 4].copy_from_slice(&source);
             }
         }
-        let lanes = destination.spot_names().len();
+    }
+
+    fn composite_cropped_spots(
+        &self,
+        planes: &mut CroppedPlanes<'_>,
+        invocation: Option<FormInvocation<'_>>,
+        isolated: bool,
+        spot_mode: &str,
+    ) {
+        let parent_width = self.parent_dims.0 as usize;
+        let parent_pixels = parent_width * self.parent_dims.1 as usize;
+        let group_rect = planes.group_rect;
+        let group_pixels = group_rect.width() * group_rect.height();
+        let lanes = planes.destination.spot_names().len();
         if lanes == 0 {
             return;
         }
-        let spot_mode = if BlendModeClass::from_name(mode).spot_dispatch() == SpotBlendDispatch::UseRequested {
-            mode
-        } else {
-            "Normal"
-        };
-        let source_spots = group_sidecar.spot_state();
+        let source_spots = planes.group_sidecar.spot_state();
         for lane in 0..lanes {
-            let (tints, alphas) = destination.spot_lane_mut(lane).expect("allocated spot lane");
+            let (tints, alphas) = planes.destination.spot_lane_mut(lane).expect("allocated spot lane");
             let tint_rows = self.spots.plane_rows(lane);
             let alpha_rows = self.spots.plane_rows(lanes + lane);
             let source_tints = &source_spots[lane * group_pixels..(lane + 1) * group_pixels];
-            let source_alphas =
-                &source_spots[(lanes + lane) * group_pixels..(lanes + lane + 1) * group_pixels];
+            let source_alphas = &source_spots[(lanes + lane) * group_pixels..(lanes + lane + 1) * group_pixels];
             for ((first, parent_tint_row), (_, parent_alpha_row)) in tint_rows.zip(alpha_rows) {
                 let parent_start = first % parent_pixels;
                 let Some(local) = group_rect.parent_to_local(parent_start, parent_width) else {
@@ -259,8 +285,7 @@ impl GroupSidecar {
                     composite_spot_pixel(
                         &mut tint,
                         &mut alpha,
-                        parent_tint_row[offset],
-                        parent_alpha_row[offset],
+                        (parent_tint_row[offset], parent_alpha_row[offset]),
                         scale,
                         isolated,
                         spot_mode,
@@ -273,16 +298,23 @@ impl GroupSidecar {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct CroppedPlanes<'a> {
+    pub(super) destination: &'a mut CmykSidecar,
+    pub(super) parent: &'a Pixmap,
+    pub(super) group: &'a Pixmap,
+    pub(super) group_sidecar: &'a CmykSidecar,
+    pub(super) group_rect: PixelRect,
+}
+
 fn composite_process_pixel(
     source: &mut [u8],
     background: &[u8],
-    group_alpha: u8,
-    parent_alpha: u8,
+    alphas: (u8, u8),
     scale: f32,
     mode: &str,
     isolated: bool,
 ) {
+    let (group_alpha, parent_alpha) = alphas;
     if !isolated {
         interpolate(source, background, scale);
         return;
@@ -303,15 +335,8 @@ fn composite_process_pixel(
     }
 }
 
-fn composite_spot_pixel(
-    tint: &mut u8,
-    alpha: &mut u8,
-    parent_tint: u8,
-    parent_alpha: u8,
-    scale: f32,
-    isolated: bool,
-    mode: &str,
-) {
+fn composite_spot_pixel(tint: &mut u8, alpha: &mut u8, parent: (u8, u8), scale: f32, isolated: bool, mode: &str) {
+    let (parent_tint, parent_alpha) = parent;
     if !isolated {
         *tint = byte((f32::from(*tint) * scale + f32::from(parent_tint) * (1.0 - scale)) / 255.0);
         *alpha = byte((f32::from(*alpha) * scale + f32::from(parent_alpha) * (1.0 - scale)) / 255.0);
@@ -382,33 +407,7 @@ pub(super) fn composite_rgb(
         && group_rect.width() == parent.width() as usize
         && group_rect.height() == parent.height() as usize;
     if !isolated {
-        if full {
-            for (pixel, destination) in parent.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let scale = invocation.map_or(1.0, |context| context.scale(pixel));
-                let source = &group.data()[pixel * 4..pixel * 4 + 4];
-                for index in 0..4 {
-                    destination[index] =
-                        (f32::from(source[index]) * scale + f32::from(destination[index]) * (1.0 - scale)).round()
-                            as u8;
-                }
-            }
-            return Ok(());
-        }
-        let parent_width = parent.width() as usize;
-        for (local_row, source_row) in group.data().chunks_exact(group.width() as usize * 4).enumerate() {
-            let parent_row = group_rect.top() + local_row;
-            for (local_col, source) in source_row.as_chunks::<4>().0.iter().enumerate() {
-                let pixel = parent_width * parent_row + group_rect.left() + local_col;
-                let scale = invocation.map_or(1.0, |context| context.scale(pixel));
-                let destination =
-                    &mut parent.data_mut()[(pixel * 4)..pixel * 4 + 4];
-                for index in 0..4 {
-                    destination[index] =
-                        (f32::from(source[index]) * scale + f32::from(destination[index]) * (1.0 - scale)).round()
-                            as u8;
-                }
-            }
-        }
+        composite_rgb_scaled(parent, group, invocation, group_rect, full);
         return Ok(());
     }
     let mode = invocation.map_or("Normal", |context| context.gs.blend_mode.as_str());
@@ -457,6 +456,39 @@ pub(super) fn composite_rgb(
         );
     }
     Ok(())
+}
+
+fn composite_rgb_scaled(
+    parent: &mut Pixmap,
+    group: &Pixmap,
+    invocation: Option<FormInvocation<'_>>,
+    group_rect: PixelRect,
+    full: bool,
+) {
+    if full {
+        for (pixel, destination) in parent.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let scale = invocation.map_or(1.0, |context| context.scale(pixel));
+            let source = &group.data()[pixel * 4..pixel * 4 + 4];
+            for index in 0..4 {
+                destination[index] =
+                    (f32::from(source[index]) * scale + f32::from(destination[index]) * (1.0 - scale)).round() as u8;
+            }
+        }
+        return;
+    }
+    let parent_width = parent.width() as usize;
+    for (local_row, source_row) in group.data().chunks_exact(group.width() as usize * 4).enumerate() {
+        let parent_row = group_rect.top() + local_row;
+        for (local_col, source) in source_row.as_chunks::<4>().0.iter().enumerate() {
+            let pixel = parent_width * parent_row + group_rect.left() + local_col;
+            let scale = invocation.map_or(1.0, |context| context.scale(pixel));
+            let destination = &mut parent.data_mut()[(pixel * 4)..pixel * 4 + 4];
+            for index in 0..4 {
+                destination[index] =
+                    (f32::from(source[index]) * scale + f32::from(destination[index]) * (1.0 - scale)).round() as u8;
+            }
+        }
+    }
 }
 
 pub(super) fn crop_mask(mask: &Mask, rect: PixelRect) -> Mask {

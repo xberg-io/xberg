@@ -395,6 +395,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    sidecar_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     group_canvas_bytes: std::sync::atomic::AtomicUsize,
@@ -2540,9 +2542,8 @@ impl PageRenderer {
             let _group_workspace = self.knockout_resources.group(pixmap.data().len(), sidecar_bytes)?;
             let full_rect = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
             let invocation_clip = invocation.and_then(|context| context.clip);
-            let clip_matches_raster = invocation_clip.is_none_or(|mask| {
-                (mask.width(), mask.height()) == (pixmap.width(), pixmap.height())
-            });
+            let clip_matches_raster =
+                invocation_clip.is_none_or(|mask| (mask.width(), mask.height()) == (pixmap.width(), pixmap.height()));
             let bounds = if !clip_matches_raster {
                 Some(full_rect)
             } else if clip_to_bbox {
@@ -2563,8 +2564,8 @@ impl PageRenderer {
             };
             let group_rect = self.group_canvas_bounds(pixmap, bounds);
             let cropped = group_rect != full_rect;
-            let group_transform = combined_transform
-                .post_translate(-(group_rect.left() as f32), -(group_rect.top() as f32));
+            let group_transform =
+                combined_transform.post_translate(-(group_rect.left() as f32), -(group_rect.top() as f32));
             let mut group_pixmap = Pixmap::new(group_rect.width() as u32, group_rect.height() as u32)
                 .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
             #[cfg(test)]
@@ -2706,7 +2707,8 @@ impl PageRenderer {
             // only the pixels the group's result covers, so the soft mask's backdrop is taken
             // here and holds just those.
             let mask_backdrop = masked_group.then(|| {
-                let bounds = region_snapshot::group_change_bounds_in(pixmap, &group_pixmap, source_isolated, group_rect);
+                let bounds =
+                    region_snapshot::group_change_bounds_in(pixmap, &group_pixmap, source_isolated, group_rect);
                 self.rgba_snapshot(pixmap, bounds)
             });
             if cropped {
@@ -2716,11 +2718,13 @@ impl PageRenderer {
                     (&parent_lanes, &group_lanes, self.cmyk_sidecar.as_mut())
                 {
                     parent.composite_cropped(
-                        destination,
-                        pixmap,
-                        &group_pixmap,
-                        group_lanes,
-                        group_rect,
+                        group_compositing::CroppedPlanes {
+                            destination,
+                            parent: pixmap,
+                            group: &group_pixmap,
+                            group_sidecar: group_lanes,
+                            group_rect,
+                        },
                         invocation,
                         source_isolated,
                     );
@@ -6846,10 +6850,7 @@ fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask
 /// A form's `/Matrix`, the identity when it has none.
 fn copy_parent_region(parent: &Pixmap, group: &mut Pixmap, rect: PixelRect) {
     let parent_width = parent.width() as usize;
-    if rect.left() == 0
-        && rect.top() == 0
-        && rect.width() == parent_width
-        && rect.height() == parent.height() as usize
+    if rect.left() == 0 && rect.top() == 0 && rect.width() == parent_width && rect.height() == parent.height() as usize
     {
         group.data_mut().copy_from_slice(parent.data());
         return;
@@ -6863,11 +6864,7 @@ fn copy_parent_region(parent: &Pixmap, group: &mut Pixmap, rect: PixelRect) {
 }
 
 fn crop_sidecar(parent: &CmykSidecar, rect: PixelRect) -> CmykSidecar {
-    let mut cropped = CmykSidecar::new(
-        rect.width() as u32,
-        rect.height() as u32,
-        parent.spot_names().to_vec(),
-    );
+    let mut cropped = CmykSidecar::new(rect.width() as u32, rect.height() as u32, parent.spot_names().to_vec());
     let parent_width = parent.dims().0 as usize;
     let parent_pixels = parent_width * parent.dims().1 as usize;
     let local_pixels = rect.width() * rect.height();
@@ -6881,7 +6878,8 @@ fn crop_sidecar(parent: &CmykSidecar, rect: PixelRect) -> CmykSidecar {
         for row in 0..rect.height() {
             let from = plane * parent_pixels + (rect.top() + row) * parent_width + rect.left();
             let to = plane * local_pixels + row * rect.width();
-            cropped.spot_state_mut()[to..to + rect.width()].copy_from_slice(&parent.spot_state()[from..from + rect.width()]);
+            cropped.spot_state_mut()[to..to + rect.width()]
+                .copy_from_slice(&parent.spot_state()[from..from + rect.width()]);
         }
     }
     cropped

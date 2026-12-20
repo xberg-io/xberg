@@ -437,7 +437,6 @@ impl CmykSidecar {
         let idx = self.spot_index(ink)?;
         self.spot_plane(idx)
     }
-
 }
 
 /// Discover the set of `/Separation` and `/DeviceN` spot colorants
