@@ -175,7 +175,7 @@ pub(crate) fn pt(raw: &str) -> bool {
 /// Denmark: eight digits, the first not 0, whose sum weighted 2 7 6 5 4 3 2 1 is divisible by 11.
 pub(crate) fn dk(raw: &str) -> bool {
     digits_after(raw, &["DK"])
-        .is_some_and(|d| d.len() == 8 && d[0] != 0 && weighted_sum(&d, &[2, 7, 6, 5, 4, 3, 2, 1]) % 11 == 0)
+        .is_some_and(|d| d.len() == 8 && d[0] != 0 && weighted_sum(&d, &[2, 7, 6, 5, 4, 3, 2, 1]).is_multiple_of(11))
 }
 
 /// Finland: eight digits whose last is 11 minus the first seven weighted 7 9 10 5 8 4 2 modulo 11,
@@ -236,12 +236,13 @@ pub(crate) fn cz(raw: &str) -> bool {
 /// Slovakia: ten digits divisible by 11, the first not 0 and the third one of 2, 3, 4, 7, 8, 9.
 pub(crate) fn sk(raw: &str) -> bool {
     digits_after(raw, &["SK"])
-        .is_some_and(|d| d.len() == 10 && d[0] != 0 && matches!(d[2], 2..=4 | 7..=9) && number(&d) % 11 == 0)
+        .is_some_and(|d| d.len() == 10 && d[0] != 0 && matches!(d[2], 2..=4 | 7..=9) && number(&d).is_multiple_of(11))
 }
 
 /// Hungary: eight digits whose sum weighted 9 7 3 1 9 7 3 1 is divisible by 10.
 pub(crate) fn hu(raw: &str) -> bool {
-    digits_after(raw, &["HU"]).is_some_and(|d| d.len() == 8 && weighted_sum(&d, &[9, 7, 3, 1, 9, 7, 3, 1]) % 10 == 0)
+    digits_after(raw, &["HU"])
+        .is_some_and(|d| d.len() == 8 && weighted_sum(&d, &[9, 7, 3, 1, 9, 7, 3, 1]).is_multiple_of(10))
 }
 
 /// Slovenia: the tax number.
@@ -334,7 +335,7 @@ pub(crate) fn gb(raw: &str) -> bool {
             return false;
         }
         let total = weighted_sum(&d[..7], &[8, 7, 6, 5, 4, 3, 2]) + d[7] * 10 + d[8];
-        total % 97 == 0 || (total + 55) % 97 == 0
+        total.is_multiple_of(97) || (total + 55).is_multiple_of(97)
     })
 }
 
