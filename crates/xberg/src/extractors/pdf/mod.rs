@@ -1472,6 +1472,7 @@ fn prepare_ocr_layout_inputs(
                 page_width: image.width(),
                 page_height: image.height(),
                 detections: Vec::new(),
+                deformation: None,
             })
             .collect();
     } else {
@@ -1489,6 +1490,7 @@ fn prepare_ocr_layout_inputs(
                     page_width: image.width(),
                     page_height: image.height(),
                     detections: Vec::new(),
+                    deformation: None,
                 };
             }
         }

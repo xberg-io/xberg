@@ -1271,6 +1271,12 @@ fn shift_into_page_frame(page: &RenderedLayoutPage, detection: &mut crate::layou
         d.bbox.x2 += x as f32;
         d.bbox.y1 += y as f32;
         d.bbox.y2 += y as f32;
+        if let Some(quad) = d.quad.as_mut() {
+            for point in quad {
+                point.x += x as f32;
+                point.y += y as f32;
+            }
+        }
     }
     (detection.page_width, detection.page_height) = image.dimensions();
 }
@@ -1452,6 +1458,7 @@ fn assemble_layout_page(
         page_width: image.width(),
         page_height: image.height(),
         detections: Vec::new(),
+        deformation: None,
     });
     let hints = pixel_detection_to_layout_hints_pdf_space(
         &detection,
@@ -2627,11 +2634,13 @@ mod tests {
                 page_width: 10,
                 page_height: 20,
                 detections: Vec::new(),
+                deformation: None,
             }),
             Some(crate::layout::DetectionResult {
                 page_width: 20,
                 page_height: 20,
                 detections: Vec::new(),
+                deformation: None,
             }),
         ];
 
@@ -3505,6 +3514,7 @@ mod tests {
                     height as f32 / 2.0,
                 ),
             )],
+            deformation: None,
         };
         let assembled = super::assemble_layout_page(page, Some(detected));
         assert_eq!(
@@ -3842,15 +3852,32 @@ mod tests {
         let mut detection = crate::layout::DetectionResult {
             page_width: 1_060,
             page_height: 1_420,
-            detections: vec![crate::layout::LayoutDetection::new(
-                crate::layout::LayoutClass::Formula,
-                0.9,
-                crate::layout::BBox::new(50.0, 30.0, 60.0, 40.0),
-            )],
+            detections: vec![
+                crate::layout::LayoutDetection::new(
+                    crate::layout::LayoutClass::Formula,
+                    0.9,
+                    crate::layout::BBox::new(50.0, 30.0, 60.0, 40.0),
+                )
+                .with_quad(vec![
+                    crate::layout::Point2D { x: 50.0, y: 30.0 },
+                    crate::layout::Point2D { x: 60.0, y: 30.0 },
+                    crate::layout::Point2D { x: 60.0, y: 40.0 },
+                    crate::layout::Point2D { x: 50.0, y: 40.0 },
+                ]),
+            ],
+            deformation: None,
         };
         super::shift_into_page_frame(&page, &mut detection);
         let bbox = &detection.detections[0].bbox;
         assert_eq!((bbox.x1, bbox.y1, bbox.x2, bbox.y2), (150.0, 130.0, 160.0, 140.0));
+        let quad = detection.detections[0]
+            .quad
+            .as_ref()
+            .expect("quad survives frame shift");
+        assert_eq!(
+            (quad[0].x, quad[0].y, quad[2].x, quad[2].y),
+            (150.0, 130.0, 160.0, 140.0)
+        );
         assert_eq!((detection.page_width, detection.page_height), (1_260, 1_620));
 
         let uncropped = rendered_page(0, 1_260, 612.0);

@@ -979,6 +979,14 @@ fn sanitize_layout_detections(
             return false;
         };
         detection.bbox = bbox;
+        if let Some(quad) = detection.quad.as_mut() {
+            let max_x = image_width as f32;
+            let max_y = image_height as f32;
+            for point in quad {
+                point.x = point.x.clamp(0.0, max_x);
+                point.y = point.y.clamp(0.0, max_y);
+            }
+        }
         true
     });
 }
@@ -1051,6 +1059,9 @@ async fn detect_image_layout(
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn sort_layout_detections(detections: &mut [crate::layout::LayoutDetection], image_height: u32) {
+    if detections.iter().any(|detection| detection.quad.is_some()) {
+        return;
+    }
     let row_threshold = (image_height as f32 * LAYOUT_READING_ORDER_ROW_HEIGHT_RATIO).max(1.0);
     detections.sort_by(|left, right| {
         let left_y = (left.bbox.y1 + left.bbox.y2) / 2.0;
@@ -1087,7 +1098,7 @@ async fn recognize_assembled_formula_regions(
         .iter()
         .filter(|d| matches!(d.class_name, crate::layout::LayoutClass::Formula))
     {
-        let Some(crop) = crop_layout_region(rgb, detection) else {
+        let Some(crop) = crop_layout_region(rgb, detection, None) else {
             continue;
         };
         match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
@@ -1137,13 +1148,27 @@ async fn recognize_assembled_formula_regions(
 /// Crop the detection's region out of the page raster. `None` when the
 /// clamped region is empty.
 #[cfg(all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm")))]
-fn crop_layout_region(rgb: &image::RgbImage, detection: &crate::layout::LayoutDetection) -> Option<image::RgbImage> {
+fn crop_layout_region(
+    rgb: &image::RgbImage,
+    detection: &crate::layout::LayoutDetection,
+    correction: Option<&crate::layout::rectify::PageCorrection>,
+) -> Option<image::RgbImage> {
+    if let Some(correction) = correction
+        && let Some(rectified) =
+            crate::layout::rectify::rectified_region_crop(rgb, &detection.bbox, detection.quad.as_deref(), correction)
+    {
+        return Some(rectified);
+    }
     let (x, y, w, h) = detection.bbox.clamp_to_image(rgb.width(), rgb.height())?;
     Some(image::imageops::crop_imm(rgb, x, y, w, h).to_image())
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-fn encode_layout_region(rgb: &image::RgbImage, detection: &crate::layout::LayoutDetection) -> Result<Option<Vec<u8>>> {
+fn encode_layout_region(
+    rgb: &image::RgbImage,
+    detection: &crate::layout::LayoutDetection,
+    correction: Option<&crate::layout::rectify::PageCorrection>,
+) -> Result<Option<Vec<u8>>> {
     use image::ImageEncoder;
 
     if matches!(
@@ -1152,13 +1177,28 @@ fn encode_layout_region(rgb: &image::RgbImage, detection: &crate::layout::Layout
     ) {
         return Ok(None);
     }
-    let Some((x1, y1, crop_width, crop_height)) = detection.bbox.clamp_to_image(rgb.width(), rgb.height()) else {
-        return Ok(None);
+    let crop = if let Some(correction) = correction {
+        match crate::layout::rectify::rectified_region_crop(rgb, &detection.bbox, detection.quad.as_deref(), correction)
+        {
+            Some(rectified) => rectified,
+            None => {
+                let Some((x, y, width, height)) = detection.bbox.clamp_to_image(rgb.width(), rgb.height()) else {
+                    return Ok(None);
+                };
+                image::imageops::crop_imm(rgb, x, y, width, height).to_image()
+            }
+        }
+    } else {
+        let Some((x, y, width, height)) = detection.bbox.clamp_to_image(rgb.width(), rgb.height()) else {
+            return Ok(None);
+        };
+        image::imageops::crop_imm(rgb, x, y, width, height).to_image()
     };
+    let crop_width = crop.width();
+    let crop_height = crop.height();
     if crop_width < MIN_LAYOUT_CROP_DIMENSION || crop_height < MIN_LAYOUT_CROP_DIMENSION {
         return Ok(None);
     }
-    let crop = image::imageops::crop_imm(rgb, x1, y1, crop_width, crop_height).to_image();
     let mut png = std::io::Cursor::new(Vec::new());
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(
@@ -1189,19 +1229,39 @@ fn build_region_ocr_document(
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+struct RegionLayoutContext<'a> {
+    config: Option<&'a crate::core::config::LayoutDetectionConfig>,
+    deformation: Option<&'a crate::layout::PageDeformation>,
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn extract_layout_regions(
     backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
     rgb: &image::RgbImage,
     detections: &[crate::layout::LayoutDetection],
     ocr_config: &crate::core::config::OcrConfig,
-    layout_config: Option<&crate::core::config::LayoutDetectionConfig>,
+    layout: Option<RegionLayoutContext<'_>>,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<InternalDocument> {
     let mut builder = InternalDocumentBuilder::new("image");
     let mut formulas = Vec::new();
     let mut processing_warnings = Vec::new();
     #[cfg(not(feature = "formula-recognition"))]
-    let _ = layout_config;
+    let _ = layout;
+    let correction = if layout
+        .as_ref()
+        .is_some_and(|layout| layout.config.is_some_and(|config| config.rectify_pages))
+    {
+        layout
+            .as_ref()
+            .and_then(|layout| layout.deformation)
+            .and_then(|deformation| {
+                crate::layout::rectify::plan_page_correction(rgb.width(), rgb.height(), deformation)
+            })
+    } else {
+        None
+    };
     for detection in detections {
         // A timed-out extraction cancels this token (see
         // `ExtractionConfig::ensure_cancel_token`); each region can involve a
@@ -1218,9 +1278,9 @@ async fn extract_layout_regions(
         // plain OCR text is the fallback when recognition yields nothing.
         #[cfg(feature = "formula-recognition")]
         if matches!(detection.class_name, crate::layout::LayoutClass::Formula)
-            && let Some(layout) = layout_config
+            && let Some(layout) = layout.as_ref().and_then(|layout| layout.config)
             && layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr)
-            && let Some(crop) = crop_layout_region(rgb, detection)
+            && let Some(crop) = crop_layout_region(rgb, detection, correction.as_ref())
         {
             match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
                 Ok((Some(latex), recovery)) => {
@@ -1241,7 +1301,7 @@ async fn extract_layout_regions(
                 }
             }
         }
-        let Some(crop_bytes) = encode_layout_region(rgb, detection)? else {
+        let Some(crop_bytes) = encode_layout_region(rgb, detection, correction.as_ref())? else {
             continue;
         };
         let ocr_result = backend.process_image(&crop_bytes, ocr_config).await?;
@@ -1283,6 +1343,7 @@ enum LayoutOcrPreparation {
         whole_image_result: Result<InternalDocument>,
         rgb: std::sync::Arc<image::RgbImage>,
         detections: Vec<crate::layout::LayoutDetection>,
+        deformation: Option<crate::layout::PageDeformation>,
     },
 }
 
@@ -1343,6 +1404,7 @@ async fn prepare_layout_ocr(
         return whole_image_result.map(LayoutOcrPreparation::Complete);
     }
     let mut detections = detection.detections;
+    let deformation = detection.deformation;
     sanitize_layout_detections(&mut detections, rgb.width(), rgb.height());
     if detections.is_empty() {
         tracing::debug!("No valid layout regions detected, retaining whole-image OCR");
@@ -1353,6 +1415,7 @@ async fn prepare_layout_ocr(
         whole_image_result,
         rgb,
         detections,
+        deformation,
     })
 }
 
@@ -3260,6 +3323,7 @@ async fn recognize_cached_image_tables(
         page_width: rgb.width(),
         page_height: rgb.height(),
         detections: detections.to_vec(),
+        deformation: None,
     };
     let acceleration = config.resolved_layout_acceleration().cloned();
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
@@ -4433,6 +4497,7 @@ impl ImageExtractor {
                 whole_image_result: Ok(whole_image_doc),
                 rgb,
                 detections,
+                ..
             } => recognize_cached_image_tables(whole_image_doc, rgb, detections, config).await,
             _ => (crate::ocr::layout_assembly::RecognizedTablesOutcome::default(), None),
         };
@@ -4461,13 +4526,14 @@ impl ImageExtractor {
         preparation: LayoutOcrPreparation,
         recognized_tables: Vec<crate::RecognizedTable>,
     ) -> Result<InternalDocument> {
-        let (whole_image_result, rgb, detections) = match preparation {
+        let (whole_image_result, rgb, detections, deformation) = match preparation {
             LayoutOcrPreparation::Complete(doc) => return Ok(doc),
             LayoutOcrPreparation::Detected {
                 whole_image_result,
                 rgb,
                 detections,
-            } => (whole_image_result, rgb, detections),
+                deformation,
+            } => (whole_image_result, rgb, detections, deformation),
         };
 
         if let Ok(whole_image_doc) = &whole_image_result
@@ -4496,7 +4562,7 @@ impl ImageExtractor {
             return Ok(structured);
         }
 
-        complete_region_layout_ocr(whole_image_result, &rgb, &detections, config).await
+        complete_region_layout_ocr(whole_image_result, &rgb, &detections, deformation.as_ref(), config).await
     }
 }
 
@@ -4550,6 +4616,7 @@ async fn complete_region_layout_ocr(
     whole_image_result: Result<InternalDocument>,
     rgb: &image::RgbImage,
     detections: &[crate::layout::LayoutDetection],
+    deformation: Option<&crate::layout::PageDeformation>,
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
     let configured = config
@@ -4564,12 +4631,17 @@ async fn complete_region_layout_ocr(
         Ok(configured) => configured,
         Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error, None),
     };
+    let resolved_layout = config.resolved_layout_config();
+    let layout_context = Some(RegionLayoutContext {
+        config: resolved_layout.as_deref(),
+        deformation,
+    });
     let region_doc = match extract_layout_regions(
         backend,
         rgb,
         detections,
         &region_ocr_config,
-        config.resolved_layout_config().as_deref(),
+        layout_context,
         config.cancel_token.as_ref(),
     )
     .await
@@ -10197,12 +10269,16 @@ mod tests {
         async fn region_document(kind: u8, provider: ExecutionProviderType) -> InternalDocument {
             install_stub();
             let backend: Arc<dyn OcrBackend> = Arc::new(OcrText);
+            let layout_config = layout(provider);
             extract_layout_regions(
                 backend,
                 &page(kind),
                 &[formula_detection()],
                 &OcrConfig::default(),
-                Some(&layout(provider)),
+                Some(RegionLayoutContext {
+                    config: Some(&layout_config),
+                    deformation: None,
+                }),
                 None,
             )
             .await
@@ -10352,6 +10428,7 @@ mod tests {
                 Ok(InternalDocument::new("image")),
                 &page(17),
                 &[formula_detection()],
+                None,
                 &config,
             )
             .await
@@ -10444,7 +10521,7 @@ mod tests {
                 install_stub();
                 let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
                 let whole = Err(crate::XbergError::Other("no whole-image read".to_string()));
-                complete_region_layout_ocr(whole, &page_of(kind), &[region()], config)
+                complete_region_layout_ocr(whole, &page_of(kind), &[region()], None, config)
                     .await
                     .expect("the region route keeps going when a formula fails")
             }
@@ -10568,10 +10645,15 @@ mod tests {
                     ..Default::default()
                 });
                 let detection = LayoutDetection::new(region_class, 0.98, BBox::new(0.0, 0.0, 100.0, 50.0));
-                let doc =
-                    complete_region_layout_ocr(Ok(image_ocr_document("whole")), &page_of(1), &[detection], &config)
-                        .await
-                        .expect("the whole-image read is retained when the region stage fails");
+                let doc = complete_region_layout_ocr(
+                    Ok(image_ocr_document("whole")),
+                    &page_of(1),
+                    &[detection],
+                    None,
+                    &config,
+                )
+                .await
+                .expect("the whole-image read is retained when the region stage fails");
                 warnings_from(&doc, "layout-ocr")
             }
 

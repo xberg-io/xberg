@@ -1604,6 +1604,18 @@ mod tests {
             .expect_err("V3 must not silently fall back to RT-DETR");
         assert!(error.to_string().contains("pp_doc_layout_v3"), "{error}");
 
+        let v4_config = ExtractionConfig {
+            layout: Some(LayoutDetectionConfig {
+                model: LayoutDetectionModel::PpDocLayoutV4,
+                ..LayoutDetectionConfig::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let error = v4_config
+            .validate()
+            .expect_err("V4 must not silently fall back to RT-DETR");
+        assert!(error.to_string().contains("pp_doc_layout_v4"), "{error}");
+
         let default_layout = ExtractionConfig {
             layout: Some(LayoutDetectionConfig::default()),
             ..ExtractionConfig::default()

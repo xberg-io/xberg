@@ -4454,6 +4454,12 @@ pub(super) fn scale_detection_to_dimensions(
         region.bbox.y1 *= scale_y;
         region.bbox.x2 *= scale_x;
         region.bbox.y2 *= scale_y;
+        if let Some(quad) = region.quad.as_mut() {
+            for point in quad {
+                point.x *= scale_x;
+                point.y *= scale_y;
+            }
+        }
     }
     scaled
 }
@@ -4497,28 +4503,32 @@ pub(super) fn rotate_detection(
 ) -> crate::layout::DetectionResult {
     let source_width = detection.page_width as f32;
     let source_height = detection.page_height as f32;
-    for region in &mut detection.detections {
-        let (x1, y1, x2, y2) = (region.bbox.x1, region.bbox.y1, region.bbox.x2, region.bbox.y2);
+    let rotate = |x: f32, y: f32| -> (f32, f32) {
         match correction_degrees {
-            90 => {
-                region.bbox.x1 = source_height - y2;
-                region.bbox.y1 = x1;
-                region.bbox.x2 = source_height - y1;
-                region.bbox.y2 = x2;
+            90 => (source_height - y, x),
+            180 => (source_width - x, source_height - y),
+            270 => (y, source_width - x),
+            _ => (x, y),
+        }
+    };
+    for region in &mut detection.detections {
+        let corners = [
+            (region.bbox.x1, region.bbox.y1),
+            (region.bbox.x2, region.bbox.y1),
+            (region.bbox.x2, region.bbox.y2),
+            (region.bbox.x1, region.bbox.y2),
+        ];
+        let rotated: Vec<(f32, f32)> = corners.into_iter().map(|(x, y)| rotate(x, y)).collect();
+        region.bbox.x1 = rotated.iter().map(|(x, _)| *x).fold(f32::INFINITY, f32::min);
+        region.bbox.y1 = rotated.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
+        region.bbox.x2 = rotated.iter().map(|(x, _)| *x).fold(f32::NEG_INFINITY, f32::max);
+        region.bbox.y2 = rotated.iter().map(|(_, y)| *y).fold(f32::NEG_INFINITY, f32::max);
+        if let Some(quad) = region.quad.as_mut() {
+            for point in quad {
+                let (x, y) = rotate(point.x, point.y);
+                point.x = x;
+                point.y = y;
             }
-            180 => {
-                region.bbox.x1 = source_width - x2;
-                region.bbox.y1 = source_height - y2;
-                region.bbox.x2 = source_width - x1;
-                region.bbox.y2 = source_height - y1;
-            }
-            270 => {
-                region.bbox.x1 = y1;
-                region.bbox.y1 = source_width - x2;
-                region.bbox.x2 = y2;
-                region.bbox.y2 = source_width - x1;
-            }
-            _ => {}
         }
     }
     if matches!(correction_degrees, 90 | 270) {
