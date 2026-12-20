@@ -3295,6 +3295,56 @@ fn prune_image_symbol_noise(
     removed > 0
 }
 
+/// The always-safe decimal-comma repair (`2.685.95` -> `2.685,95`, a shape invalid in every
+/// locale), applied to every representation of a standalone image's OCR run regardless of
+/// `ocr.numeric_repair`. Mirrors [`apply_numeric_repair_to_standalone_image_ocr`]'s string
+/// surfaces and markup guard.
+#[cfg(all(feature = "ocr", feature = "pdf"))]
+fn apply_decimal_comma_repair_to_standalone_image_ocr(
+    content: &mut String,
+    content_is_prose: bool,
+    internal_document: Option<&mut InternalDocument>,
+    tables: &mut [crate::types::Table],
+    elements: Option<&mut Vec<crate::types::OcrElement>>,
+) {
+    use crate::extractors::pdf::ocr::repair_ocr_decimal_comma_tokens;
+
+    if content_is_prose && let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(content) {
+        *content = repaired;
+    }
+    if let Some(internal_doc) = internal_document {
+        for element in &mut internal_doc.elements {
+            if let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(&element.text) {
+                element.text = repaired;
+            }
+        }
+        for table in &mut internal_doc.tables {
+            repair_table_decimal_comma(table);
+        }
+    }
+    for table in tables {
+        repair_table_decimal_comma(table);
+    }
+    if let Some(elements) = elements {
+        for element in elements {
+            if let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(&element.text) {
+                element.text = repaired;
+            }
+        }
+    }
+
+    fn repair_table_decimal_comma(table: &mut crate::types::Table) {
+        use crate::extractors::pdf::ocr::repair_ocr_decimal_comma_tokens;
+        for row in &mut table.cells {
+            for cell in row {
+                if let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(cell) {
+                    *cell = repaired;
+                }
+            }
+        }
+    }
+}
+
 /// GH#1789's numeric-token repair, applied to every string representation of a standalone
 /// image's OCR run that can end up in the final document.
 ///
@@ -3848,6 +3898,9 @@ impl ImageExtractor {
         #[cfg(not(all(feature = "ocr", feature = "pdf")))]
         let ocr_content = ocr_result.content;
         let ocr_metadata = ocr_result.metadata;
+        #[cfg(all(feature = "ocr", feature = "pdf"))]
+        let mut ocr_elements = ocr_result.ocr_elements;
+        #[cfg(not(all(feature = "ocr", feature = "pdf")))]
         let ocr_elements = ocr_result.ocr_elements;
         let ocr_formulas = ocr_result.formulas;
         let ocr_llm_usage = ocr_result.llm_usage;
@@ -3870,6 +3923,17 @@ impl ImageExtractor {
         #[cfg(not(all(feature = "ocr", feature = "pdf")))]
         let ocr_internal_document = ocr_result.ocr_internal_document;
 
+        // The decimal-comma shape (`2.685.95`) is invalid in every locale, so its narrow repair
+        // runs even when `numeric_repair` is off; it touches every string representation of the
+        // OCR run so the rendered page and emitted elements agree. ~keep
+        #[cfg(all(feature = "ocr", feature = "pdf"))]
+        apply_decimal_comma_repair_to_standalone_image_ocr(
+            &mut ocr_content,
+            crate::extractors::pdf::ocr::ocr_content_is_repairable_prose(ocr_config),
+            ocr_internal_document.as_mut(),
+            &mut ocr_tables,
+            ocr_elements.as_mut(),
+        );
         // GH#1789: opt-in, same gate and rationale as the PDF mixed-OCR route
         // (`extractors::pdf::ocr::pipeline::numeric_repair_enabled`). See
         // `apply_numeric_repair_to_standalone_image_ocr`'s own doc comment for why this has to
@@ -10698,5 +10762,58 @@ mod tests {
             assert!(result.is_ok());
             assert_eq!(warn_event_count(&capture), 1);
         }
+    }
+
+    #[cfg(all(feature = "ocr", feature = "pdf"))]
+    #[test]
+    fn decimal_comma_repair_reaches_every_standalone_image_ocr_surface() {
+        use crate::types::OcrBoundingGeometry;
+        use crate::types::OcrConfidence;
+        use crate::types::OcrElement;
+        use crate::types::OcrElementLevel;
+        use crate::types::Table;
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+        let mut content = "Total 2.685.95".to_string();
+        let mut document = InternalDocument::new("pdf");
+        document.push_element(InternalElement::text(
+            ElementKind::OcrText {
+                level: OcrElementLevel::Line,
+            },
+            "Total 2.685.95",
+            0,
+        ));
+        document.tables.push(Table {
+            cells: vec![vec!["2.685.95".to_string()]],
+            ..Default::default()
+        });
+        let mut tables = vec![Table {
+            cells: vec![vec!["2.691.15".to_string()]],
+            ..Default::default()
+        }];
+        let mut elements = vec![OcrElement::new(
+            "2.685.95",
+            OcrBoundingGeometry::Rectangle {
+                left: 0,
+                top: 0,
+                width: 10,
+                height: 10,
+            },
+            OcrConfidence::from_paddle(0.9, 0.9),
+        )];
+
+        apply_decimal_comma_repair_to_standalone_image_ocr(
+            &mut content,
+            true,
+            Some(&mut document),
+            &mut tables,
+            Some(&mut elements),
+        );
+
+        assert_eq!(content, "Total 2.685,95");
+        assert_eq!(document.elements[0].text, "Total 2.685,95");
+        assert_eq!(document.tables[0].cells[0][0], "2.685,95");
+        assert_eq!(tables[0].cells[0][0], "2.691,15");
+        assert_eq!(elements[0].text, "2.685,95");
     }
 }

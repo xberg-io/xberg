@@ -152,7 +152,7 @@ pub(crate) use scoring::{mean_text_conf_of, page_ocr_confidence, word_count_of};
 // there (`all(feature = "ocr", feature = "pdf")`, since this module tree only exists under
 // `feature = "pdf"`).
 #[cfg(feature = "ocr")]
-pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_numeric_tokens};
+pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_decimal_comma_tokens, repair_ocr_numeric_tokens};
 
 // ~keep The standalone-image PaddleOCR fallback judges its candidate with the same text-quality
 // score a PDF pipeline stage must clear.

@@ -150,6 +150,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **ocr:** PaddleOCR's `det_limit_side_len` now defaults to `4096` (builder values are clamped to `64..=4096` as a memory bound), so a page up to 4096 px on its long side is detected at native resolution instead of being shrunk to 1024 px (#4259).
 - **Breaking (config):** `ExtractionConfig::output_format` defaults to `Markdown` instead of `Plain`; `OutputFormat::default()` and the deserialization default follow, so a config or request that omits `output_format` returns Markdown content. Set `Plain` explicitly to keep raw text; a plugin `ExtractedDocument` with no `metadata.output_format` is still returned verbatim (#4264).
 - **Breaking (config):** `OcrConfig::tessdata_bytes` holds `bytes::Bytes` values instead of `Vec<u8>`, so cloning a config or map entry does not copy the model bytes. Serde still skips the field, and configuration files keep their 1.x JSON shape (#4264).
 - **Breaking (tables):** `Table.markdown` is removed from the Rust `Table` struct and its JSON; render a table with `xberg::table_to_markdown(&table)`. NFC normalization, redaction and translation now act on `cells` and `cell_annotations` rather than a stored Markdown copy (#4265).
@@ -288,6 +289,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** PaddleOCR joins detector boxes that share a visual baseline into one left-to-right line, in both the page text and the OCR elements, so table cells on one row are no longer emitted as separate lines (#4259).
+- **ocr:** `tesseract_config.preprocessing.deskew` now levels the raster PaddleOCR and Sceptre read as it does for Tesseract; an explicit `backend_options.deskew` wins, and the raster is deskewed once when both ask for it. A `2.685.95` amount whose decimal comma was read as a dot is repaired to `2.685,95` unconditionally, since that dot shape is invalid in every locale (#4259).
 - **ocr:** a PDF whose whole-document OCR read returns no text on every page keeps its native text instead of returning empty content, so the #3697 regression page reads `beta alpha` on the OCR and layout route as on the native route (#4487).
 - **pdf:** embedded files of a user-password PDF are extracted when `pdf_options.passwords` holds its password. The attachment scan loads the document through lopdf with the configured passwords tried in order after the empty password, instead of reading the encrypted attachment streams as empty (#4551).
 - **pdf:** a turned heading whose words are the digits of a cell's printed value inside the table box (such as `242 St` beside `2:42`) is kept, because printed words compare the marks between two digits; a duplicate of the cell's own printed word still drops (#4552).
