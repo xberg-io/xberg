@@ -150,6 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking, rust (perf):** `OcrConfig::tessdata_bytes` is now `Option<Arc<HashMap<String, Bytes>>>` instead of `Option<HashMap<String, Bytes>>`, so the several config clones per request share the map instead of copying it. Migration: wrap the map, `tessdata_bytes: Some(Arc::new(map))`; reads through `get`, `keys` and indexing are unchanged. The field is not exposed in the generated bindings or serde (#3829).
+- **perf (cache):** the extraction cache key hashes caller-supplied `tessdata_bytes` once per shared map instead of on every request (#3873).
 - **ocr:** PaddleOCR's `det_limit_side_len` now defaults to `4096` (builder values are clamped to `64..=4096` as a memory bound), so a page up to 4096 px on its long side is detected at native resolution instead of being shrunk to 1024 px (#4259).
 - **Breaking (config):** `ExtractionConfig::output_format` defaults to `Markdown` instead of `Plain`; `OutputFormat::default()` and the deserialization default follow, so a config or request that omits `output_format` returns Markdown content. Set `Plain` explicitly to keep raw text; a plugin `ExtractedDocument` with no `metadata.output_format` is still returned verbatim (#4264).
 - **Breaking (config):** `OcrConfig::tessdata_bytes` holds `bytes::Bytes` values instead of `Vec<u8>`, so cloning a config or map entry does not copy the model bytes. Serde still skips the field, and configuration files keep their 1.x JSON shape (#4264).

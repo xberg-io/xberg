@@ -1365,14 +1365,15 @@ pub struct OcrConfig {
     /// Tesseract backend prefers these bytes over its compile-time-bundled
     /// English data.
     ///
-    /// Values are `bytes::Bytes`, so cloning a config or a map entry does not copy
-    /// the model data.
+    /// The map is behind an `Arc` and the values are `bytes::Bytes`, so cloning a
+    /// config (which happens several times per request) neither copies the model
+    /// data nor the map.
     ///
     /// Skipped by serde to keep config files small — supply via the typed API
     /// at runtime.
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
-    pub tessdata_bytes: Option<std::collections::HashMap<String, bytes::Bytes>>,
+    pub tessdata_bytes: Option<std::sync::Arc<std::collections::HashMap<String, bytes::Bytes>>>,
 
     /// Runtime override for tessdata directory path.
     ///
@@ -2639,7 +2640,10 @@ paddle_ocr_config = { enable_table_detection = true }
     fn tessdata_bytes_is_serde_skipped_and_clones_share_the_model_buffer() {
         let model = bytes::Bytes::from_static(&[1, 2, 3]);
         let config = OcrConfig {
-            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), model.clone())])),
+            tessdata_bytes: Some(std::sync::Arc::new(std::collections::HashMap::from([(
+                "eng".to_string(),
+                model.clone(),
+            )]))),
             ..Default::default()
         };
         assert_eq!(

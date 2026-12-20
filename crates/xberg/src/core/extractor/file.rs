@@ -1097,17 +1097,54 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
     if let Some(ocr) = normalized.ocr.as_ref()
         && let Some(tessdata) = ocr.tessdata_bytes.as_ref()
     {
-        let mut keys: Vec<&String> = tessdata.keys().collect();
-        keys.sort();
-        for key in keys {
-            hasher.update(key.as_bytes());
-            hasher.update(&(tessdata[key].len() as u64).to_le_bytes());
-            hasher.update(&tessdata[key]);
-        }
+        hasher.update(&tessdata_digest(tessdata));
     }
 
     let hash = hasher.finalize();
     hex::encode(&hash.as_bytes()[..16])
+}
+
+/// Digest of a caller-supplied tessdata map (keys, lengths and contents), memoised per `Arc`.
+///
+/// Hashing several megabytes of traineddata with blake3 on every request is wasted work when the
+/// same map is reused across requests (the `Arc` is shared by every config clone). Entries hold a
+/// `Weak` so the model bytes are not kept alive, and `Arc::get_mut` cannot succeed while a `Weak`
+/// exists, so a memoised map is immutable for as long as its entry is live.
+fn tessdata_digest(tessdata: &std::sync::Arc<std::collections::HashMap<String, bytes::Bytes>>) -> [u8; 32] {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, Weak};
+
+    type Map = HashMap<String, bytes::Bytes>;
+    const MAX_MEMOISED: usize = 8;
+    static MEMO: Mutex<Vec<(Weak<Map>, [u8; 32])>> = Mutex::new(Vec::new());
+
+    {
+        let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+        memo.retain(|(weak, _)| weak.strong_count() > 0);
+        if let Some((_, digest)) = memo
+            .iter()
+            .find(|(weak, _)| std::ptr::eq(weak.as_ptr(), Arc::as_ptr(tessdata)))
+        {
+            return *digest;
+        }
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    let mut keys: Vec<&String> = tessdata.keys().collect();
+    keys.sort();
+    for key in keys {
+        hasher.update(key.as_bytes());
+        hasher.update(&(tessdata[key].len() as u64).to_le_bytes());
+        hasher.update(&tessdata[key]);
+    }
+    let digest = *hasher.finalize().as_bytes();
+
+    let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    if memo.len() >= MAX_MEMOISED {
+        memo.remove(0);
+    }
+    memo.push((Arc::downgrade(tessdata), digest));
+    digest
 }
 
 /// Get or initialize the global extraction cache.
@@ -1291,6 +1328,31 @@ mod cache_key_tests {
     }
 
     #[test]
+    fn tessdata_digest_is_memoised_per_shared_map_and_tracks_content() {
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let map = |b: &'static [u8]| Arc::new(HashMap::from([("eng".to_string(), bytes::Bytes::from_static(b))]));
+        let a = map(&[1, 2, 3]);
+        let first = super::tessdata_digest(&a);
+        assert_eq!(
+            first,
+            super::tessdata_digest(&Arc::clone(&a)),
+            "a shared map keeps its digest"
+        );
+        assert_eq!(
+            first,
+            super::tessdata_digest(&map(&[1, 2, 3])),
+            "equal content hashes equal"
+        );
+        assert_ne!(
+            first,
+            super::tessdata_digest(&map(&[3, 2, 1])),
+            "different content hashes differently"
+        );
+    }
+
+    #[test]
     #[cfg(feature = "ocr")]
     fn tessdata_bytes_changes_the_cache_key() {
         use crate::core::config::OcrConfig;
@@ -1303,14 +1365,14 @@ mod cache_key_tests {
 
         let a = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(eng),
+                tessdata_bytes: Some(std::sync::Arc::new(eng)),
                 ..OcrConfig::default()
             }),
             ..Default::default()
         };
         let b = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(deu),
+                tessdata_bytes: Some(std::sync::Arc::new(deu)),
                 ..OcrConfig::default()
             }),
             ..Default::default()
