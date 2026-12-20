@@ -670,20 +670,39 @@ fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
 }
 
 #[cfg(feature = "pdf")]
-fn extract_native_blocking(
+struct NativeBlockingInput {
     content: bytes::Bytes,
     config: ExtractionConfig,
-    #[cfg(feature = "layout-detection")] layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
-    #[cfg(feature = "layout-detection")] layout_results: Option<Vec<crate::pdf::structure::types::PageLayoutResult>>,
-    #[cfg(feature = "layout-detection")] layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
-    #[cfg(feature = "layout-detection")] layout_acceleration_override: Option<
-        crate::core::config::acceleration::AccelerationConfig,
-    >,
-    #[cfg(feature = "layout-detection")] region_text_layout: Option<
-        crate::engine::layout_region_text::RegionTextLayout,
-    >,
+    #[cfg(feature = "layout-detection")]
+    layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
+    #[cfg(feature = "layout-detection")]
+    layout_results: Option<Vec<crate::pdf::structure::types::PageLayoutResult>>,
+    #[cfg(feature = "layout-detection")]
+    layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
+    #[cfg(feature = "layout-detection")]
+    layout_acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
+    #[cfg(feature = "layout-detection")]
+    region_text_layout: Option<crate::engine::layout_region_text::RegionTextLayout>,
     preopened_native: Option<PreopenedNativeDocument>,
-) -> Result<NativeBlockingOutput> {
+}
+
+#[cfg(feature = "pdf")]
+fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingOutput> {
+    let NativeBlockingInput {
+        content,
+        config,
+        #[cfg(feature = "layout-detection")]
+        layout_images,
+        #[cfg(feature = "layout-detection")]
+        layout_results,
+        #[cfg(feature = "layout-detection")]
+        layout_hints,
+        #[cfg(feature = "layout-detection")]
+        layout_acceleration_override,
+        #[cfg(feature = "layout-detection")]
+        region_text_layout,
+        preopened_native,
+    } = input;
     ensure_pdf_not_cancelled(&config)?;
     let passwords = config
         .pdf_options
@@ -4134,21 +4153,21 @@ impl PdfExtractor {
                 },
             );
         let native_output = spawn_pdf_blocking(move || {
-            extract_native_blocking(
-                blocking_content,
-                *blocking_config,
+            extract_native_blocking(NativeBlockingInput {
+                content: blocking_content,
+                config: *blocking_config,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_images,
+                layout_images: markdown_layout_images,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_results,
+                layout_results: markdown_layout_results,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_hints,
+                layout_hints: markdown_layout_hints,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_acceleration_override,
+                layout_acceleration_override: markdown_layout_acceleration_override,
                 #[cfg(feature = "layout-detection")]
                 region_text_layout,
                 preopened_native,
-            )
+            })
         })
         .await?;
         #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
