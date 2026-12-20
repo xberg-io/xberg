@@ -495,10 +495,13 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
-      - name: Install the word lists
+      # The run reads the text layer of a PDF with pdftotext and detects the encoding of a text file with the pinned
+      # charset-normalizer, to grade a lost word against them. ~keep
+      - name: Install pdftotext and the encoding detector
         if: steps.select.outputs.run == 'true'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
             -r scripts/ci/corpus-baseline/python-requirements.txt
@@ -525,7 +528,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: corpus-findings-part-0
-          path: ${{ runner.temp }}/words/findings.json
+          path: ${{ runner.temp }}/words
           retention-days: 1
           if-no-files-found: ignore
 

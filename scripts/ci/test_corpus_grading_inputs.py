@@ -1,0 +1,676 @@
+"""Inputs of the grading in corpus-baseline.py that test_corpus_grading.py does not reach.
+
+The word count of a text, the owner of an issue that has many events, a run with no reference and no pdftotext, the
+source text of each text extension, the file that is the ground truth of a document, the encoding of each reading, the
+form of a notebook output that the extractor prints, and the words of a hyphen. Each test pins one clause of the
+product that no other test decides.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+HERE = Path(__file__).parent
+
+
+def load(name: str, file: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, HERE / file)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GRADING = load("grading_inputs_base", "test_corpus_grading.py")
+FLOW = GRADING.FLOW
+CORPUS = FLOW.CORPUS
+JUNK = GRADING.JUNK
+vocab = GRADING.vocab
+# Sentences in a script that one-byte or two-byte encodings write apart; the detector needs some text to tell them. ~keep
+DETECTED_JA = (
+    "\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3092\u8aad\u3080\u3068\u304d\u3001\u6587\u5b57\u30b3\u30fc\u30c9\u304c"
+    "\u5206\u304b\u3089\u306a\u3051\u308c\u3070\u3001\u6b63\u3057\u304f\u8aad\u3081\u307e\u305b\u3093\u3002"
+    "\u3053\u306e\u6587\u66f8\u306f\u8a66\u9a13\u306e\u305f\u3081\u306b\u66f8\u304b\u308c\u307e\u3057\u305f\u3002"
+)
+DETECTED_RU = (
+    "\u0412 \u044d\u0442\u043e\u043c \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0435 \u043d\u0435\u0442 "
+    "\u043e\u0431\u044a\u044f\u0432\u043b\u0435\u043d\u0438\u044f \u043a\u043e\u0434\u0438\u0440\u043e\u0432\u043a\u0438, "
+    "\u043f\u043e\u044d\u0442\u043e\u043c\u0443 \u0435\u0451 \u043d\u0443\u0436\u043d\u043e "
+    "\u043e\u043f\u0440\u0435\u0434\u0435\u043b\u0438\u0442\u044c \u043f\u043e \u0431\u0430\u0439\u0442\u0430\u043c "
+    "\u0441\u0430\u043c\u043e\u0433\u043e \u0442\u0435\u043a\u0441\u0442\u0430 \u0438 \u043f\u0440\u043e\u0447\u0438"
+    "\u0442\u0430\u0442\u044c \u0441\u043b\u043e\u0432\u0430 \u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u043e."
+)
+DETECTED_FR = (
+    "Le caf\u00e9 de la for\u00eat ouvre \u00e0 huit heures; le g\u00e2teau co\u00fbte trois \u20ac et "
+    "l\u2019\u00e9t\u00e9 dernier on lisait \u00ab les mis\u00e9rables \u00bb pr\u00e8s du lac."
+)
+DETECTED_EN = "This document declares no encoding, so the reader finds it from the bytes of the text alone."
+# Western text in Windows-1252 that other Latin code pages read as equally clean text: `Ø` as `Ř`, `ñ` as `ń`.
+WESTERN_TIES = (
+    "The station at \u00d8lstykke opened in 1879, and the line to the coast followed a year later.",
+    "The webmaster of the site wrote about El Ni\u00f1o and La Ni\u00f1a in the summer report.",
+)
+
+
+class Readings(GRADING.Grading):
+    """A corpus of real files: each test writes the bytes of a document and the text that each build reads from it."""
+
+    stage_files = GRADING.ReadingTests.stage_files
+    stage_file = GRADING.ReadingTests.stage_file
+    lose_first = GRADING.ReadingTests.lose_first
+    zip_of = GRADING.ReadingTests.zip_of
+
+    def counted(self, data: dict, rel: str) -> list[str]:
+        return sorted(w for w, _ in self.rows(data)[rel]["real_words"])
+
+
+class WordCountTests(unittest.TestCase):
+    def test_should_count_a_decomposed_letter_and_a_composed_letter_as_one_word(self) -> None:
+        assert dict(CORPUS.words_of("cafe\u0301 caf\u00e9")) == {"caf\u00e9": 2}
+
+    def test_should_join_a_word_that_a_hyphen_splits_across_a_crlf_line_end(self) -> None:
+        assert dict(CORPUS.words_of("well-\r\nknown")) == {"wellknown": 1}
+
+    def test_should_join_a_word_when_blanks_follow_the_hyphen_at_the_line_end(self) -> None:
+        assert dict(CORPUS.words_of("well- \t\nknown")) == {"wellknown": 1}
+
+    def test_should_join_a_word_when_the_next_line_is_indented(self) -> None:
+        assert dict(CORPUS.words_of("well-\n    known")) == {"wellknown": 1}
+
+
+class OtherReadingTests(unittest.TestCase):
+    """`other_readings` gives the words of a hyphen that `words_of` does not count."""
+
+    def test_should_give_the_two_halves_of_a_word_that_a_line_end_joined(self) -> None:
+        assert dict(CORPUS.other_readings("well-\nknown")) == {"well": 1, "known": 1}
+        assert dict(CORPUS.other_readings("well-\r\n    known")) == {"well": 1, "known": 1}
+        assert dict(CORPUS.other_readings("well- \t\nknown")) == {"well": 1, "known": 1}
+
+    def test_should_give_a_decomposed_letter_as_the_composed_letter(self) -> None:
+        assert dict(CORPUS.other_readings("cafe\u0301-\nbar")) == {"caf\u00e9": 1, "bar": 1}
+        assert dict(CORPUS.other_readings("cafe\u0301-bar")) == {"caf\u00e9bar": 1}
+
+    def test_should_give_the_word_that_a_hyphen_in_a_line_makes(self) -> None:
+        assert dict(CORPUS.other_readings("well-known")) == {"wellknown": 1}
+
+    def test_should_give_the_word_that_a_line_end_did_not_join(self) -> None:
+        assert dict(CORPUS.other_readings("north-\nSouth")) == {"northSouth": 1}, "a capital letter starts a word"
+        assert dict(CORPUS.other_readings("2020-\nfoo")) == {"2020foo": 1}, "a digit before the hyphen"
+        assert dict(CORPUS.other_readings("page-\n42")) == {"page42": 1}, "a digit after the hyphen"
+
+    def test_should_give_nothing_when_no_hyphen_stands_between_two_words(self) -> None:
+        assert dict(CORPUS.other_readings("one two -- three - ")) == {}
+        assert dict(CORPUS.other_readings("one two")) == {}
+
+
+class HyphenTests(GRADING.Grading):
+    """A word that a hyphen at a line end splits is lost in neither build when the other build prints it unbroken."""
+
+    def test_should_file_nothing_when_the_later_build_breaks_a_hyphenated_word_at_a_line_end(self) -> None:
+        words = vocab("latin", 14)
+        self.stage({"p/hy.dat": (" ".join(words) + " well-known", " ".join(words) + " well-\nknown", None)})
+        code, text, data = self.night()
+        assert (code, data["rows"]) == (0, []), text
+
+    def test_should_file_nothing_when_the_later_build_prints_a_word_unbroken_that_the_reference_broke(self) -> None:
+        words = vocab("latin", 14)
+        self.stage({"p/hy.dat": (" ".join(words) + " well-\nknown", " ".join(words) + " well-known", None)})
+        code, text, data = self.night()
+        assert (code, data["rows"]) == (0, []), text
+
+    def test_should_count_the_copies_that_the_other_reading_does_not_hold(self) -> None:
+        words = vocab("latin", 14)
+        before = " ".join(words) + " well-known" * 3
+        self.stage({"p/hy.dat": (before, " ".join(words) + " well-known well-\nknown", None)})
+        _, _, data = self.night()
+        assert sorted(self.rows(data)["p/hy.dat"]["real_words"]) == [["known", 1], ["well", 1]]
+
+    def test_should_file_a_word_lost_whole_beside_a_hyphenated_copy_of_it_that_both_builds_print(self) -> None:
+        words = vocab("latin", 14)
+        self.stage({"p/hy.dat": (" ".join(words) + " nonlinear non-linear", " ".join(words) + " non-linear", None)})
+        code, text, data = self.night()
+        assert (code, self.rows(data)["p/hy.dat"]["real_words"]) == (1, [["nonlinear", 1]]), text
+
+    def test_should_still_file_a_hyphenated_word_that_the_later_build_lost_whole(self) -> None:
+        words = vocab("latin", 14)
+        self.stage({"p/hy.dat": (" ".join(words) + " well-known", " ".join(words), None)})
+        code, _, data = self.night()
+        assert (code, sorted(w for w, _ in self.rows(data)["p/hy.dat"]["real_words"])) == (1, ["known", "well"])
+
+
+class OwnerTests(GRADING.Grading):
+    def test_should_keep_an_issue_open_when_a_person_reopened_it_after_its_first_hundred_events(self) -> None:
+        words = vocab("latin", 60)
+        self.stage({f"p/g{k}.dat": (" ".join(words + JUNK[:3]), " ".join(words[1:]), " ".join(words)) for k in (1, 2)})
+        self.night()
+        n = self.one_group()
+        self.edit_issue(n, events=["labeled"] * 100 + ["reopened"])
+        at = self.mark()
+        self.now({f"p/g{k}.dat": " ".join(words) for k in (1, 2)})
+        self.night(commit=FLOW.H2)
+        assert self.issue(n)["state"] == "open"
+        assert self.comments(n, since=at) == []
+
+
+class RunTests(GRADING.Grading):
+    def test_should_run_with_no_reference_and_no_pdftotext(self) -> None:
+        bare = self.tmp / "bare-bin"
+        bare.mkdir()
+        (bare / "python3").symlink_to(sys.executable)  # the fake extractor needs python3 and git, nothing else
+        git = shutil.which("git")
+        assert git is not None
+        (bare / "git").symlink_to(git)
+        done = self.cli_full(self.tmp / "out-bare", "--noise-passes", "1", env={"PATH": str(bare)})
+        assert done.returncode == 0, done.stderr + done.stdout
+        assert "pdftotext is missing" not in done.stderr + done.stdout
+
+    def test_should_stop_with_the_install_command_when_the_encoding_detector_is_missing(self) -> None:
+        self.stage({"p/a.dat": ("alpha beta", "alpha", None)})
+        argv = ["run", "--exe", str(self.exe), "--root", str(self.root), "--tooling", str(self.tooling)]
+        argv += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(self.tmp / "out-nd")]
+        a = CORPUS.parser().parse_args([*argv, "--reference", str(self.ref)])
+        real = CORPUS.importlib.util.find_spec
+        hidden = mock.patch.object(
+            CORPUS.importlib.util,
+            "find_spec",
+            side_effect=lambda name: None if name == "charset_normalizer" else real(name),
+        )
+        code = None
+        with hidden:
+            try:
+                CORPUS.cmd_run(a)
+            except SystemExit as stop:
+                code = stop.code
+        assert code == CORPUS.DETECTOR_HELP
+        assert "python-requirements.txt" in CORPUS.DETECTOR_HELP
+
+
+class SourceExtensionTests(Readings):
+    def test_should_read_the_source_text_of_each_text_extension_that_has_no_decoder(self) -> None:
+        words = vocab("latin", 14)
+        source = " ".join(words).encode()
+        docs = {}
+        for ext in ("rst", "tex", "latex", "md", "markdown", "csv", "org", "tsv"):
+            docs[f"p/doc.{ext}"] = (source, " ".join([*words, JUNK[0]]), " ".join(words[1:]), None)
+        self.stage_files(docs)
+        code, _, data = self.night()
+        rows = self.rows(data)
+        assert code == 1
+        for rel in docs:
+            assert rows[rel]["real_words"] == [[words[0], 1]], f"{rel}: the junk word is not in the source"
+
+    def test_should_count_no_junk_word_of_a_html_htm_xml_or_json_source(self) -> None:
+        words = vocab("latin", 14)
+        text = " ".join(words)
+        sources = {
+            "p/doc.html": f"<html><body><p>{text}</p></body></html>",
+            "p/doc.htm": f"<html><body><p>{text}</p></body></html>",
+            "p/doc.xml": f"<doc><t>{text}</t></doc>",
+            "p/doc.json": json.dumps({"t": text}),
+        }
+        before, after = " ".join([*words, JUNK[0]]), " ".join(words[1:])
+        self.stage_files({rel: (page.encode(), before, after, None) for rel, page in sources.items()})
+        code, _, data = self.night()
+        rows = self.rows(data)
+        assert code == 1
+        for rel in sources:
+            assert rows[rel]["real_words"] == [[words[0], 1]], f"{rel}: the junk word is not in the source"
+
+    def test_should_count_no_word_of_a_tag_or_an_attribute_of_a_html_htm_or_xml_source(self) -> None:
+        """The markup of a page is no word of its text, as in an epub page and the HTML output of a notebook."""
+        words = vocab("latin", 14)
+        tag, name, value = JUNK[0], JUNK[2], JUNK[3]
+        page = f'<{tag} {name}="{value}"><!-- {JUNK[1]} -->{" ".join(words)} caf&eacute;</{tag}>'
+        sources = {f"p/doc.{ext}": page for ext in ("html", "htm", "xml")}
+        before, after = " ".join([*words, "caf\u00e9", *JUNK]), " ".join(words[1:])
+        self.stage_files({rel: (text.encode(), before, after, None) for rel, text in sources.items()})
+        code, _, data = self.night()
+        rows = self.rows(data)
+        assert code == 1
+        for rel in sources:
+            real = sorted(map(tuple, rows[rel]["real_words"]))
+            assert real == sorted([("caf\u00e9", 1), (words[0], 1)]), f"{rel}: {real}"
+
+
+class ReadingDecidesTests(GRADING.Grading):
+    """No rule about the shape of a word vetoes a word that the reading holds."""
+
+    def test_should_file_a_lost_part_number_and_a_lost_inner_capital_name_that_the_reading_holds(self) -> None:
+        words = vocab("latin", 14)
+        names = ["x86", "m4a1", "iPhone", "eBay"]
+        kept = (" ".join(words + names), " ".join(words), " ".join(words + names))
+        docs = {"p/names.scan": kept, "p/names.dat": kept}
+        self.stage(docs)
+        code, _, data = self.night()
+        assert code == 1
+        for rel in docs:
+            assert sorted(w for w, _ in self.rows(data)[rel]["real_words"]) == sorted(names), rel
+
+    def test_should_file_a_lost_word_that_a_similar_gained_word_of_an_ocr_document_does_not_cancel(self) -> None:
+        words = vocab("latin", 14)
+        long, cut = "Commercial", "Commer"
+        self.stage({"p/ocr.scan": (" ".join([*words, long]), " ".join([*words, cut]), " ".join([*words, long]))})
+        code, _, data = self.night()
+        assert (code, self.rows(data)["p/ocr.scan"]["real_words"]) == (1, [[long, 1]])
+
+
+class CopiesTests(GRADING.Grading):
+    """The copies of a word that count: the ones that the reading holds and the build no longer prints."""
+
+    def test_should_count_neither_more_than_the_lost_copies_nor_more_than_the_reading_adds(self) -> None:
+        filler = vocab("latin", 14)
+        a, b = vocab("latin", 2, 50)
+        docs = {
+            "p/a.dat": (" ".join([*filler, a, a, a]), " ".join([*filler, a]), " ".join([*filler, a, a])),
+            "p/b.dat": (" ".join([*filler, b, b]), " ".join([*filler, b]), " ".join([*filler, *[b] * 5])),
+        }
+        self.stage(docs)
+        code, _, data = self.night()
+        rows = self.rows(data)
+        assert code == 1
+        assert rows["p/a.dat"]["real_words"] == [[a, 1]], "3 copies before, 1 now, 2 in the reading: the build lost 1"
+        assert rows["p/b.dat"]["real_words"] == [[b, 1]], "2 copies before, 1 now, 5 in the reading: 1 copy was lost"
+
+    def test_should_count_each_of_forty_lost_copies_and_a_lost_part_number_and_brand_name(self) -> None:
+        filler = vocab("latin", 14)
+        word = vocab("latin", 1, 50)[0]
+        held = [*filler, *[word] * 40, "PN1042", "GitHub"]
+        self.stage({"p/many.dat": (" ".join(held), " ".join(filler), " ".join(held))})
+        code, _, data = self.night()
+        row = self.rows(data)["p/many.dat"]
+        assert (code, row["lost_real"]) == (1, 42)
+        assert sorted(row["real_words"]) == sorted([[word, 40], ["PN1042", 1], ["GitHub", 1]])
+
+
+class FurnitureTests(unittest.TestCase):
+    """A word that a later build moves from the body to a header, a footer or a footnote stays in the content."""
+
+    def test_should_ship_a_config_that_keeps_headers_footers_and_footnotes_in_the_content(self) -> None:
+        shipped = json.loads((HERE / "corpus-baseline" / "config.json").read_text())
+        kept = {"include_headers": True, "include_footers": True, "include_footnotes": True}
+        assert shipped.get("content_filter") == kept
+        # With the plain output, the document structure changes the content itself, so the run never asks for it.
+        assert "include_document_structure" not in shipped
+
+
+class GroundTruthTests(Readings):
+    """The ground-truth file of a document belongs to that document, never to another that has the same name."""
+
+    def test_should_not_take_a_truth_file_that_a_second_document_of_the_corpus_could_take(self) -> None:
+        first, second = vocab("latin", 14), vocab("latin", 14, 40)
+        self.stage_files(
+            {
+                "one/x.dat": (" ".join(first).encode(), " ".join(first), " ".join(first), None),
+                "two/x.dat": (" ".join(second).encode(), " ".join(second), " ".join(second[3:]), None),
+            }
+        )
+        self.put("ground_truth/dat/x.txt", " ".join(first))
+        code, text, data = self.night()
+        assert code == 1, text
+        assert self.counted(data, "two/x.dat") == sorted(second[:3]), "no truth: the earlier build is the witness"
+        assert "one/x.dat" not in self.rows(data)
+
+    def test_should_take_the_truth_file_in_the_folder_of_the_extension_when_no_other_document_shares_the_name(
+        self,
+    ) -> None:
+        words = vocab("latin", 14)
+        junk = JUNK[0]
+        self.stage_files({"only/y.dat": (b"x", " ".join([*words, junk]), " ".join(words[1:]), None)})
+        self.put("ground_truth/dat/y.txt", " ".join(words))
+        code, text, data = self.night()
+        assert code == 1, text
+        assert self.counted(data, "only/y.dat") == [words[0]], "the truth lacks the junk word"
+
+    def test_should_take_the_truth_file_in_the_folder_that_mirrors_the_folder_of_the_document(self) -> None:
+        first, second = vocab("latin", 14), vocab("latin", 14, 40)
+        self.stage_files(
+            {
+                "one/x.dat": (" ".join(first).encode(), " ".join(first), " ".join(first[1:]), None),
+                "two/x.dat": (" ".join(second).encode(), " ".join([*second, JUNK[0]]), " ".join(second[3:]), None),
+            }
+        )
+        self.put("ground_truth/dat/x.txt", " ".join(first))
+        self.put("ground_truth/two/x.txt", " ".join(second))
+        code, text, data = self.night()
+        assert code == 1, text
+        assert self.counted(data, "two/x.dat") == sorted(second[:3]), "its own truth holds the real words, not junk"
+        assert self.counted(data, "one/x.dat") == [first[0]], "the shared truth is no truth of this document"
+
+    def test_should_not_take_a_truth_file_of_the_mirrored_folder_that_a_second_document_could_take(self) -> None:
+        first, second = vocab("latin", 14), vocab("latin", 14, 40)
+        self.stage_files(
+            {
+                "two/x.dat": (b"one", " ".join(first), " ".join(first), None),
+                "two/x.bin": (b"two", " ".join([*second, JUNK[0]]), " ".join(second[3:]), None),
+            }
+        )
+        self.put("ground_truth/two/x.txt", " ".join(first))
+        code, text, data = self.night()
+        assert code == 1, text
+        assert self.counted(data, "two/x.bin") == sorted([*second[:3], JUNK[0]]), "no truth: every lost word counts"
+
+    def test_should_take_the_truth_file_that_only_copies_of_one_document_could_take(self) -> None:
+        words = vocab("latin", 14)
+        copies = {
+            f"{folder}/y.dat": (b"same", " ".join([*words, JUNK[0]]), " ".join(words[1:]), None) for folder in "ab"
+        }
+        self.stage_files(copies)
+        self.put("ground_truth/dat/y.txt", " ".join(words))
+        code, text, data = self.night()
+        assert code == 1, text
+        for rel in copies:
+            assert self.counted(data, rel) == [words[0]], f"{rel}: the truth of a copy is its truth"
+
+    def test_should_take_the_truth_file_of_a_text_document_that_the_corpus_also_lists(self) -> None:
+        words = vocab("latin", 14)
+        self.stage_files({"p/z.txt": (b"x", " ".join([*words, JUNK[0]]), " ".join(words[1:]), None)})
+        self.put("ground_truth/txt/z.txt", " ".join(words))
+        subprocess.run(["git", "-C", str(self.root), "add", "ground_truth/txt/z.txt"], check=True)
+        code, text, data = self.night()
+        assert code == 1, text
+        assert self.counted(data, "p/z.txt") == [words[0]], "the truth file is no second document named z"
+
+    def test_should_read_the_truth_of_a_picture_from_the_images_folder_as_text_or_markdown(self) -> None:
+        words = vocab("latin", 14)
+        real, junk = vocab("latin", 2, 50), JUNK[:2]
+        docs = {
+            f"images/{name}.scan": (b"x", " ".join([*words, *real, *junk]), " ".join(words), None)
+            for name in ("text", "mark", "both")
+        }
+        self.stage_files(docs)
+        self.put("ground_truth/images/text.txt", " ".join([*words, *real]))
+        self.put("ground_truth/images/mark.md", " ".join([*words, *real]))
+        self.put("ground_truth/images/both.txt", " ".join([*words, *real]))
+        self.put("ground_truth/images/both.md", " ".join(words))
+        code, text, data = self.night()
+        assert code == 1, text
+        for rel in docs:
+            assert self.counted(data, rel) == sorted(real), f"{rel}: read through its truth, junk dropped"
+
+    def test_should_read_a_truth_file_that_is_not_utf8(self) -> None:
+        words = vocab("latin", 14)
+        self.stage_files({"p/gt.dat": (b"x", " ".join([*words, "caf\u00e9"]), " ".join(words), None)})
+        (self.root / "ground_truth" / "dat").mkdir(parents=True)
+        (self.root / "ground_truth" / "dat" / "gt.txt").write_bytes(" ".join([*words, "caf\u00e9"]).encode("latin-1"))
+        code, _, data = self.night()
+        assert (code, self.counted(data, "p/gt.dat")) == (1, ["caf\u00e9"])
+
+
+class DecodeTests(Readings):
+    """A reading is decoded at the encoding of its file, never as UTF-8 with the rest thrown away."""
+
+    def lose_words_of(self, docs: dict[str, bytes], words: list[str], extra: str) -> dict:
+        """Stage each file; the earlier build reads `words` and `extra`, the later one `words` less its first."""
+        before = " ".join([*words, *extra.split()])
+        self.stage_files({rel: (content, before, " ".join(words[1:]), None) for rel, content in docs.items()})
+        code, text, data = self.night()
+        assert code == 1, text
+        return data
+
+    def test_should_let_only_a_markup_file_declare_its_encoding(self) -> None:
+        words = vocab("latin", 14)
+        note = " ".join(words) + " charset=iso-8859-1 caf\u00e9"
+        data = self.lose_words_of({"p/note.txt": note.encode("utf-8")}, words, "caf\u00e9")
+        assert self.counted(data, "p/note.txt") == sorted([words[0], "caf\u00e9"])
+
+    def test_should_read_a_text_file_of_the_windows_1252_family_as_such(self) -> None:
+        words = vocab("latin", 14)
+        old = (" ".join(words) + " caf\u00e9 for\u00eat \u201cquoted\u201d").encode("cp1252")
+        data = self.lose_words_of({"p/old.txt": old}, words, "caf\u00e9 for\u00eat quoted")
+        assert self.counted(data, "p/old.txt") == sorted([words[0], "caf\u00e9", "for\u00eat", "quoted"])
+
+    def test_should_read_western_text_that_another_latin_code_page_reads_as_cleanly_as_windows_1252(self) -> None:
+        for text in WESTERN_TIES:
+            assert CORPUS.words_of(CORPUS.decode_text(text.encode("cp1252"))) == CORPUS.words_of(text), text
+
+    def test_should_read_a_text_file_that_declares_no_encoding_at_the_encoding_that_its_bytes_show(self) -> None:
+        texts = {
+            "shift_jis": DETECTED_JA,
+            "euc_jp": DETECTED_JA,
+            "koi8_r": DETECTED_RU,
+            "cp1251": DETECTED_RU,
+            "cp1252": DETECTED_FR,
+            "utf-16-le": DETECTED_EN,
+            "utf-16-be": DETECTED_EN,
+        }
+        for codec, text in texts.items():
+            assert CORPUS.words_of(CORPUS.decode_text(text.encode(codec))) == CORPUS.words_of(text), codec
+
+    def test_should_read_a_declaration_only_in_the_first_bytes_of_a_markup_file(self) -> None:
+        late = f"<p>{'x ' * CORPUS.DECLARATION_BYTES}</p><p>charset=koi8-r caf\u00e9 na\u00efve</p>"
+        assert "caf\u00e9" in CORPUS.decode_text(late.encode("utf-8"), markup=True)
+
+    def test_should_read_a_notebook_at_the_encoding_of_its_file(self) -> None:
+        book = {"cells": [{"cell_type": "markdown", "source": DETECTED_RU}], "nbformat": 4}
+        for codec in ("utf-16", "cp1251"):
+            path = self.tmp / f"{codec}.ipynb"
+            path.write_bytes(json.dumps(book, ensure_ascii=False).encode(codec))
+            assert CORPUS.words_of(CORPUS.notebook_text(path, plain=True)) == CORPUS.words_of(DETECTED_RU), codec
+
+    def test_should_read_a_markup_file_at_the_encoding_that_it_declares(self) -> None:
+        words = vocab("latin", 14)
+        jp = "\u65e5\u672c\u8a9e"
+        docs = {
+            "p/sjis.html": f'<html><head><meta charset="Shift_JIS"></head><body>{" ".join(words)} {jp}</body></html>',
+            "p/sjis.xml": f'<?xml version="1.0" encoding="Shift_JIS"?><d>{" ".join(words)} {jp}</d>',
+            "p/liar.html": f'<meta charset="utf-8"><p>{" ".join(words)} caf\u00e9</p>',
+            "p/odd.html": f'<meta charset="x-no-such-codec"><p>{" ".join(words)} caf\u00e9</p>',
+        }
+        encoded = {
+            rel: text.encode("shift_jis" if "sjis" in rel else "utf-8" if "odd" in rel else "latin-1")
+            for rel, text in docs.items()
+        }
+        data = self.lose_words_of(encoded, words, f"{jp} caf\u00e9")
+        for rel in ("p/sjis.html", "p/sjis.xml"):
+            assert self.counted(data, rel) == sorted([words[0], jp]) or jp in self.counted(data, rel), rel
+        assert "caf\u00e9" in self.counted(data, "p/liar.html"), (
+            "bytes that are not UTF-8 are read at the encoding they show"
+        )
+        assert "caf\u00e9" in self.counted(data, "p/odd.html"), "a name that Python does not know is ignored"
+
+    def test_should_read_a_text_file_that_starts_with_a_byte_order_mark_of_utf16_or_utf32(self) -> None:
+        words = vocab("latin", 14)
+        text = " ".join(words)
+        docs = {"p/u16.txt": text.encode("utf-16"), "p/u32.txt": text.encode("utf-32")}
+        data = self.lose_words_of(docs, words, "")
+        for rel in docs:
+            assert self.counted(data, rel) == [words[0]], rel
+
+    def test_should_decode_the_bytes_that_pdftotext_prints_even_when_they_are_not_utf8(self) -> None:
+        reply = subprocess.CompletedProcess(["pdftotext"], 0, b"caf\xe9 day", b"")
+        with mock.patch.object(CORPUS.subprocess, "run", return_value=reply):
+            assert CORPUS.layer_text(Path("a.pdf")) == "caf\ufffd day"
+
+    def test_should_read_each_member_of_an_epub_at_its_own_encoding(self) -> None:
+        words = vocab("latin", 4)
+        jp = "\u65e5\u672c\u8a9e"
+        head = '<?xml version="1.0" encoding="{}"?><html><body><p>{}</p></body></html>'
+        members = {
+            "OEBPS/a.xhtml": head.format("iso-8859-1", f"{words[0]} caf\u00e9").encode("latin-1"),
+            "OEBPS/b.xhtml": head.format("Shift_JIS", f"{words[1]} {jp}").encode("shift_jis"),
+            "OEBPS/c.xhtml": f"<p>{words[2]} \u201cquoted\u201d</p>".encode("cp1252"),
+            "OEBPS/d.xhtml": f"<p>{words[3]} dessin</p>".encode("utf-16"),
+        }
+        book = self.zip_of(members)
+        before = " ".join([*words, "caf\u00e9", jp, "quoted", "dessin"])
+        self.stage_file("p/mixed.epub", book, before, "remaining")
+        _, text, data = self.night()
+        assert self.counted(data, "p/mixed.epub") == sorted([*words, "caf\u00e9", jp, "quoted", "dessin"]), text
+
+
+class EncryptedEpubTests(Readings):
+    """An epub that encrypts a page of its text, or that cannot be read, has no reading."""
+
+    ENC = (
+        '<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        '<EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#"><CipherData><CipherReference URI="{}"/>'
+        "</CipherData></EncryptedData></encryption>"
+    )
+
+    def test_should_give_no_reading_for_an_epub_whose_page_the_container_lists_as_encrypted(self) -> None:
+        words = vocab("latin", 14)
+        enc = self.ENC.format("OEBPS/my%20page.xhtml")
+        book = self.zip_of({"META-INF/encryption.xml": enc, "OEBPS/my page.xhtml": " ".join([*words, "ghost"])})
+        self.stage_file("p/sealed.epub", book, " ".join([*words, "ghost"]), " ".join(words))
+        code, text, data = self.night(env={"XBERG_FAKE_OCR": "sealed.epub"})
+        assert (code, data["rows"]) == (0, []), "the cipher holds no word of the book"
+        assert "UNCONFIRMED p/sealed.epub reading=none" in text
+
+    def test_should_read_an_epub_that_encrypts_only_its_fonts(self) -> None:
+        words = vocab("latin", 14)
+        book = self.zip_of(
+            {"META-INF/encryption.xml": self.ENC.format("OEBPS/f.otf"), "OEBPS/a.xhtml": " ".join(words)}
+        )
+        self.stage_file("p/fonts.epub", book, " ".join([*words, "ghost"]), " ".join(words))
+        code, text, data = self.night()
+        assert (code, data["rows"]) == (0, []), "the reading is the page; `ghost` is not in it"
+        assert "UNCONFIRMED p/fonts.epub reading=source" in text
+
+    def test_should_give_no_text_for_an_epub_that_is_missing_or_that_the_zip_module_cannot_read(self) -> None:
+        book = self.tmp / "ok.epub"
+        book.write_bytes(self.zip_of({"OEBPS/a.xhtml": "<p>alpha</p>"}))
+        assert CORPUS.epub_text(book).split() == ["alpha"], "the control: the real reader gives the text"
+        assert CORPUS.epub_text(self.tmp / "missing.epub") == ""
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=RuntimeError("encrypted")):
+            assert CORPUS.epub_text(book) == ""
+
+    def test_should_give_no_text_for_an_epub_whose_member_is_corrupt_cut_short_or_of_an_unknown_method(self) -> None:
+        book = self.tmp / "ok.epub"
+        book.write_bytes(self.zip_of({"OEBPS/a.xhtml": "<p>alpha</p>"}))
+        for failure in (zlib.error("bad stream"), EOFError(), NotImplementedError("compression type 99")):
+            with mock.patch.object(zipfile.ZipFile, "read", side_effect=failure):
+                assert CORPUS.epub_text(book) == "", type(failure).__name__
+
+    def test_should_give_no_text_for_an_epub_that_seals_one_page_and_leaves_another_open(self) -> None:
+        book = self.tmp / "half.epub"
+        enc = self.ENC.format("OEBPS/b.xhtml")
+        book.write_bytes(
+            self.zip_of({CORPUS.EPUB_ENCRYPTION: enc, "OEBPS/a.xhtml": "<p>alpha</p>", "OEBPS/b.xhtml": "cipher"})
+        )
+        assert CORPUS.epub_text(book) == "", "the open page is only part of the book"
+
+    def test_should_read_the_text_of_the_pages_of_an_epub_apart(self) -> None:
+        words = vocab("latin", 4)
+        book = self.zip_of({"OEBPS/a.xhtml": words[0], "OEBPS/b.xhtml": f"{words[1]}<br/>{words[2]}</p>"})
+        self.stage_file("p/tight.epub", book, " ".join(words[:3]), "remaining")
+        _, text, data = self.night()
+        assert self.counted(data, "p/tight.epub") == sorted(words[:3]), text
+
+
+class FloorTests(Readings):
+    def test_should_take_a_text_layer_of_ten_words_that_are_one_word_ten_times_as_a_reading(self) -> None:
+        pdf = GRADING.minimal_pdf(" ".join(["same"] * 12))
+        self.stage_file("p/flat.pdf", pdf, " ".join(["same"] * 12 + [JUNK[0]]), " ".join(["same"] * 12))
+        code, text, data = self.night()
+        assert (code, data["rows"]) == (0, []), "the layer is the reading, and it lacks the junk"
+        assert "UNCONFIRMED p/flat.pdf reading=text-layer" in text
+
+
+class NotebookFormTests(GRADING.Grading):
+    """The reading of a notebook output is the one form that the extractor prints for it."""
+
+    notebook = GRADING.NotebookTests.notebook
+
+    def book(self, outputs: list[dict]) -> dict:
+        source = " ".join(vocab("latin", 14))
+        shown = [{"output_type": "display_data", "data": data} for data in outputs]
+        return {"nbformat": 4, "cells": [{"cell_type": "code", "source": [source], "outputs": shown}]}
+
+    def lose_every_word(self, outputs: list[dict], held: list[str]) -> list[str]:
+        words = vocab("latin", 14)
+        self.notebook(self.book(outputs), " ".join([*words, *held]), " ".join(words))
+        _, _, data = self.night()
+        return sorted(w for w, _ in self.rows(data)["p/book.ipynb"]["real_words"])
+
+    def test_should_read_only_the_plain_text_form_of_an_output_when_the_run_is_plain(self) -> None:
+        data = {
+            "text/plain": ["shown"],
+            "text/latex": ["$latexonly$"],
+            "text/html": ["<b>htmlonly</b>"],
+            "text/markdown": ["mdonly"],
+        }
+        assert self.lose_every_word([data], ["shown", "latexonly", "htmlonly", "mdonly"]) == ["shown"]
+
+    def test_should_read_the_one_form_that_the_extractor_prints_when_the_run_is_not_plain(self) -> None:
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        outputs = [
+            {
+                "text/latex": ["latexone"],
+                "text/html": ["<i>decoyaa</i>"],
+                "text/markdown": ["decoybb"],
+                "text/plain": ["decoycc"],
+            },
+            {
+                "text/latex": ["  "],
+                "text/html": ["<i>htmltwo</i>"],
+                "text/markdown": ["decoydd"],
+                "text/plain": ["decoyee"],
+            },
+            {"text/markdown": ["mdthree"], "text/plain": ["decoyff"]},
+            {"text/plain": ["plainfour"]},
+        ]
+        held = ["latexone", "htmltwo", "mdthree", "plainfour", *[f"decoy{c * 2}" for c in "abcdef"]]
+        assert self.lose_every_word(outputs, held) == sorted(["latexone", "htmltwo", "mdthree", "plainfour"])
+
+    def test_should_read_a_notebook_whose_output_has_no_data(self) -> None:
+        words = vocab("latin", 14)
+        cell = {
+            "cell_type": "code",
+            "source": [" ".join(words) + " caf\u00e9"],
+            "outputs": [{"output_type": "display_data", "data": None}],
+        }
+        self.notebook({"nbformat": 4, "cells": [cell]}, " ".join([*words, "caf\u00e9"]), " ".join(words))
+        _, _, data = self.night()
+        assert self.rows(data)["p/book.ipynb"]["real_words"] == [["caf\u00e9", 1]], "the notebook is read as JSON"
+
+
+class OutputFormatInputTests(GRADING.Grading):
+    """A config that names no usable output format stops the run with a message and no traceback."""
+
+    def test_should_stop_a_run_whose_config_names_an_empty_or_a_non_text_output_format(self) -> None:
+        for text in ('{"output_format": ""}', '{"output_format": 5}', '{"output_format": ["plain"]}'):
+            self.config.write_text(text)
+            done = self.cli_full(self.tmp / "unusable")
+            assert done.returncode != 0 and "sets no output_format" in done.stderr, text
+
+    def test_should_stop_a_run_whose_config_file_cannot_be_read(self) -> None:
+        self.config.unlink()
+        self.config.mkdir()
+        done = self.cli_full(self.tmp / "unreadable")
+        assert done.returncode != 0 and "is not a JSON object" in done.stderr
+        assert "Traceback" not in done.stderr
+
+
+class ReportTextTests(GRADING.Grading):
+    """The table and the trend sentence of a group issue."""
+
+    def test_should_name_a_second_document_that_lost_the_same_words_only_when_it_lost_some(self) -> None:
+        none = {"docs": {"p/a": "lost", "p/b": "lost"}, "counts": {"p/a": [0, [], 0, "dg"], "p/b": [0, [], 0, "dg"]}}
+        some = {"docs": none["docs"], "counts": {"p/a": [2, ["x"], 0, "dg"], "p/b": [2, ["x"], 0, "dg"]}}
+        assert "same as" not in CORPUS.group_table(none)
+        assert "(same as p/a)" in CORPUS.group_table(some)
+
+    def test_should_call_the_trend_flat_when_a_document_loses_other_words_but_as_many(self) -> None:
+        words = vocab("latin", 60)
+        full = " ".join(words)
+        self.stage({f"p/g{k}.dat": (full, " ".join(words[1:]), full) for k in (1, 2)})
+        self.night()
+        n = self.one_group()
+        self.now({f"p/g{k}.dat": " ".join([words[0], *words[2:]]) for k in (1, 2)})
+        self.night(commit=FLOW.H2)
+        body = self.issue(n)["body"]
+        assert "The trend is flat: no document changed in its total" in body, body
+
+
+if __name__ == "__main__":
+    unittest.main()

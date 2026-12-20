@@ -78,6 +78,7 @@ TRIGGER_PATHS = (
 RUN_GATE = "steps.select.outputs.run == 'true'"
 FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
 TESSDATA_STEP = "Stage the pinned Tesseract data"
+READERS_STEP = "Install pdftotext and the encoding detector"
 STAGE_STEP = "Stage the CLI"
 BUILD_STEP = "Build the release CLI"
 ONNX_STEP = "Setup ONNX Runtime"
@@ -100,6 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (FETCH_FULL_STEP, FETCH_ACTION, "full"),
     (LIBRARIES_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
+    (READERS_STEP, None, "run"),
     (RUN_STEP, None, "run"),
     (UPLOAD_STEP, UPLOAD_ACTION, "kept"),
 )
@@ -113,6 +115,10 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("cargo", BUILD_STEP),
     ("ldd", LIBRARIES_STEP),
     ("tessdata", TESSDATA_STEP),
+    ("apt-get:update", READERS_STEP),
+    ("apt-get:install", READERS_STEP),
+    ("venv", READERS_STEP),
+    ("pip", READERS_STEP),
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
@@ -181,6 +187,19 @@ class MapTest(unittest.TestCase):
 """
 TESSDATA_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = tessdata && exit 1\necho "$1"\n'
 CARGO_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = cargo && exit 1\necho "$@" >> cargo.log\n'
+# The install of the readers: `sudo apt-get <verb>` installs nothing, and `python3 -m venv DIR` makes a venv whose
+# `python -m pip` installs nothing. Each call fails alone by its key; any other python3 call runs the real one.
+SUDO_STUB = '#!/bin/sh\ntest "$1" = apt-get && test "$STUB_FAIL" = "apt-get:$2" && exit 1\necho "$@" >> sudo.log\n'
+VENV_STUB = """#!/bin/sh
+if [ "$1 $2" = "-m venv" ]; then
+  test "$STUB_FAIL" = venv && exit 1
+  mkdir -p "$3/bin"
+  printf '#!/bin/sh\\ntest "$STUB_FAIL" = pip && exit 1\\necho "$@" >> pip.log\\n' > "$3/bin/python"
+  chmod +x "$3/bin/python"
+  exit 0
+fi
+exec {real} "$@"
+"""
 # A real tool that a test can make fail: it ends 1 when `STUB_FAIL` names it, or names it with a glob that its first
 # argument matches (`cp:ort-libs/*`), and runs the real tool otherwise.
 WRAPPER_STUB = """#!/bin/sh
@@ -492,8 +511,10 @@ class Sandbox(unittest.TestCase):
         ):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / rel).write_text(text, encoding="utf-8")
-        for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB)):
+        python = VENV_STUB.format(real=shlex.quote(shutil.which("python3") or "python3"))
+        for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB), ("sudo", SUDO_STUB)):
             self.stub(name, text)
+        self.stub("python3", python)
         for name in WRAPPED_TOOLS:
             self.stub(name, WRAPPER_STUB.format(name=name, real=shlex.quote(shutil.which(name) or name)))
         artifacts = self.tmp / "artifacts.json"
@@ -502,6 +523,7 @@ class Sandbox(unittest.TestCase):
         runner = {
             "RUNNER_TEMP": str(self.tmp / "runner"),
             "GITHUB_ENV": str(self.tmp / "github-env"),
+            "GITHUB_PATH": str(self.tmp / "github-path"),
             "STUB_VERDICT": case.verdict,
             "STUB_FAIL": case.fail,
             "STUB_LDD_MISSING": "1" if case.missing_library else "",

@@ -48,14 +48,21 @@ REPORT_PERMISSIONS = {"actions": "read", "contents": "read", "issues": "write"}
 # Two reports queue behind one another and never cancel: a cancelled report leaves the issues out of step. With the
 # default queue of one, a third report replaces the one that waits; `queue: max` keeps up to 100 waiting. ~keep
 REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False, "queue": "max"}
-# The shard upload that the report downloads: the file of one shard, and no error when a shard wrote none.
+# The shard upload that the report downloads: the folder of one shard, and no error when a shard wrote none.
 REPORT_TIMEOUT = 15
 REPORT_PARTS = "parts"  # the download folder; without `merge-multiple` each shard keeps a subfolder in it ~keep
-FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words/findings.json", "retention-days": 1, "if-no-files-found": "ignore"}
+# The findings of a shard go with its word lists, which the report grades an issue against after a rebaseline. ~keep
+FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words", "retention-days": 1, "if-no-files-found": "ignore"}
+FINDINGS_ONLY = "${{ runner.temp }}/words/findings.json"  # an upload without the word lists ~keep
 NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
 MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
 # The test files of the report: the nightly test job and the mise task both run them. ~keep
-REPORT_TEST_FILES = {"scripts/ci/test_corpus_report.py", "scripts/ci/test_corpus_report_flow.py"}
+REPORT_TEST_FILES = {
+    "scripts/ci/test_corpus_report.py",
+    "scripts/ci/test_corpus_report_flow.py",
+    "scripts/ci/test_corpus_grading.py",
+    "scripts/ci/test_corpus_grading_inputs.py",
+}
 
 
 def findings_upload_violations(name: str, job: dict | None, artifact: str) -> list[str]:
@@ -361,7 +368,7 @@ CORPUS_WORDS_MUTATIONS = (
     edit_step("corpus-report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 1 ", "--expect 2 "))),
     lambda workflow: workflow["jobs"]["corpus-report"]["concurrency"].pop("queue"),
     edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(name="corpus-findings-0")),
-    edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
+    edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(path=FINDINGS_ONLY)),
     edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update({"if-no-files-found": "error"})),
     grant_job_write,
     drop_job_permissions,
@@ -442,21 +449,34 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     return violations
 
 
-WORD_LISTS_REQUIREMENTS = "scripts/ci/corpus-baseline/python-requirements.txt"
-
-
-def word_list_violations(workflow: dict, requirements: str) -> list[str]:
-    """The test job and the check job install the pinned word lists before the first step that runs the script."""
+def pdftotext_violations(workflow: dict, jobs: tuple[str, ...]) -> list[str]:
+    """Each job installs pdftotext (poppler-utils) before the first step that runs the script or its tests."""
     violations = []
-    if not re.fullmatch(r"wordfreq==\d+(\.\d+)+\s*", requirements):
-        violations.append("the requirements file pins wordfreq to one version")
-    for job, needle in (("test", "unittest"), ("check", "corpus-baseline.py run")):
+    for job in jobs:
         runs = [s.get("run", "") for s in workflow["jobs"][job]["steps"]]
-        installs = [i for i, text in enumerate(runs) if "pip install" in text and WORD_LISTS_REQUIREMENTS in text]
-        uses = [i for i, text in enumerate(runs) if needle in text]
+        installs = [i for i, text in enumerate(runs) if "apt-get install" in text and "poppler-utils" in text]
+        stale = [i for i in installs if "apt-get update" not in runs[i].split("apt-get install")[0]]
+        if stale:  # a runner image lists packages that the mirror no longer serves, so the install updates first
+            violations.append(f"the {job} job runs apt-get update before it installs pdftotext")
+        detectors = [i for i, text in enumerate(runs) if "pip install" in text and DETECTOR_REQUIREMENTS in text]
+        uses = [
+            i for i, text in enumerate(runs) if "test_corpus_baseline.py" in text or "corpus-baseline.py run" in text
+        ]
         if not installs or not uses or installs[0] > uses[0]:
-            violations.append(f"the {job} job installs the word lists before it runs the script")
+            violations.append(f"the {job} job installs pdftotext before it runs the script")
+        if not detectors or not uses or detectors[0] > uses[0]:
+            violations.append(f"the {job} job installs the encoding detector before it runs the script")
     return violations
+
+
+DETECTOR_REQUIREMENTS = "scripts/ci/corpus-baseline/python-requirements.txt"
+
+
+def detector_pin_violations(requirements: str) -> list[str]:
+    """The requirements file pins charset-normalizer to one version and holds nothing else."""
+    if not re.fullmatch(r"charset-normalizer==\d+(\.\d+)+\s*", requirements):
+        return ["the requirements file pins charset-normalizer to one version"]
+    return []
 
 
 def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
@@ -482,24 +502,28 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         assert fewer != tasks
         assert nightly_test_violations(yaml.safe_load(text), fewer)
 
-    def test_the_test_job_and_the_check_job_install_the_pinned_word_lists_before_they_run_the_script(self) -> None:
+    def test_the_test_job_and_the_check_job_install_pdftotext_before_they_run_the_script(self) -> None:
         text = (WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text()
+        assert pdftotext_violations(yaml.safe_load(text), ("test", "check")) == []
         pinned = (Path(__file__).parent / "corpus-baseline" / "python-requirements.txt").read_text()
-        assert word_list_violations(yaml.safe_load(text), pinned) == []
-        assert word_list_violations(yaml.safe_load(text), "wordfreq>=3\n"), "a range is no pin"
+        assert detector_pin_violations(pinned) == []
+        assert detector_pin_violations("charset-normalizer>=3\n"), "a range is no pin"
         without = yaml.safe_load(text)
-        for job, expected in (("test", 1), ("check", 2)):
+        for job in ("test", "check"):
             steps = without["jobs"][job]["steps"]
-            steps[:] = [s for s in steps if WORD_LISTS_REQUIREMENTS not in s.get("run", "")]
-            assert len(word_list_violations(without, pinned)) == expected, job
+            steps[:] = [s for s in steps if "poppler-utils" not in s.get("run", "")]
+        assert len(pdftotext_violations(without, ("test", "check"))) == 4
+        no_detector = yaml.safe_load(text)
+        for job in ("test", "check"):
+            for step in no_detector["jobs"][job]["steps"]:
+                step["run"] = step.get("run", "").replace(DETECTOR_REQUIREMENTS, "other.txt")
+        assert pdftotext_violations(no_detector, ("test", "check")) == [
+            f"the {job} job installs the encoding detector before it runs the script" for job in ("test", "check")
+        ]
 
-    def test_the_word_check_of_the_push_workflow_installs_the_pinned_word_lists_before_it_reads_documents(self) -> None:
+    def test_the_word_check_of_the_push_workflow_installs_pdftotext_before_it_reads_documents(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
-        steps = workflow["jobs"]["corpus-words"]["steps"]
-        runs = [s.get("run", "") for s in steps]
-        installs = [i for i, text in enumerate(runs) if "pip install" in text and WORD_LISTS_REQUIREMENTS in text]
-        uses = [i for i, text in enumerate(runs) if "corpus-baseline.py run" in text]
-        assert installs and uses and installs[0] < uses[0]
+        assert pdftotext_violations({"jobs": {"check": workflow["jobs"]["corpus-words"]}}, ("check",)) == []
 
     def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
@@ -807,7 +831,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             edit_step("report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 2 ", "--expect 1 "))),
             lambda workflow: workflow["jobs"]["check"]["strategy"]["matrix"]["shard"].append("2/3"),
             edit_step("check", "corpus-findings", lambda s: s["with"].update(name=NIGHTLY_UPLOAD.replace("-part", ""))),
-            edit_step("check", "corpus-findings", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(path=FINDINGS_ONLY)),
             edit_step("check", "corpus-findings", lambda s: s["with"].update({"if-no-files-found": "error"})),
             report_with_a_secret,
             upload_findings_from_a_manual_run,

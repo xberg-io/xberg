@@ -1,6 +1,6 @@
 # Corpus word check
 
-The workflow `ci-corpus-baseline.yaml` reads every test document in `test_documents` whole with the release CLI. It reads the tracked files and the objects of `corpus.lock.json`, without the repository tooling listed in `scripts/ci/corpus-baseline/tooling.json`. A lost word in any document fails the run, unless the ledger names that loss.
+The workflow `ci-corpus-baseline.yaml` reads every test document in `test_documents` whole with the release CLI. It reads the tracked files and the objects of `corpus.lock.json`, without the repository tooling listed in `scripts/ci/corpus-baseline/tooling.json`. A lost word fails the run when an independent reading of the document holds it (`scripts/ci/README.md`, "Which lost words count"), unless the ledger names that loss.
 
 No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main.
 
@@ -23,13 +23,15 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`) |
+| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`, `# words-format <n>`, `# output-format <name>`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
+| `other/<path>.tsv` | the other reading of each hyphen between two words of the document, in the form of `words/` |
 | `commit.txt` | the commit of the run that wrote the lists |
 
 `mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read.
 A manifest of six cells, written before `mime` existed, still loads.
-A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
+A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding. A hyphen or soft hyphen at a line end joins the word to the next line, unless that line starts with a capital; the word lists of format 2 hold the joined word. A reference without the `# words-format 2` line was written before the join: the run prints `NOTCOMPARED` and grades no word until the next green run publishes lists of format 2.
+`config.json` names the output format, and the manifest records it in `# output-format`. A reference of another output format, or of none, gives the `FORMAT` finding.
 Every run reads each document twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
 A document that fails to read gets one more try.
@@ -40,7 +42,10 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 
 | line | fails the run | meaning |
 |---|---|---|
-| `LOST <path> <word> x<n>` | yes | the document has `n` fewer copies of the word than the reference |
+| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and the independent reading holds `n` of the missing copies |
+| `FORMAT ...` | yes | the reference names another output format than `config.json`, or none: no word is graded |
+| `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |
+| `UNCONFIRMED <path> reading=none: ...` | no | an OCR document has no independent reading, so none of its lost words counts |
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
@@ -132,14 +137,14 @@ reference holds fails the run with `UNKNOWN`.
 
 ## Issues for regressions
 
-Every `run` also writes `findings.json` to its output folder. It holds one row for each document that got worse (its MIME type, the kind of the regression, the real words and the noise tokens lost with their totals, and up to 50 words of each), the documents that read `ok`, and the findings that fail the whole run. A loss that the ledger accepts has no row. The file is not part of the reference.
+Every `run` also writes `findings.json` to its output folder. It holds one row for each document that got worse (its MIME type, the kind of the regression, the counted lost words with their total, and up to 50 of them), the documents that read `ok`, and the findings that fail the whole run. A loss that the ledger accepts has no row. A lost word counts only where an independent reading of the document holds it (`scripts/ci/README.md`, "Which lost words count"). The file is not part of the reference.
 
 The command `corpus-baseline.py report` reads the `findings.json` of the shards and keeps the issues of the repository in step with it. It runs in one job of each workflow that checks words on main: `report` in `ci-corpus-baseline.yaml` (nightly run) and `corpus-report` in `ci-focused-pr.yaml` (push to main that selected documents). Each job has `issues: write` and uses the token of the workflow. Both jobs share one queue with `queue: max`, so a waiting report is never replaced by a newer one, and no job cancels a report of the other workflow. The workflow of the push cancels its own run when a newer push to main arrives, and that also stops a push report that runs. The next run adopts an issue that such a stop left outside the epic.
 A job runs after a red word check, because a lost word is what it reports. It never runs for a pull request or for a manual run that rebaselines. A manual run on main without `rebaseline` is a complete run: it reports like the nightly run, so `gh workflow run ci-corpus-baseline.yaml --ref main` reconciles the issues after the scheduled run has passed. The command also checks `GITHUB_EVENT_NAME`, `GITHUB_REF` and `REBASELINE`, and prints `SKIP` when the run is not a nightly, manual or push run on main, or when a manual run rebaselines. Only a complete run (nightly or manual) changes or closes an issue; a push run only adds issues.
 
 The command files one issue for each MIME type and first red commit, and lists each issue under one epic. A format with a regression at two different commits has two issues. A new issue names the last green commit, the first red commit and one command that reproduces the loss. One run files at most `--limit` new issues (default 10); the epic names the MIME types that wait for a later run.
 A later run changes an issue only when a document that it read changes. It writes the body again in place (summary line, table, collapsed word lists) and adds one short change note as a comment. The format is in `scripts/ci/README.md`. A document that the run did not read, as in a push run that reads a subset, keeps its last state and its line in the list. The epic body shows the commit of the last check and changes in every run. When every document of an issue reads its words again, the command closes the issue with a link to the commits that fixed it.
-If the reference changes, the command closes the issues of the old reference as not planned, because the check no longer compares with their commit.
+If the reference changes, a rebaseline never closes an issue by itself. The command grades each open issue of the old reference against the words of the run: it closes the issue when every lost word is back, and otherwise comments once and keeps it open. It never closes an issue that a person assigned or reopened. The rules are in `scripts/ci/README.md`, "Rebaselining".
 If the run fails as a whole (`UNREAD`, `EMPTY`, `THIN`, `SHRUNK`, `MISSING`, `INCOMPLETE`, a shard without findings, or shards that compare with different references), the command files one run issue and changes no group issue. It closes the run issue when the run is whole again.
 If the run has no reference, the command files nothing.
 

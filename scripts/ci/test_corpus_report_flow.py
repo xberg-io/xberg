@@ -6,17 +6,17 @@ report more than once and read what the forge holds after each run. Nothing here
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
-import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-import unittest.mock
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -50,37 +50,9 @@ FIXTURE = load_module("test_corpus_baseline_flow_fixture", Path(__file__).with_n
 
 CORPUS = load_module("corpus_baseline_flow_script", SCRIPT)
 
-# The tests of this file that run in this process need no word lists: this stand-in knows only these words, in English.
-# The tests that run the script in a child process use the wordfreq package. ~keep
-OFFLINE_ENGLISH = {
-    "alpha": 4.0,
-    "beta": 4.0,
-    "omega": 3.5,
-    "next": 5.5,
-    "removed": 4.5,
-    "on": 6.9,
-    "the": 7.7,
-    "us": 6.0,
-    "to": 7.5,
-    "packaging": 4.0,
-    "energy": 5.2,
-    "innovation": 4.4,
-    "action": 5.0,
-    "arrival": 4.4,
-    "price": 5.0,
-}
-
-
-def offline_zipf(word: str, lang: str) -> float:
-    return OFFLINE_ENGLISH.get(word, 0.0) if lang == "en" else 0.0
-
-
-REAL_FREQUENCY = CORPUS.frequency
-CORPUS.frequency = lambda: offline_zipf
-
 
 def row(path: str, mime: str | None = EPUB, kind: str = "lost", words: tuple = (("alpha", 2),)) -> dict:
-    """A finding row, built by the script's own row builder, so the real and noise split is the script's."""
+    """A finding row, built by the script's own row builder: the words given are the words that count."""
     lost = dict(words) if kind == "lost" else {}
     built = CORPUS.regression_row(path, {path: {"mime": mime, "words": 120}}, {"mime": mime}, kind, lost)
     return {**built, "reference_commit": REF}
@@ -193,10 +165,19 @@ class Reporting:
         return found[0]
 
     def write_part(self, data: dict) -> Path:
+        """The folder of one shard: its findings, and the word lists of the run that `_lists` (a run folder) or
+        `_words` (path to word counts) give.
+        """
         self.parts += 1
         folder = self.tmp / f"part-{self.parts}"
         folder.mkdir()
-        (folder / "findings.json").write_text(json.dumps(data))
+        lists, words = data.get("_lists"), data.get("_words", {})
+        (folder / "findings.json").write_text(json.dumps({k: v for k, v in data.items() if not k.startswith("_")}))
+        if lists:
+            shutil.copytree(Path(lists) / "words", folder / "words")
+        for path, counts in words.items():
+            (folder / "words" / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / "words" / f"{path}.tsv").write_text(CORPUS.tsv_of(Counter(counts)), encoding="utf-8")
         return folder
 
     def environment(
@@ -254,21 +235,21 @@ class FilingTests(Base):
         assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic", "P2"}
 
     def test_should_write_the_summary_the_table_the_collapsed_lists_the_steps_and_the_marker(self) -> None:
-        self.ok(part(docs(3, words=(("alpha", 2), ("beta", 1), ("zzz", 4)))))
+        self.ok(part(docs(3, words=(("alpha", 2), ("beta", 1), ("omega", 4)))))
         body = self.issue(self.group_of())["body"]
         first = body.split("\n\n")[0]
         assert re.fullmatch(
-            rf"\*\*3 EPUB documents lose words since \[{H1[:7]}\]\(\S+\) \(17 Dec\)\.\*\* "
-            r"9 real words and 12 noise tokens are lost\.",
+            rf"\*\*3 EPUB documents lose words since \[{H1[:7]}\]\(\S+\) \(17 Dec\)\.\*\* 21 real words are lost\.",
             first,
         ), first
         assert "### " not in body, "the body has no template headings"
+        assert "noise" not in body.lower(), "the body names no noise"
         table = [line for line in body.splitlines() if line.startswith("|")]
-        assert table[0] == "| Document | Real words lost | Noise lost | Example real words |"
-        assert table[2] == "| `books/b0.epub` | 3 | 4 | alpha, beta |"
+        assert table[0] == "| Document | Real words lost | Example real words |"
+        assert table[2] == "| `books/b0.epub` | 7 | omega, alpha, beta |"
         assert len(table) == 5
         assert "<details><summary>Full word lists</summary>" in body
-        assert self.listed(self.group_of())[0] == "- `books/b0.epub`: real: alpha ×2, beta; noise: zzz ×4"
+        assert self.listed(self.group_of())[0] == "- `books/b0.epub`: real: omega ×4, alpha ×2, beta"
         assert "**To reproduce:** build the CLI at " in body
         assert re.search(r"`xberg extract \S*books/b0\.epub .*--config \S+ --format json`", body)
         assert f"<!-- corpus-regression: {EPUB} {H1} -->" in body.splitlines()
@@ -277,21 +258,21 @@ class FilingTests(Base):
         assert "corpus-baseline/config.json" in body
 
     def test_should_show_ten_documents_in_the_table_and_count_the_rest(self) -> None:
-        many = [row(f"books/b{i:02d}.epub", words=(("alpha", i + 2),)) for i in range(13)]
+        many = [row(f"books/b{i:02d}.epub", words=(("alpha", i + 1),)) for i in range(13)]
         self.ok(part(many))
         body = self.issue(self.group_of())["body"]
         table = [line for line in body.splitlines() if line.startswith("|")]
         assert len(table) == 2 + 10 + 1
-        assert table[2].startswith("| `books/b12.epub` | 14 |"), "the worst document comes first"
-        assert table[-1] == "| … 3 more | | | |"
+        assert table[2].startswith("| `books/b12.epub` | 13 |"), "the worst document comes first"
+        assert table[-1] == "| … 3 more | | |"
         assert len(self.listed(self.group_of())) == 13
 
     def test_should_show_numbers_as_numbers_and_cut_a_long_name_in_the_middle(self) -> None:
         name = "pdf/algebra_topology_differential_calculus_and_optimization_theory_math_deep.pdf"
-        self.ok(part([row(name, words=(("0412", 10), ("0206", 6))), row("pdf/other.pdf", words=(("alpha", 2),))]))
+        self.ok(part([row(name, words=(("04", 10), ("02", 6))), row("pdf/other.pdf", words=(("alpha", 1),))]))
         line = next(x for x in self.issue(self.group_of())["body"].splitlines() if x.startswith("| `pdf/alg"))
         assert "…" in line
-        assert line.endswith("| 16 | 0 | numbers 0412, 0206 |")
+        assert line.endswith("| 16 | numbers 04, 02 |")
 
     def test_should_change_nothing_for_the_same_loss_on_the_next_run(self) -> None:
         self.ok(part(docs(3)))
@@ -301,6 +282,28 @@ class FilingTests(Base):
         assert self.creates(at) == []
         assert self.comments(since=at) == []
         assert self.patches(n, at) == []
+        assert self.issue(n) == before
+
+    def test_should_change_nothing_for_the_same_loss_when_the_body_leaves_word_lists_out(self) -> None:
+        """A body that leaves the word lists of its largest documents out to fit is no change on the next run.
+
+        Each document lists all its lost words (fewer than a row holds), and the words do not compress, so the state
+        must leave lists out.
+        """
+
+        def words(k: int) -> tuple:
+            return tuple((hashlib.sha256(f"{k}-{j}".encode()).hexdigest()[:12], 1 + j % 3) for j in range(45))
+
+        many = [row(f"books/document-{k:03d}.epub", words=words(k)) for k in range(100)]
+        self.ok(part(many))
+        n, before = self.group_of(), self.issue(self.group_of())
+        state = CORPUS.decode_state(before["body"])
+        kept = len(state["back"])
+        assert 0 < kept < 100, f"the body must keep some word lists and leave some out: {kept}"
+        at = self.mark()
+        self.ok(part(many), commit=H2)
+        assert self.patches(n, at) == []
+        assert self.comments(since=at) == []
         assert self.issue(n) == before
 
     def test_should_comment_and_rewrite_the_body_when_a_document_loses_more(self) -> None:
@@ -366,22 +369,19 @@ class FilingTests(Base):
         assert len(got) == 1
         text = got[0]["input"]["body"]
         assert text == (
-            f"At {H2[:7]} (17 Dec): 2 documents read all their words again: b1 and b2. None got worse. "
+            f"At {H2[:7]} (17 Dec): 2 documents have no lost word left: b1 and b2. None got worse. "
             "Now 1 document, 2 real words."
         )
         assert "alpha" not in text, "a note names no lost word"
         assert "The trend is better: 2 documents recovered at" in self.issue(n)["body"]
         assert self.issue(n)["state"] == "open"
 
-    def test_should_keep_a_group_open_when_its_documents_lose_only_noise_now(self) -> None:
+    def test_should_close_a_group_when_its_documents_now_lose_only_words_that_no_reading_holds(self) -> None:
         group = docs(2)
         self.ok(part(group))
         n = self.group_of()
-        under = [row(d["path"], words=(("zzz", 9), ("rrr", 2))) for d in group]
-        assert not any(CORPUS.filed(r) for r in under)
-        self.ok(part(under, ok=[d["path"] for d in group]), commit=H2)
-        assert self.issue(n)["state"] == "open", "the check still fails on these words, so no document reads again"
-        assert not any("read all their words again" in c["input"]["body"] for c in self.comments(n, 0))
+        self.ok(part([], ok=[d["path"] for d in group]), commit=H2)
+        assert self.issue(n)["state"] == "closed", "the grading counts no word of these documents, so none is lost"
 
     def test_should_open_ten_issues_for_twelve_groups_and_list_two_on_the_epic(self) -> None:
         self.ok(part(formats(12)))
@@ -454,7 +454,7 @@ class PartialRunTests(Base):
         assert self.issue(n)["state"] == "open"
         got = self.comments(n, at)
         assert len(got) == 1
-        assert ": 1 document reads all its words again: b0." in got[0]["input"]["body"]
+        assert ": 1 document has no lost word left: b0." in got[0]["input"]["body"]
         assert "b1" not in got[0]["input"]["body"]
 
     def test_should_keep_the_state_of_the_unread_documents_when_a_subset_run_changes_one(self) -> None:
@@ -486,9 +486,9 @@ class PartialRunTests(Base):
         n, _ = self.worse_in_a_subset_run()
         assert self.count(n) == 3
         assert self.listed(n) == [
-            "- `books/b0.epub`: real: omega ×4, alpha ×2; noise: none",
-            "- `books/b1.epub`: real: alpha ×2; noise: none",
-            "- `books/b2.epub`: real: alpha ×2; noise: none",
+            "- `books/b0.epub`: real: omega ×4, alpha ×2",
+            "- `books/b1.epub`: real: alpha ×2",
+            "- `books/b2.epub`: real: alpha ×2",
         ]
         assert "xberg extract test_documents/books/b0.epub " in self.issue(n)["body"]
 
@@ -508,8 +508,8 @@ class PartialRunTests(Base):
         assert self.issue(n)["state"] == "open"
         assert self.count(n) == 2
         assert self.listed(n) == [
-            "- `books/b1.epub`: real: alpha ×2; noise: none",
-            "- `books/b2.epub`: real: alpha ×2; noise: none",
+            "- `books/b1.epub`: real: alpha ×2",
+            "- `books/b2.epub`: real: alpha ×2",
         ]
         assert "xberg extract test_documents/books/b1.epub " in self.issue(n)["body"], "the first document that is left"
 
@@ -519,8 +519,8 @@ class PartialRunTests(Base):
         worse = row("x/b.epub", words=(("alpha", 2), ("omega", 4)))
         self.ok(part([worse], ok=[]), commit=H2)
         assert self.listed(n) == [
-            "- `b.epub`: real: alpha ×2; noise: none",
-            "- `x/b.epub`: real: omega ×4, alpha ×2; noise: none",
+            "- `b.epub`: real: alpha ×2",
+            "- `x/b.epub`: real: omega ×4, alpha ×2",
         ]
 
     def test_should_count_the_documents_that_a_cut_list_leaves_out_after_a_subset_run(self) -> None:
@@ -556,13 +556,13 @@ class DigestTests(Base):
         before = row("books/b0.epub", kind="fails")
         assert self.comments_for(before, {**before, "kind": "timeout"}) == 1
 
-    def test_should_comment_when_only_the_lost_total_changes(self) -> None:
+    def test_should_comment_when_only_the_counted_words_change(self) -> None:
         before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
-        assert self.comments_for(before, {**before, "lost_total": before["lost_total"] + 1}) == 1
+        assert self.comments_for(before, {**before, "real_words": [["alpha", 2], ["gamma", 1]]}) == 1
 
-    def test_should_comment_when_only_the_noise_words_change(self) -> None:
+    def test_should_not_comment_when_only_a_figure_that_no_counted_word_changes_moves(self) -> None:
         before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
-        assert self.comments_for(before, {**before, "noise_words": [["zzz", 1]]}) == 1
+        assert self.comments_for(before, {**before, "lost_total": before["lost_total"] + 1}) == 0
 
     def test_should_not_comment_when_the_row_is_the_same(self) -> None:
         before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
@@ -813,14 +813,13 @@ class GroupingTests(Base):
 
 class BodyTests(Base):
     def test_should_list_fifty_lost_words_and_count_the_rest(self) -> None:
-        big = row("b/big.epub", words=(("alpha", 2), *((f"w_{k:03d}", 1) for k in range(50))))
-        big["noise_distinct"], big["lost_noise"], big["lost_total"] = 120, 120, 120
+        big = row("b/big.epub", words=tuple((f"w{k:03d}", 1) for k in range(50)))
+        big["real_distinct"], big["lost_real"], big["lost_total"] = 120, 120, 120
         self.ok(part([big]))
         body = self.issue(self.group_of())["body"]
-        assert "w_000" in body
-        assert "w_049" in body
-        assert "w_050" not in body
-        assert "noise: w_000, " in body
+        assert "w000" in body
+        assert "w049" in body
+        assert "w050" not in body
         assert "and 70 more" in body
 
     def test_should_keep_the_body_of_many_documents_under_the_limit_and_still_close_whole(self) -> None:
@@ -837,13 +836,43 @@ class BodyTests(Base):
 
 
 class ReferenceTests(Base):
-    def test_should_close_a_group_as_not_planned_when_a_rebaseline_replaced_the_reference(self) -> None:
+    def test_should_keep_a_group_open_after_a_rebaseline_while_its_lost_words_are_still_lost(self) -> None:
         self.ok(part(docs(3)))
         n = self.group_of()
-        newer = "9f8e7d6" + "9" * 33
-        self.ok(part([], ok=[d["path"] for d in docs(3)], ref=newer), commit=H2)
-        assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "not_planned")
-        assert newer[:7] in self.issue(n)["comment_list"][-1]
+        paths = [d["path"] for d in docs(3)]
+        still = {p: {"beta": 4} for p in paths}  # the new reference holds the loss, so no row names these documents
+        at = self.mark()
+        self.ok(part([], ok=paths, ref=NEWER_REF, _words=still), commit=H2)
+        assert self.issue(n)["state"] == "open", "a rebaseline never closes an issue by itself"
+        (note,) = self.comments(n, at)
+        assert NEWER_REF[:7] in note["input"]["body"] and "3 documents still lose words" in note["input"]["body"]
+        at = self.mark()
+        self.ok(part([], ok=paths, ref=NEWER_REF, _words=still), commit=H3)
+        assert [w for w in self.writes(at) if re.fullmatch(rf"/issues/{n}(/comments)?", w["path"])] == []
+        assert self.issue(n)["state"] == "open"
+
+    def test_should_close_a_group_after_a_rebaseline_when_every_lost_word_is_back(self) -> None:
+        self.ok(part(docs(3)))
+        n = self.group_of()
+        paths = [d["path"] for d in docs(3)]
+        partly = {paths[0]: {"alpha": 2}, paths[1]: {"alpha": 1}, paths[2]: {"beta": 3}}
+        self.ok(part([], ok=paths, ref=NEWER_REF, _words=partly), commit=H2)
+        assert self.issue(n)["state"] == "open", "one copy of a word lost twice is back, and none in another document"
+        note = self.issue(n)["comment_list"][-1]
+        assert "1 document has every lost word back" in note and "2 documents still lose words" in note
+        self.ok(part([], ok=paths, ref=NEWER_REF, _words={p: {"alpha": 2, "beta": 1} for p in paths}), commit=H3)
+        assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
+        assert NEWER_REF[:7] in self.issue(n)["comment_list"][-1]
+
+    def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
+        many = row("books/many.epub", words=tuple((f"word{k:02d}", 1) for k in range(CORPUS.WORDS_PER_ROW + 1)))
+        self.ok(part([many]))
+        n = self.group_of()
+        assert CORPUS.decode_state(self.issue(n)["body"])["back"] == {}, "the row lists 50 of its 51 words"
+        everything = {"books/many.epub": {f"word{k:02d}": 1 for k in range(CORPUS.WORDS_PER_ROW + 1)}}
+        self.ok(part([], ok=["books/many.epub"], ref=NEWER_REF, _words=everything), commit=H2)
+        assert self.issue(n)["state"] == "open"
+        assert "1 document cannot be graded" in self.issue(n)["comment_list"][-1]
 
     def test_should_open_a_new_issue_when_a_closed_group_breaks_again(self) -> None:
         group = docs(2)
@@ -1190,8 +1219,9 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
         assert (code, data["scope"], data["reference"]["commit"]) == (1, "all", REF)
         (found,) = data["rows"]
         assert (found["path"], found["kind"], found["mime"]) == ("a.txt", "lost", "text/plain")
-        assert (found["real_words"], found["noise_words"], found["lost_total"]) == ([["possible", 1]], [], 1)
-        assert (found["lost_real"], found["lost_noise"], found["reference_commit"]) == (1, 0, REF)
+        assert (found["real_words"], found["lost_total"]) == ([["possible", 1]], 1)
+        assert (found["lost_real"], found["reference_commit"]) == (1, REF)
+        assert not {"noise_words", "lost_noise", "noise_distinct"} & set(found), "a row holds counted words only"
         assert {"a.txt", "dir/b.txt"} <= set(data["ok"])
 
     def test_should_write_a_fails_row_with_the_mime_type_of_the_reference_and_the_words_of_the_document(self) -> None:
@@ -1216,13 +1246,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
         _, data = self.findings({"XBERG_FAKE_EMPTY": "big.txt"})
         rows = {r["path"]: r for r in data["rows"]}
         big = rows["big.txt"]
-        assert (big["noise_distinct"], big["lost_noise"], big["lost_total"], len(big["noise_words"])) == (
-            60,
-            60,
-            60,
-            50,
-        )
-        assert (big["real_words"], big["lost_real"]) == ([], 0), "a token that holds an underscore is noise"
+        assert (big["real_distinct"], big["lost_real"], big["lost_total"], len(big["real_words"])) == (60, 60, 60, 50)
 
     def test_should_write_no_row_for_a_loss_that_the_ledger_accepts_and_file_nothing(self) -> None:
         self.ledger("a.txt\tpossible\t1\t0\tintended in the test")
@@ -1688,7 +1712,7 @@ class ReadableTests(Base):
         self.ok(part(group[12:], ok=[d["path"] for d in group[:12]]), commit=H2)
         (note,) = self.comments(n, at)
         assert (
-            "12 documents read all their words again: b00, b01, b02, b03, b04, b05, b06, b07, b08, b09 and 2 more."
+            "12 documents have no lost word left: b00, b01, b02, b03, b04, b05, b06, b07, b08, b09 and 2 more."
             in (note["input"]["body"])
         )
 
@@ -1697,21 +1721,15 @@ class ReadableTests(Base):
         short = (("on", 2), ("us", 1))
         self.ok(part([row("books/b0.epub", words=words), row("books/b1.epub", words=short)]))
         table = [line for line in self.issue(self.group_of())["body"].splitlines() if line.startswith("|")]
-        assert table[2].startswith("| `books/b0.epub` |")
-        assert table[2].endswith("| energy, packaging, action, on, the |")
+        assert table[2] == "| `books/b0.epub` | 44 | energy, packaging, action, on, the |"
+        assert table[3] == "| `books/b1.epub` | 3 | on, us |"
 
     def test_should_count_numbers_as_real_words_and_show_how_many_in_the_summary_line(self) -> None:
-        self.ok(part([row("books/b0.epub", words=(("04", 10), ("alpha", 2), ("zzz", 4)))]))
+        self.ok(part([row("books/b0.epub", words=(("04", 10), ("alpha", 2), ("omega", 4)))]))
         first = self.issue(self.group_of())["body"].split("\n\n")[0]
-        assert first.endswith("12 real words (10 numbers) and 4 noise tokens are lost."), first
-        self.ok(part([row("books/b0.epub", words=(("0412", 1), ("alpha", 1)))]), commit=H2)
-        assert "2 real words (1 number) and 0 noise tokens are lost." in self.issue(self.group_of())["body"]
-
-    def test_should_file_nothing_for_a_document_that_lost_only_noise(self) -> None:
-        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("rrr", 1), ("w_N", 3)))]))
-        assert self.groups() == []
-        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 1)))]), commit=H2)
-        assert self.issue(self.group_of())["title"] == "bug(epub): 1 EPUB document loses words"
+        assert first.endswith("16 real words (10 numbers) are lost."), first
+        self.ok(part([row("books/b0.epub", words=(("04", 1),))]), commit=H2)
+        assert "1 real word (1 number) is lost." in self.issue(self.group_of())["body"]
 
     def test_should_pick_the_document_with_the_most_real_words_lost_for_the_reproduce_command(self) -> None:
         self.ok(part([row("books/a.epub", words=(("alpha", 1),)), row("books/z.epub", words=(("alpha", 9),))]))
@@ -1732,11 +1750,11 @@ class ReadableTests(Base):
         ]
         self.ok(part(group))
         table = [line for line in self.issue(self.group_of())["body"].splitlines() if line.startswith("|")]
-        assert table[2] == "| `books/b1.epub` | 5 | 0 | energy, action |"
-        assert table[3] == "| `nougat/n47.epub` | 5 | 0 | energy, packaging |"
-        assert table[4] == "| `pdfa/p22.epub` | 5 | 0 | energy, packaging (same as nougat/n47.epub) |"
+        assert table[2] == "| `books/b1.epub` | 5 | energy, action |"
+        assert table[3] == "| `nougat/n47.epub` | 5 | energy, packaging |"
+        assert table[4] == "| `pdfa/p22.epub` | 5 | energy, packaging (same as nougat/n47.epub) |"
 
-    def test_should_say_that_one_document_reads_all_its_words_and_that_two_read_all_their_words(self) -> None:
+    def test_should_say_that_one_document_and_two_documents_have_no_lost_word_left(self) -> None:
         group = docs(4)
         self.ok(part(group))
         n = self.group_of()
@@ -1744,8 +1762,8 @@ class ReadableTests(Base):
         self.ok(part(group[1:], ok=[group[0]["path"]]), commit=H2)
         self.ok(part(group[3:], ok=[d["path"] for d in group[:3]]), commit=H3)
         one, two = (c["input"]["body"] for c in self.comments(n, at))
-        assert ": 1 document reads all its words again: b0." in one
-        assert ": 2 documents read all their words again: b1 and b2." in two
+        assert ": 1 document has no lost word left: b0." in one
+        assert ": 2 documents have no lost word left: b1 and b2." in two
 
     def test_should_write_a_group_of_the_old_form_again_in_the_new_form_without_a_note(self) -> None:
         old = {
@@ -1763,12 +1781,13 @@ class ReadableTests(Base):
         )
         n = self.add_issue("bug(epub): 1 documents lose words since 2b3c4d5", ["bug", "testing"], body)
         at = self.mark()
-        self.ok(part([row("books/b0.epub", words=(("alpha", 2), ("zzz", 3)))]), commit=H2)
+        self.ok(part([row("books/b0.epub", words=(("alpha", 2), ("omega", 3)))]), commit=H2)
         assert self.comments(n, at) == []
         issue = self.issue(n)
         assert issue["title"] == "bug(epub): 1 EPUB document loses words"
         assert issue["body"].startswith(f"**1 EPUB document loses words since [{H1[:7]}]")
-        assert "(16 Dec).** 2 real words and 3 noise tokens are lost." in issue["body"]
+        assert "(16 Dec).** 5 real words are lost." in issue["body"]
+        assert CORPUS.decode_state(issue["body"])["oracle"] == 1, "the group is now graded"
         assert "The trend" not in issue["body"]
 
     def with_state_without(self, n: int, *keys: str) -> None:
@@ -1776,7 +1795,9 @@ class ReadableTests(Base):
         issue = self.issue(n)
         state = CORPUS.decode_state(issue["body"])
         assert set(keys) <= set(state), f"the state of a fresh group holds {sorted(state)}"
-        stripped = {k: v for k, v in state.items() if k not in keys}
+        # an earlier reporter that wrote no counts wrote no grading mark either ~keep
+        lacking = {*keys, "oracle"} if "counts" in keys else set(keys)
+        stripped = {k: v for k, v in state.items() if k not in lacking}
         mark = f"<!-- corpus-regression-state: {CORPUS.encode_state(stripped)} -->"
         old = CORPUS.STATE_MARK.sub(mark, issue["body"])
         self.seed(issues={**self.state()["issues"], str(n): {**issue, "body": old}})
@@ -1852,73 +1873,8 @@ class ReadableTests(Base):
         assert "(15 Dec).**" in body, body.splitlines()[0]
 
 
-class NoiseTests(unittest.TestCase):
-    """The split of a lost token into a real word and noise, and what counts toward a filed loss."""
-
-    def with_lists(self, zipf: dict[tuple[str, str], float]) -> Any:
-        """Replace the word lists with the Zipf values of the table, by language and lower-case word."""
-        return unittest.mock.patch.object(CORPUS, "frequency", return_value=lambda w, lang: zipf.get((lang, w), 0.0))
-
-    def test_should_call_a_number_a_real_word_of_any_length(self) -> None:
-        assert [CORPUS.is_noise(w) for w in ("04", "6", "0", "1139")] == [False] * 4
-        assert [CORPUS.counted_weight(w) for w in ("04", "6", "1139")] == [1, 1, 1]
-
-    def test_should_call_a_token_real_in_every_script_without_a_word_list(self) -> None:
-        pages = [
-            "привкщцу",
-            "Παράδειγμα",
-            "שלום",
-            "مرحبا",
-            "한국어",
-            "नमस्ते",
-            "Çeşitli",
-            "Türkçe",
-            "příklad",
-            "プログラム",
-        ]
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in pages] == [False] * len(pages)
-            assert [CORPUS.counted_weight(w) for w in pages] == [1] * 9 + [1]
-
-    def test_should_call_a_lone_long_word_real_whatever_the_lists_know(self) -> None:
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in ("Prophet", "snowflake", "NETWORK", "Adobe")] == [False] * 4
-
-    def test_should_call_a_short_latin_token_real_only_from_a_zipf_value_of_four(self) -> None:
-        with self.with_lists({("en", "ok"): 4.0, ("de", "coo"): 3.99, ("en", "on"): 6.9}):
-            assert [CORPUS.is_noise(w) for w in ("ok", "On")] == [False] * 2
-            assert CORPUS.is_noise("coo"), "3.99 is under the floor of a short word"
-            assert CORPUS.is_noise("Pe")
-        with self.with_lists({}):
-            assert not CORPUS.is_noise("ну"), "a short word of another script needs no list"
-
-    def test_should_call_a_single_latin_letter_noise_even_when_a_list_rates_it(self) -> None:
-        known = {(lang, w): 7.5 for lang in ("en", "de") for w in ("a", "i", "ß", "я")}
-        with self.with_lists(known):
-            assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "ß", "à")] == [True] * 5
-
-    def test_should_call_a_part_number_unit_identifier_or_brand_name_real(self) -> None:
-        identifiers = ("PN1042", "H2O", "mp3", "A4", "B12", "1st", "x86", "COVID19", "Q3", "ISO9001")
-        brands = ("McDonald", "GitHub", "YouTube", "iPhone", "PostgreSQL", "LaTeX", "macOS", "eBay")
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in (*identifiers, *brands)] == [False] * (len(identifiers) + len(brands))
-            assert [CORPUS.counted_weight(w) for w in (*identifiers, *brands)] == [1] * (len(identifiers) + len(brands))
-
-    def test_should_call_a_token_noise_when_it_holds_an_underscore_or_no_word_character(self) -> None:
-        with self.with_lists({("en", "w_n"): 6.0}):
-            assert all(CORPUS.is_noise(w) for w in ("w_n", "_", "__", "\u0e48"))
-
-    def test_should_call_a_token_noise_that_repeats_a_letter_three_times_in_a_row(self) -> None:
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in ("coool", "SSSome", "rrr")] == [True] * 3
-            assert not CORPUS.is_noise("cool")
-            assert not CORPUS.is_noise("Capitalized")
-            assert not CORPUS.is_noise("WORDS")
-            assert [CORPUS.is_noise(w) for w in ("hOrnai", "SerormerouncDeceo")] == [False] * 2
-
-    def test_should_allow_an_inner_apostrophe_or_hyphen(self) -> None:
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in ("Well-known", "don’t", "isn't")] == [False] * 3
+class TokenTests(unittest.TestCase):
+    """What a token is: the combining marks of a script stay inside the word."""
 
     def test_should_keep_the_marks_of_thai_hindi_and_arabic_in_one_token(self) -> None:
         thai, hindi = "นี่คือที่ที่มีน้ำ", "नमस्ते दुनिया"
@@ -1927,215 +1883,15 @@ class NoiseTests(unittest.TestCase):
         assert CORPUS.words_of("مَرْحَبًا") == {"مَرْحَبًا": 1}
         assert CORPUS.words_of("الله\u0670") == {"الله\u0670": 1}
 
-    def test_should_count_a_run_of_an_unsegmented_script_by_its_length_and_a_short_one_as_one_word(self) -> None:
-        sentence = "这是一个很长的中文句子包含许多汉字用于测试"
-        thai = "นี่คือที่ที่มีน้ำ"
-        assert CORPUS.counted_weight(sentence) == len(sentence) // CORPUS.UNSEGMENTED_CHARS_PER_WORD == 5
-        assert CORPUS.counted_weight(thai) == 17 // 4
-        assert [CORPUS.counted_weight(w) for w in ("中文", "字", "ひらがな")] == [1, 1, 1]
-
     def test_should_keep_the_prolonged_sound_mark_in_a_japanese_run(self) -> None:
         run = "スーパーコンピューター"
-        assert CORPUS.is_unsegmented(run)
-        assert CORPUS.counted_weight(run) == 11 // 4
-        assert CORPUS.counted_weight("ひらがな") == 1
-
-    def test_should_count_each_lost_occurrence_of_a_real_word_and_no_noise(self) -> None:
-        one, two = row("a.epub", words=(("alpha", 40), ("zzz", 9))), row("b.epub", words=(("alpha", 1), ("beta", 1)))
-        assert (one["lost_counted"], two["lost_counted"]) == (40, 2)
-        assert (CORPUS.filed(one), CORPUS.filed(two)) == (True, True)
-
-    def test_should_file_a_lost_table_column_of_two_digit_numbers_and_a_lone_word(self) -> None:
-        column = tuple((f"{n}", 1) for n in range(10, 60))
-        assert CORPUS.filed(row("a.epub", words=column))
-        with self.with_lists({}):
-            assert CORPUS.filed(row("b.epub", words=(("Prophet", 1),)))
-
-    def test_should_not_file_a_document_that_lost_only_noise(self) -> None:
-        with self.with_lists({}):
-            noise = (("Pe", 3), ("ee", 2), ("w_N", 1), ("rrr", 4), ("a", 9), ("SSSome", 1))
-            built = row("a.epub", words=noise)
-            assert (built["lost_counted"], CORPUS.filed(built)) == (0, False)
-
-    def test_should_offset_the_loss_of_an_ocr_document_by_what_it_gained(self) -> None:
-        with self.with_lists({}):
-            lost = {"Bil": 1, "Commer": 1, "Remi": 1}
-            same = CORPUS.regression_row("a.pdf", {"a.pdf": {"mime": None, "words": 9}}, {"mime": None}, "lost", lost)
-            ocr = CORPUS.regression_row(
-                "a.pdf",
-                {"a.pdf": {"mime": None, "words": 9}},
-                {"mime": None},
-                "lost",
-                lost,
-                {"Bill": 1, "Commercial": 1, "Remit": 1},
-            )
-            more = CORPUS.regression_row(
-                "a.pdf", {"a.pdf": {"mime": None, "words": 9}}, {"mime": None}, "lost", lost, {"Bill": 1}
-            )
-        assert [(r["lost_counted"], r["gained_counted"]) for r in (same, ocr, more)] == [(2, 0), (2, 2), (2, 0)]
-        assert [CORPUS.filed(r) for r in (same, ocr, more)] == [True, False, True]
-
-    def test_should_not_offset_a_lost_word_by_an_unrelated_gained_word(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 9}}
-            lost = {"Invoice": 1, "Commer": 1}
-            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Totals": 1, "Commercial": 1})
-        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (2, 1, True)
-
-    def test_should_pair_each_gained_word_with_one_lost_word_only(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 9}}
-            lost = {"Invoice": 1, "Invoices": 1}
-            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Invoiced": 1})
-        assert (built["lost_counted"], built["gained_counted"]) == (2, 1)
-
-    def test_should_not_credit_one_gained_occurrence_against_a_heavily_lost_word(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 250}}
-            invoice = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"invoice": 200}, {"invoices": 1})
-            contract = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"contract": 50}, {"contact": 1})
-            balanced = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"invoice": 200}, {"invoices": 200})
-        assert (invoice["lost_counted"], invoice["gained_counted"], CORPUS.filed(invoice)) == (200, 1, True)
-        assert (contract["lost_counted"], contract["gained_counted"], CORPUS.filed(contract)) == (50, 1, True)
-        assert (balanced["lost_counted"], balanced["gained_counted"], CORPUS.filed(balanced)) == (200, 200, False)
-        assert CORPUS.matched_gain({"invoice": 200}, {"invoices": 1}) == 1
-        assert CORPUS.matched_gain({"invoice": 200}, {"invoices": 200}) == 200
-
-    def test_should_credit_every_lost_word_a_matching_can_pair_not_the_first_free_one(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 9}}
-            lost = {"Commer": 1, "Commercial": 1}
-            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Commercialx": 1, "Commes": 1})
-        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (2, 2, False)
-
-    def test_should_decide_two_edits_like_a_full_levenshtein(self) -> None:
-        def levenshtein(a: str, b: str) -> int:
-            prev = list(range(len(b) + 1))
-            for i, x in enumerate(a, 1):
-                cur = [i]
-                for j, y in enumerate(b, 1):
-                    cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
-                prev = cur
-            return prev[-1]
-
-        words = [
-            "",
-            "a",
-            "ab",
-            "abc",
-            "abcd",
-            "abdc",
-            "bacd",
-            "abxd",
-            "axcxd",
-            "xxabcd",
-            "abcdxx",
-            "abcdxxx",
-            "dcba",
-            "Commercial",
-            "Commercia1",
-            "Commerical",
-            "Comercial",
-            "Cmmercial",
-            "Commer",
-            "Totals",
-            "Totaled",
-        ]
-        checked = 0
-        for a in words:
-            for b in words:
-                assert CORPUS.within_two_edits(a, b) == (levenshtein(a, b) <= 2), (a, b)
-                checked += 1
-        assert checked == 441
-
-    def test_should_finish_a_large_matching_inside_the_budget_and_credit_nothing_past_it(self) -> None:
-        rng = random.Random(7)
-
-        def stem() -> str:
-            return "".join(rng.choice("bdfklmnprstv") + rng.choice("aeiou") for _ in range(7))
-
-        stems = list(dict.fromkeys(stem() for _ in range(400)))
-        assert len(stems) == 400
-        with self.with_lists({}):
-            lost = {stem: 1 for stem in stems}
-            read = {stem[:-1] + "x": 1 for stem in stems}
-            assert len(lost) == 400
-            assert CORPUS.matched_gain(lost, read) == 400
-            assert CORPUS.matched_gain(lost, read, max_work=400 * 400 + 399) == 0
-            assert CORPUS.matched_gain(lost, read, max_work=400 * 400 + 400) == 400
-            unrelated = dict.fromkeys((stem() + "zz" for _ in range(400)), 1)
-            assert CORPUS.matched_gain(lost, unrelated) == 0
-
-    def test_should_file_the_loss_when_the_matching_exceeds_its_budget(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 9}}
-            lost = {"Commer": 1, "Remi": 1}
-            gained = {"Commercial": 1, "Remit": 1}
-            credited = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, gained)
-            with unittest.mock.patch.object(CORPUS, "MAX_MATCH_WORK", 3):
-                capped = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, gained)
-        assert (credited["gained_counted"], CORPUS.filed(credited)) == (2, False)
-        assert (capped["gained_counted"], capped["lost_counted"], CORPUS.filed(capped)) == (0, 2, True)
-
-    def test_should_contain_a_failure_in_the_matching(self) -> None:
-        with self.with_lists({}):
-            ref = {"a.pdf": {"mime": None, "words": 9}}
-            with unittest.mock.patch.object(CORPUS, "same_word", side_effect=RuntimeError("boom")):
-                built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"Commer": 1}, {"Commercial": 1})
-        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (1, 0, True)
-
-    def test_should_not_take_a_detached_thai_tone_mark_for_a_word(self) -> None:
-        assert not CORPUS.is_unsegmented("\u0e48")
-        assert CORPUS.is_noise("\u0e48")
-        assert CORPUS.is_unsegmented("ไทย\u0e48")
-
-    def test_should_relate_words_by_affix_or_two_edits_only(self) -> None:
-        pairs = [("Commer", "Commercial"), ("mercial", "Commercial"), ("Totals", "Totaled"), ("Invoice", "Totals")]
-        assert [CORPUS.same_word(a, b) for a, b in pairs] == [True, True, True, False]
-        assert [CORPUS.same_word(a, b) for a, b in [("ab", "abc"), ("Rate", "Ratify")]] == [False, False]
-
-    def test_should_count_letters_not_combining_marks_toward_the_ocr_match_minimums(self) -> None:
-        assert not CORPUS.same_word("\u0628\u064e\u0650\u062a\u0627\u0628", "\u0628\u064e\u0650")
-        assert CORPUS.same_word("\u0628\u062a\u0627\u0628", "\u0628\u062a\u0627")
+        assert CORPUS.words_of(run) == {run: 1}
 
     def test_should_keep_hebrew_maqaf_and_thai_or_indic_symbols_out_of_words(self) -> None:
         assert list(CORPUS.words_of("אל־הבית")) == ["אל", "הבית"]
         assert list(CORPUS.words_of("שָׁלוֹם")) == ["שָׁלוֹם"]
         assert list(CORPUS.words_of("฿100 ๏ ไทย\u0e48")) == ["100", "ไทย\u0e48"]
         assert list(CORPUS.words_of("₹5 नमस्ते ௳")) == ["5", "नमस्ते"]
-
-    def test_should_treat_a_single_non_latin_letter_as_a_word_and_a_latin_one_as_noise(self) -> None:
-        with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in ("책", "я", "א", "b", "Q")] == [False, False, False, True, True]
-
-    def test_should_file_a_row_of_every_other_kind_and_a_row_with_no_count(self) -> None:
-        assert [CORPUS.filed(row("a.epub", kind=k)) for k in ("fails", "timeout", "removed")] == [True] * 3
-        old = {**row("a.epub", words=(("zzz", 2),))}
-        del old["lost_counted"], old["gained_counted"]
-        assert CORPUS.filed(old) is True, "a row of an older run has no count, so its total decides"
-
-    @unittest.skipUnless(importlib.util.find_spec("wordfreq"), "the wordfreq package is not installed here")
-    def test_should_not_count_the_fragments_of_the_regression_issues_with_the_real_word_lists(self) -> None:
-        noise = ["w_N", "rrr", "a", "A", "I"]
-        words = [
-            "Notional",
-            "Innovation",
-            "ETHERNET",
-            "snowflake",
-            "757",
-            "04",
-            "linux",
-            "system",
-            "Prophet",
-            "Adobe",
-            "hOrnai",
-            "3h",
-            "poS3u",
-            "x86",
-        ]
-        with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
-            assert [CORPUS.counted_weight(w) for w in noise] == [0] * len(noise)
-            assert [CORPUS.counted_weight(w) for w in words] == [1] * len(words)
 
 
 if __name__ == "__main__":
