@@ -67,6 +67,9 @@ const INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.35;
 /// em off the base line (NIST SP 811's `m²` superscript sits 0.45 em up).
 const TABLE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.55;
 const INLINE_SCRIPT_MAX_SUFFIX_GAP_EM: f32 = 0.12;
+/// Smallest box overlap (em) treated as a same-baseline suffix: smaller overlaps are glyph-box
+/// rounding of abutting spans, not a script set back over its base.
+const INLINE_SCRIPT_MIN_SUFFIX_OVERLAP_EM: f32 = 0.001;
 /// Overlap allowed between a same-baseline base and its suffix script: rounding leaves the
 /// script's left edge a hair inside the base's right edge on tightly set tables.
 const INLINE_SCRIPT_MAX_SUFFIX_OVERLAP_EM: f32 = 0.1;
@@ -902,6 +905,7 @@ fn inline_script_insertion(
     }
     let same_baseline_suffix = immediately_follows
         && gap >= -base.font_size * INLINE_SCRIPT_MAX_SUFFIX_OVERLAP_EM
+        && (gap >= 0.0 || -gap >= base.font_size * INLINE_SCRIPT_MIN_SUFFIX_OVERLAP_EM)
         && gap <= base.font_size * INLINE_SCRIPT_MAX_SUFFIX_GAP_EM
         && baseline_shift <= base.font_size * INLINE_SCRIPT_SAME_BASELINE_TOLERANCE_EM;
     let shifted_script = baseline_shift >= base.font_size * INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM

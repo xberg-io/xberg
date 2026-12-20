@@ -67,8 +67,8 @@ y<sup>2</sup> − ab
 
 f(cosec $x)\sqrt{\sin xdx}.$
 
-| dx | π = | , x<sup>2</sup> dx | π = . |
+| dx | π = | , x 2 dx | π = . |
 | --- | --- | --- | --- |
 | 34. If a and b are positive, then |  |  |  |
 | Z ∞ |  | Z ∞ |  |
-| 0 (x<sup>2</sup> + a<sup>2</sup> )( x<sup>2</sup> + b<sup>2</sup> ) | 2ab( a + b) | 0 (x<sup>2</sup> + a<sup>2</sup> )( x<sup>2</sup> + b<sup>2</sup> ) | 2( a + b) |
+| 0 (x<sup>2</sup> + a<sup>2</sup> )( x<sup>2</sup> + b 2 ) | 2ab( a + b) | 0 (x<sup>2</sup> + a 2 )( x<sup>2</sup> + b 2 ) | 2( a + b) |
