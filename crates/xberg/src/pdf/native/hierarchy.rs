@@ -67,6 +67,9 @@ const INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.35;
 /// em off the base line (NIST SP 811's `m²` superscript sits 0.45 em up).
 const TABLE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.55;
 const INLINE_SCRIPT_MAX_SUFFIX_GAP_EM: f32 = 0.12;
+/// Overlap allowed between a same-baseline base and its suffix script: rounding leaves the
+/// script's left edge a hair inside the base's right edge on tightly set tables.
+const INLINE_SCRIPT_MAX_SUFFIX_OVERLAP_EM: f32 = 0.1;
 const INLINE_SCRIPT_SAME_BASELINE_TOLERANCE_EM: f32 = 0.02;
 const INLINE_SCRIPT_MAX_CHARS: usize = 4;
 const INLINE_SCRIPT_MIN_WIDTH_COVERAGE: f32 = 0.7;
@@ -874,7 +877,8 @@ fn inline_script_insertion(
         || !is_horizontal_ltr(base)
         || !base.text.is_ascii()
         || (!base.text.chars().any(|character| character.is_ascii_alphabetic())
-            && (script_geometry.flattens() || !has_displaced_script_geometry(base, script)))
+            && ((script_geometry.flattens() && !script_geometry.marks_table_scripts())
+                || !has_displaced_script_geometry(base, script)))
         || !has_valid_span_geometry(base)
         || !has_valid_span_geometry(script)
     {
@@ -897,7 +901,7 @@ fn inline_script_insertion(
         return None;
     }
     let same_baseline_suffix = immediately_follows
-        && gap >= 0.0
+        && gap >= -base.font_size * INLINE_SCRIPT_MAX_SUFFIX_OVERLAP_EM
         && gap <= base.font_size * INLINE_SCRIPT_MAX_SUFFIX_GAP_EM
         && baseline_shift <= base.font_size * INLINE_SCRIPT_SAME_BASELINE_TOLERANCE_EM;
     let shifted_script = baseline_shift >= base.font_size * INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM
@@ -1063,7 +1067,8 @@ fn emit_base_with_scripts(
             }
             normalized.char_x_offsets.clear();
             normalized.char_widths.clear();
-        } else if script_geometry.marks_table_scripts() && !normalized.text.is_empty() {
+        }
+        if script_geometry.marks_table_scripts() && !normalized.text.trim().is_empty() {
             let base_y = base.bbox.y + base.text_rise * base.font_size;
             let script_y = original.bbox.y + original.text_rise * original.font_size;
             let (open, close) = if script_y >= base_y {
@@ -1077,7 +1082,10 @@ fn emit_base_with_scripts(
                     crate::rendering::table_scripts::SUBSCRIPT_CLOSE,
                 )
             };
-            normalized.text = format!("{open}{}{close}", normalized.text);
+            let text = normalized.text.trim();
+            let leading = &normalized.text[..normalized.text.len() - normalized.text.trim_start().len()];
+            let trailing = &normalized.text[normalized.text.trim_end().len()..];
+            normalized.text = format!("{leading}{open}{text}{close}{trailing}");
             normalized.inferred_space_offsets.clear();
             normalized.char_x_offsets.clear();
             normalized.char_widths.clear();

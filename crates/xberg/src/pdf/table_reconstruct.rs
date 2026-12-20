@@ -170,6 +170,27 @@ fn split_segment_to_words_lifted(
             Some((word, offset))
         })
         .collect();
+    if let Some(fields) = fixed_width_fortran_fields(&seg.text, seg.is_monospace) {
+        let (advance, cross) = seg.upright_origin();
+        let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
+        let seg_height = seg.height.round().max(0.0) as u32;
+        return fields
+            .into_iter()
+            .map(|(start, end, text)| {
+                let frac_start = start as f32 / total_bytes;
+                let frac_width = (end - start) as f32 / total_bytes;
+                HocrWord {
+                    text,
+                    left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+                    top: top_image,
+                    width: (frac_width * seg.width).round().max(1.0) as u32,
+                    height: seg_height,
+                    confidence: 95.0,
+                }
+            })
+            .collect();
+    }
+
     let mut words = Vec::with_capacity(spans.len());
     for (index, &(word, offset)) in spans.iter().enumerate() {
         let visible_offset = crate::rendering::table_scripts::script_free_byte_len(&text[..offset]);
@@ -199,6 +220,61 @@ fn split_segment_to_words_lifted(
     }
 
     words
+}
+
+/// Split a monospaced fixed-width Fortran record into its 16-character fields, returning each
+/// non-blank field's `(byte_start, byte_end, trimmed_text)`.
+fn fixed_width_fortran_fields(text: &str, monospace: bool) -> Option<Vec<(usize, usize, String)>> {
+    const FIELD_WIDTH: usize = 16;
+    if !monospace || text.len() < FIELD_WIDTH || !text.is_ascii() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut non_empty = 0usize;
+    let mut offset = 0usize;
+    for chunk in text.as_bytes().chunks(FIELD_WIDTH) {
+        let start = offset;
+        let end = offset + chunk.len();
+        offset = end;
+        let field = std::str::from_utf8(chunk).ok()?.trim();
+        if field.is_empty() {
+            continue;
+        }
+        if !looks_like_fortran_number(field) {
+            return None;
+        }
+        non_empty += 1;
+        fields.push((start, end, field.to_string()));
+    }
+    (non_empty >= 2).then_some(fields)
+}
+
+/// Whether `text` reads as one Fortran numeric literal (`-3.759114030D+04`, `1.0`, `.5E-2`).
+pub(crate) fn looks_like_fortran_number(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = usize::from(matches!(bytes[0], b'+' | b'-'));
+    let mut digits = 0usize;
+    while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+        digits += usize::from(bytes[index].is_ascii_digit());
+        index += 1;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'D' | b'd' | b'E' | b'e') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let exponent_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == exponent_start {
+            return false;
+        }
+    }
+    digits > 0 && index == bytes.len()
 }
 
 /// Per-rotation lift computed once for a page's segments (GH#1358).
@@ -498,7 +574,7 @@ pub(crate) fn post_process_table(
     allow_single_column: bool,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
-    post_process_table_inner(table, min_columns, layout_guided, None, false)
+    post_process_table_inner(table, min_columns, layout_guided, None, false).map(|(cells, _)| cells)
 }
 
 /// Like [`post_process_table`], but also keeps `column_positions` — the column
@@ -521,6 +597,18 @@ pub(crate) fn post_process_table_with_columns(
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_columns`], also reporting whether the grid opened with a detected
+/// header row rather than a promoted data row.
+pub(crate) fn post_process_table_with_columns_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false)
 }
 
@@ -539,6 +627,17 @@ pub(crate) fn post_process_table_with_definition_grid(
     allow_single_column: bool,
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_definition_grid`], also reporting whether a header row was detected.
+pub(crate) fn post_process_table_with_definition_grid_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true)
 }
@@ -619,7 +718,7 @@ fn post_process_table_inner(
     layout_guided: bool,
     mut column_positions: Option<&mut Vec<u32>>,
     definition_grid: bool,
-) -> Option<Vec<Vec<String>>> {
+) -> Option<(Vec<Vec<String>>, bool)> {
     table.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
     if table.is_empty() {
         tracing::debug!(
@@ -750,6 +849,7 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
+    let has_header = !header_rows.is_empty();
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
@@ -1454,7 +1554,7 @@ fn post_process_table_inner(
         "post_process_table_inner: accepted table"
     );
 
-    Some(processed)
+    Some((processed, has_header))
 }
 
 fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
@@ -3122,10 +3222,9 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
         .take_while(|row| {
             let populated = row.iter().filter(|cell| !cell.trim().is_empty()).count();
             let outside_key_label = populated == 1
-                && row
-                    .iter()
-                    .enumerate()
-                    .any(|(index, cell)| index != column && !cell.trim().is_empty())
+                && row.iter().enumerate().any(|(index, cell)| {
+                    index != column && !cell.trim().is_empty() && cell.split_whitespace().count() <= 2
+                })
                 && row_reads_as_labels(row);
             (populated >= 2 || outside_key_label)
                 && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
@@ -8521,5 +8620,63 @@ mod tests {
             2,
             "the label rows above the first record"
         );
+    }
+}
+
+#[cfg(all(test, feature = "pdf"))]
+mod fixed_width_fortran_tests {
+    use super::*;
+
+    fn segment(text: &str, monospace: bool) -> SegmentData {
+        SegmentData {
+            text: text.to_string(),
+            x: 100.0,
+            y: 700.0,
+            width: 400.0,
+            height: 8.0,
+            font_size: 8.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: monospace,
+            baseline_y: 700.0,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            inferred_space_offsets: Vec::new(),
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+        }
+    }
+
+    #[test]
+    fn packed_sixteen_character_fortran_fields_split_at_their_boundaries() {
+        let line = "-3.759114030D+04 5.089002230D+02 1.128086896D+00 3.988660910D-03-2.150790303D-07";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        let texts: Vec<&str> = fields.iter().map(|(_, _, text)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "-3.759114030D+04",
+                "5.089002230D+02",
+                "1.128086896D+00",
+                "3.988660910D-03",
+                "-2.150790303D-07",
+            ]
+        );
+        let words = split_segment_to_words_lifted(&segment(line, true), 792.0, 0.0, 0.0);
+        assert_eq!(words.len(), 5);
+        assert!(words.iter().all(|word| word.width == 80));
+        assert_eq!(words[0].left, 100);
+        assert_eq!(words[4].left, 420);
+    }
+
+    #[test]
+    fn blank_fixed_field_stays_blank_and_prose_is_not_split_as_fields() {
+        let line = "-2.176790819D-09 1.020805902D-12                 2.644431827D+04 1.650021856D+01";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields[2].2, "2.644431827D+04");
+        assert!(fixed_width_fortran_fields("ALH   Gurvich,1996a pt1 p139 pt2 p106.", true).is_none());
+        assert!(fixed_width_fortran_fields(line, false).is_none());
     }
 }

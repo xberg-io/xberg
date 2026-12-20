@@ -12,8 +12,9 @@ w<sub>0</sub> = 2b7e1516 w<sub>1</sub> = 28aed2a6 w<sub>2</sub> = abf71588 w<sub
 
 $w&#91;i&#93; = i$ (dec) temp After ROTWORD() After SUBWORD() Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]
 
-| 4 | 09cf4f3c | cf4f3c09 | 8a84eb01 | 01000000 | 8b84eb01 | 2b7e1516 | a0fafe17 |
+|  |  |  |  |  |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 09cf4f3c | cf4f3c09 | 8a84eb01 | 01000000 | 8b84eb01 | 2b7e1516 | a0fafe17 |
 | 5 | a0fafe17 |  |  |  |  | 28aed2a6 | 88542cb1 |
 | 6 | 88542cb1 |  |  |  |  | abf71588 | 23a33939 |
 | 7 | 23a33939 |  |  |  |  | 09cf4f3c | 2a6c7605 |
@@ -31,7 +32,8 @@ $w&#91;i&#93; = i$ (dec) temp After ROTWORD() After SUBWORD() Rcon[i/Nk] After w
 | 19 | b671253b |  |  |  |  | 6d7a883b | db0bad00 |
 | 20 | db0bad00 | 0bad00db | 2b9563b9 | 10000000 | 3b9563b9 | ef44a541 | d4d1c6f8 |
 
-| 21 | d4d1c6f8 | a8525b7f 7c839d87 |
+|  |  |  |
 | --- | --- | --- |
+| 21 | d4d1c6f8 | a8525b7f 7c839d87 |
 | 22 | 7c839d87 | b671253b caf2b8bc |
 | 23 | caf2b8bc | db0bad00 11f915bc |

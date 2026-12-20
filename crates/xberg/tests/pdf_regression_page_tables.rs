@@ -183,10 +183,76 @@ fn nist_conversion_table_keeps_script_markup_in_cells() {
     let Some(tables) = page_tables(stem) else {
         return;
     };
+    assert!(!tables[0].has_header, "{stem}: first data row promoted to a header");
     let markdown = describe(&tables);
+    assert!(
+        markdown.contains("m<sup>2</sup>"),
+        "{stem}: superscript lost:\n{markdown}"
+    );
     assert!(
         markdown.contains("Btu<sub>IT</sub>"),
         "{stem}: subscript lost:\n{markdown}"
     );
     assert!(!markdown.contains("IT IT"), "{stem}: stray script row:\n{markdown}");
+    assert!(
+        markdown.lines().next().is_some_and(|line| line == "|  |  |"),
+        "{stem}: first conversion row is the header:\n{markdown}"
+    );
+}
+
+#[test]
+fn nasa_fixed_width_fields_split_into_five_cells_per_coefficient_row() {
+    for stem in [
+        "nasa-tp-2002-211556-p57",
+        "nasa-tp-2002-211556-p59",
+        "nasa-tp-2002-211556-p61",
+        "nasa-tp-2002-211556-p67",
+        "nasa-tp-2002-211556-p69",
+        "nasa-tp-2002-211556-p73",
+        "nasa-tp-2002-211556-p129",
+        "nasa-tp-2002-211556-p145",
+        "nasa-tp-2002-211556-p243",
+        "nasa-tp-2002-211556-p247",
+    ] {
+        let Some(tables) = page_tables(stem) else {
+            continue;
+        };
+        assert!(!tables.is_empty(), "{stem}: no table");
+        for table in &tables {
+            assert!(
+                table.cells.iter().all(|row| row.len() == 5),
+                "{stem}: not five fields per row:\n{}",
+                describe(&tables)
+            );
+        }
+    }
+    let stem = "nasa-tp-2002-211556-p57";
+    let Some(tables) = page_tables(stem) else {
+        return;
+    };
+    let cells = &tables[0].cells;
+    assert!(
+        cells.iter().any(|row| trimmed(row)
+            == [
+                "-3.759114030D+04",
+                "5.089002230D+02",
+                "1.128086896D+00",
+                "3.988660910D-03",
+                "-2.150790303D-07",
+            ]),
+        "{stem}: packed coefficient fields did not split:\n{}",
+        describe(&tables)
+    );
+    assert!(
+        cells.iter().any(|row| trimmed(row)
+            == [
+                "-2.176790819D-09",
+                "1.020805902D-12",
+                "",
+                "2.644431827D+04",
+                "1.650021856D+01",
+            ]),
+        "{stem}: blank fixed field not kept:\n{}",
+        describe(&tables)
+    );
 }

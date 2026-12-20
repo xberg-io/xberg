@@ -6,8 +6,9 @@ The multipliers, that is, the quotients obtained by dividing 12 by 4, 3, and 12,
 
 Hence the sum of the fractions equals
 
-| 9a − 12b | 8a − 4b + 4c | a − 4c |
+|  |  |  |
 | --- | --- | --- |
+| 9a − 12b | 8a − 4b + 4c | a − 4c |
 |  |  | + |
 | 12 | 12 | 12 |
 | 9a − 12b − 8a + 4b − 4c + a − 4c |  |  |

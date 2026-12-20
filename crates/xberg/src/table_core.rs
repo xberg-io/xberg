@@ -165,8 +165,8 @@ pub(crate) struct ColumnTrack {
 }
 
 impl ColumnTrack {
-    /// A column anchored on `left`, for the direct-assignment test seam that has only a position.
-    #[cfg(test)]
+    /// A column anchored on `left`, for the direct-assignment seam and fixed-width fields that
+    /// carry only a left position.
     fn left_aligned(left: u32) -> Self {
         Self {
             left,
@@ -895,7 +895,10 @@ fn adopt_small_row_neighbours<'a>(rows: &mut [Vec<&'a HocrWord>], median_height:
                     continue;
                 }
                 for &base in other_row {
-                    if base.height <= word.height || base.left > word.left {
+                    if base.height <= word.height
+                        || base.left > word.left
+                        || !base.text.trim_end().ends_with(char::is_alphabetic)
+                    {
                         continue;
                     }
                     let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
@@ -1262,6 +1265,32 @@ pub(crate) fn reconstruct_table_with_columns(
     row_threshold_ratio: f64,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
     reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false, false)
+}
+
+/// [`reconstruct_table_with_columns`] with the column tracks fixed by the caller, as for a
+/// monospaced Fortran fixed-width record whose field boundaries are known from its character grid.
+pub(crate) fn reconstruct_table_with_fixed_columns(
+    words: &[HocrWord],
+    columns: &[u32],
+    row_threshold_ratio: f64,
+) -> (Vec<Vec<String>>, Vec<u32>) {
+    if words.is_empty() || columns.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let median_height = median_word_height(words);
+    let (row_positions, stacked_header) =
+        collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
+    let groups = group_words_into_cell_tokens(words, &row_positions, false, false);
+    let tracks: Vec<ColumnTrack> = columns.iter().copied().map(ColumnTrack::left_aligned).collect();
+    let result = assign_grouped_words_to_cells(&groups, &row_positions, median_height, &tracks, stacked_header);
+    let non_empty_cols = non_empty_column_mask(&result);
+    let kept: Vec<u32> = columns
+        .iter()
+        .zip(non_empty_cols.iter())
+        .filter(|&(_, &keep)| keep)
+        .map(|(&left, _)| left)
+        .collect();
+    (remove_empty_rows_and_columns(result), kept)
 }
 
 /// [`reconstruct_table_with_columns`] for a table read in a turned page's upright frame: a
