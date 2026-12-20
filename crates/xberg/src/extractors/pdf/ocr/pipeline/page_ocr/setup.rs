@@ -145,14 +145,6 @@ pub(super) async fn prepare<'a>(
         not(target_arch = "wasm32")
     ))]
     let tall_ordered_primary = None;
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    let force_khmer_retry = content.is_some()
-        && detached_page.is_none()
-        && !has_layout_detections
-        && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
-        && forced_khmer_retry_allowed(config, base_ocr_config);
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    let forced_khmer_supplements = ahash::AHashMap::new();
     let backend_confidence_semantics = backend.capabilities().confidence_semantics;
     // Owned up front: the per-page summaries below outlive the borrow-heavy OCR loop, and
     // the backend that actually produced a page is part of what `ocr_confidence` reports. ~keep
@@ -710,10 +702,6 @@ pub(super) async fn prepare<'a>(
             not(target_arch = "wasm32")
         ))]
         tall_ordered_primary,
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        force_khmer_retry,
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        forced_khmer_supplements,
         preprocessing_render_dpi,
         capture_rasters,
         #[cfg(feature = "pdf")]
