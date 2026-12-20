@@ -679,12 +679,12 @@ fn an_identity_process_ink_devicen_jpeg_passes_through() {
 }
 
 /// A one-page PDF painting `/Im0` once. Object 5 is `/Im0`; the rest of `images` follow from 6.
-fn painted_images_pdf(images: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn painted_images_pdf(images: &[(&str, &[u8])]) -> Vec<u8> {
     painted_pdf(b"q 100 0 0 100 0 0 cm /Im0 Do Q", "/Im0 5 0 R", images)
 }
 
 /// A one-page PDF running `content` with `xobjects` in its resources. Object 5 and up are `images`.
-fn painted_pdf(content: &[u8], xobjects: &str, images: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn painted_pdf(content: &[u8], xobjects: &str, images: &[(&str, &[u8])]) -> Vec<u8> {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -718,7 +718,7 @@ fn painted_pdf(content: &[u8], xobjects: &str, images: &[(&str, &[u8])]) -> Vec<
     pdf
 }
 
-fn image_dict(width: u32, height: u32, color_space: &str, extra: &str) -> String {
+pub(super) fn image_dict(width: u32, height: u32, color_space: &str, extra: &str) -> String {
     format!(
         "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /{color_space} \
          /BitsPerComponent 8 {extra}"
@@ -735,7 +735,7 @@ fn extract_both_paths(pdf: &[u8], limit: u32) -> [Vec<crate::types::ExtractedIma
     })
 }
 
-const RGB_2X2: [u8; 12] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 8, 7];
+pub(super) const RGB_2X2: [u8; 12] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 8, 7];
 
 #[test]
 fn soft_mask_becomes_the_alpha_of_its_image_and_is_not_returned_on_its_own() {

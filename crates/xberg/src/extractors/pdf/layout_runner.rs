@@ -2954,6 +2954,45 @@ mod tests {
         assert!(!rendered[0].run_inference, "gated page must stay out of the ONNX batch");
     }
 
+    #[test]
+    fn skip_render_keep_rasters_does_not_render_a_gated_page() {
+        let bytes = rotated_pdf(false, 90);
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let decisions = vec![gate_decision(false)];
+        let budget = RenderBudget {
+            security_limits: &crate::extractors::security::SecurityLimits::default(),
+            images_config: None,
+        };
+
+        let skipped = render_layout_chunk(
+            &doc,
+            &[0],
+            0,
+            1,
+            Some(&decisions),
+            GatedPageHandling::SkipRenderKeepRasters,
+            budget,
+        );
+        assert!(skipped[0].image.is_none(), "gated page must not render");
+        assert!(
+            skipped[0].raster_dpi.is_none(),
+            "gated page must not supply a raster DPI"
+        );
+        assert!(!skipped[0].run_inference);
+
+        let rendered = render_layout_chunk(
+            &doc,
+            &[0],
+            0,
+            1,
+            Some(&decisions),
+            GatedPageHandling::RenderWithoutInference,
+            budget,
+        );
+        assert!(rendered[0].image.is_some(), "OCR-path gated page must still render");
+        assert!(!rendered[0].run_inference, "gated page must stay out of the ONNX batch");
+    }
+
     // `feature = "ocr"` exactly, not `any(ocr, ocr-pipeline)`: the standalone
     // arm calls `render_selected_pages_for_ocr`, which is `ocr`-gated.
     #[cfg(feature = "ocr")]
