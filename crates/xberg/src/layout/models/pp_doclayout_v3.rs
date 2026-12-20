@@ -56,7 +56,7 @@ use crate::layout::models::LayoutModel;
 use crate::layout::types::{BBox, LayoutClass, LayoutDetection};
 
 mod output;
-mod preprocessing;
+pub(crate) mod preprocessing;
 
 type InputTensors = (Array4<f32>, Array2<f32>, Array2<f32>);
 
@@ -143,7 +143,7 @@ impl PpDocLayoutV3Model {
     /// [`LayoutClass::Footnote`]. `algorithm` (1) is a code-like listing and maps
     /// to [`LayoutClass::Code`]. This keeps PP-DocLayout-V3 consistent with
     /// RT-DETR's mapping for the classes both taxonomies share (#178).
-    fn class_from_id(id: i64) -> Option<LayoutClass> {
+    pub(super) fn class_from_id(id: i64) -> Option<LayoutClass> {
         match id {
             1 => Some(LayoutClass::Code),
             3 => Some(LayoutClass::Chart),

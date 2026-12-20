@@ -945,6 +945,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_pages: &[],
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
@@ -952,6 +953,45 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 
         assert_eq!(images.is_some(), reused);
         assert_eq!(detections.is_some(), reused);
+    }
+}
+
+/// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (degraded_pages, reused) in [(&[][..], true), (&[0][..], false)] {
+        let config = ExtractionConfig::default();
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                degraded_pages,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused, "degraded_pages={degraded_pages:?}");
+        assert_eq!(detections.is_some(), reused, "degraded_pages={degraded_pages:?}");
     }
 }
 
@@ -1025,7 +1065,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     let withhold = |rotations: &[u32]| -> Option<PageLayout> {
         let (images, detections, mut hints) = layout(rotations.len());
         let (images, detections, _) =
-            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations)?;
+            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations, &[])?;
         Some((images.expect("rasters"), detections.expect("detections"), hints))
     };
 
@@ -1068,6 +1108,63 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     );
 }
 
+/// A page rendered without an over-budget image holds blank where that image was: its crops must not
+/// reach a table, formula or region reader, while the pages that rendered whole keep their layout.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+#[test]
+fn image_omitted_pages_are_withheld_from_native_layout_readers() {
+    use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+    use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+    let picture = LayoutDetection::new(LayoutClass::Picture, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
+    let hint = LayoutHint {
+        class_name: LayoutHintClass::Picture,
+        confidence: 0.9,
+        left: 7.0,
+        bottom: 600.0,
+        right: 590.0,
+        top: 760.0,
+    };
+    let inputs = || {
+        (
+            Some(vec![
+                std::sync::Arc::new(image::RgbImage::from_pixel(
+                    200,
+                    300,
+                    image::Rgb([9; 3])
+                ));
+                2
+            ]),
+            Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
+            None,
+        )
+    };
+
+    let mut hints = vec![vec![hint.clone()], vec![hint.clone()]];
+    let (images, detections, _) =
+        native_routing::usable_native_layout_inputs(inputs(), Some(&mut hints), &[0, 0], &[1])
+            .expect("the whole page keeps its layout");
+    let (images, detections) = (images.expect("rasters"), detections.expect("detections"));
+    assert_eq!(*images[0], image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])));
+    assert_eq!(detections[0].detections.len(), 1);
+    assert_eq!(hints[0].len(), 1);
+    assert_eq!(*images[1], layout_runner::render_failure_placeholder());
+    assert!(
+        detections[1].detections.is_empty(),
+        "no region is cropped from the degraded raster"
+    );
+    assert!(hints[1].is_empty());
+
+    assert!(
+        native_routing::usable_native_layout_inputs(inputs(), None, &[0, 0], &[0, 1]).is_none(),
+        "a document whose every page is degraded restores nothing"
+    );
+}
+
 /// The kept native pages leave the withholding with the provider their layout run ended on.
 #[cfg(all(
     feature = "pdf",
@@ -1097,6 +1194,7 @@ fn withheld_native_layout_keeps_the_provider_of_its_layout_run() {
         ),
         None,
         &[90, 0],
+        &[],
     );
 
     let (_, _, acceleration) = kept.expect("the unrotated page keeps its layout");
@@ -1153,6 +1251,7 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
             detections: &mut detections,
             acceleration_override: &mut acceleration,
             rendered_pages: &mut rendered_pages,
+            degraded_pages: &[],
             native_only: &mut native_only,
         },
     );
@@ -1198,6 +1297,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
         detections: &mut detections,
         acceleration_override: &mut acceleration,
         rendered_pages: &mut rendered_pages,
+        degraded_pages: &[],
         native_only: &mut native_only,
     };
 
@@ -3401,7 +3501,7 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
     assert_eq!((typed[0].origin_x, typed[0].origin_y), (10.0, -100.0));
     assert_eq!((typed[0].width, typed[0].height), (612.0, 792.0));
     assert_eq!(
-        serde_json::to_value(&typed[0]).expect("typed frame serializes"),
+        serde_json::to_value(typed[0]).expect("typed frame serializes"),
         *frame,
         "the typed field and the additional key must carry the same record"
     );
@@ -3930,6 +4030,7 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
         page_width: 4,
         page_height: 3,
         detections: Vec::new(),
+        deformation: None,
     }];
 
     let (images, detections) = prepare_ocr_layout_inputs(vec![std::sync::Arc::new(image)], detections);
@@ -3953,11 +4054,13 @@ fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
             page_width: 4,
             page_height: 3,
             detections: Vec::new(),
+            deformation: None,
         },
         crate::layout::DetectionResult {
             page_width: 16,
             page_height: 12,
             detections: Vec::new(),
+            deformation: None,
         },
     ];
 
@@ -11472,6 +11575,7 @@ mod formula_provider_and_warnings {
             page_width: 1000,
             page_height: 1300,
             detections: vec![region(100.0), region(300.0)],
+            deformation: None,
         };
         (
             vec![std::sync::Arc::new(image::RgbImage::from_pixel(
@@ -12182,6 +12286,37 @@ fn formula_model_counts_only_where_formula_recognition_is_compiled_in() {
 
 const OBJECT_STREAM_PDF: &[u8] = include_bytes!("../../../tests/fixtures/pdf/encrypted_objstm_three_pages.pdf");
 
+/// A three-page PDF whose page tree sits in encrypted object streams with an empty user
+/// password, so counting it still requires authenticating with the empty password.
+fn empty_user_object_stream_pdf() -> Vec<u8> {
+    use base64::Engine as _;
+    const BASE64: &str = concat!(
+        "JVBERi0xLjcKJb/3ov4KMSAwIG9iago8PCAvRXh0ZW5zaW9ucyA8PCAvQURCRSA8PCAvQmFzZVZlcnNpb24gLzEuNyAvRXh0ZW5z",
+        "aW9uTGV2ZWwgOCA+PiA+PiAvUGFnZXMgMyAwIFIgL1R5cGUgL0NhdGFsb2cgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL09i",
+        "alN0bSAvTGVuZ3RoIDE5MiAvRmlsdGVyIC9GbGF0ZURlY29kZSAvTiA0IC9GaXJzdCAyMSA+PgpzdHJlYW0Krztrxo5UIiFwwvhs",
+        "qff+SfFumQjtfvg707U603f0H7ruRWmnffTeDEgnE7b75cEURqPwvIFd8VdbmX/DNpGXJYCxgKWi0MRz2OMVTbIUf8c+kog11Kgd",
+        "gYBqlweWEIWqSV1mL5c9rJJU3+G6vPIejWM7kGrCLOVHjeIaoW7eoRn9xFkyQG5XmKpn2g5sTJNJFM5nRO4Ie9eh7bvwDA4qhr5D",
+        "hAZR7UFyhWi88HK0kZVg2dyYdZpaVCLW3m94PtxMZW5kc3RyZWFtCmVuZG9iago3IDAgb2JqCjw8IC9GaWx0ZXIgL0ZsYXRlRGVj",
+        "b2RlIC9MZW5ndGggODAgPj4Kc3RyZWFtCpku9MzrTq89qhlMg242Wt7ZGbHaDWFuYHwCB7yTthGQB/V3XwMgqRb2FHHH0NBFqwAV",
+        "Us62SdfUsyae5DeYrIig+ziWZdO/ZswbKXFvCpiCZW5kc3RyZWFtCmVuZG9iago4IDAgb2JqCjw8IC9DRiA8PCAvU3RkQ0YgPDwg",
+        "L0F1dGhFdmVudCAvRG9jT3BlbiAvQ0ZNIC9BRVNWMyAvTGVuZ3RoIDMyID4+ID4+IC9GaWx0ZXIgL1N0YW5kYXJkIC9MZW5ndGgg",
+        "MjU2IC9PIDw3ZjhiYWQyMjA4ZTVjNWZhMTQ3NTUyNTUyZDc5N2IyMjdiNjA2YjlhMDUzNmE3ZDQxMTk1YjMzYjU4ZTkzNjQ2OTEw",
+        "ZGVhNzA2YjY5YzZmYjZiNmZkMWVjMWUxOTVkNzA+IC9PRSA8YzgwYTE1NWE2ZDQ1ZjI3ZDhjNGIzODUyODdmNjEwMzNiNDA0OTdi",
+        "MmNkZjFjY2I1ZDFlOWQ4YWU4MzVlMTE2Mj4gL1AgLTQgL1Blcm1zIDxjMmIzOWI1OGJjMmE2MTY1OWI3YzgwNWJmNTBmYjQxNz4g",
+        "L1IgNiAvU3RtRiAvU3RkQ0YgL1N0ckYgL1N0ZENGIC9VIDwzZjFmM2Y0ZTY2M2JiNGZjNjM3ZjZkZjUzMmI3NmZmZjc4NWU2MTgy",
+        "ZWY2NGUyNmMzZjRmOTIyNmJmNWY2NjJkMThmMDE1ZTE0MTBlYmJlMGIyM2MzOTU0YzM3YzY1YWY+IC9VRSA8Nzg3ZDE0MTNlZDA3",
+        "ZTY5ZGIwYjFlMzBlOTQ3ODEwODk5NjY2YTg5N2IyNDJiYWQwZmQyN2Y3NTY0NDBmZmZlYz4gL1YgNSA+PgplbmRvYmoKOSAwIG9i",
+        "ago8PCAvVHlwZSAvWFJlZiAvTGVuZ3RoIDQyIC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9EZWNvZGVQYXJtcyA8PCAvQ29sdW1ucyA0",
+        "IC9QcmVkaWN0b3IgMTIgPj4gL1cgWyAxIDIgMSBdIC9Sb290IDEgMCBSIC9TaXplIDEwIC9JRCBbPGYzZjIxZWFkNzEzZTg3YzFj",
+        "MGJkYTM3OTE1N2FiZDQ1Pjw0MzJiMzA5MWUzMmM3MGUzNDBjZDRhNGI1MTVhN2JlYj5dIC9FbmNyeXB0IDggMCBSID4+CnN0cmVh",
+        "bQp4nGNiAAImRgZ+BiYGhmIQqwHEYmBEIv4zLvnLxMA4DSjBpMwAAEr2BHkKZW5kc3RyZWFtCmVuZG9iagpzdGFydHhyZWYKMTEx",
+        "OQolJUVPRgo=",
+    );
+    base64::engine::general_purpose::STANDARD
+        .decode(BASE64)
+        .expect("the empty-user-password object-stream fixture is valid base64")
+}
+
 fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> ExtractionConfig {
     ExtractionConfig {
         security_limits: Some(crate::extractors::security::SecurityLimits {
@@ -12202,7 +12337,7 @@ fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> Extr
 #[cfg(feature = "pdf")]
 fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
     let source = PdfSource::Borrowed(OBJECT_STREAM_PDF);
-    let with_password = page_limited_config(2, Some(vec!["secret".to_string()]));
+    let with_password = page_limited_config(2, Some(vec!["wrong".to_string(), "secret".to_string()]));
     assert_eq!(native_page_count(&source, &with_password), Some(3));
     let error = enforce_page_limit(&source, &with_password).expect_err("3 pages exceed max_pages 2");
     assert!(error.to_string().contains("too many pages"), "{error}");
@@ -12213,6 +12348,68 @@ fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
         )
         .is_ok()
     );
+    let empty_password = empty_user_object_stream_pdf();
+    let empty_source = PdfSource::Borrowed(&empty_password);
+    let no_passwords = page_limited_config(2, None);
+    assert_eq!(native_page_count(&empty_source, &no_passwords), Some(3));
+    let error = enforce_page_limit(&empty_source, &no_passwords).expect_err("3 pages exceed max_pages 2");
+    assert!(error.to_string().contains("too many pages"), "{error}");
+}
+
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+#[test]
+fn the_reopen_helper_authenticates_an_empty_user_password_without_a_configured_password() {
+    let content = bytes::Bytes::from(empty_user_object_stream_pdf());
+    let document = crate::pdf::native::PdfReopen {
+        passwords: Vec::new(),
+        page_limit: None,
+    }
+    .open(content)
+    .expect("the empty user password authenticates");
+    assert_eq!(document.page_count().expect("the page tree reads"), 3);
+}
+
+/// Explicit layout-page selection counts the encrypted object-stream page tree with the
+/// configured passwords before it extracts or enforces `max_pages`.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[tokio::test]
+async fn layout_page_selection_counts_a_user_password_object_stream_pdf_with_configured_passwords() {
+    use crate::core::layout_pages::{LayoutPageSelection, LayoutPagesExtractor};
+    let selection = LayoutPageSelection::new(vec![3]);
+    let extractor = PdfExtractor::new();
+    let config = |passwords| ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        pdf_options: Some(crate::core::config::PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let document = extractor
+        .extract_with_layout_pages(
+            OBJECT_STREAM_PDF,
+            "application/pdf",
+            &config(Some(vec!["wrong".to_string(), "secret".to_string()])),
+            &selection,
+        )
+        .await
+        .expect("the configured password counts all three pages");
+    assert!(
+        !document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("outside the 1-based range")),
+        "page 3 is inside the counted three-page range"
+    );
+    let error = extractor
+        .extract_with_layout_pages(OBJECT_STREAM_PDF, "application/pdf", &config(None), &selection)
+        .await
+        .expect_err("without the password the encrypted page tree cannot be counted");
+    assert!(error.to_string().contains("unable to count PDF pages"), "{error}");
 }
 
 /// A page count nothing can read fails the limit instead of skipping it.
@@ -12247,12 +12444,61 @@ async fn a_pdf_extraction_refuses_a_deskewing_ocr_backend_before_reading_the_fil
 
     let refused = extract(config("sceptre", serde_json::json!({ "deskew": true }))).await;
     let refused_with_paddle = extract(config("paddle-ocr", serde_json::json!({ "deskew": true }))).await;
+    let refused_with_alias = extract(config("paddleocr", serde_json::json!({ "deskew": true }))).await;
     let allowed = extract(config("sceptre", serde_json::json!({ "deskew": false }))).await;
 
-    for error in [refused, refused_with_paddle] {
+    for error in [refused, refused_with_paddle, refused_with_alias] {
         let message = error.expect_err("deskew must be refused for PDF input").to_string();
         assert!(message.contains("deskew is not supported for PDF input"), "{message}");
     }
     let message = allowed.expect_err("not a pdf").to_string();
     assert!(!message.contains("deskew"), "{message}");
+}
+
+/// #4577: the deskew refusal depends on the OCR route that runs, not on a backend name
+/// sitting in the configuration while OCR is off or another pipeline runs.
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+#[tokio::test]
+async fn a_pdf_extraction_does_not_refuse_deskew_when_the_ocr_route_never_reads_it() {
+    let on = serde_json::json!({ "deskew": true });
+    let configs = [
+        serde_json::json!({ "ocr": { "enabled": false, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "disable_ocr": true, "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "ocr_mode": { "mode": "disabled" }, "ocr": { "enabled": true, "backend": "sceptre", "backend_options": on } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on,
+            "pipeline": { "stages": [ { "backend": "tesseract", "priority": 100 } ] } } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "tesseract", "backend_options": on } }),
+    ];
+    for (index, value) in configs.into_iter().enumerate() {
+        let config: ExtractionConfig = serde_json::from_value(value).unwrap();
+        let error = PdfExtractor::new()
+            .extract_content(b"not a pdf", "application/pdf", &config)
+            .await
+            .expect_err("non-PDF input must fail to parse");
+        assert!(
+            matches!(error, crate::XbergError::Parsing { .. }),
+            "config {} must reach the parser: {error}",
+            index + 1
+        );
+        assert!(
+            !error.to_string().contains("deskew is not supported"),
+            "config {} must not refuse deskew: {error}",
+            index + 1
+        );
+    }
+}
+
+/// The colour and font of a text run are read only when the document structure is built. A flat
+/// extraction output is the same either way, so the output cannot pin the gate: this does.
+#[cfg(feature = "pdf")]
+#[test]
+fn extracts_text_style_follows_include_document_structure() {
+    let flat = ExtractionConfig::default();
+    assert!(!flat.include_document_structure);
+    assert!(!extracts_text_style(&flat));
+    let structured = ExtractionConfig {
+        include_document_structure: true,
+        ..ExtractionConfig::default()
+    };
+    assert!(extracts_text_style(&structured));
 }

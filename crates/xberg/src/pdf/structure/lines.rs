@@ -293,6 +293,29 @@ pub(super) fn segments_need_space(
     next_seg: &SegmentData,
     next_word: &str,
 ) -> bool {
+    segments_need_space_with(prev_seg, prev_word, next_seg, next_word, None)
+}
+
+/// The spacing between two pieces known to sit on the same visual line (two segments of one
+/// [`PdfLine`]), including raised note numbers and superscripts. A raised piece changes the
+/// baseline but not the line, so its geometry is still meaningful and it never reads as a line
+/// wrap.
+pub(super) fn same_line_segments_need_space(
+    prev_seg: &SegmentData,
+    prev_word: &str,
+    next_seg: &SegmentData,
+    next_word: &str,
+) -> bool {
+    segments_need_space_with(prev_seg, prev_word, next_seg, next_word, Some(true))
+}
+
+fn segments_need_space_with(
+    prev_seg: &SegmentData,
+    prev_word: &str,
+    next_seg: &SegmentData,
+    next_word: &str,
+    same_line_override: Option<bool>,
+) -> bool {
     if !needs_space_between(prev_word, next_word) {
         return false;
     }
@@ -320,8 +343,10 @@ pub(super) fn segments_need_space(
         return true;
     }
 
-    let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
-    let same_line = (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5;
+    let same_line = same_line_override.unwrap_or_else(|| {
+        let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
+        (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5
+    });
     if !same_line {
         return true;
     }
@@ -420,6 +445,7 @@ mod tests {
             heading_text: None,
             ink_extent: None,
             text_style: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

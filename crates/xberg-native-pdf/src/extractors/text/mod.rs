@@ -1834,6 +1834,8 @@ struct TjBuffer {
     cmsy_v_slot: bool,
     /// Accumulated Unicode text
     unicode: String,
+    /// Byte offsets in `unicode` of spaces synthesized from positioning rather than decoded.
+    inferred_space_offsets: Vec<usize>,
     /// Text matrix at the start of this buffer
     start_matrix: Matrix,
     /// Font name when buffer started
@@ -2116,6 +2118,7 @@ impl TjBuffer {
         Self {
             cmsy_v_slot: false,
             unicode: String::new(),
+            inferred_space_offsets: Vec::new(),
             start_matrix: state.text_matrix,
             font_name: state.font_name.clone(),
             fill_color_rgb: state.fill_color_rgb,
@@ -2352,6 +2355,15 @@ impl TjBuffer {
         self.tm_extension
             .filter(|mark| mark.text_len == self.unicode.len())
             .map(|mark| mark.width_before)
+    }
+
+    /// Push a space the extractor inferred from positioning, recording its provenance.
+    fn push_inferred_space(&mut self) {
+        let offset = self.unicode.len();
+        self.unicode.push(' ');
+        if let Err(index) = self.inferred_space_offsets.binary_search(&offset) {
+            self.inferred_space_offsets.insert(index, offset);
+        }
     }
 
     /// Check if the buffer is empty.

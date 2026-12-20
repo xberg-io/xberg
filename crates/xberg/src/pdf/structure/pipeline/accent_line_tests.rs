@@ -27,6 +27,7 @@ fn seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         heading_text: None,
         ink_extent: None,
         text_style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

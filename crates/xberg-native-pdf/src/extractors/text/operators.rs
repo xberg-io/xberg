@@ -181,7 +181,7 @@ impl<'doc> TextExtractor<'doc> {
                                         raw_gap,
                                         cell_pitch
                                     );
-                                    buffer.unicode.push(' ');
+                                    buffer.push_inferred_space();
                                     buffer.char_widths.push(raw_gap);
                                 }
                             }

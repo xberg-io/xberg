@@ -562,7 +562,9 @@ impl PdfDocument {
     /// `None` when `/Filter` is already direct, or is a reference to an object that is no name,
     /// array or null; otherwise a copy of the stream with the references in that entry resolved.
     /// The filter decoders read names only and treat a reference as no filter, which hands the
-    /// encoded bytes on as if they were the content.
+    /// encoded bytes on as if they were the content. A member that resolves to an integer,
+    /// dictionary or stream is left for the decoder to read as no filter, as a direct member and
+    /// the top level are; only a member that resolves to an array refuses the stream.
     fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
@@ -601,7 +603,7 @@ impl PdfDocument {
                         Err(Error::ObjectNotFound(..)) => Arc::new(Object::Null),
                         Err(error) => return Err(error),
                     };
-                    if !matches!(member.as_ref(), Object::Name(_) | Object::Null) {
+                    if matches!(member.as_ref(), Object::Array(_)) {
                         return Err(Error::Decode("invalid indirect filter entry".into()));
                     }
                     resolved.push(member.as_ref().clone());

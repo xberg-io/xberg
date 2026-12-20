@@ -17,7 +17,7 @@ pub(crate) mod time_limit;
 #[allow(unused_imports)]
 pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages};
 #[allow(unused_imports)]
-pub(crate) use file::{extract_file, has_tokenizer_failure_warning};
+pub(crate) use file::extract_file;
 
 #[cfg(all(
     test,

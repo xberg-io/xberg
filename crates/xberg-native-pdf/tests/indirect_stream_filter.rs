@@ -165,6 +165,42 @@ fn filter_reference_to_null_leaves_the_content_undecoded() {
     assert_eq!(page_text(pdf_with_plain_content("6 0 R", "null")), "Indirect filter");
 }
 
+fn content_words(filter: &str, extra: &str) -> usize {
+    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
+    let pdf = build_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Filter {filter} /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        extra.to_string(),
+    ]);
+    PdfDocument::from_bytes(pdf)
+        .ok()
+        .and_then(|document| document.extract_text(0).ok())
+        .map_or(0, |text| text.split_whitespace().count())
+}
+
+#[test]
+fn filter_member_kinds_are_read_as_no_filter() {
+    let stream = "<< /Length 0 >>\nstream\n\nendstream";
+    for (filter, extra) in [
+        ("6 0 R", "42"),
+        ("[6 0 R]", "42"),
+        ("[6 0 R]", "<< /A 1 >>"),
+        ("[6 0 R]", stream),
+        ("[6 0 R]", "null"),
+        ("[42]", "null"),
+    ] {
+        assert_eq!(
+            content_words(filter, extra),
+            2,
+            "/Filter {filter} with object 6 {extra}"
+        );
+    }
+}
+
 #[test]
 fn filter_reference_to_an_integer_is_read_as_no_filter() {
     assert_eq!(page_text(pdf_with_plain_content("6 0 R", "7")), "Indirect filter");

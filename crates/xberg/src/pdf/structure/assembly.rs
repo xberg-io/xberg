@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey};
 
 use super::lines::{
-    crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, segments_need_space,
+    needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_need_space, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
 use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
@@ -153,7 +153,9 @@ fn assemble_pages_with_inline_math(
     }
 
     let mut has_emitted_content = false;
-    for (page_idx, paragraphs) in pages.iter().enumerate() {
+    for (page_idx, page_paragraphs) in pages.iter().enumerate() {
+        let merged_paragraphs = merge_split_line_paragraphs(page_paragraphs, hyphen_witnesses);
+        let paragraphs = merged_paragraphs.as_ref();
         let page_num = Some((page_idx + 1) as u32);
         let page_tables = tables_by_page.remove(&((page_idx + 1) as u32));
 
@@ -273,6 +275,8 @@ fn assemble_page_elements(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     image_boxes: &[crate::types::BoundingBox],
 ) -> (Vec<ParagraphElementPosition>, u32) {
+    let merged_paragraphs = merge_split_line_paragraphs(paragraphs, hyphen_witnesses);
+    let paragraphs = merged_paragraphs.as_ref();
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
@@ -1350,6 +1354,8 @@ fn assemble_page_elements_with_tables(
     image_boxes: &[crate::types::BoundingBox],
     turned: Option<f32>,
 ) -> (Vec<ParagraphElementPosition>, u32) {
+    let merged_paragraphs = merge_split_line_paragraphs(paragraphs, hyphen_witnesses);
+    let paragraphs = merged_paragraphs.as_ref();
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
@@ -2542,29 +2548,39 @@ fn emit_caption_elements(
     }
 }
 
+#[derive(Clone, Copy)]
+enum SegmentRelation {
+    SameLine,
+    LineBreak,
+}
+
 fn annotated_segments_need_space(
     previous: &crate::pdf::hierarchy::SegmentData,
     previous_word: &str,
     next: &crate::pdf::hierarchy::SegmentData,
     next_word: &str,
     native_scripts: &[&crate::pdf::native::hierarchy::script_evidence::ScriptOwner],
-    starts_paragraph: bool,
+    previous_starts_line: bool,
+    relation: SegmentRelation,
 ) -> bool {
     if native_scripts.iter().any(|owner| owner.follows(previous, next)) {
         return false;
     }
     let explicit_space = previous.text.ends_with(char::is_whitespace) || next.text.starts_with(char::is_whitespace);
-    let script_boundary = starts_paragraph && raised_numeric_prefix_has_word_gap(previous, next);
+    let script_boundary = previous_starts_line && raised_numeric_prefix_has_word_gap(previous, next);
     if !explicit_space
         && !script_boundary
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
     }
-    segments_need_space(previous, previous_word, next, next_word)
+    match relation {
+        SegmentRelation::SameLine => same_line_segments_need_space(previous, previous_word, next, next_word),
+        SegmentRelation::LineBreak => segments_need_space(previous, previous_word, next, next_word),
+    }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct SegmentScript {
     kind: AnnotationKind,
     annotate: bool,
@@ -2725,14 +2741,54 @@ fn based_segment_script(
         })
 }
 
-fn finish_script_span(annotations: &mut Vec<TextAnnotation>, open: &mut Option<(usize, &AnnotationKind)>, end: usize) {
+fn finish_script_span(annotations: &mut Vec<TextAnnotation>, open: &mut Option<(usize, AnnotationKind)>, end: usize) {
     if let Some((start, kind)) = open.take().filter(|(start, _)| *start < end) {
         annotations.push(TextAnnotation {
             start: start as u32,
             end: end as u32,
-            kind: kind.clone(),
+            kind,
         });
     }
+}
+
+#[derive(Clone, PartialEq)]
+struct LineRunKey {
+    bold: bool,
+    italic: bool,
+    script: Option<AnnotationKind>,
+}
+
+struct ExtractedLine {
+    text: String,
+    annotations: Vec<TextAnnotation>,
+    glyph_offset: Option<usize>,
+    first_word: Option<(String, usize)>,
+    last_word: Option<(String, usize)>,
+    first_key: Option<LineRunKey>,
+    last_key: Option<LineRunKey>,
+    /// Colour and font annotations, kept out of `annotations` so that no caller that tests
+    /// `annotations` for emptiness, or rewrites text by them, sees a style.
+    styles: Vec<TextAnnotation>,
+}
+
+fn line_first_word(line: &PdfLine) -> Option<(String, usize)> {
+    line.segments.iter().enumerate().find_map(|(index, segment)| {
+        segment
+            .text
+            .split_whitespace()
+            .next()
+            .map(|word| (word.to_owned(), index))
+    })
+}
+
+fn line_last_word(line: &PdfLine) -> Option<(String, usize)> {
+    line.segments.iter().enumerate().rev().find_map(|(index, segment)| {
+        segment
+            .text
+            .split_whitespace()
+            .next_back()
+            .map(|word| (word.to_owned(), index))
+    })
 }
 
 /// The reserved `Custom` annotation name that carries a run's font.
@@ -2861,6 +2917,207 @@ pub(super) fn extract_text_and_annotations(
     extract_text_with_glyph_offset(para, hyphen_witnesses, None).0
 }
 
+fn extract_annotated_line(
+    segments: &[&crate::pdf::hierarchy::SegmentData],
+    scripts: &[Option<SegmentScript>],
+    native_scripts: &[&crate::pdf::native::hierarchy::script_evidence::ScriptOwner],
+    global_segment_offset: usize,
+    glyph_segment: Option<usize>,
+) -> ExtractedLine {
+    if segments.is_empty() {
+        return ExtractedLine {
+            text: String::new(),
+            annotations: Vec::new(),
+            glyph_offset: None,
+            first_word: None,
+            last_word: None,
+            first_key: None,
+            last_key: None,
+            styles: Vec::new(),
+        };
+    }
+
+    let script_at = |index: usize| scripts[index].clone();
+    let run_key = |index: usize| LineRunKey {
+        bold: segments[index].is_bold,
+        italic: segments[index].is_italic,
+        script: script_at(index).map(|script| script.kind),
+    };
+    let first_key = Some(run_key(0));
+    let last_key = Some(run_key(segments.len() - 1));
+
+    let mut text = String::new();
+    let mut annotations = Vec::new();
+    let mut styles = Vec::new();
+    let mut glyph_offset = None;
+    let mut i = 0;
+
+    while i < segments.len() {
+        let bold = segments[i].is_bold;
+        let italic = segments[i].is_italic;
+        let script = script_at(i).map(|script| script.kind);
+
+        let run_start = i;
+        let mut run_words = Vec::new();
+        while i < segments.len() && segments[i].is_bold == bold && segments[i].is_italic == italic {
+            let script_at_segment = script_at(i);
+            if script_at_segment.as_ref().map(|script| &script.kind) != script.as_ref() {
+                break;
+            }
+            let kind = script
+                .as_ref()
+                .filter(|_| script_at_segment.is_some_and(|script| script.annotate))
+                .cloned();
+            run_words.extend(segments[i].text.split_whitespace().map(|word| (word, i, kind.clone())));
+            i += 1;
+        }
+
+        if !text.is_empty() && !run_words.is_empty() {
+            let prev_seg_idx = run_start - 1;
+            let prev_seg = segments[prev_seg_idx];
+            let next_seg = segments[run_start];
+            let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
+            let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
+
+            if annotated_segments_need_space(
+                prev_seg,
+                prev_last,
+                next_seg,
+                next_first,
+                native_scripts,
+                prev_seg_idx == 0,
+                SegmentRelation::SameLine,
+            ) {
+                text.push(' ');
+            }
+        }
+
+        let span_start = text.len();
+
+        let mut script_span = None;
+        for wi in 0..run_words.len() {
+            let (word, seg_idx, script_kind) = &run_words[wi];
+            let previous_end = text.len();
+            if wi > 0 {
+                let (prev, prev_seg_idx, _) = &run_words[wi - 1];
+                if *prev_seg_idx == *seg_idx {
+                    if needs_space_between(prev, word) {
+                        text.push(' ');
+                    }
+                } else if annotated_segments_need_space(
+                    segments[*prev_seg_idx],
+                    prev,
+                    segments[*seg_idx],
+                    word,
+                    native_scripts,
+                    *prev_seg_idx == 0,
+                    SegmentRelation::SameLine,
+                ) {
+                    text.push(' ');
+                }
+            }
+            if let Some(kind) = script_kind {
+                script_span.get_or_insert((text.len(), kind.clone()));
+            } else {
+                finish_script_span(&mut annotations, &mut script_span, previous_end);
+            }
+            if glyph_segment == Some(global_segment_offset + *seg_idx) && *word == "V" {
+                glyph_offset = Some(text.len());
+            }
+            text.push_str(word);
+            push_word_styles(&mut styles, word, text.len() - word.len(), segments[*seg_idx]);
+        }
+
+        let span_end = text.len();
+        finish_script_span(&mut annotations, &mut script_span, span_end);
+
+        if span_start < span_end {
+            if bold {
+                annotations.push(TextAnnotation {
+                    start: span_start as u32,
+                    end: span_end as u32,
+                    kind: AnnotationKind::Bold,
+                });
+            }
+            if italic {
+                annotations.push(TextAnnotation {
+                    start: span_start as u32,
+                    end: span_end as u32,
+                    kind: AnnotationKind::Italic,
+                });
+            }
+        }
+    }
+
+    ExtractedLine {
+        first_word: line_first_word_owned(segments),
+        last_word: line_last_word_owned(segments),
+        text,
+        annotations,
+        glyph_offset,
+        first_key,
+        last_key,
+        styles,
+    }
+}
+
+fn line_first_word_owned(segments: &[&crate::pdf::hierarchy::SegmentData]) -> Option<(String, usize)> {
+    segments.iter().enumerate().find_map(|(index, segment)| {
+        segment
+            .text
+            .split_whitespace()
+            .next()
+            .map(|word| (word.to_owned(), index))
+    })
+}
+
+fn line_last_word_owned(segments: &[&crate::pdf::hierarchy::SegmentData]) -> Option<(String, usize)> {
+    segments.iter().enumerate().rev().find_map(|(index, segment)| {
+        segment
+            .text
+            .split_whitespace()
+            .next_back()
+            .map(|word| (word.to_owned(), index))
+    })
+}
+
+fn line_run_keys_continue(previous: Option<&LineRunKey>, next: Option<&LineRunKey>) -> bool {
+    matches!((previous, next), (Some(previous), Some(next))
+        if previous.bold == next.bold && previous.italic == next.italic && previous.script == next.script)
+}
+
+fn merge_boundary_annotations(
+    annotations: &mut Vec<TextAnnotation>,
+    next: &[TextAnnotation],
+    offset: usize,
+    previous_end: usize,
+    runs_continue: bool,
+) {
+    let mut shifted = Vec::with_capacity(next.len());
+    for annotation in next {
+        let start = annotation.start as usize + offset;
+        let end = annotation.end as usize + offset;
+        let mut merged = false;
+        if runs_continue && annotation.start == 0 {
+            if let Some(previous) = annotations
+                .iter_mut()
+                .find(|previous| previous.end as usize == previous_end && previous.kind == annotation.kind)
+            {
+                previous.end = end as u32;
+                merged = true;
+            }
+        }
+        if !merged {
+            shifted.push(TextAnnotation {
+                start: start as u32,
+                end: end as u32,
+                kind: annotation.kind.clone(),
+            });
+        }
+    }
+    annotations.extend(shifted);
+}
+
 pub(super) fn extract_text_with_glyph_offset(
     para: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
@@ -2885,10 +3142,7 @@ fn walk_paragraph(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     glyph_segment: Option<usize>,
 ) -> ParagraphWalk {
-    let mut glyph_offset = None;
-    let all_segments: Vec<&crate::pdf::hierarchy::SegmentData> = para.lines.iter().flat_map(|l| &l.segments).collect();
-
-    if all_segments.is_empty() {
+    if para.lines.iter().all(|line| line.segments.is_empty()) {
         return ParagraphWalk {
             text: String::new(),
             annotations: Vec::new(),
@@ -2897,149 +3151,120 @@ fn walk_paragraph(
         };
     }
 
-    let native_scripts: Vec<_> = para.lines.iter().flat_map(|line| line.valid_native_scripts()).collect();
-    let script_at = |index| {
-        if is_full_size_after_bracket(&all_segments, index) {
-            return None;
-        }
-        if let Some(owner) = native_scripts
-            .iter()
-            .find(|owner| owner.matches_script(all_segments[index]))
-        {
-            return owner.literal_prime_right().is_none().then_some(SegmentScript {
-                kind: AnnotationKind::Superscript,
-                annotate: true,
-            });
-        }
-        segment_script(&all_segments, index)
-    };
+    let all_segments: Vec<&crate::pdf::hierarchy::SegmentData> =
+        para.lines.iter().flat_map(|line| &line.segments).collect();
+    let all_native_scripts: Vec<_> = para.lines.iter().flat_map(|line| line.valid_native_scripts()).collect();
+    let scripts: Vec<Option<SegmentScript>> = (0..all_segments.len())
+        .map(|index| {
+            if is_full_size_after_bracket(&all_segments, index) {
+                return None;
+            }
+            if let Some(owner) = all_native_scripts
+                .iter()
+                .find(|owner| owner.matches_script(all_segments[index]))
+            {
+                return owner.literal_prime_right().is_none().then_some(SegmentScript {
+                    kind: AnnotationKind::Superscript,
+                    annotate: true,
+                });
+            }
+            segment_script(&all_segments, index)
+        })
+        .collect();
+
+    let mut extracted_lines = Vec::with_capacity(para.lines.len());
+    let mut global_offset = 0usize;
+    for line in &para.lines {
+        let line_length = line.segments.len();
+        let line_segments = &all_segments[global_offset..global_offset + line_length];
+        let line_scripts = &scripts[global_offset..global_offset + line_length];
+        extracted_lines.push(extract_annotated_line(
+            line_segments,
+            line_scripts,
+            &all_native_scripts,
+            global_offset,
+            glyph_segment,
+        ));
+        global_offset += line_length;
+    }
+
     let mut text = String::new();
     let mut annotations = Vec::new();
-    let mut style_annotations = Vec::new();
-    let mut i = 0;
+    let mut style_annotations: Vec<TextAnnotation> = Vec::new();
+    let mut glyph_offset = None;
+    let mut previous_line_idx: Option<usize> = None;
 
-    while i < all_segments.len() {
-        let bold = all_segments[i].is_bold;
-        let italic = all_segments[i].is_italic;
-        let script = script_at(i).map(|script| script.kind);
-
-        let run_start = i;
-        let mut run_words = Vec::new();
-        while i < all_segments.len() && all_segments[i].is_bold == bold && all_segments[i].is_italic == italic {
-            let script_at_segment = script_at(i);
-            if script_at_segment.as_ref().map(|script| &script.kind) != script.as_ref() {
-                break;
-            }
-            let kind = script
-                .as_ref()
-                .filter(|_| script_at_segment.is_some_and(|script| script.annotate));
-            run_words.extend(all_segments[i].text.split_whitespace().map(|word| (word, i, kind)));
-            i += 1;
+    for (line_idx, extracted) in extracted_lines.iter().enumerate() {
+        if extracted.text.is_empty() {
+            continue;
         }
+        let Some(prev_idx) = previous_line_idx else {
+            text.push_str(&extracted.text);
+            annotations.extend(extracted.annotations.iter().cloned());
+            style_annotations.extend(extracted.styles.iter().cloned());
+            glyph_offset = extracted.glyph_offset;
+            previous_line_idx = Some(line_idx);
+            continue;
+        };
 
-        if !text.is_empty() && !run_words.is_empty() {
-            let prev_seg = all_segments[run_start - 1];
-            let next_seg = all_segments[run_start];
-            let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
-            let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
+        let previous_line = &para.lines[prev_idx];
+        let current_line = &para.lines[line_idx];
+        let previous_extracted = &extracted_lines[prev_idx];
+        let (previous_word, previous_seg_idx) = previous_extracted
+            .last_word
+            .as_ref()
+            .expect("a non-empty line has a last word");
+        let (next_word, next_seg_idx) = extracted
+            .first_word
+            .as_ref()
+            .expect("a non-empty line has a first word");
+        let previous_seg = &previous_line.segments[*previous_seg_idx];
+        let next_seg = &current_line.segments[*next_seg_idx];
 
-            match classify_line_break_hyphen(prev_last, next_first, prev_seg, next_seg, hyphen_witnesses) {
-                WrapHyphen::Weld => {
-                    text.pop();
-                    // The previous run's annotations closed over the hyphen just removed.
-                    clamp_annotations_to(&mut annotations, text.len());
-                    clamp_annotations_to(&mut style_annotations, text.len());
-                }
-                WrapHyphen::KeepHyphen => {}
-                WrapHyphen::NotApplicable => {
-                    if annotated_segments_need_space(
-                        prev_seg,
-                        prev_last,
-                        next_seg,
-                        next_first,
-                        &native_scripts,
-                        run_start == 1,
-                    ) {
-                        text.push(' ');
-                    }
-                }
+        let mut separator = "";
+        match classify_line_break_hyphen(previous_word, next_word, hyphen_witnesses) {
+            WrapHyphen::Weld => {
+                text.pop();
+                clamp_annotations_to(&mut annotations, text.len());
+                clamp_annotations_to(&mut style_annotations, text.len());
             }
-        }
-
-        let span_start = text.len();
-
-        let mut script_span = None;
-        for (wi, &(word, seg_idx, script)) in run_words.iter().enumerate() {
-            let mut previous_end = text.len();
-            if wi > 0 {
-                let (prev, prev_seg_idx, _) = run_words[wi - 1];
-                match classify_line_break_hyphen(
-                    prev,
-                    word,
-                    all_segments[prev_seg_idx],
-                    all_segments[seg_idx],
-                    hyphen_witnesses,
+            WrapHyphen::KeepHyphen => {}
+            WrapHyphen::NotApplicable => {
+                if annotated_segments_need_space(
+                    previous_seg,
+                    previous_word,
+                    next_seg,
+                    next_word,
+                    &all_native_scripts,
+                    *previous_seg_idx == 0,
+                    SegmentRelation::LineBreak,
                 ) {
-                    WrapHyphen::Weld => {
-                        text.pop();
-                        clamp_annotations_to(&mut style_annotations, text.len());
-                        previous_end = text.len();
-                    }
-                    WrapHyphen::KeepHyphen => {}
-                    WrapHyphen::NotApplicable => {
-                        if prev_seg_idx == seg_idx {
-                            if needs_space_between(prev, word) {
-                                text.push(' ');
-                            }
-                        } else if annotated_segments_need_space(
-                            all_segments[prev_seg_idx],
-                            prev,
-                            all_segments[seg_idx],
-                            word,
-                            &native_scripts,
-                            prev_seg_idx == 0,
-                        ) {
-                            text.push(' ');
-                        }
-                    }
+                    separator = " ";
                 }
             }
-            if let Some(kind) = script {
-                script_span.get_or_insert((text.len(), kind));
-            } else {
-                finish_script_span(&mut annotations, &mut script_span, previous_end);
-            }
-            if glyph_segment == Some(seg_idx) && word == "V" {
-                glyph_offset = Some(text.len());
-            }
-            text.push_str(word);
-            push_word_styles(
-                &mut style_annotations,
-                word,
-                text.len() - word.len(),
-                all_segments[seg_idx],
-            );
         }
 
-        let span_end = text.len();
-        finish_script_span(&mut annotations, &mut script_span, span_end);
-
-        if span_start < span_end {
-            if bold {
-                annotations.push(TextAnnotation {
-                    start: span_start as u32,
-                    end: span_end as u32,
-                    kind: AnnotationKind::Bold,
-                });
-            }
-            if italic {
-                annotations.push(TextAnnotation {
-                    start: span_start as u32,
-                    end: span_end as u32,
-                    kind: AnnotationKind::Italic,
-                });
-            }
+        let previous_end = text.len();
+        let line_offset = previous_end + separator.len();
+        let runs_continue = line_run_keys_continue(previous_extracted.last_key.as_ref(), extracted.first_key.as_ref());
+        merge_boundary_annotations(
+            &mut annotations,
+            &extracted.annotations,
+            line_offset,
+            previous_end,
+            runs_continue,
+        );
+        style_annotations.extend(extracted.styles.iter().map(|style| TextAnnotation {
+            start: style.start + line_offset as u32,
+            end: style.end + line_offset as u32,
+            kind: style.kind.clone(),
+        }));
+        text.push_str(separator);
+        text.push_str(&extracted.text);
+        if let Some(offset) = extracted.glyph_offset {
+            glyph_offset = Some(line_offset + offset);
         }
+        previous_line_idx = Some(line_idx);
     }
 
     let glyph_offset = glyph_offset.filter(|&offset| text.as_bytes().get(offset) == Some(&b'V'));
@@ -3117,7 +3342,44 @@ fn clamp_annotations_to(annotations: &mut Vec<TextAnnotation>, len: usize) {
     });
 }
 
-/// Join line texts into a single plain string (no markup).
+struct PlainLine {
+    text: String,
+    first_word: Option<(String, usize)>,
+    last_word: Option<(String, usize)>,
+}
+
+/// Build the text of one line from its own segments (no markup). A suspended hyphen inside a line
+/// stays literal because the hyphen rule is only asked at line joins.
+fn plain_line_text(line: &PdfLine) -> PlainLine {
+    let mut text = String::new();
+    let mut previous: Option<(&str, usize)> = None;
+    for (seg_idx, segment) in line.segments.iter().enumerate() {
+        for word in segment.text.split_whitespace() {
+            if let Some((previous_word, previous_seg_idx)) = previous {
+                let insert_space = if previous_seg_idx == seg_idx {
+                    needs_space_between(previous_word, word)
+                } else {
+                    same_line_segments_need_space(&line.segments[previous_seg_idx], previous_word, segment, word)
+                };
+                if insert_space {
+                    text.push(' ');
+                }
+            }
+            text.push_str(word);
+            previous = Some((word, seg_idx));
+        }
+    }
+    PlainLine {
+        first_word: line_first_word(line),
+        last_word: line_last_word(line),
+        text,
+    }
+}
+
+/// Join the texts of the lines of one paragraph into a single plain string (no markup).
+///
+/// Each line is built from its own segments first; this pass reads only the last word of the
+/// previous line and the first word of the next.
 fn join_line_texts_plain(
     lines: &[super::types::PdfLine],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
@@ -3126,81 +3388,151 @@ fn join_line_texts_plain(
         return String::new();
     }
 
-    let words_per_line: Vec<Vec<(&str, &crate::pdf::hierarchy::SegmentData)>> = lines
-        .iter()
-        .map(|line| {
-            line.segments
-                .iter()
-                .flat_map(|segment| segment.text.split_whitespace().map(move |word| (word, segment)))
-                .collect()
-        })
-        .collect();
-
+    let built: Vec<PlainLine> = lines.iter().map(plain_line_text).collect();
     let mut result = String::new();
-    for (line_idx, line_words) in words_per_line.iter().enumerate() {
-        for (word_idx, &(word, seg)) in line_words.iter().enumerate() {
-            if result.is_empty() {
-                result.push_str(word);
-                continue;
-            }
+    let mut previous_line_idx: Option<usize> = None;
 
-            let prev = if word_idx > 0 {
-                Some(line_words[word_idx - 1])
-            } else {
-                words_per_line[..line_idx]
-                    .iter()
-                    .rev()
-                    .find_map(|lw| lw.last().copied())
-            };
-
-            let Some((prev_word, prev_seg)) = prev else {
-                result.push_str(word);
-                continue;
-            };
-
-            match classify_line_break_hyphen(prev_word, word, prev_seg, seg, hyphen_witnesses) {
-                WrapHyphen::Weld => {
-                    result.pop();
-                    result.push_str(word);
-                    continue;
-                }
-                WrapHyphen::KeepHyphen => {
-                    result.push_str(word);
-                    continue;
-                }
-                WrapHyphen::NotApplicable => {}
-            }
-
-            let insert_space = if std::ptr::eq(prev_seg, seg) {
-                needs_space_between(prev_word, word)
-            } else {
-                segments_need_space(prev_seg, prev_word, seg, word)
-            };
-            if insert_space {
-                result.push(' ');
-            }
-            result.push_str(word);
+    for (line_idx, line) in built.iter().enumerate() {
+        if line.text.is_empty() {
+            continue;
         }
+        let Some(previous_idx) = previous_line_idx else {
+            result.push_str(&line.text);
+            previous_line_idx = Some(line_idx);
+            continue;
+        };
+        let previous_built = &built[previous_idx];
+        let previous_word = previous_built
+            .last_word
+            .as_ref()
+            .expect("a non-empty line has a last word");
+        let next_word = line.first_word.as_ref().expect("a non-empty line has a first word");
+        let previous_segment = &lines[previous_idx].segments[previous_word.1];
+        let next_segment = &lines[line_idx].segments[next_word.1];
+
+        match classify_line_break_hyphen(&previous_word.0, &next_word.0, hyphen_witnesses) {
+            WrapHyphen::Weld => {
+                result.pop();
+            }
+            WrapHyphen::KeepHyphen => {}
+            WrapHyphen::NotApplicable => {
+                if segments_need_space(previous_segment, &previous_word.0, next_segment, &next_word.0) {
+                    result.push(' ');
+                }
+            }
+        }
+        result.push_str(&line.text);
+        previous_line_idx = Some(line_idx);
     }
     result
 }
 
 /// How the hyphen ending `prev` joins to `next`, by the shared [`classify_wrap`] policy.
 ///
-/// Requires `prev_seg`/`next_seg` to actually cross a visual line break (xberg-io/xberg#1581):
-/// without that check, a suspended hyphen mid-line ("onderhouds- en") matches the same text
-/// pattern as a genuine wrapped-line hyphen and gets welded regardless of position.
+/// Asked only at a real line join; pieces of one line never reach this rule, so a suspended hyphen
+/// mid-line ("onderhouds- en") stays literal wherever its segments sit.
 fn classify_line_break_hyphen(
     prev: &str,
     next: &str,
-    prev_seg: &crate::pdf::hierarchy::SegmentData,
-    next_seg: &crate::pdf::hierarchy::SegmentData,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> WrapHyphen {
-    if !prev.ends_with(super::pipeline::is_wrap_hyphen) || !crosses_visual_line_break(prev_seg, next_seg) {
+    if !prev.ends_with(super::pipeline::is_wrap_hyphen) {
         return WrapHyphen::NotApplicable;
     }
     classify_wrap(prev, next, hyphen_witnesses)
+}
+
+fn mergeable_line_paragraph(paragraph: &PdfParagraph) -> bool {
+    paragraph.text.is_empty()
+        && paragraph.heading_level.is_none()
+        && !paragraph.is_list_item
+        && !paragraph.is_code_block
+        && !paragraph.is_formula
+        && !paragraph.is_page_furniture
+        && paragraph.caption_for.is_none()
+        && paragraph.layout_class.is_none()
+        && paragraph.layout_region_path.is_none()
+        && paragraph.ocr_source_spans.is_empty()
+}
+
+fn paragraphs_join_without_space(
+    previous: &PdfParagraph,
+    next: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> bool {
+    if !mergeable_line_paragraph(previous) || !mergeable_line_paragraph(next) {
+        return false;
+    }
+    let Some(previous_line) = previous.lines.iter().rev().find(|line| line_first_word(line).is_some()) else {
+        return false;
+    };
+    let Some(next_line) = next.lines.iter().find(|line| line_first_word(line).is_some()) else {
+        return false;
+    };
+    let Some((previous_word, previous_seg_idx)) = line_last_word(previous_line) else {
+        return false;
+    };
+    let Some((next_word, next_seg_idx)) = line_first_word(next_line) else {
+        return false;
+    };
+    let previous_seg = &previous_line.segments[previous_seg_idx];
+    let next_seg = &next_line.segments[next_seg_idx];
+    match classify_line_break_hyphen(&previous_word, &next_word, hyphen_witnesses) {
+        WrapHyphen::Weld | WrapHyphen::KeepHyphen => true,
+        WrapHyphen::NotApplicable => {
+            let native_scripts: Vec<_> = previous_line
+                .valid_native_scripts()
+                .into_iter()
+                .chain(next_line.valid_native_scripts())
+                .collect();
+            !annotated_segments_need_space(
+                previous_seg,
+                &previous_word,
+                next_seg,
+                &next_word,
+                &native_scripts,
+                previous_seg_idx == 0,
+                SegmentRelation::LineBreak,
+            )
+        }
+    }
+}
+
+/// Keep the words of a page unchanged when a paragraph break falls between two lines that join
+/// with no space (a welded hyphen, a kept compound hyphen, or two Han/kana characters). Such a
+/// line boundary is a wrapped continuation of the same line flow, so the pieces stay in one
+/// paragraph rather than splitting one word or unspaced script across two elements.
+fn merge_split_line_paragraphs<'a>(
+    paragraphs: &'a [PdfParagraph],
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> Cow<'a, [PdfParagraph]> {
+    if !paragraphs
+        .windows(2)
+        .any(|pair| paragraphs_join_without_space(&pair[0], &pair[1], hyphen_witnesses))
+    {
+        return Cow::Borrowed(paragraphs);
+    }
+    let mut merged: Vec<PdfParagraph> = Vec::with_capacity(paragraphs.len());
+    for paragraph in paragraphs {
+        if let Some(previous) = merged.last_mut() {
+            if paragraphs_join_without_space(previous, paragraph, hyphen_witnesses) {
+                previous.lines.extend(paragraph.lines.iter().cloned());
+                previous.block_bbox = previous.block_bbox.zip(paragraph.block_bbox).map(|(left, right)| {
+                    (
+                        left.0.min(right.0),
+                        left.1.min(right.1),
+                        left.2.max(right.2),
+                        left.3.max(right.3),
+                    )
+                });
+                previous.dominant_font_size = previous.dominant_font_size.max(paragraph.dominant_font_size);
+                previous.word_count = PdfParagraph::compute_word_count("", &previous.lines);
+                continue;
+            }
+        }
+        merged.push(paragraph.clone());
+    }
+    Cow::Owned(merged)
 }
 
 /// Collapse runs of 2+ spaces inside a line while preserving leading indentation.
@@ -3612,6 +3944,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
             text_style: None,
         }
     }
@@ -5926,6 +6259,7 @@ mod tests {
                     ocr_heading_spans: None,
                     heading_text: None,
                     ink_extent: None,
+                    inferred_space_offsets: Vec::new(),
                     text_style: None,
                 }],
                 baseline_y: Some(700.0),
@@ -6148,6 +6482,146 @@ mod tests {
 
         let document = assemble_internal_document(vec![vec![para]], &[], None, &[], &Default::default());
         assert_eq!(paragraph_text(&document), "adjuvant Montanide was used");
+    }
+
+    // The text of a line must not depend on which paragraph holds it. The same three lines,
+    // grouped as one paragraph or split into two, must give the same words.
+    #[test]
+    fn the_words_of_wrapped_lines_do_not_depend_on_the_paragraph_split() {
+        let texts = ["adjuvant Mon-", "tanide was used", "in the study"];
+        let paragraph_of = |lines: std::ops::Range<usize>| {
+            let mut paragraph = make_paragraph_at("", None, 700.0);
+            paragraph.lines = lines
+                .map(|i| {
+                    make_paragraph_at(texts[i], None, 700.0 - 15.0 * i as f32)
+                        .lines
+                        .remove(0)
+                })
+                .collect();
+            paragraph
+        };
+        let words_of = |paragraphs: Vec<PdfParagraph>| -> Vec<String> {
+            let document = assemble_internal_document(vec![paragraphs], &[], None, &[], &Default::default());
+            document
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, ElementKind::Paragraph))
+                .flat_map(|e| e.text.split_whitespace().map(str::to_owned))
+                .collect()
+        };
+
+        let one_paragraph = words_of(vec![paragraph_of(0..3)]);
+        for split in 1..3 {
+            let two_paragraphs = words_of(vec![paragraph_of(0..split), paragraph_of(split..3)]);
+            assert_eq!(two_paragraphs, one_paragraph, "split after line {split}");
+        }
+    }
+
+    fn single_segment_line(text: &str, baseline_y: f32) -> PdfLine {
+        PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![SegmentData {
+                baseline_y,
+                ..plain_segment(text)
+            }],
+            baseline_y: Some(baseline_y),
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        }
+    }
+
+    fn paragraph_from_lines(lines: impl IntoIterator<Item = PdfLine>) -> PdfParagraph {
+        let mut paragraph = make_paragraph_at("", None, 700.0);
+        paragraph.lines = lines.into_iter().collect();
+        paragraph
+    }
+
+    fn paragraph_words(paragraphs: Vec<PdfParagraph>) -> Vec<String> {
+        let document = assemble_internal_document(vec![paragraphs], &[], None, &[], &Default::default());
+        document
+            .elements
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Paragraph))
+            .flat_map(|e| e.text.split_whitespace().map(str::to_owned))
+            .collect()
+    }
+
+    fn assert_split_preserves_words(lines: &[PdfLine], expected: &[&str]) {
+        let one = paragraph_words(vec![paragraph_from_lines(lines.to_vec())]);
+        assert_eq!(one, expected);
+        for split in 1..lines.len() {
+            let two = paragraph_words(vec![
+                paragraph_from_lines(lines[..split].to_vec()),
+                paragraph_from_lines(lines[split..].to_vec()),
+            ]);
+            assert_eq!(two, one, "split after line {split}");
+        }
+    }
+
+    #[test]
+    fn a_kept_compound_hyphen_joins_across_a_paragraph_split() {
+        let lines = [
+            single_segment_line("a long-", 700.0),
+            single_segment_line("term contract", 685.0),
+            single_segment_line("today", 670.0),
+        ];
+        assert_split_preserves_words(&lines, &["a", "long-term", "contract", "today"]);
+    }
+
+    #[test]
+    fn cjk_wrapped_lines_keep_their_words_across_a_paragraph_split() {
+        let lines = [single_segment_line("散步", 700.0), single_segment_line("天气", 685.0)];
+        assert_split_preserves_words(&lines, &["散步天气"]);
+    }
+
+    #[test]
+    fn ordinary_wrapped_lines_keep_their_words_across_a_paragraph_split() {
+        let lines = [
+            single_segment_line("alpha beta", 700.0),
+            single_segment_line("gamma delta", 685.0),
+            single_segment_line("epsilon zeta", 670.0),
+        ];
+        assert_split_preserves_words(&lines, &["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]);
+    }
+
+    #[test]
+    fn a_raised_note_number_keeps_its_gap_across_a_paragraph_split() {
+        let marker = SegmentData {
+            x: 200.0,
+            width: 4.0,
+            height: 6.0,
+            font_size: 6.0,
+            baseline_y: 702.5,
+            ..plain_segment("5")
+        };
+        let body = SegmentData {
+            x: 206.0,
+            width: 95.0,
+            font_size: 10.0,
+            ..plain_segment("survey that followed")
+        };
+        let second = PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![marker, body],
+            baseline_y: Some(700.0),
+            dominant_font_size: 10.0,
+            is_bold: false,
+            is_monospace: false,
+        };
+        let mut first = single_segment_line("Earlier line", 700.0);
+        first.segments[0].width = 150.0;
+        let lines = [first, second];
+        assert_split_preserves_words(&lines, &["Earlier", "line", "5", "survey", "that", "followed"]);
+    }
+
+    #[test]
+    fn korean_wrapped_lines_keep_their_spaces_across_a_paragraph_split() {
+        let lines = [
+            single_segment_line("오늘 아침에", 700.0),
+            single_segment_line("공원에서 산책을 했다.", 685.0),
+        ];
+        assert_split_preserves_words(&lines, &["오늘", "아침에", "공원에서", "산책을", "했다."]);
     }
 
     #[test]

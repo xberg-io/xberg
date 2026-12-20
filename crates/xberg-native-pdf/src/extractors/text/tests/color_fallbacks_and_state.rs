@@ -885,6 +885,7 @@ fn test_deduplicate_content_based() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -919,6 +920,7 @@ fn test_deduplicate_content_based() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 

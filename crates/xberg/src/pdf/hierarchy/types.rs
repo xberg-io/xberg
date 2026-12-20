@@ -99,6 +99,9 @@ pub struct SegmentData {
     /// Pre-assigned heading level from the PDF structure tree (1-6), or `None`
     /// when the heading level is unknown and must be inferred via font-size clustering.
     pub assigned_role: Option<u8>,
+    /// Sorted byte offsets in [`Self::text`] of spaces the extractor synthesized from positioning
+    /// rather than decoded. Ligature-space repair may only join across these (#4256).
+    pub(crate) inferred_space_offsets: Vec<usize>,
     pub(crate) ocr_heading_spans: Option<Box<[crate::types::internal::OcrSourceSpan]>>,
     /// The text the heading map counts for this segment in place of `text`: the first read's text of
     /// a line the second read reworded, and empty for a line only the second read holds. `None` counts `text`.
@@ -256,6 +259,7 @@ mod tests {
             heading_text: None,
             ink_extent: None,
             text_style: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

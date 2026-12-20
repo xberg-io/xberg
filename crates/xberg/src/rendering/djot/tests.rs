@@ -2028,7 +2028,10 @@ fn test_render_djot_heading_keeps_mark_text_when_an_earlier_annotation_hides_the
         TextAnnotation {
             start: 0,
             end: 6,
-            kind: AnnotationKind::Color { value: "red".into() },
+            kind: AnnotationKind::Link {
+                url: "javascript:alert(1)".into(),
+                title: None,
+            },
         },
         TextAnnotation {
             start: 1,

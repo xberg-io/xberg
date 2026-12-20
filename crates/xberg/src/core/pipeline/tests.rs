@@ -3427,6 +3427,47 @@ mod embedded_image_ocr_text_fold_tests {
     }
 
     #[test]
+    fn custom_output_format_names_keep_every_picture_word() {
+        for name in ["markdown", "html", "plain", "no-such-renderer"] {
+            let setting = super::page_picture_text(&crate::core::config::OutputFormat::Custom(name.to_string()));
+            assert!(matches!(setting, super::PagePictureText::Every), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_page_picture_text_rule_leaves_the_document_elements_alone() {
+        for (label, page_picture_text, page_has_words) in [
+            ("every", super::PagePictureText::Every, true),
+            ("anchored only", super::PagePictureText::AnchoredOnly, true),
+            ("none", super::PagePictureText::None, false),
+        ] {
+            let mut document = one_page_document(text_only_anchor(0, 1), Some(PICTURE_WORDS));
+
+            fold_embedded_image_ocr_text_with_gap(
+                &mut document,
+                page_picture_text,
+                #[cfg(not(target_arch = "wasm32"))]
+                None,
+            );
+
+            assert_eq!(
+                kinds_and_texts(&document),
+                vec![
+                    (ElementKind::Paragraph, NATIVE_TEXT),
+                    (ElementKind::Paragraph, PICTURE_WORDS)
+                ],
+                "{label}: the anchor becomes a paragraph in the elements in every case"
+            );
+            let expected = if page_has_words {
+                format!("{NATIVE_TEXT}\n\n{PICTURE_WORDS}")
+            } else {
+                NATIVE_TEXT.to_string()
+            };
+            assert_eq!(page_contents(&document), vec![expected.as_str()], "{label}: page");
+        }
+    }
+
+    #[test]
     fn a_page_that_took_image_ocr_text_is_marked_as_ocr_and_keeps_its_boundary() {
         let mut document = one_page_document(text_only_anchor(0, 1), Some(PICTURE_WORDS));
         document.source_format = "docx".to_string();

@@ -791,6 +791,7 @@ fn test_deduplicate_overlapping_spans_geometric() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -825,6 +826,7 @@ fn test_deduplicate_overlapping_spans_geometric() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -883,6 +885,7 @@ fn test_deduplicate_spans_keeps_narrow_glyph_doublets() {
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     };
 
     // (glyph, Helvetica per-em advance width) ~keep
@@ -950,6 +953,7 @@ fn test_deduplicate_spans_still_collapses_stroke_fill_narrow_glyphs() {
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     };
 
     // Stroke pass + fill pass at ~2 % of advance apart. ~keep
@@ -1005,6 +1009,7 @@ fn dedup_span(text: &str, bbox: Rect, rotation_degrees: f32, sequence: usize) ->
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

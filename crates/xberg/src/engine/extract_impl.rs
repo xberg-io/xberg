@@ -8,7 +8,6 @@
 use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
 use crate::core::extractor::cacheability;
-use crate::core::extractor::has_tokenizer_failure_warning;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -168,7 +167,6 @@ async fn extract_scoped(
     match &result {
         Ok(output) => {
             if output.errors.is_empty()
-                && !output.results.iter().any(has_tokenizer_failure_warning)
                 && cacheability::can_publish_outer_result()
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
@@ -406,7 +404,6 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     match &result {
         Ok(output) => {
             if output.errors.is_empty()
-                && !output.results.iter().any(has_tokenizer_failure_warning)
                 && cacheability::can_publish_outer_result()
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?

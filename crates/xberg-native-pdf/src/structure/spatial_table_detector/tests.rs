@@ -355,6 +355,7 @@ pub(super) fn create_test_span(text: &str, x: f32, y: f32, width: f32, height: f
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 fn make_h_line(x: f32, y: f32, width: f32) -> crate::elements::PathContent {
@@ -907,6 +908,7 @@ fn ts(text: &str, x: f32, y: f32, width: f32, fs: f32) -> TextSpan {
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

@@ -295,6 +295,7 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
             page_width: rendered.width,
             page_height: rendered.height,
             detections: Vec::new(),
+            deformation: None,
         }],
     )
 }

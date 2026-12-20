@@ -76,6 +76,7 @@ fn test_rowspan_label_promoted_to_top_of_block() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

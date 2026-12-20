@@ -429,6 +429,7 @@ fn segment(text: &str, rotation: f32, x: f32, y: f32) -> crate::pdf::hierarchy::
         heading_text: None,
         ink_extent: None,
         text_style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

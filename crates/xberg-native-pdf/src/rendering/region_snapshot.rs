@@ -271,6 +271,11 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         self.data.len()
     }
 
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.data.capacity()
+    }
+
     /// Bytes per held row; never zero, so an empty snapshot yields no rows.
     fn row_bytes(&self) -> usize {
         self.rect.map_or(CHANNELS, |rect| rect.width() * CHANNELS).max(CHANNELS)

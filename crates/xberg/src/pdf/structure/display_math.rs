@@ -119,6 +119,7 @@ mod tests {
             heading_text: None,
             ink_extent: None,
             text_style: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

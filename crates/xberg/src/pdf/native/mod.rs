@@ -11,7 +11,7 @@ pub(crate) mod hierarchy;
 pub(crate) mod images;
 pub(crate) mod math_latex;
 pub(crate) mod metadata;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "pdf")]
 pub(crate) mod proven_dpi;
 pub(crate) mod span_geometry;
 pub(crate) mod table;
@@ -137,7 +137,7 @@ impl PdfReopen {
 
 /// Authenticate with the empty password, then each candidate in order; the first that works wins.
 /// An encrypted document nothing opens is an error rather than silently empty text.
-fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, passwords: &[String]) -> Result<()> {
+pub(crate) fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, passwords: &[String]) -> Result<()> {
     if doc.authenticate(b"").unwrap_or(false) {
         return Ok(());
     }

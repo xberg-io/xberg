@@ -40,6 +40,7 @@ fn test_detect_span_columns_single_column() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         });
     }
 
@@ -234,6 +235,7 @@ fn test_merge_adjacent_spans_same_line() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -268,6 +270,7 @@ fn test_merge_adjacent_spans_same_line() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -361,6 +364,7 @@ fn test_merge_adjacent_spans_different_lines() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -395,6 +399,7 @@ fn test_merge_adjacent_spans_different_lines() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -448,6 +453,7 @@ fn test_merge_adjacent_spans_column_boundary() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -482,6 +488,7 @@ fn test_merge_adjacent_spans_column_boundary() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 

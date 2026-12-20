@@ -57,6 +57,13 @@ const PAGE_SEARCH_SLACK: usize = 64 * 1024;
 #[cfg(feature = "chunking")]
 const PAGE_RETRY_SCANS: usize = 4;
 
+/// Whole-text exact-block retries for pages whose first line the window does find, as a multiple
+/// of the content length. Such pages drift in rendering rather than missing, are common, and must
+/// not use up [`PAGE_RETRY_SCANS`] for a later page that matches exactly; their own budget still
+/// bounds the total work. ~keep
+#[cfg(feature = "chunking")]
+const PAGE_ANCHORED_RETRY_SCANS: usize = 64;
+
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
 #[cfg(feature = "chunking")]
@@ -85,6 +92,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
     let mut located = Vec::with_capacity(pages.len());
     let mut search_offset = 0usize;
     let mut retry_budget = content.len().saturating_mul(PAGE_RETRY_SCANS);
+    let mut anchored_retry_budget = content.len().saturating_mul(PAGE_ANCHORED_RETRY_SCANS);
 
     for page in pages {
         if page.content.trim().is_empty() {
@@ -111,8 +119,18 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         // An exact match beyond the window beats a first-line anchor inside it: the line may be
         // repeated text that belongs to no page.
         let remaining = content.len().saturating_sub(search_offset);
-        if window.len() < content.len() && remaining <= retry_budget {
-            retry_budget -= remaining;
+        let anchored = page
+            .content
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .is_some_and(|line| window[search_offset..].contains(line.trim()));
+        let budget = if anchored {
+            &mut anchored_retry_budget
+        } else {
+            &mut retry_budget
+        };
+        if window.len() < content.len() && remaining <= *budget {
+            *budget -= remaining;
             if let Some(boundary) = locate_exact_block(content, &normalized, page.page_number, &mut search_offset) {
                 unplaced = 0;
                 located.push(Some(boundary));
@@ -1020,7 +1038,15 @@ pub(super) fn execute_final_chunking(
         if let Some(split) = provisional.vector_stages
             && let Some(chunking) = split.deferred.chunking.as_ref()
         {
-            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred, &provisional.memo);
+            // The deferred dense stage runs only for a non-semantic chunker, whose provisional
+            // pass attached no dense vectors; a semantic chunker's deferred config leaves
+            // `embedding` unset. The provisional store therefore cannot carry a vector here. ~keep
+            attach_chunk_vectors(
+                result,
+                &chunking.resolve_preset(),
+                &split.deferred,
+                &EmbeddingMemo::default(),
+            );
         }
         return Ok(());
     }
@@ -1467,6 +1493,28 @@ mod tests {
         let last = boundaries.last().unwrap();
         assert_eq!(last.page_number, far);
         assert_ne!(&content[last.byte_start..last.byte_end], target);
+    }
+
+    /// Pages whose first line matches but whose body differs do not use up the retry budget a later
+    /// exact page needs (#4589).
+    #[test]
+    fn recompute_boundaries_drifted_pages_do_not_starve_a_later_exact_page() {
+        for k in [2usize, 4, 8, 16, 40] {
+            let mut content = String::new();
+            let mut pages = Vec::new();
+            for i in 0..k {
+                content.push_str(&format!("Head{i}\n\nrendered {}\n\n", "b".repeat(300)));
+                pages.push(make_page(i as u32 + 1, format!("Head{i}\n\nraw {}", "a".repeat(300))));
+            }
+            content.push_str(&"unpaged filler. ".repeat(20000));
+            let want = content.len();
+            content.push_str("the exact far page");
+            pages.push(make_page(k as u32 + 1, "the exact far page"));
+
+            let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+            assert_eq!(boundaries.last().unwrap().byte_start, want, "k={k}");
+        }
     }
 
     /// The page search window is twice the unplaced plus current page length plus the slack:
@@ -3053,6 +3101,93 @@ mod tests {
             "{chunks:#?}"
         );
         assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+    }
+
+    /// A result chunked while a backend reports zero tokens blocks publication of the outer result (#4571).
+    #[cfg(all(
+        feature = "chunking-tokenizers",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn a_zero_token_backend_blocks_publication_of_the_outer_result() {
+        use crate::core::extractor::cacheability;
+
+        let content = "Sentence number one of the sample text. ".repeat(12);
+        let (healthy, failed) = cacheability::scope(async {
+            let healthy = cacheability::can_publish_outer_result();
+            chunk_twice_with_tokenizer(
+                "blocking-zero-token-tokenizer",
+                Some(""),
+                &content,
+                crate::chunking::ChunkerType::Text,
+            );
+            (healthy, cacheability::can_publish_outer_result())
+        })
+        .await;
+
+        assert!(healthy);
+        assert!(!failed, "a zero-token backend must block cache publication");
+    }
+
+    /// A file chunked while a backend reports zero tokens writes no cache entry: once the backend
+    /// is healthy again the same file is chunked afresh, not served from the cache (#4571).
+    #[cfg(all(
+        feature = "chunking-tokenizers",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn a_zero_token_backend_writes_no_extraction_cache_entry() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        let broken = std::sync::Arc::new(AtomicBool::new(true));
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(SwitchTokenizer { broken: broken.clone() }))
+            .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: true,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 60,
+                overlap: 0,
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "switch-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("zero-token-cache.txt");
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::fs::write(&path, format!("Unique zero token document {unique}. ").repeat(8)).unwrap();
+
+        let degraded = crate::core::extractor::extract_file(&path, Some("text/plain"), &config)
+            .await
+            .unwrap();
+        assert_eq!(
+            degraded.processing_warnings.len(),
+            1,
+            "{:?}",
+            degraded.processing_warnings
+        );
+
+        broken.store(false, Ordering::SeqCst);
+        let healed = crate::core::extractor::extract_file(&path, Some("text/plain"), &config)
+            .await
+            .unwrap();
+        assert!(
+            healed.processing_warnings.is_empty(),
+            "{:?}",
+            healed.processing_warnings
+        );
+        let chunks = healed.chunks.expect("chunks must be produced");
+        assert!(chunks.iter().all(|chunk| chunk.metadata.token_count.is_some()));
     }
 
     #[cfg(feature = "chunking-tokenizers")]

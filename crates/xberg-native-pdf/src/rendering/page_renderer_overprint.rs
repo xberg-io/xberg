@@ -638,6 +638,9 @@ impl PageRenderer {
                 return Some(scratch);
             }
         }
+        if let Some(budget) = self.source_image_budget.as_mut() {
+            budget.set_replaying(true);
+        }
         if dict.get("ImageMask").and_then(Object::as_bool) == Some(true) {
             let _ = self.render_image_mask(
                 &mut scratch,
@@ -664,6 +667,9 @@ impl PageRenderer {
                 mask,
                 &cov_gs,
             );
+        }
+        if let Some(budget) = self.source_image_budget.as_mut() {
+            budget.set_replaying(false);
         }
         self.image_selection = selection;
         Some(scratch)

@@ -343,33 +343,18 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 #[cfg(feature = "pdf")]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
     let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
-    authenticate_for_count(&document, configured_passwords(config));
+    let _ = crate::pdf::native::authenticate_with_passwords(&document, configured_passwords(config));
     document.page_count().ok()
 }
 
 /// The passwords `pdf_options.passwords` configures, in order.
 #[cfg(feature = "pdf")]
-fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
     config
         .pdf_options
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or_default()
-}
-
-/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
-/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
-/// the document as it was: the count then fails and the caller decides what that means.
-#[cfg(feature = "pdf")]
-fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
-    if document.authenticate(b"").unwrap_or(false) {
-        return;
-    }
-    for password in passwords {
-        if document.authenticate(password.as_bytes()).unwrap_or(false) {
-            return;
-        }
-    }
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
@@ -1495,6 +1480,7 @@ fn prepare_ocr_layout_inputs(
                 page_width: image.width(),
                 page_height: image.height(),
                 detections: Vec::new(),
+                deformation: None,
             })
             .collect();
     } else {
@@ -1512,6 +1498,7 @@ fn prepare_ocr_layout_inputs(
                     page_width: image.width(),
                     page_height: image.height(),
                     detections: Vec::new(),
+                    deformation: None,
                 };
             }
         }
@@ -1741,6 +1728,7 @@ async fn run_ocr_with_layout_pages(
                                 gate_decisions,
                                 raster_dpis,
                                 rendered_pages,
+                                ..
                             },
                         acceleration_override,
                         warning,
@@ -3372,7 +3360,9 @@ pub(crate) async fn recognize_formula_regions_for_test(
 /// the leveled frame, so a PDF extraction refuses it.
 fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
     #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
-    if let Some(ocr) = config.ocr.as_ref() {
+    if !config.effective_disable_ocr()
+        && let Some(ocr) = config.ocr.as_ref()
+    {
         crate::image::deskew::reject_for_pdf(ocr)?;
     }
     #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
@@ -4086,6 +4076,7 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
+            markdown_degraded_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
         let blocking_content = content.to_shared();
@@ -4203,6 +4194,7 @@ impl PdfExtractor {
                 detections: &mut markdown_layout_detections,
                 acceleration_override: &mut markdown_layout_acceleration_override,
                 rendered_pages: &mut markdown_rendered_pages,
+                degraded_pages: &markdown_degraded_pages,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only_layout_inputs,
             },
@@ -4226,6 +4218,7 @@ impl PdfExtractor {
                     detections: &mut markdown_layout_detections,
                     acceleration_override: &mut markdown_layout_acceleration_override,
                     rendered_pages: &mut markdown_rendered_pages,
+                    degraded_pages: &markdown_degraded_pages,
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },

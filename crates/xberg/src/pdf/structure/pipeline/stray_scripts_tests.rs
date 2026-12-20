@@ -22,6 +22,7 @@ fn segment(text: &str, x: f32, width: f32, baseline: f32, font_size: f32) -> Seg
         heading_text: None,
         ink_extent: None,
         text_style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

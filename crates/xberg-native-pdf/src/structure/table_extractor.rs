@@ -896,6 +896,7 @@ fn extract_cell(
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         });
         prev_block = Some((line_index, block));
     }
@@ -1425,6 +1426,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 
@@ -1615,6 +1617,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
         let spans = vec![
             crate::layout::TextSpan {
@@ -1699,6 +1702,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
         // Line 1: "Hello" ends at x=100, y=200.  Line 2: "World" starts at x=10, y=188.
         // y_diff = 12 > line_h * 0.5 = 6 → different lines → space inserted. ~keep
@@ -1782,6 +1786,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
         let spans = vec![
             crate::layout::TextSpan {
@@ -1921,6 +1926,7 @@ mod tests {
                 page_rotation_applied: 0,
                 ink_extent: None,
                 style: None,
+                inferred_space_offsets: Vec::new(),
             });
         }
         let mut tr = StructElem::new(StructType::TR);
@@ -1980,6 +1986,7 @@ mod tests {
             sheared: false,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
 
         let result = extract_table_from_spans(&table_elem, &[span]).unwrap();
@@ -2057,6 +2064,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
         // "数" ends at x=10+10=20; "≤" starts at x=23 → gap=3.0 > 1.5 → gap branch fires
         // CJK("数")→math_op("≤") with at least one CJK side → suppress space
@@ -2149,6 +2157,7 @@ mod tests {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         };
         // "Hello" ends at 50; "world" starts at 53 → gap=3.0 > 1.5 → space inserted
         // Neither side is CJK, so the CJK suppression must NOT fire. ~keep

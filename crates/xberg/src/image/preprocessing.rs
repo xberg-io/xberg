@@ -160,6 +160,40 @@ pub(crate) fn bounded_unknown_raster_dpi(
     target_dpi: i32,
     available_workspace: u64,
 ) -> Result<f64> {
+    check_glyph_workspace(width, height, target_dpi, available_workspace)?;
+    Ok(unknown_raster_dpi(rgb_data, width, height, target_dpi))
+}
+
+/// The two resolutions a placed picture can be read at, `(base, small)`: the one
+/// [`bounded_unknown_raster_dpi`] gives (from the median letter), and the one that the smallest
+/// text of the picture implies. A picture with one text size gives the same value twice.
+#[cfg(feature = "ocr")]
+pub(crate) fn bounded_picture_stamps_dpi(
+    rgb_data: &[u8],
+    width: usize,
+    height: usize,
+    target_dpi: i32,
+    available_workspace: u64,
+) -> Result<(f64, f64)> {
+    check_glyph_workspace(width, height, target_dpi, available_workspace)?;
+    let max_scale = f64::from(target_dpi) / PDF_POINTS_PER_INCH;
+    if max_scale <= 1.0 {
+        return Ok((PDF_POINTS_PER_INCH, PDF_POINTS_PER_INCH));
+    }
+    Ok(super::text_height::text_heights(rgb_data, width, height).map_or(
+        (PDF_POINTS_PER_INCH, PDF_POINTS_PER_INCH),
+        |(base, small)| {
+            (
+                dpi_for_glyph_height(base, target_dpi, max_scale),
+                dpi_for_glyph_height(small, target_dpi, max_scale),
+            )
+        },
+    ))
+}
+
+/// Refuse a raster whose glyph estimate needs more workspace than the caller allows.
+#[cfg(feature = "ocr")]
+fn check_glyph_workspace(width: usize, height: usize, target_dpi: i32, available_workspace: u64) -> Result<()> {
     if f64::from(target_dpi) > PDF_POINTS_PER_INCH {
         let peak = super::text_height::glyph_workspace_bound(width, height)
             .ok_or_else(|| XbergError::validation("OCR image DPI estimation workspace calculation overflowed"))?;
@@ -170,7 +204,12 @@ pub(crate) fn bounded_unknown_raster_dpi(
             ));
         }
     }
-    Ok(unknown_raster_dpi(rgb_data, width, height, target_dpi))
+    Ok(())
+}
+
+/// The resolution at which glyphs of `glyph_height` pixels reach [`TARGET_GLYPH_HEIGHT_PX`] at `target_dpi`.
+fn dpi_for_glyph_height(glyph_height: f64, target_dpi: i32, max_scale: f64) -> f64 {
+    f64::from(target_dpi) / (TARGET_GLYPH_HEIGHT_PX / glyph_height).clamp(1.0, max_scale)
 }
 
 fn unknown_raster_dpi(rgb_data: &[u8], width: usize, height: usize, target_dpi: i32) -> f64 {
@@ -183,8 +222,7 @@ pub(crate) fn inferred_raster_dpi(rgb_data: &[u8], width: usize, height: usize, 
         return None;
     }
     let glyph_height = super::text_height::median_glyph_height(rgb_data, width, height)?;
-    let scale = (TARGET_GLYPH_HEIGHT_PX / glyph_height).clamp(1.0, max_scale);
-    Some(f64::from(target_dpi) / scale)
+    Some(dpi_for_glyph_height(glyph_height, target_dpi, max_scale))
 }
 
 /// The DPI decision both outcomes of `normalize_image_dpi_owned` record in their metadata.
@@ -198,12 +236,19 @@ struct DpiPlan {
 
 impl DpiPlan {
     fn new(width: u32, height: u32, config: &ExtractionConfig, current_dpi: f64) -> Self {
-        let (target_dpi, auto_adjusted, calculated_dpi) =
+        let (mut target_dpi, auto_adjusted, calculated_dpi) =
             calculate_target_dpi(width, height, current_dpi, config, MAX_NORMALIZE_MEMORY_MB);
+        let mut scale_factor = f64::from(target_dpi) / current_dpi;
+        // `skip_upscale` keeps a low-density raster at its own resolution: report its real
+        // source DPI instead of `target_dpi`, so Tesseract is told the density it actually reads.
+        if config.skip_upscale && scale_factor > 1.0 {
+            target_dpi = current_dpi.round().max(1.0) as i32;
+            scale_factor = 1.0;
+        }
         Self {
             original_dpi: (current_dpi, current_dpi),
             target_dpi,
-            scale_factor: f64::from(target_dpi) / current_dpi,
+            scale_factor,
             auto_adjusted,
             calculated_dpi,
         }
@@ -388,6 +433,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -407,6 +453,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -444,6 +491,21 @@ mod tests {
         let error = bounded_unknown_raster_dpi(&rgb, 400, 200, 300, peak - 1).unwrap_err();
         assert!(error.to_string().contains("DPI estimation workspace"));
         assert_eq!(bounded_unknown_raster_dpi(&rgb, 400, 200, 72, 0).unwrap(), 72.0);
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn picture_stamps_give_the_unknown_raster_resolution_twice_for_one_text_size() {
+        let rgb = raster_of_glyphs(400, 200, 26, 15);
+        let peak = super::super::text_height::glyph_workspace_bound(400, 200).unwrap();
+        let single = unknown_raster_dpi(&rgb, 400, 200, 300);
+        assert_eq!(
+            bounded_picture_stamps_dpi(&rgb, 400, 200, 300, peak).unwrap(),
+            (single, single)
+        );
+        let error = bounded_picture_stamps_dpi(&rgb, 400, 200, 300, peak - 1).unwrap_err();
+        assert!(error.to_string().contains("DPI estimation workspace"));
+        assert_eq!(bounded_picture_stamps_dpi(&rgb, 400, 200, 72, 0).unwrap(), (72.0, 72.0));
     }
 
     fn normalize_unknown(glyph_height: usize, config: &ExtractionConfig) -> NormalizeResult {
@@ -542,6 +604,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -554,6 +617,63 @@ mod tests {
         assert!(normalized.dimensions.1 > 100);
     }
 
+    /// #3791: `skip_upscale` leaves a low-density raster at its own resolution and reports its
+    /// real source DPI instead of upscaling it toward `target_dpi`.
+    #[test]
+    fn test_normalize_image_dpi_skip_upscale_keeps_source_resolution() {
+        let config = ExtractionConfig {
+            target_dpi: 300,
+            max_image_dimension: 4096,
+            auto_adjust_dpi: false,
+            min_dpi: 72,
+            max_dpi: 600,
+            skip_upscale: true,
+        };
+
+        let rgb_data = create_test_rgb_data(100, 100);
+        let normalized = normalize_image_dpi(&rgb_data, 100, 100, &config, Some(96.0)).unwrap();
+
+        assert_eq!(normalized.dimensions, (100, 100));
+        assert!(normalized.metadata.skipped_resize);
+        assert_eq!(
+            normalized.metadata.original_dpi,
+            crate::types::ImageDpi::from((96.0, 96.0))
+        );
+        assert_eq!(normalized.metadata.target_dpi, 300);
+        assert_eq!(normalized.metadata.final_dpi, 96);
+        assert!((normalized.metadata.scale_factor - 1.0).abs() < 1e-9);
+
+        // Negative control: the default policy still upscales the same 96 DPI raster.
+        let default_config = ExtractionConfig {
+            skip_upscale: false,
+            ..config
+        };
+        let upscaled = normalize_image_dpi(&rgb_data, 100, 100, &default_config, Some(96.0)).unwrap();
+        assert!(!upscaled.metadata.skipped_resize);
+        assert_eq!(upscaled.metadata.final_dpi, 300);
+        assert!(upscaled.dimensions.0 > 100);
+    }
+
+    /// `skip_upscale` only declines upscaling; a raster above `target_dpi` is still downscaled.
+    #[test]
+    fn test_normalize_image_dpi_skip_upscale_still_downscales() {
+        let config = ExtractionConfig {
+            target_dpi: 150,
+            max_image_dimension: 4096,
+            auto_adjust_dpi: false,
+            min_dpi: 72,
+            max_dpi: 600,
+            skip_upscale: true,
+        };
+
+        let rgb_data = create_test_rgb_data(1000, 500);
+        let normalized = normalize_image_dpi(&rgb_data, 1000, 500, &config, Some(300.0)).unwrap();
+
+        assert!(!normalized.metadata.skipped_resize);
+        assert_eq!(normalized.dimensions, (500, 250));
+        assert_eq!(normalized.metadata.final_dpi, 150);
+    }
+
     #[test]
     fn test_normalize_image_dpi_downscale() {
         let config = ExtractionConfig {
@@ -562,6 +682,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(1000, 1000);
@@ -582,6 +703,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(1000, 1000);
@@ -602,6 +724,7 @@ mod tests {
             auto_adjust_dpi: true,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -638,6 +761,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         assert!(!needs_resize(100, 100, 1.02, &config));
@@ -665,6 +789,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let (new_w, new_h, _scale, clamped) = calculate_new_dimensions(100, 100, 2.0, &config);

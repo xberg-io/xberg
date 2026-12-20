@@ -33,6 +33,29 @@ pub(super) fn normalize_unicode_spaces(text: &str) -> std::borrow::Cow<'_, str> 
     std::borrow::Cow::Owned(result)
 }
 
+/// Remap inferred-space byte offsets across [`normalize_unicode_spaces`], which replaces
+/// typographic spaces with one-byte ASCII spaces and removes zero-width spaces.
+fn remap_inferred_spaces_through_unicode_normalization(old: &str, offsets: &[usize]) -> Vec<usize> {
+    let mut old_byte = 0usize;
+    let mut new_byte = 0usize;
+    let mut remapped = Vec::new();
+    for ch in old.chars() {
+        let mapped = match ch {
+            '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => Some(' '),
+            '\u{200B}' => None,
+            other => Some(other),
+        };
+        if let Some(mapped) = mapped {
+            if mapped == ' ' && offsets.contains(&old_byte) {
+                remapped.push(new_byte);
+            }
+            new_byte += mapped.len_utf8();
+        }
+        old_byte += ch.len_utf8();
+    }
+    remapped
+}
+
 /// Where the page's chars place a run's leading accent and the letters it may sit over, as
 /// `(origin x, glyph width)`; `None` for a glyph they do not place.
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,7 +289,11 @@ impl PdfDocument {
             let init_text = spans[i].text.clone();
             let init_left = spans[i].bbox.x;
             let body = &mut spans[j];
+            let prefix_len = init_text.len();
             body.text = format!("{init_text}{}", body.text);
+            for offset in &mut body.inferred_space_offsets {
+                *offset += prefix_len;
+            }
             let right = body.bbox.x + body.bbox.width;
             body.bbox.x = init_left.min(body.bbox.x);
             body.bbox.width = right - body.bbox.x;
@@ -375,7 +402,11 @@ impl PdfDocument {
         // cannot corrupt it. ~keep
         for span in &mut spans {
             if Self::is_cm_or_symbol_font(&span.font_name) && span.text.contains('\u{00AC}') {
-                span.text = Self::fix_digit_logicalnot_decimal(&span.text);
+                let fixed = Self::fix_digit_logicalnot_decimal(&span.text);
+                if fixed != span.text {
+                    span.text = fixed;
+                    span.inferred_space_offsets.clear();
+                }
             }
         }
 
@@ -544,7 +575,9 @@ impl PdfDocument {
         // consumer (extract_text, word-F1 scoring, etc.). ~keep
         for span in &mut spans {
             if let std::borrow::Cow::Owned(normalized) = normalize_unicode_spaces(&span.text) {
-                span.text = normalized;
+                let old = std::mem::replace(&mut span.text, normalized);
+                span.inferred_space_offsets =
+                    remap_inferred_spaces_through_unicode_normalization(&old, &span.inferred_space_offsets);
             }
         }
 
@@ -559,7 +592,15 @@ impl PdfDocument {
                 t.push_str(&span.text[..split]);
                 t.push(' ');
                 t.push_str(&span.text[split..]);
+                let mut offsets = std::mem::take(&mut span.inferred_space_offsets);
+                for offset in &mut offsets {
+                    if *offset >= split {
+                        *offset += 1;
+                    }
+                }
                 span.text = t;
+                span.inferred_space_offsets = offsets;
+                span.mark_inferred_space(split);
             }
         }
 
@@ -944,6 +985,7 @@ impl PdfDocument {
                 span.char_widths = widths;
             }
             span.text = text;
+            span.inferred_space_offsets.clear();
             span.char_x_offsets.clear();
         }
 
@@ -993,9 +1035,11 @@ impl PdfDocument {
             let rest_start = base.len_utf8();
             composed.push_str(&spans[i + 1].text[rest_start..]);
             spans[i + 1].text = composed.nfc().collect();
+            spans[i + 1].inferred_space_offsets.clear();
             // Empty out the diacritic span; downstream consumers
             // skip zero-text spans. ~keep
             spans[i].text.clear();
+            spans[i].inferred_space_offsets.clear();
             i += 2;
         }
 
@@ -1246,6 +1290,7 @@ impl PdfDocument {
         combining: char,
         anchors: AccentAnchors,
     ) {
+        previous.inferred_space_offsets.clear();
         if let Some(letter) = previous.text.pop() {
             let advance = previous.char_widths.pop();
             let (composed, widths) =
@@ -1262,6 +1307,7 @@ impl PdfDocument {
         let mark_advance = span.char_widths.remove(0);
         let mark_len = span.text.chars().next().map_or(0, char::len_utf8);
         span.text.drain(..mark_len);
+        span.inferred_space_offsets.clear();
         span.char_x_offsets.clear();
         let right = span.bbox.x + span.bbox.width;
         let previous_right = previous.bbox.x + previous.bbox.width - 0.02 * span.font_size.max(1.0);
@@ -1389,7 +1435,10 @@ impl PdfDocument {
                 continue;
             }
             let substituted: String = spans[i].text.chars().map(|c| map(c).unwrap()).collect();
-            spans[i].text = substituted;
+            if substituted != spans[i].text {
+                spans[i].text = substituted;
+                spans[i].inferred_space_offsets.clear();
+            }
         }
     }
 

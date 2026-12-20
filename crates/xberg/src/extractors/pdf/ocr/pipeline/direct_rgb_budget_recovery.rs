@@ -437,4 +437,98 @@ mod tests {
                 .is_none()
         );
     }
+
+    /// `source` encrypted with the user password `secret` (RC4-128).
+    fn encrypted(source: &[u8]) -> bytes::Bytes {
+        let mut document = lopdf::Document::load_mem(source).expect("the source loads");
+        let id = lopdf::Object::String(vec![7; 16], lopdf::StringFormat::Hexadecimal);
+        document.trailer.set("ID", vec![id.clone(), id]);
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+            document: &document,
+            owner_password: "owner",
+            user_password: "secret",
+            key_length: 128,
+            permissions: lopdf::Permissions::PRINTABLE,
+        })
+        .expect("encryption state");
+        document.encrypt(&state).expect("encrypt");
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("save");
+        bytes::Bytes::from(bytes)
+    }
+
+    /// A two-page copy of the progressive scan whose second page has no source image.
+    fn uncertified_two_page_scan() -> Vec<u8> {
+        use lopdf::Document;
+        let mut pdf = Document::load_mem(PROGRESSIVE_SCAN).expect("the fixture loads");
+        let first = pdf.get_pages()[&1];
+        let mut page = pdf.get_dictionary(first).expect("one page").clone();
+        let parent = page.get(b"Parent").and_then(|p| p.as_reference()).expect("page parent");
+        assert!(page.remove(b"Contents").is_some());
+        let second = pdf.add_object(page);
+        let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages
+            .get_mut(b"Kids")
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .push(second.into());
+        pages.set("Count", 2);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).expect("save two-page fixture");
+        bytes
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_direct_rgb_recovery_reopens_with_the_configured_page_limit_and_returns_nothing_for_a_user_password_pdf()
+     {
+        let failed = failed_image(true);
+        let plain = bytes::Bytes::from_static(PROGRESSIVE_SCAN);
+        let plain_text = try_recovery(Some(&plain), &configuration(), None, &failed)
+            .await
+            .expect("the direct recovery does not fail")
+            .expect("the plain certified scan recovers")
+            .0;
+        assert!(!plain_text.trim().is_empty(), "the control reads text");
+
+        let locked = encrypted(PROGRESSIVE_SCAN);
+        let mut config = configuration();
+        config.pdf_options = Some(crate::core::config::PdfConfig {
+            passwords: Some(vec!["secret".to_string()]),
+            ..Default::default()
+        });
+        assert!(
+            try_recovery(Some(&locked), &config, None, &failed)
+                .await
+                .expect("the direct recovery does not fail")
+                .is_none(),
+            "the route's PDF-option policy rejects configured passwords, so an encrypted file recovers nothing"
+        );
+        assert!(
+            try_recovery(Some(&locked), &configuration(), None, &failed)
+                .await
+                .expect("the direct recovery does not fail")
+                .is_none(),
+            "without the password the reopen fails"
+        );
+
+        let two_page = bytes::Bytes::from(uncertified_two_page_scan());
+        let mut config = configuration();
+        let mut token = crate::cancellation::CancellationToken::new();
+        token.pdf_page_limit = Some(1);
+        config.cancel_token = Some(token);
+        let limited = try_recovery(Some(&two_page), &config, None, &failed)
+            .await
+            .expect("the direct recovery does not fail")
+            .expect("the configured page limit drops the uncertified second page");
+        assert_eq!(limited.0, plain_text, "the first page reads the same text");
+        assert!(
+            try_recovery(Some(&two_page), &configuration(), None, &failed)
+                .await
+                .expect("the direct recovery does not fail")
+                .is_none(),
+            "without the page limit the second uncertified page refuses the retry"
+        );
+    }
 }

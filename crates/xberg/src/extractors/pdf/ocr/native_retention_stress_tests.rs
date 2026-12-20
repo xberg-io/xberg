@@ -800,6 +800,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
         heading_text: None,
         ink_extent: None,
         text_style: None,
+        inferred_space_offsets: Vec::new(),
     };
     let segment = |text: &str, row: usize, x: f32, width: f32| tall_segment(text, row, x, width, 1);
     let native: Vec<SegmentData> = native

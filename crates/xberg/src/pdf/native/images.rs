@@ -11,6 +11,8 @@ mod fallback_budget_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod soft_mask;
+#[cfg(test)]
+mod soft_mask_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;

@@ -65,6 +65,7 @@ fn test_extract_gaps() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -99,6 +100,7 @@ fn test_extract_gaps() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -218,6 +220,7 @@ fn test_analyze_document_gaps_insufficient_samples() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -252,6 +255,7 @@ fn test_analyze_document_gaps_insufficient_samples() {
             page_rotation_applied: 0,
             ink_extent: None,
             style: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 

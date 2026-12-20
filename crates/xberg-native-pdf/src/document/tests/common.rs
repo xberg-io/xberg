@@ -741,6 +741,7 @@ pub(super) fn make_test_span(text: &str, x: f32, y: f32, width: f32, font_size: 
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -809,6 +810,7 @@ pub(super) fn make_decimal_span(text: &str, char_widths: Vec<f32>, bbox_w: f32, 
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

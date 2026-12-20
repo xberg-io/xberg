@@ -141,6 +141,9 @@ pub mod dxf;
 pub mod ifc;
 
 #[cfg(feature = "office")]
+pub mod iges;
+
+#[cfg(feature = "office")]
 pub mod docx;
 
 #[cfg(feature = "office")]
@@ -272,6 +275,9 @@ pub use dxf::DxfExtractor;
 
 #[cfg(feature = "office")]
 pub use ifc::IfcExtractor;
+
+#[cfg(feature = "office")]
+pub use iges::IgesExtractor;
 
 #[cfg(feature = "office")]
 pub use doc::DocExtractor;
@@ -501,6 +507,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal(Arc::new(ShapefileBundleExtractor::new()))?;
     registry.register_internal(Arc::new(DxfExtractor::new()))?;
     registry.register_internal(Arc::new(IfcExtractor::new()))?;
+    registry.register_internal(Arc::new(IgesExtractor::new()))?;
     Ok(())
 }
 
@@ -602,6 +609,7 @@ mod tests {
             assert_present("shapefile-bundle-extractor");
             assert_present("dxf-extractor");
             assert_present("ifc-extractor");
+            assert_present("iges-extractor");
             assert_present("doc-extractor");
             assert_present("docx-extractor");
             assert_present("ppt-extractor");

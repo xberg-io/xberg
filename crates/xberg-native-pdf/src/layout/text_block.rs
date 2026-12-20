@@ -193,6 +193,12 @@ pub struct TextSpan {
     /// metadata, not serialized.
     #[serde(skip)]
     pub ligature_glyph: bool,
+    /// Sorted byte offsets into [`Self::text`] of spaces the extractor synthesized from positioning
+    /// (`TJ` offsets, glyph-gap geometry, fixed-pitch gaps) rather than decoded from a space in the
+    /// PDF string. The structure text repair may only weld a decomposed-ligature gap across an
+    /// inferred space, never across an encoded one (#4256). Runtime metadata, not serialized.
+    #[serde(skip)]
+    pub inferred_space_offsets: Vec<usize>,
     /// True when the run keeps a horizontal baseline and its text matrix shears the glyphs, as faux
     /// italic does (see `Matrix::shears_upright_run`). The span is as wide as its advance, `|a|`
     /// of the text rendering matrix; this flag only marks the run, so a pass that reads the page
@@ -394,6 +400,7 @@ impl Default for TextSpan {
             page_rotation_applied: 0,
             provenance: None,
             ligature_glyph: false,
+            inferred_space_offsets: Vec::new(),
             sheared: false,
             ink_extent: None,
             style: None,
@@ -402,6 +409,18 @@ impl Default for TextSpan {
 }
 
 impl TextSpan {
+    /// Record `offset` as the byte position of a synthesized space in [`Self::text`].
+    pub fn mark_inferred_space(&mut self, offset: usize) {
+        if let Err(index) = self.inferred_space_offsets.binary_search(&offset) {
+            self.inferred_space_offsets.insert(index, offset);
+        }
+    }
+
+    /// Drop all inferred-space provenance after rewriting [`Self::text`].
+    pub fn clear_inferred_spaces(&mut self) {
+        self.inferred_space_offsets.clear();
+    }
+
     /// The `(start, end)` x range of the span's visible glyphs (see [`InkExtent`]), when the
     /// extractor measured it for the span's current `bbox`.
     pub fn ink_x_range(&self) -> Option<(f32, f32)> {

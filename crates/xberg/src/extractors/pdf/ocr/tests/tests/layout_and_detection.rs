@@ -405,7 +405,14 @@ fn detection_scaling_targets_ocr_coordinate_space() {
                 x2: 400.0,
                 y2: 300.0,
             },
+            quad: Some(vec![
+                crate::layout::Point2D { x: 100.0, y: 200.0 },
+                crate::layout::Point2D { x: 400.0, y: 200.0 },
+                crate::layout::Point2D { x: 400.0, y: 300.0 },
+                crate::layout::Point2D { x: 100.0, y: 300.0 },
+            ]),
         }],
+        deformation: None,
     };
 
     let scaled = scale_detection_to_dimensions(&detection, 2000, 3000);
@@ -416,6 +423,11 @@ fn detection_scaling_targets_ocr_coordinate_space() {
     assert_eq!(scaled.detections[0].bbox.y1, 400.0);
     assert_eq!(scaled.detections[0].bbox.x2, 800.0);
     assert_eq!(scaled.detections[0].bbox.y2, 600.0);
+    let quad = scaled.detections[0].quad.as_ref().expect("quad scales with the bbox");
+    assert_eq!(
+        (quad[0].x, quad[0].y, quad[2].x, quad[2].y),
+        (200.0, 400.0, 800.0, 600.0)
+    );
 }
 
 /// #665: the mixed OCR route (`--ocr-scanned-pages` / `force_ocr_pages` / the per-page
@@ -442,6 +454,7 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
         page_width: 111,
         page_height: 222,
         detections: Vec::new(),
+        deformation: None,
     };
     let page1 = crate::layout::DetectionResult {
         page_width: 333,
@@ -455,12 +468,15 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
                 x2: 30.0,
                 y2: 40.0,
             },
+            quad: None,
         }],
+        deformation: None,
     };
     let page2 = crate::layout::DetectionResult {
         page_width: 555,
         page_height: 666,
         detections: Vec::new(),
+        deformation: None,
     };
     let detections = vec![page0, page1, page2];
 
@@ -595,6 +611,7 @@ fn missing_table_model_on_the_force_ocr_route_warns_once_per_cause() {
             page_width: 100,
             page_height: 100,
             detections: vec![LayoutDetection::new(class, 0.9, BBox::new(0.0, 0.0, 50.0, 50.0))],
+            deformation: None,
         }]
     };
     let config = |table_model| ExtractionConfig {
@@ -645,6 +662,7 @@ fn force_ocr_route_loads_the_table_model_only_for_table_regions() {
                 .iter()
                 .map(|class| LayoutDetection::new(*class, 0.9, BBox::new(0.0, 0.0, 50.0, 50.0)))
                 .collect(),
+            deformation: None,
         }]
     };
     let config = |table_model| ExtractionConfig {
@@ -1321,14 +1339,14 @@ fn assembled_page_scale_takes_the_page_own_size() {
     let rasters = [Some((1700, 2200)), Some((1000, 500))];
     let sizes = [(612.0_f32, 792.0_f32), (200.0, 250.0)];
 
-    let letter = assembled_page_scale(1, false, 0, &rasters, |index| sizes[index]).expect("page 1 scales");
+    let letter = assembled_page_scale(1, false, 0, &rasters, |index| Some(sizes[index])).expect("page 1 scales");
     assert!((letter.0 - 612.0 / 1700.0).abs() < 1e-9, "x factor {letter:?}");
     assert!((letter.1 - 792.0 / 2200.0).abs() < 1e-9, "y factor {letter:?}");
 
-    let second = assembled_page_scale(2, false, 0, &rasters, |index| sizes[index]).expect("page 2 scales");
+    let second = assembled_page_scale(2, false, 0, &rasters, |index| Some(sizes[index])).expect("page 2 scales");
     assert_eq!(second, (0.2, 0.5), "each page uses its own size and raster");
 
-    let offset = assembled_page_scale(3, false, 2, &rasters, |index| sizes[index]).expect("offset page scales");
+    let offset = assembled_page_scale(3, false, 2, &rasters, |index| Some(sizes[index])).expect("offset page scales");
     assert_eq!(offset, letter, "the run's page offset maps page 3 to index 0");
 }
 
@@ -1356,7 +1374,7 @@ fn assembled_page_scale_leaves_a_page_already_in_points_alone() {
     let rasters = [Some((1000, 1000)), Some((1000, 1000))];
 
     scale_assembled_ocr_bboxes(&mut doc, |page| {
-        assembled_page_scale(page, page == 1, 0, &rasters, |_| (500.0, 500.0))
+        assembled_page_scale(page, page == 1, 0, &rasters, |_| Some((500.0, 500.0)))
     });
 
     assert_eq!(doc.elements[0].bbox, Some(raw), "page 1 holds points already");
@@ -1381,10 +1399,19 @@ fn assembled_page_scale_skips_an_empty_or_missing_raster() {
 
     let rasters = [Some((0, 800)), Some((600, 0)), None];
     for page in 1..=3 {
-        assert_eq!(assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0)), None);
+        assert_eq!(
+            assembled_page_scale(page, false, 0, &rasters, |_| Some((612.0, 792.0))),
+            None
+        );
     }
-    assert_eq!(assembled_page_scale(9, false, 0, &rasters, |_| (612.0, 792.0)), None);
-    assert_eq!(assembled_page_scale(1, false, 1, &rasters, |_| (612.0, 792.0)), None);
+    assert_eq!(
+        assembled_page_scale(9, false, 0, &rasters, |_| Some((612.0, 792.0))),
+        None
+    );
+    assert_eq!(
+        assembled_page_scale(1, false, 1, &rasters, |_| Some((612.0, 792.0))),
+        None
+    );
 
     let raw = BoundingBox {
         x0: 10.0,
@@ -1398,9 +1425,22 @@ fn assembled_page_scale_skips_an_empty_or_missing_raster() {
     element.bbox = Some(raw);
     doc.push_element(element);
     scale_assembled_ocr_bboxes(&mut doc, |page| {
-        assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0))
+        assembled_page_scale(page, false, 0, &rasters, |_| Some((612.0, 792.0)))
     });
     assert_eq!(doc.elements[0].bbox, Some(raw));
+}
+
+/// #4347 — a page whose point size cannot be resolved (no render state, no pre-rendered geometry,
+/// no detached page) keeps its box rather than scaling by a fabricated page size.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_page_scale_skips_a_page_without_a_point_size() {
+    let rasters = [Some((1700, 2200))];
+    assert_eq!(assembled_page_scale(1, false, 0, &rasters, |_| None), None);
+    assert_eq!(
+        assembled_page_scale(1, false, 0, &rasters, |_| Some((0.0, 792.0))),
+        None
+    );
 }
 
 /// #1423 — table bboxes get the full pixel->point conversion *and* the top-left ->

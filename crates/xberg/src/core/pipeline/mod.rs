@@ -450,7 +450,20 @@ async fn run_captioning_prepass(
     if description_changed {
         doc.pre_rendered_content = None;
     }
+    // The derivation above consumed this from its copy only, and the final one needs it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc
+        .metadata
+        .additional
+        .remove(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY);
     doc.metadata = std::mem::take(&mut caption_result.metadata);
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if let Some(withheld) = withheld_picture_text {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            withheld,
+        );
+    }
     // #355: the prepass derives a full `ExtractedDocument` from `doc` above, and that
     // derivation destructively `.remove()`s `CODE_INTELLIGENCE_SCRATCH_KEY` from
     // `metadata.additional` (see `derive::derive_extraction_result`) so the raw
@@ -1836,6 +1849,7 @@ fn fold_embedded_image_ocr_text_with_gap(
         .any(|element| element.page.is_some() && element.image_ocr_text_anchor_index().is_none());
 
     let mut keep = vec![true; doc.elements.len()];
+    let mut withheld: Vec<(u32, String)> = Vec::new();
     for (index, kept) in keep.iter_mut().enumerate() {
         let element = &doc.elements[index];
         let anchored_image = element.image_ocr_text_anchor_index();
@@ -1861,23 +1875,21 @@ fn fold_embedded_image_ocr_text_with_gap(
             _ => text,
         };
 
-        if let (Some(text), Some(page_number)) = (text, page_number)
-            && match page_picture_text {
+        if let (Some(text), Some(page_number)) = (text, page_number) {
+            let written = match page_picture_text {
                 PagePictureText::Every => true,
                 PagePictureText::AnchoredOnly => anchored_image.is_some(),
                 PagePictureText::None => false,
-            }
-            && let Some(page) = doc
-                .prebuilt_pages
-                .as_mut()
-                .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
-        {
-            if !page.content.is_empty() {
-                page.content.push_str("\n\n");
-            }
-            page.content.push_str(text);
-            if !doc.ocr_text_pages.contains(&page_number) {
-                doc.ocr_text_pages.push(page_number);
+            };
+            if written {
+                crate::extraction::derive::append_page_picture_text(
+                    &mut doc.prebuilt_pages,
+                    &mut doc.ocr_text_pages,
+                    page_number,
+                    text,
+                );
+            } else {
+                withheld.push((page_number, text.to_string()));
             }
         }
 
@@ -1924,6 +1936,15 @@ fn fold_embedded_image_ocr_text_with_gap(
             }
         }
         run_start = boundary + 1;
+    }
+
+    // Only a format whose output keeps no picture words withholds text, and its derivation
+    // reads this when a failed render falls back to plain. ~keep
+    if !withheld.is_empty() {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            serde_json::json!(withheld),
+        );
     }
 
     if keep.iter().all(|kept| *kept) {

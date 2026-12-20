@@ -2003,6 +2003,7 @@ fn make_ocr_pdf_line(
         heading_text: None,
         ink_extent: None,
         text_style: None,
+        inferred_space_offsets: Vec::new(),
     };
     types::PdfLine {
         native_scripts: Vec::new(),

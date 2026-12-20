@@ -810,6 +810,7 @@ fn snap_span(text: &str, x: f32, y: f32, w: f32, fs: f32, seq: usize) -> TextSpa
         page_rotation_applied: 0,
         ink_extent: None,
         style: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

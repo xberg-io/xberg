@@ -30,6 +30,22 @@ pub(crate) fn is_bullet_glyph(candidate: char) -> bool {
     BULLET_GLYPHS.contains(&candidate)
 }
 
+/// Whether `glyph` between `left` and `right` is a middle dot in an ellipsis (`· · ·`), not an
+/// item marker. A middle dot with another middle dot next to it (ignoring whitespace) is a
+/// formula or table continuation row, such as `a21 a22 · · · a2n` (GH#4676).
+pub(super) fn is_middle_dot_ellipsis(glyph: char, left: &str, right: &str) -> bool {
+    glyph == '\u{00B7}' && (left.trim_end().ends_with('\u{00B7}') || right.trim_start().starts_with('\u{00B7}'))
+}
+
+/// Whether `text` opens with a middle-dot ellipsis rather than a middle-dot bullet. ~keep
+pub(super) fn opens_middle_dot_ellipsis(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed.strip_prefix('\u{00B7}') else {
+        return false;
+    };
+    is_middle_dot_ellipsis('\u{00B7}', "", rest)
+}
+
 const MAX_NUMERIC_MARKER_DIGITS: usize = 3;
 const MAX_ROMAN_MARKER_CHARS: usize = 4;
 const MAX_DAY_OF_MONTH: u8 = 31;

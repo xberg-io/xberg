@@ -547,6 +547,19 @@ pub struct ImagePreprocessingConfig {
     /// sharpening, discarding the per-band result. A `WARN` is emitted when the option is
     /// requested in that combination (GH#1837).
     pub normalize_shaded_rows: bool,
+
+    /// Leave rasters whose source resolution is below `target_dpi` at their own resolution instead
+    /// of upscaling them.
+    ///
+    /// The built-in Tesseract preprocessing path normally resamples a lower-density raster up to
+    /// `target_dpi`; this option keeps its pixels unresampled and reports the real source
+    /// resolution to Tesseract. Rasters already above `target_dpi` and the
+    /// `max_image_dimension` clamp are still resized as before.
+    ///
+    /// Skipping the upscale trades accuracy on low-density input for speed and memory. On a
+    /// 96 DPI scanned page, skipping the upscale raised character error rate from 1.16% to 2.56%
+    /// (issue #3791). Defaults to `false`.
+    pub skip_upscale: bool,
 }
 
 impl Default for ImagePreprocessingConfig {
@@ -560,6 +573,7 @@ impl Default for ImagePreprocessingConfig {
             binarization_method: "otsu".to_string(),
             invert_colors: false,
             normalize_shaded_rows: false,
+            skip_upscale: false,
         }
     }
 }
@@ -896,6 +910,8 @@ pub struct ImageDpiConfig {
     pub min_dpi: i32,
     /// Maximum DPI threshold
     pub max_dpi: i32,
+    /// Never upscale a raster below `target_dpi`; keep it at its source resolution.
+    pub skip_upscale: bool,
 }
 
 impl Default for ImageDpiConfig {
@@ -906,6 +922,7 @@ impl Default for ImageDpiConfig {
             auto_adjust_dpi: true,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         }
     }
 }
@@ -924,6 +941,7 @@ impl From<&crate::core::config::ImageExtractionConfig> for ImageDpiConfig {
             auto_adjust_dpi: config.auto_adjust_dpi.unwrap_or(defaults.auto_adjust_dpi),
             min_dpi: config.min_dpi.unwrap_or(defaults.min_dpi),
             max_dpi: config.max_dpi.unwrap_or(defaults.max_dpi),
+            skip_upscale: false,
         }
     }
 }

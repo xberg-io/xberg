@@ -267,6 +267,26 @@ fn entries_that_all_end_with_a_full_stop_stay_a_stack() {
 }
 
 #[test]
+fn a_last_name_like_entry_ending_outside_the_abbreviation_list_does_not_end_a_sentence() {
+    for last in [
+        "Umbrella Pty.",
+        "Umbrella Intl.",
+        "Hooli.",
+        "Umbrella Plc.",
+        "Umbrella (Pty.)",
+    ] {
+        let lines = texts(["Acme Holdings", "Globex Industries", "Initech Systems", last]);
+        assert_eq!(stack(&lines), [false, true, true, true], "{last}");
+    }
+}
+
+#[test]
+fn a_stack_ending_in_a_sentence_with_a_lowercase_word_is_still_prose() {
+    let lines = texts(["Acme Holdings", "Globex Industries", "Initech Systems", "Some cheese."]);
+    assert_eq!(stack(&lines), [false; 4]);
+}
+
+#[test]
 fn a_last_line_ending_in_an_abbreviation_does_not_end_a_sentence() {
     let lines = texts(["Monday closed", "Tuesday closed", "Friday closed", "Sunday 9 p.m."]);
     assert_eq!(stack(&lines), [false, true, true, true]);

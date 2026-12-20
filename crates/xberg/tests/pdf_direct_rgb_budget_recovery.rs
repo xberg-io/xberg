@@ -5,6 +5,8 @@
     not(target_arch = "wasm32")
 ))]
 
+use std::sync::Mutex;
+
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, extract};
 
 /// The progressive label scan: its page render is refused at the 80 MiB budget below, since the
@@ -25,7 +27,17 @@ fn config() -> ExtractionConfig {
     .expect("automatic direct Tesseract with default recognition thresholds")
 }
 
+static LAYOUT_RUNS: Mutex<()> = Mutex::new(());
+
 fn run(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+    let _serial = config
+        .layout
+        .is_some()
+        .then(|| LAYOUT_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    run_unserialised(bytes, config)
+}
+
+fn run_unserialised(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -100,13 +112,50 @@ fn layout_request_keeps_the_original_rgb_render_budget_refusal() {
     assert_original_budget_error(SCAN, &config);
 }
 
-/// With layout detection compiled in, the layout pass renders the page first: it records the same
-/// refused render as a layout warning and hands OCR a blank page, so no typed error reaches the
-/// caller. The direct retry must still not recover the page of a layout request.
+/// A layout-only pass (no OCR consuming its rasters) whose render is refused by the image budget even
+/// at the lowest DPI retries without the over-budget image, records that the raster is degraded, and
+/// lets the page proceed instead of failing it. The budget is unchanged. With OCR on, the raster is
+/// OCR input, so the refusal is kept (`layout_with_ocr_keeps_the_render_budget_refusal`).
 #[test]
 #[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
-fn layout_detection_records_the_rgb_render_budget_refusal_without_a_direct_retry() {
+fn layout_detection_renders_without_the_over_budget_image_and_warns() {
     let mut config = config();
+    config.ocr_mode = xberg::OcrMode::Disabled;
+    config.use_layout_for_markdown = true;
+    // The RGB and RGBA rasters alone need about 64 MB, so no render DPI fits this budget.
+    config.security_limits.as_mut().unwrap().max_content_size = 40 * 1024 * 1024;
+    config.output_format = xberg::OutputFormat::Markdown;
+    config.layout = Some(Default::default());
+    let document = run(SCAN, &config).expect("the layout pass degrades the render instead of failing the page");
+    let messages: Vec<&str> = document
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert!(
+        messages.iter().any(|message| message.contains("degraded render")
+            && message.contains("page 1 omitted 1 image(s) exceeding the image budget")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("could not be prepared for layout analysis")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|message| message.contains(RECOVERED)),
+        "{messages:?}"
+    );
+}
+
+/// OCR reads the layout raster, so a render without the page image is never handed to it: the
+/// refusal is recorded and the page keeps the direct embedded-image recovery.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn layout_with_ocr_keeps_the_render_budget_refusal() {
+    let mut config = config();
+    config.output_format = xberg::OutputFormat::Markdown;
     config.layout = Some(Default::default());
     let document = run(SCAN, &config).expect("the layout pass records the refused render as a warning");
     let messages: Vec<&str> = document
@@ -123,7 +172,104 @@ fn layout_detection_records_the_rgb_render_budget_refusal_without_a_direct_retry
         "{messages:?}"
     );
     assert!(
-        !messages.iter().any(|message| message.contains(RECOVERED)),
+        !messages.iter().any(|message| message.contains("degraded render")),
+        "{messages:?}"
+    );
+}
+
+fn layout_config(max_content_size: usize, disable_ocr: bool) -> ExtractionConfig {
+    let mut config = config();
+    config.ocr_mode = if disable_ocr {
+        xberg::OcrMode::Disabled
+    } else {
+        xberg::OcrMode::Auto
+    };
+    config.use_layout_for_markdown = true;
+    config.security_limits.as_mut().unwrap().max_content_size = max_content_size;
+    config.output_format = xberg::OutputFormat::Markdown;
+    config.layout = Some(Default::default());
+    config
+}
+
+fn messages(document: &ExtractedDocument) -> Vec<&str> {
+    document
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect()
+}
+
+/// The layout raster left out the page image, so OCR renders its own input instead of reading the
+/// blank page: the scan's text is still recovered.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn ocr_does_not_read_a_layout_raster_that_omitted_the_page_image() {
+    let document = run(SCAN, &layout_config(40 * 1024 * 1024, false)).expect("OCR renders its own input");
+    let messages = messages(&document);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("page 1 omitted 1 image(s) exceeding the image budget")),
+        "the layout pass must have degraded its raster for this test to prove anything: {messages:?}"
+    );
+    assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
+}
+
+/// The page image fits the budget at the 72 dpi floor but not at the layout DPI, so the layout render
+/// takes the floor rather than leaving the image out.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const FLOOR: &str = "layout raster DPI reduced to fit the render budget";
+    const DETECTED: &str = "layout-for-markdown: detection succeeded";
+
+    struct Capture(&'static Mutex<Vec<String>>);
+
+    struct Message(String);
+
+    impl tracing::field::Visit for Message {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0 = format!("{value:?}");
+            }
+        }
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            if message.0 == FLOOR || message.0 == DETECTED {
+                self.0.lock().unwrap().push(message.0);
+            }
+        }
+    }
+
+    // The layout raster renders on a blocking-pool thread that no scoped default reaches, so the
+    // capture is the process default, and `run` serialises the layout runs that could also emit it. ~keep
+    static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Capture(&EVENTS)))
+        .expect("no other subscriber owns this test binary");
+    let _serial = LAYOUT_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    EVENTS.lock().unwrap().clear();
+    let document = run_unserialised(SCAN, &layout_config(70 * 1024 * 1024, true)).expect("the floor render fits");
+    // The scan has no text, so the document carries no layout regions: the runner's own events show
+    // that page 1 was rasterised at the floor and that detection then ran on that raster. ~keep
+    assert_eq!(*EVENTS.lock().unwrap(), [FLOOR, DETECTED]);
+    assert_eq!(document.pages.as_ref().map(Vec::len), Some(1), "page 1 is recorded");
+    let messages = messages(&document);
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("degraded render") || message.contains("exceeding the image budget")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("could not be prepared for layout analysis")),
         "{messages:?}"
     );
 }

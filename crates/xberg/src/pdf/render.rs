@@ -363,27 +363,46 @@ fn render_page_capturing_glyph_drops<T>(
     page_index: usize,
     render: impl FnOnce() -> std::result::Result<T, xberg_native_pdf::Error>,
 ) -> std::result::Result<T, xberg_native_pdf::Error> {
+    let (result, warnings) = render_page_collecting_warnings(page_index, render);
+    queue_render_warnings(warnings);
+    result
+}
+
+/// [`render_page_capturing_glyph_drops`] without queueing: the classified warnings come back with
+/// the result, so a caller that retries can keep only the attempt it stands behind.
+fn render_page_collecting_warnings<T>(
+    page_index: usize,
+    render: impl FnOnce() -> std::result::Result<T, xberg_native_pdf::Error>,
+) -> (std::result::Result<T, xberg_native_pdf::Error>, Vec<ProcessingWarning>) {
     if !ENGINE_CAPTURE_ACTIVE.load(Ordering::Acquire) {
-        return render();
+        return (render(), Vec::new());
     }
     ENGINE_LOG_CAPTURE.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
     let result = render();
     let captured = ENGINE_LOG_CAPTURE.with(|cell| cell.borrow_mut().take().unwrap_or_default());
-    if !captured.is_empty() {
-        ENGINE_PENDING_WARNINGS.with(|pending| {
-            let mut pending = pending.borrow_mut();
-            // GH#1548: this used to also filter out any cause containing "PDF spec compliant",
-            // to exclude the Latin-1-fallback message. That message now stays below the
-            // capture threshold (TRACE, gated on <= WARN by `EngineWarningCapture::interested`)
-            // so it can never reach here, and the substring match was a trap for whoever next
-            // wrote a genuinely actionable warning that happened to share the phrase. Every
-            // captured cause is classified below instead of pre-filtered. ~keep
-            for engine_warning in captured.iter() {
-                push_warning_deduped(&mut pending, classify_engine_warning(page_index, engine_warning));
-            }
-        });
+    // GH#1548: this used to also filter out any cause containing "PDF spec compliant",
+    // to exclude the Latin-1-fallback message. That message now stays below the
+    // capture threshold (TRACE, gated on <= WARN by `EngineWarningCapture::interested`)
+    // so it can never reach here, and the substring match was a trap for whoever next
+    // wrote a genuinely actionable warning that happened to share the phrase. Every
+    // captured cause is classified instead of pre-filtered. ~keep
+    let warnings = captured
+        .iter()
+        .map(|engine_warning| classify_engine_warning(page_index, engine_warning))
+        .collect();
+    (result, warnings)
+}
+
+fn queue_render_warnings(warnings: Vec<ProcessingWarning>) {
+    if warnings.is_empty() {
+        return;
     }
-    result
+    ENGINE_PENDING_WARNINGS.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        for warning in warnings {
+            push_warning_deduped(&mut pending, warning);
+        }
+    });
 }
 
 /// Drain the glyph-drop [`ProcessingWarning`]s accumulated on this thread by
@@ -1022,7 +1041,11 @@ pub(crate) fn render_page_with_safeguards(
 #[cfg(feature = "layout-detection")]
 pub(crate) enum LayoutRaster {
     Png(xberg_native_pdf::rendering::RenderedImage),
-    Rgb(image::RgbImage),
+    Rgb {
+        image: image::RgbImage,
+        /// Page images left unpainted because they exceeded the render budget at the lowest DPI.
+        omitted_images: u32,
+    },
 }
 
 #[cfg(feature = "layout-detection")]
@@ -1057,17 +1080,72 @@ pub(crate) fn render_pdf_layout_page(
     let minimum_dpi = POINT_DPI.min(options.dpi);
     // RGB8 straight from the canvas: the PNG this used to encode was decoded right back to RGB8,
     // and the bridge reproduces those exact pixels under the same render budget. ~keep
-    let (raster, dpi) = render_page_capturing_glyph_drops(page_index, || {
-        guard_render_panic(page_index, || {
-            xberg_native_pdf::rendering::render_rgb8_page_with_dpi_budget(
-                doc,
-                page_index,
-                options.dpi,
-                minimum_dpi,
-                max_working_bytes,
-            )
+    let render = |render_dpi: u32, omit_over_budget: bool| {
+        render_page_collecting_warnings(page_index, || {
+            guard_render_panic(page_index, || {
+                Ok(if omit_over_budget {
+                    xberg_native_pdf::rendering::render_rgb8_page_omitting_over_budget_images(
+                        doc,
+                        page_index,
+                        render_dpi,
+                        minimum_dpi,
+                        max_working_bytes,
+                    )
+                    .map_err(|error| (error, false))
+                } else {
+                    xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence(
+                        doc,
+                        page_index,
+                        render_dpi,
+                        minimum_dpi,
+                        max_working_bytes,
+                    )
+                    .map(|(raster, dpi, _)| (raster, dpi, 0))
+                })
+            })
         })
-    })?;
+    };
+    // Each attempt's warnings stay with it. An attempt another one replaces is dropped with its
+    // warnings, so a refused render cannot report a region as blank that the retry painted. ~keep
+    let omitting_render = |earlier: Vec<ProcessingWarning>| {
+        queue_render_warnings(earlier);
+        let (result, warnings) = render(minimum_dpi, true);
+        queue_render_warnings(warnings);
+        result?.map_err(|(error, _)| error)
+    };
+    let (first, first_warnings) = render(options.dpi, false);
+    let (raster, dpi, omitted_images) = match first {
+        Ok(Ok(rendered)) => {
+            queue_render_warnings(first_warnings);
+            rendered
+        }
+        // A source refusal does not step the DPI down, so the permitted floor is tried before any
+        // image is left out of the layout raster, which only locates regions. The budget and every
+        // other refusal stay as they were. ~keep
+        Ok(Err((_, true))) if minimum_dpi < options.dpi => {
+            let (floor, floor_warnings) = render(minimum_dpi, false);
+            match floor {
+                Ok(Ok(rendered)) => {
+                    queue_render_warnings(floor_warnings);
+                    rendered
+                }
+                Ok(Err((_, true))) => {
+                    queue_render_warnings(first_warnings);
+                    omitting_render(floor_warnings)?
+                }
+                Ok(Err((error, false))) | Err(error) => {
+                    queue_render_warnings(first_warnings);
+                    queue_render_warnings(floor_warnings);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(Err((_, true))) => omitting_render(first_warnings)?,
+        Ok(Err((error, false))) | Err(error) => {
+            queue_render_warnings(first_warnings);
+            return Err(error);
+        }
+    };
     if dpi < options.dpi {
         tracing::debug!(
             page = page_index + 1,
@@ -1078,7 +1156,7 @@ pub(crate) fn render_pdf_layout_page(
     }
     let (width, height) = (raster.width, raster.height);
     image::RgbImage::from_raw(width, height, raster.data)
-        .map(LayoutRaster::Rgb)
+        .map(|image| LayoutRaster::Rgb { image, omitted_images })
         .ok_or_else(|| {
             xberg_native_pdf::Error::InvalidPdf(format!(
                 "page {} layout raster does not hold {width}x{height} RGB pixels",
@@ -1189,6 +1267,44 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         preprocessing_dpi,
         xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence,
     )
+}
+
+/// Planned pixel dimensions of the raster the OCR route would allocate for `page_index`,
+/// matching the DPI selection and extreme-dimension safeguard of
+/// [`render_pdf_ocr_page_with_budget_evidence`] / [`render_pdf_ocr_rgb8_page_with_budget_evidence`].
+///
+/// Returns `None` when the page geometry cannot be read; the caller then leaves admission to the
+/// normal render failure path.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn planned_pdf_ocr_render_dimensions(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_index: usize,
+    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    security_limits: &crate::extractors::security::SecurityLimits,
+    preprocessing_dpi: Option<i32>,
+) -> Option<(u32, u32)> {
+    let (_, planned) = match preprocessing_dpi {
+        Some(target) => crate::image::dpi::planned_pdf_ocr_render_dpi_with_preprocessing(
+            doc,
+            page_index,
+            images_config,
+            security_limits,
+            Some(target),
+        ),
+        None => crate::image::dpi::planned_pdf_ocr_render_dpi(doc, page_index, images_config, security_limits),
+    };
+    let page = doc.get_page_info(page_index).ok()?;
+    let media = page.media_box;
+    let options = safeguarded_render_options(page_index, planned.max(1) as u32, (media.width, media.height));
+    let (page_width_pt, page_height_pt) = if matches!(page.rotation.rem_euclid(360), 90 | 270) {
+        (media.height.abs(), media.width.abs())
+    } else {
+        (media.width.abs(), media.height.abs())
+    };
+    let scale = options.dpi as f32 / 72.0;
+    let width = (page_width_pt * scale).ceil().max(1.0) as u32;
+    let height = (page_height_pt * scale).ceil().max(1.0) as u32;
+    Some((width, height))
 }
 
 /// The OCR page render shared by the PNG and RGB8 outputs: plans the DPI, renders through
@@ -1437,6 +1553,26 @@ impl PdfRenderSession {
         render_open_pdf_page_to_png(&self.document, page_index, dpi, None)
     }
 
+    /// Return the page's placement-proven source resolution, in DPI, when the page is a scan.
+    ///
+    /// A page proves a resolution when it paints at least one page-covering image whose
+    /// placement fixes its scale (an unsheared quarter-turn matrix whose horizontal and vertical
+    /// resolutions agree) and every such proven image agrees on one resolution. Returns `None`
+    /// for a page with no proven placement or conflicting proven placements, so the caller keeps
+    /// its own default render density. Pass the returned density, rounded to an integer, to
+    /// [`Self::render_page_to_png`] to render the page at its own resolution.
+    ///
+    /// # Errors
+    ///
+    /// Returns `XbergError::Parsing` if `page_index` is out of range.
+    pub fn page_proven_source_dpi(&self, page_index: usize) -> Result<Option<f64>> {
+        self.check_page_index(page_index)?;
+        Ok(crate::pdf::native::proven_dpi::proven_page_source_dpi(
+            &self.document,
+            page_index,
+        ))
+    }
+
     fn check_page_index(&self, page_index: usize) -> Result<()> {
         if page_index >= self.page_count {
             return Err(XbergError::Parsing {
@@ -1652,6 +1788,30 @@ fn render_bounded_page(
 /// or its page count read.
 pub fn pdf_page_count(pdf_bytes: &[u8], password: Option<&str>) -> Result<usize> {
     Ok(PdfRenderSession::open(pdf_bytes, password)?.page_count())
+}
+
+/// Return the placement-proven source resolution, in DPI, of one zero-based PDF page when the
+/// page is a scan.
+///
+/// A page proves a resolution when it paints at least one page-covering image whose placement
+/// fixes its scale (an unsheared quarter-turn matrix whose horizontal and vertical resolutions
+/// agree) and every such proven image agrees on one resolution. Returns `None` for a page with
+/// no proven placement or conflicting proven placements. Pass the returned density, rounded to
+/// an integer, as `dpi` to [`render_pdf_page_to_png`] to render the page at its own resolution.
+///
+/// # Arguments
+///
+/// * `pdf_bytes` - Raw PDF file bytes
+/// * `page_index` - Zero-based page index
+/// * `password` - Optional password for encrypted PDFs
+///
+/// # Errors
+///
+/// Returns `XbergError::Parsing` if the PDF cannot be opened, authenticated, or its page count
+/// read, or if `page_index` is out of range.
+#[cfg_attr(alef, alef(skip))]
+pub fn pdf_page_proven_source_dpi(pdf_bytes: &[u8], page_index: usize, password: Option<&str>) -> Result<Option<f64>> {
+    PdfRenderSession::open(pdf_bytes, password)?.page_proven_source_dpi(page_index)
 }
 
 /// Build a minimal valid single-page PDF with the given MediaBox (in points).
@@ -1946,6 +2106,30 @@ mod tests {
         let pdf = build_minimal_pdf_with_mediabox(612.0, 792.0);
         let count = pdf_page_count(&pdf, None).expect("page count should succeed for a valid PDF");
         assert_eq!(count, 1, "minimal single-page PDF must report 1 page");
+    }
+
+    /// #3791: a page that is one page-covering scan proves its source resolution; a blank page
+    /// proves none, and an out-of-range index is refused.
+    #[test]
+    fn pdf_page_proven_source_dpi_reports_scan_density_and_rejects_bad_pages() {
+        const SCAN: &[u8] = include_bytes!("../../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
+        let dpi = pdf_page_proven_source_dpi(SCAN, 0, None).expect("scan page proves its density");
+        assert!(matches!(dpi, Some(dpi) if (dpi - 150.0).abs() < 1e-6), "{dpi:?}");
+
+        let blank = build_minimal_pdf_with_mediabox(612.0, 792.0);
+        assert_eq!(
+            pdf_page_proven_source_dpi(&blank, 0, None).expect("blank PDF opens"),
+            None
+        );
+        let error = pdf_page_proven_source_dpi(&blank, 1, None).expect_err("out-of-range page must fail");
+        assert!(error.to_string().contains("document has 1 pages"), "{error}");
+
+        let session = PdfRenderSession::open(SCAN, None).expect("scan PDF opens");
+        assert_eq!(session.page_proven_source_dpi(0).expect("scan page proves"), dpi);
+        let error = session
+            .page_proven_source_dpi(1)
+            .expect_err("out-of-range session page must fail");
+        assert!(error.to_string().contains("document has 1 pages"), "{error}");
     }
 
     #[test]
@@ -2604,6 +2788,67 @@ mod tests {
             "a captured WARN-level engine event must be reported even when its text incidentally \
              contains the retired Latin-1-fallback substring; got: {warnings:?}"
         );
+    }
+
+    /// The refused attempt at the requested DPI logs an unrenderable-image warning that the floor
+    /// retry's successful render makes false: it must not reach the page's warnings.
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn layout_floor_retry_discards_the_refused_attempts_image_warning() {
+        const SCAN: &[u8] =
+            include_bytes!("../../../../fixtures/repros/label-scan-over-image-budget/label-scan-progressive.pdf");
+        assert!(
+            install_pdf_render_diagnostics(),
+            "no other component should own the tracing dispatcher in this test binary"
+        );
+        let _ = take_xberg_native_pdf_render_warnings();
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(SCAN.to_vec()).expect("fixture PDF must open");
+        let raster = render_pdf_layout_page(&doc, 0, 70 * 1024 * 1024).expect("the floor render fits");
+        assert!(
+            matches!(raster, LayoutRaster::Rgb { omitted_images: 0, .. }),
+            "the floor render keeps the image"
+        );
+        let warnings = take_xberg_native_pdf_render_warnings();
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.message.contains("left that region blank")),
+            "{warnings:?}"
+        );
+    }
+
+    /// Only the refused attempt's warnings are dropped: the successful retry's own are kept.
+    #[test]
+    fn collected_attempt_warnings_are_queued_only_when_kept() {
+        assert!(
+            install_pdf_render_diagnostics(),
+            "no other component should own the tracing dispatcher in this test binary"
+        );
+        let _ = take_xberg_native_pdf_render_warnings();
+        let (refused, refused_warnings) = render_page_collecting_warnings(0, || {
+            tracing::warn!(target: "xberg_native_pdf::fonts", "skipping unrenderable image XObject");
+            blank_render()
+        });
+        let (retried, retried_warnings) = render_page_collecting_warnings(0, || {
+            tracing::warn!(
+                target: "xberg_native_pdf::fonts",
+                operation = "render_glyph",
+                error_code = "glyph_dropped",
+                "glyph rendering omitted content"
+            );
+            blank_render()
+        });
+        assert!(refused.is_ok() && retried.is_ok());
+        assert!(
+            take_xberg_native_pdf_render_warnings().is_empty(),
+            "collecting queues nothing"
+        );
+        assert_eq!(refused_warnings.len(), 1, "{refused_warnings:?}");
+        drop(refused_warnings);
+        queue_render_warnings(retried_warnings);
+        let kept = take_xberg_native_pdf_render_warnings();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].message.contains("glyph rendering omitted content"), "{kept:?}");
     }
 
     fn blank_render() -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {

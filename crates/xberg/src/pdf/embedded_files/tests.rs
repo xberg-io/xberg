@@ -501,3 +501,61 @@ async fn ascii85_flate_attachment_still_extracts() {
     assert_eq!(children.len(), 1);
     assert!(children[0].result.content.contains("legacy chain body"));
 }
+
+fn config_with_passwords(passwords: &[&str]) -> ExtractionConfig {
+    ExtractionConfig {
+        pdf_options: Some(crate::core::config::PdfConfig {
+            passwords: Some(passwords.iter().map(|password| (*password).to_string()).collect()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn encrypted_with_user_password(pdf: Vec<u8>, user_password: &str) -> Vec<u8> {
+    let mut doc = Document::load_mem(&pdf).expect("load plain attachment pdf");
+    doc.trailer.set(
+        "ID",
+        Object::Array(vec![
+            Object::string_literal(b"0123456789abcdef"),
+            Object::string_literal(b"fedcba9876543210"),
+        ]),
+    );
+    let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "owner-secret",
+        user_password,
+        key_length: 128,
+        permissions: lopdf::Permissions::all(),
+    })
+    .expect("build encryption state");
+    doc.encrypt(&state).expect("encrypt attachment pdf");
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).expect("save encrypted attachment pdf");
+    buf
+}
+
+/// A user-password PDF's attachment streams are ciphertext until the configured password is used,
+/// the same way page reopens authenticate with `pdf_options.passwords` (#4551).
+#[tokio::test]
+async fn user_password_attachment_extracts_with_configured_password() {
+    const ATTACHMENT: &str = "zebraquartzattachment is the marker word of this attached note.";
+    let pdf = encrypted_with_user_password(
+        pdf_with_attachment("note.txt", ATTACHMENT.as_bytes().to_vec(), None),
+        "user-secret",
+    );
+
+    let (children, warnings) =
+        extract_and_process_embedded_files(&pdf, &config_with_passwords(&["wrong", "user-secret"])).await;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(children.len(), 1, "configured password must unlock the attachment");
+    assert_eq!(children[0].path, "note.txt");
+    assert!(children[0].result.content.contains(ATTACHMENT));
+
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+    assert!(
+        children.is_empty(),
+        "without the password the encrypted attachment must not be extracted"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

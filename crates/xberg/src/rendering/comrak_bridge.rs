@@ -4156,7 +4156,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_issue_2123_math_free_transparent_annotation_behavior() {
+    fn should_keep_a_bold_run_under_a_colour_annotation_on_the_same_range() {
         let mut builder = InternalDocumentBuilder::new("test");
         builder.push_paragraph(
             "plain",
@@ -4175,7 +4175,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(crate::rendering::render_markdown(&builder.build()).trim(), "plain");
+        assert_eq!(crate::rendering::render_markdown(&builder.build()).trim(), "**plain**");
     }
     #[test]
     fn should_flatten_issue_2123_transparent_annotation_chains() {
