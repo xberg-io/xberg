@@ -255,17 +255,6 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         }
     }
 
-    /// Every pixel of every `width` by `height` plane in `data`, without copying it.
-    pub(super) fn whole(data: Vec<u8>, (width, height): (u32, u32)) -> Self {
-        let stride = width as usize;
-        Self {
-            rect: Some(PixelRect::full(stride, height as usize)),
-            stride,
-            plane_pixels: stride * height as usize,
-            data,
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn byte_len(&self) -> usize {
         self.data.len()
@@ -274,6 +263,18 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
     #[cfg(test)]
     pub(super) fn capacity(&self) -> usize {
         self.data.capacity()
+    }
+
+    /// The rectangle of pixels the snapshot holds.
+    pub(super) fn bounds(&self) -> Option<PixelRect> {
+        self.rect
+    }
+
+    /// Zero every held pixel in `dest`, which must be the raster the snapshot was taken from.
+    pub(super) fn clear(&self, dest: &mut [u8]) {
+        for (first, bytes) in self.rows() {
+            dest[first * CHANNELS..first * CHANNELS + bytes.len()].fill(0);
+        }
     }
 
     /// Bytes per held row; never zero, so an empty snapshot yields no rows.
@@ -313,6 +314,27 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         let (x, y) = (pixel % self.stride, pixel / self.stride);
         self.rect
             .is_some_and(|rect| (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y))
+    }
+
+    /// Each held row of one stacked plane, as the raster pixel index of its first pixel and its
+    /// bytes.
+    pub(super) fn plane_rows(&self, plane: usize) -> impl Iterator<Item = (usize, &[u8])> {
+        let (rect, stride, plane_pixels) = (self.rect, self.stride, self.plane_pixels);
+        let row_bytes = rect.map_or(0, |rect| rect.width() * CHANNELS);
+        let rows = rect.map_or(0, |rect| rect.bottom - rect.top);
+        let plane_bytes = rows * row_bytes;
+        let start = plane * plane_bytes;
+        let data: &[u8] = if plane_bytes > 0 && start + plane_bytes <= self.data.len() {
+            &self.data[start..start + plane_bytes]
+        } else {
+            &[]
+        };
+        data.chunks_exact(row_bytes.max(CHANNELS))
+            .enumerate()
+            .map(move |(row, bytes)| {
+                let first = rect.map_or(0, |rect| plane * plane_pixels + (rect.top + row) * stride + rect.left);
+                (first, bytes)
+            })
     }
 
     /// The raster index of every held pixel of one plane.

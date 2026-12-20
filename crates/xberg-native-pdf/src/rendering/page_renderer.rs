@@ -2538,7 +2538,14 @@ impl PageRenderer {
             let _group_workspace = self.knockout_resources.group(pixmap.data().len(), sidecar_bytes)?;
             let mut group_pixmap = Pixmap::new(pixmap.width(), pixmap.height())
                 .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
-            let parent_lanes = GroupSidecar::capture(self);
+            // A transparency group's content is clipped to its `/BBox` when it has one that clips. ~keep
+            let group_bounds = if clip_to_bbox {
+                let bbox = form_bbox_rect(dict, doc, combined_transform);
+                form_paint_bounds(pixmap, bbox, combined_transform, None)
+            } else {
+                PixelRect::of(pixmap)
+            };
+            let parent_lanes = GroupSidecar::capture(self, group_bounds);
             let _mask_backdrop_workspace = if invocation.is_some_and(|context| context.gs.smask.is_some()) {
                 Some(self.knockout_resources.reserve(Some(pixmap.data().len()))?)
             } else {
@@ -2673,8 +2680,7 @@ impl PageRenderer {
                 return Err(error);
             }
             if let (Some(snapshot), Some(context)) = (mask_backdrop.as_ref(), invocation) {
-                let dims = self.cmyk_sidecar.as_ref().map_or((0, 0), CmykSidecar::dims);
-                let (spots, process) = parent_lanes.map(|parent| parent.into_snapshots(dims)).unzip();
+                let (spots, process) = parent_lanes.map(GroupSidecar::into_snapshots).unzip();
                 let masked = self.apply_smask_with_cmyk(
                     pixmap,
                     snapshot,
