@@ -101,6 +101,53 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
     }
 }
 
+/// Largest number of sessions a model may be pooled over.
+const MAX_SESSIONS_PER_MODEL: usize = 16;
+/// Environment variable naming the default [`ort_sessions_per_model`].
+const SESSIONS_PER_MODEL_ENV: &str = "XBERG_ORT_SESSIONS_PER_MODEL";
+/// 0 while unset, so the environment variable (then 1) decides.
+static SESSIONS_PER_MODEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn clamp_sessions_per_model(n: usize) -> usize {
+    n.clamp(1, MAX_SESSIONS_PER_MODEL)
+}
+
+/// Set how many ONNX Runtime sessions each dense-embedding and reranker model is served by.
+///
+/// Concurrent requests for one model run in parallel across its sessions instead of queueing on
+/// one. The sessions of a model share one `PrepackedWeights` container, so the packed copy of the
+/// weights exists once; each session still holds its own model graph and initializers, so
+/// resident memory grows with the count. The default is 1, which is the historical single
+/// session per model. Values are clamped to `1..=16`.
+///
+/// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
+/// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
+/// the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default.
+// ~keep Not part of `OrtSessionOptions`: that DTO is mirrored field-for-field by every language
+// binding, which are generated and cannot grow a field here.
+#[cfg_attr(alef, alef(skip))]
+pub fn set_ort_sessions_per_model(sessions: usize) {
+    let previous = ort_sessions_per_model();
+    SESSIONS_PER_MODEL.store(clamp_sessions_per_model(sessions), std::sync::atomic::Ordering::Release);
+    if ort_sessions_per_model() != previous {
+        #[cfg(feature = "onnx-runtime")]
+        crate::clear_onnx_engine_caches();
+    }
+}
+
+/// Sessions each dense-embedding and reranker model is served by; see
+/// [`set_ort_sessions_per_model`].
+#[cfg_attr(alef, alef(skip))]
+pub fn ort_sessions_per_model() -> usize {
+    match SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire) {
+        0 => std::env::var(SESSIONS_PER_MODEL_ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .map_or(1, clamp_sessions_per_model),
+        set => set,
+    }
+}
+
 /// The [`OrtSessionOptions`] currently in effect.
 pub fn ort_session_options() -> OrtSessionOptions {
     SESSION_OPTIONS.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -128,6 +175,13 @@ mod tests {
         };
         set_ort_session_options(&bounded);
         assert_eq!(ort_session_options(), bounded);
+    }
+
+    #[test]
+    fn sessions_per_model_is_clamped() {
+        assert_eq!(clamp_sessions_per_model(0), 1);
+        assert_eq!(clamp_sessions_per_model(3), 3);
+        assert_eq!(clamp_sessions_per_model(10_000), MAX_SESSIONS_PER_MODEL);
     }
 
     #[test]
