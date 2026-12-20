@@ -264,6 +264,13 @@ pub(crate) fn si(raw: &str) -> bool {
 /// 3-10 when that is 10 (a second 10 reads as 0), or ten digits that are an EGN, a foreign
 /// person's number (the first nine weighted 21 19 17 13 11 9 7 3 1, modulo 10) or another
 /// number (weighted 4 3 2 7 6 5 4 3 2, 11 minus the sum modulo 11, 11 read as 0, 10 invalid).
+///
+/// Source: python-stdnum's `stdnum/bg/vat.py` (legal entity and "other" digits), `stdnum/bg/pnf.py`
+/// (foreigner weights) and `stdnum/bg/egn.py`,
+/// <https://github.com/arthurdejong/python-stdnum/tree/master/stdnum/bg>. The check digits of the
+/// ten-digit schemes are a community-documented offline heuristic: the European Commission's TIN
+/// information lists the Bulgarian 10-digit number as one its online check validates for length
+/// only, so a number failing all three schemes may still be a real registration.
 pub(crate) fn bg(raw: &str) -> bool {
     digits_after(raw, &["BG"]).is_some_and(|d| match d.len() {
         9 => {
@@ -314,6 +321,11 @@ pub(crate) fn lt(raw: &str) -> bool {
 /// 9 1 4 8 3 10 2 5 7 6 1 leaves remainder 3 modulo 11. Otherwise a natural person's personal code:
 /// `DDMMYY` and a century digit (0, 1, 2 for 18xx, 19xx, 20xx) naming a real date, or a code
 /// starting with 32, issued since 2017 without a birth date.
+///
+/// Source: python-stdnum's `stdnum/lv/pvn.py`, <https://github.com/arthurdejong/python-stdnum/blob/master/stdnum/lv/pvn.py>
+/// (legal-entity weights and remainder 3; personal code `ddmmyy` plus century digit `1800 + 100 * c`;
+/// `32` prefix without a date). That module notes its personal-code check digit is unconfirmed by an
+/// independent source, so a personal code is checked for shape and date only, not its check digit.
 pub(crate) fn lv(raw: &str) -> bool {
     digits_after(raw, &["LV"]).is_some_and(|d| {
         if d.len() != 11 {

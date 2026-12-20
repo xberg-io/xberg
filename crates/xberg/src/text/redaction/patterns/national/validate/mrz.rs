@@ -195,4 +195,15 @@ mod tests {
         assert!(!td1(&format!("{TD1}\nextra")));
         assert!(!td1(TD1.rsplit_once('\n').expect("three lines").0));
     }
+
+    #[test]
+    fn td3_rejects_a_birth_date_with_day_zero_despite_valid_check_digits() {
+        assert!(!td3_line_2("L898902C36UTO7408007F1204159ZE184226B<<<<<10"));
+    }
+
+    #[test]
+    fn td1_rejects_a_wrong_document_number_check_digit_with_a_matching_composite() {
+        let line = "I<UTOD231458908<<<<<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<3\nERIKSSON<<ANNA<MARIA<<<<<<<<<<";
+        assert!(!td1(line));
+    }
 }

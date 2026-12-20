@@ -269,4 +269,52 @@ mod tests {
         let text = "номерx";
         assert!(on_word_boundaries(text, 0, text.len() - 1));
     }
+
+    /// Each script's range edges: a neighbour at one opens the boundary of a keyword in another script.
+    #[test]
+    fn every_character_range_of_each_script_opens_a_keyword_of_another_script() {
+        let latin: &[&str] = &["A", "Z", "a", "z", "\u{C0}", "\u{24F}", "\u{1E00}", "\u{1EFF}"];
+        let greek: &[&str] = &["\u{370}", "\u{3FF}", "\u{1F00}", "\u{1FFC}"];
+        let cyrillic: &[&str] = &["\u{400}", "\u{4FF}", "\u{500}", "\u{52F}"];
+        let keywords = [
+            ("IdNr", greek, cyrillic),
+            ("\u{3B1}\u{3B2}", latin, cyrillic),
+            ("\u{43D}\u{43E}", latin, greek),
+        ];
+        for (keyword, first, second) in keywords {
+            for neighbour in first.iter().chain(second.iter()) {
+                let after = format!("{keyword}{neighbour}");
+                assert!(
+                    on_word_boundaries(&after, 0, keyword.len()),
+                    "{keyword} then U+{:X}",
+                    neighbour.chars().next().unwrap() as u32
+                );
+                let before = format!("{neighbour}{keyword}");
+                assert!(
+                    on_word_boundaries(&before, neighbour.len(), before.len()),
+                    "U+{:X} then {keyword}",
+                    neighbour.chars().next().unwrap() as u32
+                );
+            }
+        }
+    }
+
+    /// Letters just past a script's range belong to none of the three: they stay part of the word.
+    #[test]
+    fn letters_outside_the_three_scripts_still_close_a_keyword() {
+        for neighbour in ["\u{250}", "\u{531}", "\u{2071}"] {
+            for keyword in ["IdNr", "\u{3B1}\u{3B2}", "\u{43D}\u{43E}"] {
+                let after = format!("{keyword}{neighbour}");
+                assert!(
+                    !on_word_boundaries(&after, 0, keyword.len()),
+                    "{keyword} then {neighbour}"
+                );
+                let before = format!("{neighbour}{keyword}");
+                assert!(
+                    !on_word_boundaries(&before, neighbour.len(), before.len()),
+                    "{neighbour} then {keyword}"
+                );
+            }
+        }
+    }
 }
