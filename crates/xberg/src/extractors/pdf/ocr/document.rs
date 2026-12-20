@@ -3126,15 +3126,16 @@ pub(super) fn scale_assembled_ocr_bboxes(
 
 /// Points per raster pixel, per axis, for `page` of a whole-document OCR run (#4347); `None` when
 /// the page's boxes need no scaling. That is a page whose structured OCR document is already in
-/// points (`in_points`), a page outside the run, one with no recorded raster or one with an empty
-/// raster. `page_size_pt` returns the width and height in points of the zero-based page index.
+/// points (`in_points`), a page outside the run, one with no recorded raster, one with an empty
+/// raster or one whose page size in points is unknown. `page_size_pt` returns the width and
+/// height in points of the zero-based page index, or `None` when no page frame is available.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn assembled_page_scale(
     page: u32,
     in_points: bool,
     page_index_offset: usize,
     rasters: &[Option<(u32, u32)>],
-    page_size_pt: impl FnOnce(usize) -> (f32, f32),
+    page_size_pt: impl FnOnce(usize) -> Option<(f32, f32)>,
 ) -> Option<(f64, f64)> {
     if in_points {
         return None;
@@ -3144,7 +3145,10 @@ pub(super) fn assembled_page_scale(
     if width_px == 0 || height_px == 0 {
         return None;
     }
-    let (width_pt, height_pt) = page_size_pt(index);
+    let (width_pt, height_pt) = page_size_pt(index)?;
+    if !(width_pt.is_finite() && height_pt.is_finite() && width_pt > 0.0 && height_pt > 0.0) {
+        return None;
+    }
     Some((
         f64::from(width_pt) / f64::from(width_px),
         f64::from(height_pt) / f64::from(height_px),
