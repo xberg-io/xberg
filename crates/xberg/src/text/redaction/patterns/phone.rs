@@ -22,8 +22,9 @@ use regex::Regex;
 /// so `01.23.45.67.89` stays a phone number.
 static RE_DATE_SHAPE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
-        // A date anywhere in the span, day and month in either order (`07/22/2015`, `22.07.2015`).
-        r"(?:^|[^0-9])\d{1,2}[./\-]\d{1,2}[./\-](?:19|20)\d{2}(?:[^0-9]|$)",
+        // A date anywhere in the span, day and month in either order (`07/22/2015`, `22.07.2015`,
+        // `05/15/5016`).
+        r"(?:^|[^0-9])\d{1,2}[./\-]\d{1,2}[./\-]\d{4}(?:[^0-9]|$)",
         // `yyyy-mm-dd` at the start, possibly followed by a time.
         r"|^\d{4}-\d{2}-\d{2}",
         // `dd.mm.yy` that does not run into another separated group.
@@ -43,9 +44,9 @@ static RE_NANP_SHAPE: Lazy<Regex> = Lazy::new(|| {
         .expect("nanp shape regex compiles")
 });
 
-/// `(1975) 493-495`: a parenthesised year followed by a page range, not a phone number.
+/// `(1975) 493-495` or `1975 493-495`: a year followed by a page range, not a phone number.
 static RE_YEAR_PAGE_RANGE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^\(?\d{4}\)\s+\d{1,4}-\d{1,4}$").expect("year page range regex compiles"));
+    Lazy::new(|| Regex::new(r"^\(?\d{4}\)?\s+\d{1,4}-\d{1,4}$").expect("year page range regex compiles"));
 
 static RE_PHONE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
@@ -573,39 +574,43 @@ fn is_isbn10(span: &str) -> bool {
 
 /// A span that is only a piece of a larger numeric token: the tail of an ISBN, DOI or decimal,
 /// an exponent tail, a single-digit list or a `(1975) 493-495` page range.
-fn fragment_or_non_phone(text: &str, start: usize, end: usize, whole: &str) -> bool {
+fn fragment_or_non_phone(text: &str, start: usize, end: usize, whole: &str, international: bool, nanp: bool) -> bool {
     if is_single_digit_list(whole) || RE_YEAR_PAGE_RANGE.is_match(whole) {
         return true;
     }
     let before: Vec<char> = text[..start].chars().rev().take(2).collect();
     let after: Vec<char> = text[end..].chars().take(2).collect();
-    has_separator_digit_after(&after)
+    has_separator_digit_after(&after, whole)
         || is_exponent_tail(&before)
-        || has_separator_digit_before(&before)
-        || has_mixed_decimal_separators(whole)
+        || has_separator_digit_before(&before, whole)
+        || (!international && !nanp && has_mixed_decimal_separators(whole))
 }
 
-fn has_separator_digit_after(after: &[char]) -> bool {
-    after.first().is_some_and(|c| matches!(c, '.' | '-' | '/')) && after.get(1).is_some_and(|c| c.is_ascii_digit())
+fn has_separator_digit_after(after: &[char], whole: &str) -> bool {
+    let separator = after.first().is_some_and(|c| matches!(c, '.' | '-' | '/'));
+    let digit = after.get(1).is_some_and(|c| c.is_ascii_digit());
+    // A North American number keeps its whole base span when a numeric extension follows it.
+    separator && digit && !RE_NANP_SHAPE.is_match(whole)
 }
 
 fn is_exponent_tail(before: &[char]) -> bool {
     matches!(before, ['+' | '-', 'E' | 'e'])
 }
 
-fn has_separator_digit_before(before: &[char]) -> bool {
+fn has_separator_digit_before(before: &[char], whole: &str) -> bool {
     let [sep, digit] = before else {
         return false;
     };
     if !matches!(sep, '.' | '-' | '/') || !digit.is_ascii_digit() {
         return false;
     }
-    // `1-800-690-6903` and `+1-539-402-0259` keep a one-digit `1-` prefix.
-    !(*sep == '-' && *digit == '1')
+    // `1-800-690-6903` and `+1-539-402-0259` keep a one-digit `1-` prefix only when the
+    // remaining span is a North American number, so an ISBN group `1-14-303595` is still rejected.
+    !(*sep == '-' && *digit == '1' && RE_NANP_SHAPE.is_match(whole))
 }
 
 fn has_mixed_decimal_separators(whole: &str) -> bool {
-    whole.contains('.') && whole.contains([' ', '-', '/']) && !RE_NANP_SHAPE.is_match(whole)
+    whole.contains('.') && whole.contains([' ', '-', '/'])
 }
 
 /// `(4) 3 2 1 1 2 1 1 1 1 1`: a list of single-digit numbers, not a phone number.
@@ -625,9 +630,17 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
     let whole = m.get(0).expect("group 0 always matches");
     let before = text[..whole.start()].chars().next_back();
     let after = text[whole.end()..].chars().next();
+    let international = whole.as_str().starts_with('+') || whole.as_str().starts_with("00");
     if before.is_some_and(char::is_alphanumeric)
         || after.is_some_and(|c| c.is_ascii_digit())
-        || fragment_or_non_phone(text, whole.start(), whole.end(), whole.as_str())
+        || fragment_or_non_phone(
+            text,
+            whole.start(),
+            whole.end(),
+            whole.as_str(),
+            international,
+            country.nanp,
+        )
     {
         return false;
     }
@@ -644,15 +657,10 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
     {
         return false;
     }
-    let international = whole.as_str().starts_with('+') || whole.as_str().starts_with("00");
     if country.nanp && !international && !RE_NANP_SHAPE.is_match(whole.as_str()) {
         return false;
     }
     if !international && rejects_national_shape(whole.as_str()) {
-        return false;
-    }
-    // A dot beside another separator reads as decimals (`0.2606 0.3528`, `06105/10.21105`).
-    if !international && !country.nanp && whole.as_str().contains('.') && whole.as_str().contains([' ', '-', '/']) {
         return false;
     }
     international || whole.as_str().contains([' ', '.', '-', '/'])
@@ -679,7 +687,10 @@ pub(super) fn visit_matches<'s, E>(
         candidate(matched)?;
         let raw = m.as_str();
         let digit_count = raw.chars().filter(|c| c.is_ascii_digit()).count();
-        if !(7..=15).contains(&digit_count) || fragment_or_non_phone(text, m.start(), m.end(), raw) {
+        let international = raw.starts_with('+') || raw.starts_with("00");
+        let nanp = RE_NANP_SHAPE.is_match(raw);
+        if !(7..=15).contains(&digit_count) || fragment_or_non_phone(text, m.start(), m.end(), raw, international, nanp)
+        {
             continue;
         }
         eligible(matched)?;
@@ -910,7 +921,7 @@ mod tests {
         }
         assert!(!super::RE_DATE_SHAPE.is_match("06-30-1234567"));
         assert!(!super::RE_DATE_SHAPE.is_match("06-12-345678"));
-        assert!(!super::RE_DATE_SHAPE.is_match("01.23.4567"));
+        assert!(super::RE_DATE_SHAPE.is_match("01.23.4567"));
         assert!(super::RE_DATE_SHAPE.is_match("30.06.2024 12:00"));
         assert!(super::RE_DATE_SHAPE.is_match("07/22/2015"));
         assert!(super::RE_DATE_SHAPE.is_match("0 7/22/2015"));
@@ -1005,7 +1016,7 @@ mod tests {
     #[test]
     fn countries_without_a_national_form_only_match_behind_a_calling_code() {
         for (country, text) in [
-            ("ES", "Tel: 612/345/678"),
+            ("ES", "Tel: 6 12 34 56 78"),
             ("PL", "Tel: 512/345/678"),
             ("IT", "Tel: 612/345/678"),
             ("PT", "Tel: 612/345/678"),
@@ -1088,6 +1099,9 @@ mod tests {
             "GER 1010 (4) 3 2 1 1 2 1 1 1 1 1 Valentin Müller M 14 BYC 13,0",
             "10 0.0382 0.0086 −0.5356 1.24E-05 246.080 0.0919",
             "Pacific J. 59 (1975) 493-495.",
+            "Pacific J. 59 1975 493-495.",
+            "Signed 05/15/5016 here",
+            "1-14-303595",
             "by mx.google.com with ESMTP id u26si1613471mug.4.2008.07.15.23.24.08;",
         ] {
             assert_eq!(phones(text, &countries), vec![], "{text}");
@@ -1102,6 +1116,26 @@ mod tests {
         for text in ["Tel: (516) 941-3737", "Tel: +1-539-402-0259", "Tel: 1-800-690-6903"] {
             let found = phones(text, &["US"]);
             let number = text.strip_prefix("Tel: ").expect("prefix");
+            assert!(
+                found.contains(&(5, 5 + number.len(), number.to_string())),
+                "{text}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn international_numbers_with_mixed_dots_and_spaces_are_kept_whole() {
+        assert_found("GB", "+44 20.7946.0958");
+        assert_found("DE", "+49 30.1234567");
+    }
+
+    #[test]
+    fn a_north_american_number_keeps_a_numeric_extension_suffix() {
+        for (text, number) in [
+            ("Tel: 212-555-1234-123", "212-555-1234"),
+            ("Tel: (212) 555-1234-123", "(212) 555-1234"),
+        ] {
+            let found = phones(text, &["US"]);
             assert!(
                 found.contains(&(5, 5 + number.len(), number.to_string())),
                 "{text}: {found:?}"
