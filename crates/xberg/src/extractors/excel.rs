@@ -256,13 +256,17 @@ impl ExcelExtractor {
                     builder.push_heading(2, &format!("{name}{hidden_suffix}"), Some(page_number), None);
                 }
                 let columns = table_headers.declares(&name, &cells[0]).then(|| cells[0].clone());
+                // The sheet's rendered markdown moves into the page; a named sheet prepends its
+                // heading to that one buffer instead of formatting a second copy.
                 let page_content = if name.is_empty() {
-                    markdown.clone()
+                    markdown
                 } else {
-                    format!(
-                        "## {}{hidden_suffix}\n\n{markdown}",
-                        Self::escape_sheet_name_for_heading(&name),
-                    )
+                    let mut content = markdown;
+                    content.insert_str(
+                        0,
+                        &format!("## {}{hidden_suffix}\n\n", Self::escape_sheet_name_for_heading(&name)),
+                    );
+                    content
                 };
 
                 let tables = if page_tables {
