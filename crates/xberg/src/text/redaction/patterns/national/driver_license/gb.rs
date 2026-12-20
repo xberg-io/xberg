@@ -1,9 +1,19 @@
 //! Great Britain: the DVLA driver number.
 //!
-//! Sixteen characters: five of the surname padded with `9`, the decade digit of the birth year,
-//! the birth month (50 added for women), the day, the last digit of the year, two initials with `9`
-//! for a missing second one, an arbitrary digit and two computer check letters. The check letters
-//! are not published and are not verified.
+//! Source: DVLA INS57P "Information on driving licences" ("How to check your driver number"),
+//! <https://assets.publishing.service.gov.uk/media/688c6e8f6c7eb66caea94e04/ins57p-information-on-driving-licences.pdf>,
+//! and GOV.UK Basic check ID checking guidelines, section 10.3,
+//! <https://www.gov.uk/government/publications/basic-check-guidance-and-policies/basic-check-id-checking-guidelines-from-22-april-2025>:
+//! "This is the first 5 letters of your surname. If your surname has fewer than 5 letters, the
+//! remaining spaces will be made up using the number 9"; "The first and last numbers are the year of
+//! birth; the second and third numbers are the month of birth. (If you are a female, '5' is added to
+//! the second number and the total used as the second digit...); the fourth and fifth digits show
+//! the day of your birth"; "The first 2 initials of your first names. If you have only one initial
+//! then the second character will be a '9'"; "Computer check digits randomly generated as a secure
+//! measure"; "This is the licence issue number... This is not part of the driver number."
+//!
+//! The computer check letters are not published, so every letter passes; a 16-character string with
+//! a valid surname and date shape matches even when its check letters are wrong.
 
 use super::super::validate::days_in_month;
 use once_cell::sync::Lazy;

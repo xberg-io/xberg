@@ -109,7 +109,7 @@ const LAYOUT_ENGINE_POOL_CAPACITY: usize = 2;
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
 ))]
-const TATR_MODEL_POOL_CAPACITY: usize = 2;
+pub(crate) const TATR_MODEL_POOL_CAPACITY: usize = 2;
 #[cfg(all(feature = "layout-detection", feature = "pdf"))]
 const SLANET_MODEL_POOL_CAPACITY: usize = 1;
 #[cfg(all(feature = "layout-detection", feature = "pdf"))]

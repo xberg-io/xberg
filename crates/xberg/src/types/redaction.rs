@@ -132,7 +132,7 @@ pub enum PiiCategory {
     /// Passport number. Opt-in.
     #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
     PassportNumber,
-    /// Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR.
+    /// Driving licence number. Opt-in. Detected for GB, ES, FR, IE and BR.
     #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
     DriverLicense,
     /// VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with

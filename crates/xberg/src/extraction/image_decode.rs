@@ -630,7 +630,29 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
     if !image.color().has_alpha() {
         return None;
     }
-    let rgba = image.to_rgba8();
+    flatten_rgba(&image.to_rgba8(), image.color().has_color())
+}
+
+/// Whether the visible pixels all hold one flat colour, so the colour channels carry no content of
+/// their own and only the alpha channel shapes the picture. The visibility bar matches
+/// [`flatten_rgba`]: pixels at or above [`VISIBLE_ALPHA`] when there are any, otherwise alpha 1,
+/// so faint shadows and antialiasing below the bar do not count as colour content.
+#[cfg(feature = "image-encode")]
+fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
+    let min_alpha = if rgba.pixels().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
+        VISIBLE_ALPHA
+    } else {
+        1
+    };
+    let mut ink: Option<[u8; 3]> = None;
+    rgba.pixels().filter(|pixel| pixel[3] >= min_alpha).all(|pixel| {
+        let color = [pixel[0], pixel[1], pixel[2]];
+        *ink.get_or_insert(color) == color
+    })
+}
+
+#[cfg(feature = "image-encode")]
+fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::DynamicImage> {
     if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
         return None;
     }
@@ -660,7 +682,7 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
         image::Rgb([r, g, b].map(|channel| ((channel * a + background * (255 - a) + 127) / 255) as u8))
     });
     let flattened = image::DynamicImage::ImageRgb8(flattened);
-    Some(if image.color().has_color() {
+    Some(if has_color {
         flattened
     } else {
         image::DynamicImage::ImageLuma8(flattened.into_luma8())
@@ -668,7 +690,8 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
 }
 
 /// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
-/// it has transparent pixels, and `data` itself otherwise or when it cannot be flattened.
+/// it is a flat colour layer shaped only by its alpha, and `data` itself otherwise or when it
+/// cannot be flattened. A picture whose colour channels carry the content is handed over as stored.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
@@ -682,7 +705,14 @@ pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits
         let image = decode_standard_image_with_security_limits(data, limits)?;
         let encoded = u64::try_from(data.len()).unwrap_or(u64::MAX);
         validate_dynamic_image_additional_live_bytes(&image, limits, FLATTEN_ALPHA_BYTES_PER_PIXEL, encoded)?;
-        let Some(flattened) = flatten_alpha(&image) else {
+        if !image.color().has_alpha() {
+            return Ok(None);
+        }
+        let rgba = image.to_rgba8();
+        if !visible_pixels_are_one_color(&rgba) {
+            return Ok(None);
+        }
+        let Some(flattened) = flatten_rgba(&rgba, image.color().has_color()) else {
             return Ok(None);
         };
         let mut png = Vec::new();

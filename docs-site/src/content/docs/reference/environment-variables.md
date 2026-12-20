@@ -78,7 +78,7 @@ XBERG_PORT must be a valid u16 number, got 'invalid': invalid digit found in str
 **Type**: `String`
 **Default**: Unset (no authentication)
 
-Bearer token for the REST API. When set, every route except `GET /health` requires `Authorization: Bearer <token>`; the comparison is constant-time. A blank value counts as unset. The token must be ASCII. The MCP HTTP transport (`xberg mcp --transport http`) uses the same token and the same startup check. When unset, the server refuses to bind a non-loopback host unless `XBERG_ALLOW_UNAUTHENTICATED` is set.
+Bearer token for the REST API. When set, every route except `GET /health` and `GET /ready` requires either `Authorization: Bearer <token>` or `X-Api-Key: <token>`; the comparison is constant-time. Repeated or conflicting credential headers are rejected. A blank value counts as unset. The token must be printable ASCII so it can be sent in either header. The MCP HTTP transport (`xberg mcp --transport http`) uses the same token and the same startup check. When unset, the server refuses to bind a non-loopback host unless `XBERG_ALLOW_UNAUTHENTICATED` is set.
 
 ```bash title="API token"
 export XBERG_API_TOKEN="$(openssl rand -hex 32)"

@@ -1,4 +1,4 @@
-use super::region_snapshot::{PixelRect, RgbaSnapshot, mask_coverage_bounds};
+use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot, mask_coverage_bounds};
 use super::{PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
@@ -135,32 +135,34 @@ impl PatternShape {
 
 pub(super) struct KnockoutBackdrop {
     rgba: RgbaSnapshot,
-    cmyk: Option<Vec<u8>>,
-    spots: Option<Vec<u8>>,
+    cmyk: Option<RgbaSnapshot>,
+    spots: Option<RegionSnapshot<1>>,
 }
 
 impl KnockoutBackdrop {
     /// Holds the pixels inside `bounds`, which must contain every pixel the group's paints can
     /// reach; `None` holds none, for a group whose clip admits no pixel.
     pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap, bounds: Option<PixelRect>) -> Self {
-        Self {
-            rgba: renderer.rgba_snapshot(pixmap, bounds),
-            cmyk: renderer.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec()),
-            spots: renderer
-                .cmyk_sidecar
-                .as_ref()
-                .map(|sidecar| sidecar.spot_state().to_vec()),
-        }
+        let rgba = renderer.rgba_snapshot(pixmap, bounds);
+        let plane_bounds = rgba.bounds();
+        let sidecar = renderer.cmyk_sidecar.as_ref();
+        let cmyk = sidecar.map(|sidecar| RgbaSnapshot::of(sidecar.cmyk(), sidecar.dims(), plane_bounds));
+        let spots = sidecar.map(|sidecar| RegionSnapshot::of(sidecar.spot_state(), sidecar.dims(), plane_bounds));
+        #[cfg(test)]
+        renderer.charge_sidecar_snapshot(
+            cmyk.as_ref().map_or(0, RgbaSnapshot::byte_len) + spots.as_ref().map_or(0, RegionSnapshot::byte_len),
+        );
+        Self { rgba, cmyk, spots }
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer, pixmap: &mut Pixmap) {
         self.rgba.restore(pixmap.data_mut());
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
             if let Some(cmyk) = &self.cmyk {
-                sidecar.restore_cmyk(cmyk);
+                cmyk.restore(sidecar.cmyk_mut());
             }
             if let Some(spots) = &self.spots {
-                sidecar.restore_spot_state(spots);
+                spots.restore(sidecar.spot_state_mut());
             }
         }
     }
@@ -180,19 +182,32 @@ impl KnockoutBackdrop {
         }
         if let Some(sidecar) = &renderer.cmyk_sidecar {
             if let (Some(accumulator), Some(initial)) = (&mut self.cmyk, &backdrop.cmyk) {
-                merge_lanes(accumulator, sidecar.cmyk(), initial, &shape.coverage, true);
+                for ((first, row), (_, initial)) in accumulator.rows_mut().zip(initial.rows()) {
+                    let pixels = row.len() / 4;
+                    merge_lanes(
+                        row,
+                        &sidecar.cmyk()[first * 4..(first + pixels) * 4],
+                        initial,
+                        &shape.coverage[first..first + pixels],
+                        true,
+                    );
+                }
             }
-            if let (Some(accumulator), Some(initial)) = (&mut self.spots, &backdrop.spots) {
-                let pixels = shape.coverage.len();
-                let lanes = sidecar.spot_names().len();
-                for (index, coverage) in &shape.spots {
-                    for plane in (*index..accumulator.len() / pixels).step_by(lanes) {
-                        let range = plane * pixels..(plane + 1) * pixels;
+            let lanes = sidecar.spot_names().len();
+            if lanes > 0
+                && let (Some(accumulator), Some(initial)) = (&mut self.spots, &backdrop.spots)
+            {
+                let pixels = sidecar.dims().0 as usize * sidecar.dims().1 as usize;
+                for ((first, row), (_, initial)) in accumulator.rows_mut().zip(initial.rows()) {
+                    let plane = first / pixels;
+                    let lane = plane % lanes;
+                    let local = first % pixels;
+                    if let Some(coverage) = shape.spots.get(&lane) {
                         merge_lanes(
-                            &mut accumulator[range.clone()],
-                            &sidecar.spot_state()[range.clone()],
-                            &initial[range],
-                            coverage,
+                            row,
+                            &sidecar.spot_state()[first..first + row.len()],
+                            initial,
+                            &coverage[local..local + row.len()],
                             false,
                         );
                     }
@@ -805,6 +820,45 @@ mod tests {
         let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
         assert_eq!(group.backdrop.rgba.byte_len(), 8 * 6 * 4);
         assert_eq!(group.accumulator.rgba.byte_len(), 8 * 6 * 4);
+    }
+
+    #[test]
+    fn knockout_group_copies_only_its_clip_of_each_plane() {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.cmyk_sidecar = Some(CmykSidecar::new(8, 6, vec!["TestInk".to_string()]));
+        let pixmap = Pixmap::new(8, 6).expect("canvas");
+        let mut clip = tiny_skia::Mask::new(8, 6).expect("clip");
+        for y in 1..4 {
+            for x in 2..6 {
+                clip.data_mut()[y * 8 + x] = 255;
+            }
+        }
+        let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
+        for backdrop in [&group.backdrop, &group.accumulator] {
+            assert_eq!(backdrop.rgba.byte_len(), 4 * 3 * 4);
+            assert_eq!(backdrop.cmyk.as_ref().expect("process plane").byte_len(), 4 * 3 * 4);
+            assert_eq!(backdrop.spots.as_ref().expect("spot planes").byte_len(), 4 * 3 * 2);
+        }
+        let narrowed = renderer
+            .sidecar_snapshot_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(narrowed, 2 * (4 * 3 * 4 + 4 * 3 * 2));
+
+        drop(group);
+        renderer
+            .sidecar_snapshot_bytes
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        renderer.full_group_snapshots = true;
+        let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
+        let full = renderer
+            .sidecar_snapshot_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(full, 2 * (8 * 6 * 4 + 8 * 6 * 2));
+        assert!(narrowed < full, "the clip bounds the knockout sidecar snapshots");
+        for backdrop in [&group.backdrop, &group.accumulator] {
+            assert_eq!(backdrop.cmyk.as_ref().expect("process plane").byte_len(), 8 * 6 * 4);
+            assert_eq!(backdrop.spots.as_ref().expect("spot planes").byte_len(), 8 * 6 * 2);
+        }
     }
 
     #[test]

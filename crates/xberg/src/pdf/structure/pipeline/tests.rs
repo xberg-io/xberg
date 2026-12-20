@@ -117,6 +117,17 @@ fn table_hint_document_with(
     loaders: TableModelLoaders,
     with_layout_rasters: bool,
 ) -> crate::types::internal::InternalDocument {
+    table_hint_document_with_budget(table_model, hint_class, loaders, with_layout_rasters, 0)
+}
+
+#[cfg(feature = "layout-detection")]
+fn table_hint_document_with_budget(
+    table_model: crate::core::config::layout::TableModel,
+    hint_class: LayoutHintClass,
+    loaders: TableModelLoaders,
+    with_layout_rasters: bool,
+    session_thread_budget: usize,
+) -> crate::types::internal::InternalDocument {
     let pages = vec![
         table_hint_page(
             "Quarterly results overview",
@@ -185,7 +196,7 @@ fn table_hint_document_with(
             table_model,
             table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
             acceleration: None,
-            session_thread_budget: 0,
+            session_thread_budget,
             split_at_formula_regions: false,
         },
         loaders,
@@ -1957,3 +1968,4 @@ mod paragraph_gaps;
 mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;
+mod table_model_parallelism;

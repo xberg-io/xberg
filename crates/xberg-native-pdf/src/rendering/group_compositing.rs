@@ -1,4 +1,4 @@
-use super::region_snapshot::{RegionSnapshot, RgbaSnapshot};
+use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot};
 use super::{FormEntry, PageRenderer};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
@@ -23,37 +23,38 @@ impl FormInvocation<'_> {
 }
 
 pub(super) struct GroupSidecar {
-    pub(super) cmyk: Vec<u8>,
-    pub(super) spots: Vec<u8>,
+    cmyk: RgbaSnapshot,
+    spots: RegionSnapshot<1>,
 }
 
 impl GroupSidecar {
-    pub(super) fn capture(renderer: &PageRenderer) -> Option<Self> {
-        renderer.cmyk_sidecar.as_ref().map(|sidecar| Self {
-            cmyk: sidecar.cmyk().to_vec(),
-            spots: sidecar.spot_state().to_vec(),
-        })
+    pub(super) fn capture(renderer: &PageRenderer, bounds: Option<PixelRect>) -> Option<Self> {
+        let sidecar = renderer.cmyk_sidecar.as_ref()?;
+        let dims = sidecar.dims();
+        let bounds = renderer.snapshot_bounds(dims.0, dims.1, bounds);
+        let cmyk = RgbaSnapshot::of(sidecar.cmyk(), dims, bounds);
+        let spots = RegionSnapshot::of(sidecar.spot_state(), dims, bounds);
+        #[cfg(test)]
+        renderer.charge_sidecar_snapshot(cmyk.byte_len() + spots.byte_len());
+        Some(Self { cmyk, spots })
     }
 
-    /// The captured spot and process planes, whole, as the soft mask's backdrops.
-    pub(super) fn into_snapshots(self, dims: (u32, u32)) -> (RegionSnapshot<1>, RgbaSnapshot) {
-        (
-            RegionSnapshot::whole(self.spots, dims),
-            RegionSnapshot::whole(self.cmyk, dims),
-        )
+    /// The captured spot and process planes as the soft mask's backdrops.
+    pub(super) fn into_snapshots(self) -> (RegionSnapshot<1>, RgbaSnapshot) {
+        (self.spots, self.cmyk)
     }
 
     pub(super) fn clear(&self, renderer: &mut PageRenderer) {
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
-            sidecar.cmyk_mut().fill(0);
-            sidecar.spot_state_mut().fill(0);
+            self.cmyk.clear(sidecar.cmyk_mut());
+            self.spots.clear(sidecar.spot_state_mut());
         }
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer) {
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
-            sidecar.restore_cmyk(&self.cmyk);
-            sidecar.restore_spot_state(&self.spots);
+            self.cmyk.restore(sidecar.cmyk_mut());
+            self.spots.restore(sidecar.spot_state_mut());
         }
     }
 
@@ -79,48 +80,75 @@ impl GroupSidecar {
         };
         for lane in 0..lanes {
             let (tints, alphas) = sidecar.spot_lane_mut(lane).expect("allocated spot lane");
-            let parent_tints = &self.spots[lane * pixels..(lane + 1) * pixels];
-            let parent_alphas = &self.spots[(lanes + lane) * pixels..(lanes + lane + 1) * pixels];
-            composite_spot(
-                (tints, alphas),
-                (parent_tints, parent_alphas),
-                invocation,
-                isolated,
-                spot_mode,
-            );
+            let parent_tints = self.spots.plane_rows(lane);
+            let parent_alphas = self.spots.plane_rows(lanes + lane);
+            for ((first, parent_tint_row), (_, parent_alpha_row)) in parent_tints.zip(parent_alphas) {
+                let local = first % pixels;
+                let row_len = parent_tint_row.len();
+                let tint_row = &mut tints[local..local + row_len];
+                let alpha_row = &mut alphas[local..local + row_len];
+                for offset in 0..row_len {
+                    let pixel = local + offset;
+                    let scale = invocation.map_or(1.0, |context| context.scale(pixel));
+                    let parent_tint_byte = f32::from(parent_tint_row[offset]);
+                    let parent_alpha_byte = f32::from(parent_alpha_row[offset]);
+                    if !isolated {
+                        tint_row[offset] =
+                            byte((f32::from(tint_row[offset]) * scale + parent_tint_byte * (1.0 - scale)) / 255.0);
+                        alpha_row[offset] =
+                            byte((f32::from(alpha_row[offset]) * scale + parent_alpha_byte * (1.0 - scale)) / 255.0);
+                        continue;
+                    }
+                    let parent_tint = parent_tint_byte / 255.0;
+                    let parent_alpha = parent_alpha_byte / 255.0;
+                    let alpha = f32::from(alpha_row[offset]) / 255.0;
+                    let tint = if alpha == 0.0 {
+                        0.0
+                    } else {
+                        f32::from(tint_row[offset]) / 255.0 / alpha
+                    };
+                    let blended = blend_subtractive_tint(spot_mode, parent_tint, parent_alpha, tint);
+                    tint_row[offset] = byte(alpha * scale * blended + (1.0 - alpha * scale) * parent_tint);
+                    alpha_row[offset] = byte(alpha * scale + (1.0 - alpha * scale) * parent_alpha);
+                }
+            }
         }
     }
 }
 
 fn composite_process(
     destination: &mut [u8],
-    parent: &[u8],
+    parent: &RgbaSnapshot,
     parent_rgba: &Pixmap,
     group: &Pixmap,
     invocation: Option<FormInvocation<'_>>,
     isolated: bool,
 ) {
     let mode = invocation.map_or("Normal", |context| context.gs.blend_mode.as_str());
-    for (pixel, source) in destination.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let scale = invocation.map_or(1.0, |context| context.scale(pixel));
-        let background = &parent[pixel * 4..pixel * 4 + 4];
-        if !isolated {
-            interpolate(source, background, scale);
-            continue;
-        }
-        let alpha = f32::from(group.data()[pixel * 4 + 3]) / 255.0;
-        let backdrop_alpha = f32::from(parent_rgba.data()[pixel * 4 + 3]) / 255.0;
-        let straight = std::array::from_fn(|index| {
-            if alpha == 0.0 {
-                0.0
-            } else {
-                f32::from(source[index]) / 255.0 / alpha
+    for (first, parent_row) in parent.rows() {
+        let destination_row = &mut destination[first * 4..first * 4 + parent_row.len()];
+        for (offset, source) in destination_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let pixel = first + offset;
+            let scale = invocation.map_or(1.0, |context| context.scale(pixel));
+            let background = &parent_row[offset * 4..offset * 4 + 4];
+            if !isolated {
+                interpolate(source, background, scale);
+                continue;
             }
-        });
-        let blended = process_blend(mode, background, backdrop_alpha, straight);
-        for index in 0..4 {
-            source[index] =
-                byte(alpha * scale * blended[index] + (1.0 - alpha * scale) * f32::from(background[index]) / 255.0);
+            let alpha = f32::from(group.data()[pixel * 4 + 3]) / 255.0;
+            let backdrop_alpha = f32::from(parent_rgba.data()[pixel * 4 + 3]) / 255.0;
+            let straight = std::array::from_fn(|index| {
+                if alpha == 0.0 {
+                    0.0
+                } else {
+                    f32::from(source[index]) / 255.0 / alpha
+                }
+            });
+            let blended = process_blend(mode, background, backdrop_alpha, straight);
+            for index in 0..4 {
+                source[index] =
+                    byte(alpha * scale * blended[index] + (1.0 - alpha * scale) * f32::from(background[index]) / 255.0);
+            }
         }
     }
 }
@@ -162,38 +190,6 @@ pub(super) fn process_blend(mode: &str, parent: &[u8], alpha: f32, source: [f32;
         };
         (1.0 - alpha) * source[index] + alpha * blended
     })
-}
-
-fn composite_spot(
-    source: (&mut [u8], &mut [u8]),
-    parent: (&[u8], &[u8]),
-    invocation: Option<FormInvocation<'_>>,
-    isolated: bool,
-    mode: &str,
-) {
-    let (tints, alphas) = source;
-    let (parent_tints, parent_alphas) = parent;
-    for pixel in 0..tints.len() {
-        let scale = invocation.map_or(1.0, |context| context.scale(pixel));
-        if !isolated {
-            tints[pixel] =
-                byte((f32::from(tints[pixel]) * scale + f32::from(parent_tints[pixel]) * (1.0 - scale)) / 255.0);
-            alphas[pixel] =
-                byte((f32::from(alphas[pixel]) * scale + f32::from(parent_alphas[pixel]) * (1.0 - scale)) / 255.0);
-            continue;
-        }
-        let alpha = f32::from(alphas[pixel]) / 255.0;
-        let parent_alpha = f32::from(parent_alphas[pixel]) / 255.0;
-        let tint = if alpha == 0.0 {
-            0.0
-        } else {
-            f32::from(tints[pixel]) / 255.0 / alpha
-        };
-        let parent_tint = f32::from(parent_tints[pixel]) / 255.0;
-        let blended = blend_subtractive_tint(mode, parent_tint, parent_alpha, tint);
-        tints[pixel] = byte(alpha * scale * blended + (1.0 - alpha * scale) * parent_tint);
-        alphas[pixel] = byte(alpha * scale + (1.0 - alpha * scale) * parent_alpha);
-    }
 }
 
 pub(super) fn composite_rgb(
@@ -257,19 +253,36 @@ impl GroupSidecar {
         let Some(sidecar) = renderer.cmyk_sidecar.as_mut() else {
             return Ok(());
         };
-        for (index, value) in sidecar.cmyk_mut().iter_mut().enumerate() {
-            *value = recover_byte(*value, self.cmyk[index], alpha.data()[index / 4 * 4 + 3]);
+        let alpha_data = alpha.data();
+        for (first, parent_row) in self.cmyk.rows() {
+            let destination_row = &mut sidecar.cmyk_mut()[first * 4..first * 4 + parent_row.len()];
+            for (offset, (destination, &parent)) in destination_row.iter_mut().zip(parent_row).enumerate() {
+                let pixel = first + offset / 4;
+                *destination = recover_byte(*destination, parent, alpha_data[pixel * 4 + 3]);
+            }
         }
-        let pixels = alpha.data().len() / 4;
+        let pixels = alpha_data.len() / 4;
         let lanes = sidecar.spot_names().len();
         let alpha_sidecar = alpha_sidecar.ok_or_else(|| Error::InvalidOperation("missing group ink alpha".into()))?;
-        for lane in 0..lanes {
-            let source_alpha = &alpha_sidecar.spot_state()[(lanes + lane) * pixels..(lanes + lane + 1) * pixels];
-            let parent_tint = &self.spots[lane * pixels..(lane + 1) * pixels];
-            let (tints, alphas) = sidecar.spot_lane_mut(lane).expect("allocated group ink");
-            for pixel in 0..pixels {
-                tints[pixel] = recover_byte(tints[pixel], parent_tint[pixel], source_alpha[pixel]);
-                alphas[pixel] = source_alpha[pixel];
+        if lanes == 0 {
+            return Ok(());
+        }
+        let source_spots = alpha_sidecar.spot_state();
+        for (first, parent_row) in self.spots.rows() {
+            let plane = first / pixels;
+            let local = first % pixels;
+            let row_len = parent_row.len();
+            let lane = plane % lanes;
+            let source_alpha = &source_spots[(lanes + lane) * pixels + local..][..row_len];
+            let destination_row = &mut sidecar.spot_state_mut()[first..first + row_len];
+            if plane < lanes {
+                for ((destination, &parent), &source_alpha) in
+                    destination_row.iter_mut().zip(parent_row).zip(source_alpha)
+                {
+                    *destination = recover_byte(*destination, parent, source_alpha);
+                }
+            } else {
+                destination_row.copy_from_slice(source_alpha);
             }
         }
         Ok(())
