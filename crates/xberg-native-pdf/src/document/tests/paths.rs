@@ -1177,6 +1177,41 @@ fn bounded_filled_paths_read_past_a_page_clip_and_drop_the_fills_it_hides() {
 }
 
 #[test]
+fn the_bounded_read_hides_no_later_fill_behind_a_clip_whose_path_is_malformed() {
+    let cases = [
+        (
+            "a rectangle with missing operands",
+            "0 0 50 re W n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "an even-odd clip with missing operands",
+            "0 0 50 re W* n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "a rectangle with no height",
+            "0 0 50 0 re W n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "a rectangle with no width",
+            "0 0 0 50 re W* n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        ("a clip with no path", "W n 20 20 1 1 re f", vec![(20.0, 20.0)]),
+        (
+            "a fill that a clip of an earlier path leaves",
+            "0 0 50 50 re W n 10 10 5 5 re f",
+            vec![(10.0, 10.0)],
+        ),
+    ];
+    for (name, paint, expected) in cases {
+        assert_eq!(bounded_fills(paint, &[]), expected, "{name}: `{paint}`");
+    }
+}
+
+#[test]
 fn a_page_clip_ends_with_the_save_that_holds_it() {
     let cases = [
         (

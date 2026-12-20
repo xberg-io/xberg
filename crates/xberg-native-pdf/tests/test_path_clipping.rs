@@ -291,3 +291,29 @@ fn clip_pending_discarded_by_restore() {
     let paths = paths_of(b"0 0 10 10 re W q Q n 0 0 100 100 re f\n");
     assert_eq!(heights(&paths), [100.0]);
 }
+
+#[test]
+fn a_lone_rectangle_with_no_width_or_height_is_no_clip() {
+    // The content parser reads a `re` with missing operands as a rectangle of zero size. Such a clip must
+    // not hide the paths that follow, as the clip of an empty path does not.
+    for content in [
+        &b"0 0 100 0 re W n 0 0 200 100 re f\n"[..],
+        &b"0 0 0 100 re W* n 0 0 200 100 re f\n"[..],
+        &b"10 re W n 0 0 200 100 re f\n"[..],
+        &b"0 0 50 re W* n 0 0 200 100 re f\n"[..],
+    ] {
+        let paths = paths_of(content);
+        let name = String::from_utf8_lossy(content);
+        assert_eq!(paths.len(), 1, "`{name}`: {paths:?}");
+        let bbox = paths[0].bbox;
+        assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (0.0, 0.0, 200.0, 100.0), "`{name}`");
+    }
+}
+
+#[test]
+fn a_flat_rectangle_clip_leaves_the_clips_in_force_before_it() {
+    let paths = paths_of(b"10 20 80 10 re W n 0 0 100 0 re W n 0 0 200 100 re f\n");
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 20.0, 80.0, 10.0));
+}
