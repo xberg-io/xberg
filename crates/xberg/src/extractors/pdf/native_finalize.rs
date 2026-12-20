@@ -23,7 +23,8 @@ use super::{attach_ocr_text_page_marks, clear_blank_flag_of_unread_pages};
 use super::{replace_page_content_with_ocr_text, replace_pages_with_ocr_page_texts};
 use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, PdfPageCoordinateFrame};
+use crate::types::PdfPageCoordinateFrame;
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{ExtractedImage, Metadata, PageContent};
 
 pub(super) fn push_link_annotation_uris(doc: &mut InternalDocument) {
@@ -62,36 +63,21 @@ pub(super) fn push_link_annotation_uris(doc: &mut InternalDocument) {
     }
 }
 
-// GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page that ended up with
-// hierarchy blocks, once `assign_hierarchy_to_pages` has populated `PageContent::hierarchy`.
-// One shared record covers both issues: a consumer needs the MediaBox origin (which can be
-// non-zero and negative) and the page rotation together to place a page's raw-space geometry.
-// Rides in `additional` rather than a new public binding type, same as the `page_labels` key
-// (issue #66) and `ocr_page_coordinate_frames` (GH#1645). ~keep
-fn attach_page_coordinate_frames(
-    doc: &mut InternalDocument,
-    pages: &[PageContent],
-    pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
-) {
-    let pages_with_hierarchy: std::collections::HashSet<u32> = pages
-        .iter()
-        .filter(|page| {
-            page.hierarchy
-                .as_ref()
-                .is_some_and(|hierarchy| !hierarchy.blocks.is_empty())
-        })
-        .map(|page| page.page_number)
-        .collect();
-    let pdf_page_coordinate_frames: Vec<_> = pdf_page_coordinate_frames
-        .into_iter()
-        .filter(|frame| pages_with_hierarchy.contains(&frame.page_number))
-        .collect();
+// GH#1653 + GH#1654: one raw-MediaBox coordinate frame per PDF page with a usable
+// MediaBox and a valid/absent `/Rotate`. One shared record covers both issues: a consumer
+// needs the MediaBox origin (which can be non-zero and negative) and the page rotation
+// together to place the page's raw-space geometry (hierarchy boxes, table boxes and vector
+// geometry). Carried typed on the document; the legacy `metadata.additional` key is
+// dual-written by derivation. ~keep
+fn attach_page_coordinate_frames(doc: &mut InternalDocument, pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>) {
     if !pdf_page_coordinate_frames.is_empty() {
+        let frames = serde_json::json!(&pdf_page_coordinate_frames);
         doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed("pdf_page_coordinate_frames"),
-            serde_json::json!(pdf_page_coordinate_frames),
+            std::borrow::Cow::Borrowed(crate::types::coordinate_frame::PDF_PAGE_COORDINATE_FRAMES_METADATA_KEY),
+            frames,
         );
     }
+    doc.pdf_page_coordinate_frames = pdf_page_coordinate_frames;
 }
 
 pub(super) fn inject_native_image_elements(
@@ -306,7 +292,7 @@ pub(super) struct DocumentMetadataInputs {
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub(super) ocr_backend_additional_metadata: ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    pub(super) ocr_coordinate_frames: Vec<crate::types::internal::OcrPageCoordinateFrame>,
+    pub(super) ocr_coordinate_frames: Vec<crate::types::OcrPageCoordinateFrame>,
 }
 
 pub(super) fn apply_document_metadata(
@@ -338,14 +324,17 @@ pub(super) fn apply_document_metadata(
     // public elements, so a multi-page consumer can normalize `OcrElement` geometry
     // without relying on the single document-wide `ocr_processed_image_width/height`
     // pair, which cannot describe differently sized, preprocessed, or rotated pages.
-    // Rides in `additional` rather than a new public binding type, same as the
-    // `page_labels` key below (issue #66).
+    // Carried typed on the result and dual-written to `additional` through 2.0.
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    if !inputs.ocr_coordinate_frames.is_empty() {
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PAGE_COORDINATE_FRAMES_METADATA_KEY),
-            serde_json::json!(inputs.ocr_coordinate_frames),
-        );
+    {
+        doc.ocr_page_coordinate_frames = inputs.ocr_coordinate_frames;
+        if !doc.ocr_page_coordinate_frames.is_empty() {
+            let frames = serde_json::json!(&doc.ocr_page_coordinate_frames);
+            doc.metadata.additional.insert(
+                std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PAGE_COORDINATE_FRAMES_METADATA_KEY),
+                frames,
+            );
+        }
     }
 
     // Issue #66: `/PageLabels` — one display label per page, index-aligned
@@ -600,9 +589,7 @@ pub(super) fn attach_prebuilt_pages(
         assign_hierarchy_to_pages(pages, doc);
     }
 
-    if let Some(ref pages) = final_pages {
-        attach_page_coordinate_frames(doc, pages, pdf_page_coordinate_frames);
-    }
+    attach_page_coordinate_frames(doc, pdf_page_coordinate_frames);
 
     // Native snapshots were captured before canonical filtering, ordering and IDs.
     // Reconcile only tables here, and only of native pages; OCR and custom extractor page ownership is separate.

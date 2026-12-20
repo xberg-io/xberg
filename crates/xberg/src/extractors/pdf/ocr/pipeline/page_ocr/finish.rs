@@ -65,10 +65,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry: _,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             preprocessing_render_dpi: _,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -126,6 +122,8 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -476,202 +474,208 @@ impl PageOcrContext<'_> {
         // This follows page rejection and transcript stripping, and precedes normalization
         // and authoritative public-node replacement (#2226).
         let standalone_image = content.is_none() && xobject_document.is_none();
-        if standalone_image {
-            for table in &mut collected_tables {
-                if table.markdown.trim().is_empty() {
-                    table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
-                }
-            }
-        }
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
-        let (ocr_doc, mut raw_page_paragraphs) = {
-            let has_structured =
-                all_page_paragraphs
-                    .iter()
-                    .zip(&pages_text_claimed_by_tables)
-                    .any(|(paragraphs, claimed_by_tables)| {
+        // The structure pass below reads each page where its text is upright. ~keep
+        #[cfg(feature = "pdf")]
+        let heuristically_restructured_ocr_pages =
+            |pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
+             page_heights: &[f32],
+             tables: &[crate::types::Table],
+             config: &ExtractionConfig| {
+                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
+                    heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
+                })
+            };
+        let (ocr_doc, mut raw_page_paragraphs) =
+            {
+                let has_structured = all_page_paragraphs.iter().zip(&pages_text_claimed_by_tables).any(
+                    |(paragraphs, claimed_by_tables)| {
                         paragraphs.as_ref().is_some_and(|paragraphs| !paragraphs.is_empty()) || *claimed_by_tables
-                    })
-                    || (standalone_image && collected_tables.iter().any(|table| !table.markdown.trim().is_empty()));
-            if has_structured {
-                let pages: Vec<Vec<crate::pdf::structure::types::PdfParagraph>> = all_page_paragraphs
-                    .into_iter()
-                    .map(|opt| opt.unwrap_or_default())
-                    .collect();
-                #[cfg(feature = "layout-detection")]
-                let pages = {
-                    let mut pages = pages;
-                    crate::pdf::structure::adapters::promote_anchored_ordered_list_sequences(&mut pages);
-                    pages
-                };
-                // Document-global heading/list heuristic: `ocr_doc_to_paragraphs` /
-                // `ocr_doc_to_layout_paragraphs` (above) build `pages` one OCR page at a
-                // time and never call it, which is why every non-layout OCR route has
-                // emitted zero headings and zero list items regardless of output format.
-                // `None` (Plain output, or pages ML layout already classified) falls
-                // through to the pre-existing assembly unchanged. Skipped entirely when
-                // `skip_document_global_heuristic` is set -- see this function's own doc
-                // comment: the caller wants the *bare* `pages` back to run this pass
-                // itself, document-wide, and a heuristic run here first would either be
-                // wasted (too few pages to cluster) or would mark `pages` "already
-                // structured" and block that wider pass from doing anything.
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                let detached_table_document = (detached_table_pair
-                    && pages.as_slice().first().is_some_and(Vec::is_empty)
-                    && public_ocr_pages.is_empty()
-                    && pages_with_recovered_xobject_payload == [false])
-                .then(|| detached_table_pair::assemble(&collected_tables))
-                .flatten();
-                #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
-                let detached_table_document: Option<crate::types::internal::InternalDocument> = None;
-                let doc = if detached_table_document.is_some() {
-                    detached_table_document
-                } else if skip_document_global_heuristic || {
-                    #[cfg(all(
-                        feature = "ocr",
-                        feature = "layout-detection",
-                        feature = "tokio-runtime",
-                        not(target_arch = "wasm32")
-                    ))]
-                    {
-                        ordered_layout_pages.iter().any(|&ordered| ordered)
-                    }
-                    #[cfg(not(all(
-                        feature = "ocr",
-                        feature = "layout-detection",
-                        feature = "tokio-runtime",
-                        not(target_arch = "wasm32")
-                    )))]
-                    {
-                        false
-                    }
-                } {
-                    Some(crate::pdf::structure::assemble_internal_document_ref(
-                        &pages,
-                        &collected_tables,
-                        None,
-                        &[],
-                        &Default::default(),
-                    ))
-                } else {
-                    match heuristically_restructured_ocr_pages(&pages, &ocr_page_heights, &collected_tables, config) {
-                        Some(doc) => Some(doc),
-                        None => {
-                            // The document-global heading/list heuristic declined to run (Plain
-                            // output, or a paragraph was already ML-layout-classified) or found
-                            // nothing. Apply a text-marker-only list pass to the bare pages before
-                            // falling back to plain assembly, so a non-layout OCR document that
-                            // never reaches the heuristic still gets *some* list-item recovery
-                            // (#713) -- this never touches `heading_level`, so it cannot regress
-                            // heading detection the way pre-classifying before the heuristic call
-                            // would (see `apply_ocr_text_list_fallback`'s own doc comment on the
-                            // "already structured" gate this must not trip).
-                            let mut fallback_pages = pages.clone();
-                            for (page_idx, page) in fallback_pages.iter_mut().enumerate() {
-                                apply_ocr_text_list_fallback(page);
-                                // #729: recover a bare marker no ML hint ever classified --
-                                // see `adapters::reattach_detached_ocr_list_markers`'s doc
-                                // comment.
-                                // #760: same rotation lookup as `assemble_ocr_page_paragraphs`'s
-                                // call site above -- an explicit override wins, otherwise this
-                                // page's own known PDF `/Rotate`, defaulting to `0`.
-                                #[cfg(feature = "pdf")]
-                                let page_rotation_degrees = if page_rotation_override != 0 {
-                                    page_rotation_override
-                                } else {
-                                    lazy_pdf_render_state
-                                        .as_ref()
-                                        .and_then(|(_, _, rotations)| rotations.get(page_idx))
-                                        .or_else(|| {
-                                            external_image_page_rotations.as_ref().and_then(|r| r.get(page_idx))
-                                        })
-                                        .copied()
-                                        .unwrap_or(0)
-                                };
-                                #[cfg(not(feature = "pdf"))]
-                                let page_rotation_degrees: u32 = 0;
-                                crate::pdf::structure::adapters::reattach_detached_ocr_list_markers(
-                                    page,
-                                    page_rotation_degrees,
-                                );
-                            }
-                            // The document-global pass declined, so nothing above marked running
-                            // furniture; the pages still need the cross-page pass the native route
-                            // always runs, or a scanned header stays in the body.
-                            let filter = config.content_filter.clone().unwrap_or_default();
-                            if filter.strip_repeating_text {
-                                crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
-                                    &mut fallback_pages,
-                                    &ocr_page_heights,
-                                    filter.include_headers,
-                                    filter.include_footers,
-                                );
-                            }
-                            Some(crate::pdf::structure::assemble_internal_document(
-                                fallback_pages,
-                                &collected_tables,
-                                None,
-                                &[],
-                                &Default::default(),
-                            ))
+                    },
+                ) || (standalone_image
+                    && collected_tables
+                        .iter()
+                        .any(|table| !crate::table_to_markdown(table).trim().is_empty()));
+                if has_structured {
+                    let pages: Vec<Vec<crate::pdf::structure::types::PdfParagraph>> = all_page_paragraphs
+                        .into_iter()
+                        .map(|opt| opt.unwrap_or_default())
+                        .collect();
+                    #[cfg(feature = "layout-detection")]
+                    let pages = {
+                        let mut pages = pages;
+                        crate::pdf::structure::adapters::promote_anchored_ordered_list_sequences(&mut pages);
+                        pages
+                    };
+                    // Document-global heading/list heuristic: `ocr_doc_to_paragraphs` /
+                    // `ocr_doc_to_layout_paragraphs` (above) build `pages` one OCR page at a
+                    // time and never call it, which is why every non-layout OCR route has
+                    // emitted zero headings and zero list items regardless of output format.
+                    // `None` (Plain output, or pages ML layout already classified) falls
+                    // through to the pre-existing assembly unchanged. Skipped entirely when
+                    // `skip_document_global_heuristic` is set -- see this function's own doc
+                    // comment: the caller wants the *bare* `pages` back to run this pass
+                    // itself, document-wide, and a heuristic run here first would either be
+                    // wasted (too few pages to cluster) or would mark `pages` "already
+                    // structured" and block that wider pass from doing anything.
+                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                    let detached_table_document = (detached_table_pair
+                        && pages.as_slice().first().is_some_and(Vec::is_empty)
+                        && public_ocr_pages.is_empty()
+                        && pages_with_recovered_xobject_payload == [false])
+                    .then(|| detached_table_pair::assemble(&collected_tables))
+                    .flatten();
+                    #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
+                    let detached_table_document: Option<crate::types::internal::InternalDocument> = None;
+                    let doc = if detached_table_document.is_some() {
+                        detached_table_document
+                    } else if skip_document_global_heuristic || {
+                        #[cfg(all(
+                            feature = "ocr",
+                            feature = "layout-detection",
+                            feature = "tokio-runtime",
+                            not(target_arch = "wasm32")
+                        ))]
+                        {
+                            ordered_layout_pages.iter().any(|&ordered| ordered)
                         }
-                    }
-                };
-                let pages = pages
-                    .into_iter()
-                    .zip(page_ocr_scales)
-                    .zip(detached_page_scales)
-                    .enumerate()
-                    .map(
-                        |(_page_index, ((paragraphs, ocr_scale), detached_ocr_scale))| RunPageParagraphs {
-                            #[cfg(feature = "pdf")]
-                            raster_px: paragraph_rasters[_page_index],
-                            #[cfg(all(
-                                feature = "pdf",
-                                feature = "ocr",
-                                feature = "tokio-runtime",
-                                not(target_arch = "wasm32")
-                            ))]
-                            leading_khmer_rows: leading_khmer_rows.remove(&_page_index),
-                            #[cfg(all(
-                                feature = "ocr",
-                                feature = "layout-detection",
-                                feature = "tokio-runtime",
-                                not(target_arch = "wasm32")
-                            ))]
-                            column_lanes: column_lanes_by_page[_page_index].take(),
-                            preserve_ordered_layout: {
+                        #[cfg(not(all(
+                            feature = "ocr",
+                            feature = "layout-detection",
+                            feature = "tokio-runtime",
+                            not(target_arch = "wasm32")
+                        )))]
+                        {
+                            false
+                        }
+                    } {
+                        Some(crate::pdf::structure::assemble_internal_document_ref(
+                            &pages,
+                            &collected_tables,
+                            None,
+                            &[],
+                            &Default::default(),
+                        ))
+                    } else {
+                        match heuristically_restructured_ocr_pages(&pages, &ocr_page_heights, &collected_tables, config)
+                        {
+                            Some(doc) => Some(doc),
+                            None => {
+                                // The document-global heading/list heuristic declined to run (Plain
+                                // output, or a paragraph was already ML-layout-classified) or found
+                                // nothing. Apply a text-marker-only list pass to the bare pages before
+                                // falling back to plain assembly, so a non-layout OCR document that
+                                // never reaches the heuristic still gets *some* list-item recovery
+                                // (#713) -- this never touches `heading_level`, so it cannot regress
+                                // heading detection the way pre-classifying before the heuristic call
+                                // would (see `apply_ocr_text_list_fallback`'s own doc comment on the
+                                // "already structured" gate this must not trip).
+                                let mut fallback_pages = pages.clone();
+                                for (page_idx, page) in fallback_pages.iter_mut().enumerate() {
+                                    apply_ocr_text_list_fallback(page);
+                                    // #729: recover a bare marker no ML hint ever classified --
+                                    // see `adapters::reattach_detached_ocr_list_markers`'s doc
+                                    // comment.
+                                    // #760: same rotation lookup as `assemble_ocr_page_paragraphs`'s
+                                    // call site above -- an explicit override wins, otherwise this
+                                    // page's own known PDF `/Rotate`, defaulting to `0`.
+                                    #[cfg(feature = "pdf")]
+                                    let page_rotation_degrees = if page_rotation_override != 0 {
+                                        page_rotation_override
+                                    } else {
+                                        lazy_pdf_render_state
+                                            .as_ref()
+                                            .and_then(|(_, _, rotations)| rotations.get(page_idx))
+                                            .or_else(|| {
+                                                external_image_page_rotations.as_ref().and_then(|r| r.get(page_idx))
+                                            })
+                                            .copied()
+                                            .unwrap_or(0)
+                                    };
+                                    #[cfg(not(feature = "pdf"))]
+                                    let page_rotation_degrees: u32 = 0;
+                                    crate::pdf::structure::adapters::reattach_detached_ocr_list_markers(
+                                        page,
+                                        page_rotation_degrees,
+                                    );
+                                }
+                                // The document-global pass declined, so nothing above marked running
+                                // furniture; the pages still need the cross-page pass the native route
+                                // always runs, or a scanned header stays in the body.
+                                let filter = config.content_filter.clone().unwrap_or_default();
+                                if filter.strip_repeating_text {
+                                    crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                        &mut fallback_pages,
+                                        &ocr_page_heights,
+                                        filter.include_headers,
+                                        filter.include_footers,
+                                    );
+                                }
+                                Some(crate::pdf::structure::assemble_internal_document(
+                                    fallback_pages,
+                                    &collected_tables,
+                                    None,
+                                    &[],
+                                    &Default::default(),
+                                ))
+                            }
+                        }
+                    };
+                    let pages = pages
+                        .into_iter()
+                        .zip(page_ocr_scales)
+                        .zip(detached_page_scales)
+                        .enumerate()
+                        .map(
+                            |(_page_index, ((paragraphs, ocr_scale), detached_ocr_scale))| RunPageParagraphs {
+                                #[cfg(feature = "pdf")]
+                                raster_px: paragraph_rasters[_page_index],
+                                #[cfg(all(
+                                    feature = "pdf",
+                                    feature = "ocr",
+                                    feature = "tokio-runtime",
+                                    not(target_arch = "wasm32")
+                                ))]
+                                leading_khmer_rows: leading_khmer_rows.remove(&_page_index),
                                 #[cfg(all(
                                     feature = "ocr",
                                     feature = "layout-detection",
                                     feature = "tokio-runtime",
                                     not(target_arch = "wasm32")
                                 ))]
-                                {
-                                    ordered_layout_pages[_page_index]
-                                }
-                                #[cfg(not(all(
-                                    feature = "ocr",
-                                    feature = "layout-detection",
-                                    feature = "tokio-runtime",
-                                    not(target_arch = "wasm32")
-                                )))]
-                                {
-                                    false
-                                }
+                                column_lanes: column_lanes_by_page[_page_index].take(),
+                                preserve_ordered_layout: {
+                                    #[cfg(all(
+                                        feature = "ocr",
+                                        feature = "layout-detection",
+                                        feature = "tokio-runtime",
+                                        not(target_arch = "wasm32")
+                                    ))]
+                                    {
+                                        ordered_layout_pages[_page_index]
+                                    }
+                                    #[cfg(not(all(
+                                        feature = "ocr",
+                                        feature = "layout-detection",
+                                        feature = "tokio-runtime",
+                                        not(target_arch = "wasm32")
+                                    )))]
+                                    {
+                                        false
+                                    }
+                                },
+                                paragraphs,
+                                ocr_scale,
+                                detached_ocr_scale,
                             },
-                            paragraphs,
-                            ocr_scale,
-                            detached_ocr_scale,
-                        },
-                    )
-                    .collect();
-                (doc, pages)
-            } else {
-                (None, Vec::new())
-            }
-        };
+                        )
+                        .collect();
+                    (doc, pages)
+                } else {
+                    (None, Vec::new())
+                }
+            };
 
         #[cfg(all(
             feature = "pdf",
@@ -849,7 +853,7 @@ impl PageOcrContext<'_> {
             && accumulated_formulas.is_empty()
             && accumulated_llm_usage.is_empty()
             && page_failures.is_empty()
-            && config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !config.requests_scanned_pages()
             && super::document::native_preservation_is_automatic(config, 1)
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;
@@ -882,17 +886,32 @@ impl PageOcrContext<'_> {
             warnings.extend(backend_page_warnings);
             let mut ocr_doc = attach_ocr_fallback_warnings(ocr_doc, &result, warnings);
             // A run that owns its pages' render publishes this document as it is, so its boxes
-            // leave the OCR raster here. A detached page's owner places them itself. ~keep
-            if !skip_document_global_heuristic
-                && let (Some(doc), Some((pdf, _, _))) = (ocr_doc.as_mut(), lazy_pdf_render_state.as_ref())
-            {
+            // leave the OCR raster here. A detached page's owner places them itself. The page
+            // frame comes from whichever source this route has: the render state it opened, the
+            // pre-rendered page geometry read from `content`, or the detached page's document. ~keep
+            if !skip_document_global_heuristic && let Some(doc) = ocr_doc.as_mut() {
+                let page_size_pt = |index: usize| -> Option<(f32, f32)> {
+                    if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
+                        return Some(page_dimensions_pt(pdf, index));
+                    }
+                    if let Some(&(width, height)) = external_image_page_geometry
+                        .as_ref()
+                        .and_then(|geometry| geometry.dimensions_pt.get(index))
+                    {
+                        return Some((width, height));
+                    }
+                    let source = detached_page?;
+                    let document_page = page_index_offset.checked_add(index)?;
+                    let page_count = source.document.page_count().ok()?;
+                    (document_page < page_count).then(|| page_dimensions_pt(source.document, document_page))
+                };
                 super::document::scale_assembled_ocr_bboxes(doc, |page| {
                     super::document::assembled_page_scale(
                         page,
                         public_ocr_pages.contains_key(&page),
                         page_index_offset,
                         &paragraph_rasters,
-                        |index| page_dimensions_pt(pdf, index),
+                        page_size_pt,
                     )
                 });
             }
@@ -915,25 +934,6 @@ impl PageOcrContext<'_> {
                 attach_page_segmentation_modes(doc, accepted_modes);
             }
             ocr_doc
-        };
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        let ocr_doc = if forced_khmer_supplements.is_empty() {
-            ocr_doc
-        } else {
-            forced_khmer_supplements
-                .retain(|&index, _| !rejected_pages[index] && !pages_with_recovered_xobject_payload[index]);
-            let mut document = ocr_doc;
-            if let Some(document) = document.as_mut() {
-                append_forced_script_paragraphs(document, &forced_khmer_supplements, page_index_offset);
-            }
-            for (index, supplement) in forced_khmer_supplements {
-                if !page_texts[index].is_empty() {
-                    page_texts[index].push_str("\n\n");
-                }
-                page_texts[index].push_str(&supplement);
-            }
-            result = join_pages(&page_texts);
-            document
         };
         // Without `pdf` there is no page renderer, so no page-level OCR runs and the vector is
         // always empty; bind it so the non-pdf build does not warn about an unused value.

@@ -87,7 +87,7 @@ type PostProcessorHandle = std::sync::Arc<dyn crate::plugins::PostProcessor>;
 /// binary against the process-wide statics (#1749). ~keep
 enum ProcessorSource {
     Global,
-    #[cfg(all(test, feature = "tokio-runtime"))]
+    #[cfg(test)]
     Isolated(std::sync::Arc<initialization::ProcessorRegistryState>),
 }
 
@@ -450,7 +450,20 @@ async fn run_captioning_prepass(
     if description_changed {
         doc.pre_rendered_content = None;
     }
+    // The derivation above consumed this from its copy only, and the final one needs it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc
+        .metadata
+        .additional
+        .remove(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY);
     doc.metadata = std::mem::take(&mut caption_result.metadata);
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if let Some(withheld) = withheld_picture_text {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            withheld,
+        );
+    }
     // #355: the prepass derives a full `ExtractedDocument` from `doc` above, and that
     // derivation destructively `.remove()`s `CODE_INTELLIGENCE_SCRATCH_KEY` from
     // `metadata.additional` (see `derive::derive_extraction_result`) so the raw
@@ -585,7 +598,7 @@ pub(crate) async fn run_pipeline_from_extractor(
 /// Isolated-registry counterpart of [`run_pipeline`] for the #1749 tests described on
 /// [`ProcessorSource`]: identical behavior, except the post-processing stage reads `state`
 /// instead of the process-wide registry, cache and registration gate.
-#[cfg(all(test, feature = "tokio-runtime"))]
+#[cfg(test)]
 async fn run_pipeline_with_isolated_registry(
     doc: InternalDocument,
     config: &ExtractionConfig,
@@ -701,7 +714,6 @@ async fn run_pipeline_impl(
 
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
-    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()
@@ -847,7 +859,7 @@ async fn run_pipeline_impl(
                 push_builtin_registration_warning(&mut doc, builtin_registration_error());
                 snapshot
             }
-            #[cfg(all(test, feature = "tokio-runtime"))]
+            #[cfg(test)]
             ProcessorSource::Isolated(state) => initialization::processor_snapshot_from_state(state).await?,
         };
         Some(processor_stages)
@@ -1004,10 +1016,6 @@ async fn run_pipeline_impl(
         apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
     }
 
-    if let Some(ref image_cfg) = config.images {
-        apply_data_base64_pass(&mut result, image_cfg);
-    }
-
     if let Some(snapshot) = &processor_stages {
         execute_processor_stages(
             &mut result,
@@ -1067,7 +1075,12 @@ async fn run_pipeline_impl(
     drop(processor_stages);
 
     execute_token_reduction(&mut result, config)?;
-    execute_validators(&result, config).await?;
+    let validator_registry = match &processor_source {
+        ProcessorSource::Global => None,
+        #[cfg(test)]
+        ProcessorSource::Isolated(state) => Some(state.validator_registry()),
+    };
+    execute_validators(&result, config, validator_registry).await?;
 
     // NFC normalization moved ahead of the element transform so the divergence check below
     // sees the final plain-text `content`, and so the fallback element build reads the same
@@ -1254,7 +1267,6 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     }
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
-    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()
@@ -1361,10 +1373,6 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
         apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
-    }
-
-    if let Some(ref image_cfg) = config.images {
-        apply_data_base64_pass(&mut result, image_cfg);
     }
 
     execute_language_detection(&mut result, config)?;
@@ -1568,21 +1576,6 @@ fn apply_output_format_pass_with_security_limits(
                 });
             }
         }
-    }
-}
-
-/// Populate `ExtractedImage::data_base64` when the caller opts in via
-/// `ImageExtractionConfig::include_data_base64`.
-fn apply_data_base64_pass(
-    result: &mut ExtractedDocument,
-    config: &crate::core::config::extraction::ImageExtractionConfig,
-) {
-    if !config.include_data_base64 {
-        return;
-    }
-    use base64::Engine as _;
-    for image in result.images.iter_mut().flatten() {
-        image.data_base64 = Some(base64::engine::general_purpose::STANDARD.encode(&image.data));
     }
 }
 
@@ -1856,6 +1849,7 @@ fn fold_embedded_image_ocr_text_with_gap(
         .any(|element| element.page.is_some() && element.image_ocr_text_anchor_index().is_none());
 
     let mut keep = vec![true; doc.elements.len()];
+    let mut withheld: Vec<(u32, String)> = Vec::new();
     for (index, kept) in keep.iter_mut().enumerate() {
         let element = &doc.elements[index];
         let anchored_image = element.image_ocr_text_anchor_index();
@@ -1881,23 +1875,21 @@ fn fold_embedded_image_ocr_text_with_gap(
             _ => text,
         };
 
-        if let (Some(text), Some(page_number)) = (text, page_number)
-            && match page_picture_text {
+        if let (Some(text), Some(page_number)) = (text, page_number) {
+            let written = match page_picture_text {
                 PagePictureText::Every => true,
                 PagePictureText::AnchoredOnly => anchored_image.is_some(),
                 PagePictureText::None => false,
-            }
-            && let Some(page) = doc
-                .prebuilt_pages
-                .as_mut()
-                .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
-        {
-            if !page.content.is_empty() {
-                page.content.push_str("\n\n");
-            }
-            page.content.push_str(text);
-            if !doc.ocr_text_pages.contains(&page_number) {
-                doc.ocr_text_pages.push(page_number);
+            };
+            if written {
+                crate::extraction::derive::append_page_picture_text(
+                    &mut doc.prebuilt_pages,
+                    &mut doc.ocr_text_pages,
+                    page_number,
+                    text,
+                );
+            } else {
+                withheld.push((page_number, text.to_string()));
             }
         }
 
@@ -1944,6 +1936,15 @@ fn fold_embedded_image_ocr_text_with_gap(
             }
         }
         run_start = boundary + 1;
+    }
+
+    // Only a format whose output keeps no picture words withholds text, and its derivation
+    // reads this when a failed render falls back to plain. ~keep
+    if !withheld.is_empty() {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            serde_json::json!(withheld),
+        );
     }
 
     if keep.iter().all(|kept| *kept) {
@@ -2281,20 +2282,36 @@ fn nfc_text_attributes<'a, K: AsRef<str> + 'a>(attributes: impl Iterator<Item = 
 
 #[cfg(feature = "quality")]
 fn table_is_nfc(table: &crate::types::Table) -> bool {
-    unicode_normalization::is_nfc(&table.markdown)
-        && table
-            .cells
-            .iter()
-            .flatten()
-            .chain(table.columns.iter().flatten())
-            .all(|cell| unicode_normalization::is_nfc(cell))
+    table
+        .cells
+        .iter()
+        .flatten()
+        .chain(table.columns.iter().flatten())
+        .all(|cell| unicode_normalization::is_nfc(cell))
 }
 
-/// Compose a table's text: markdown, cells and the header `columns` that `has_header_row`
-/// compares with the first row. `cell_styles` names styles and is left as is.
+/// Compose a table's text: cells and the header `columns` that `has_header_row` compares with
+/// the first row. `cell_styles` names styles and is left as is.
 #[cfg(feature = "quality")]
 fn nfc_table(table: &mut crate::types::Table) {
-    nfc_in_place(&mut table.markdown);
+    let crate::types::Table {
+        cells,
+        cell_annotations,
+        ..
+    } = table;
+    for in_cell in cell_annotations.chunk_by_mut(|left, right| (left.row, left.col) == (right.row, right.col)) {
+        let Some(cell) = in_cell
+            .first()
+            .and_then(|record| cells.get_mut(record.row as usize)?.get_mut(record.col as usize))
+        else {
+            continue;
+        };
+        let mut annotations: Vec<_> = in_cell.iter().map(|record| record.annotation.clone()).collect();
+        nfc_annotated_text(cell, &mut annotations);
+        for (record, annotation) in in_cell.iter_mut().zip(annotations) {
+            record.annotation = annotation;
+        }
+    }
     for cell in table
         .cells
         .iter_mut()
@@ -2890,7 +2907,7 @@ mod issue_213_chunk_offset_ordering_tests {
         let config = ExtractionConfig {
             output_format: OutputFormat::Plain,
             chunking: Some(ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: ChunkerType::Text,
@@ -2937,6 +2954,14 @@ mod issue_213_chunk_offset_ordering_tests {
 mod issue_271_builtin_registration_warning_tests {
     use super::*;
 
+    const CHILD_ROOT: &str = "XBERG_PIPELINE_BUILTIN_WARNING_CHILD";
+
+    fn run_global_state_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, CHILD_ROOT, child, |_| {});
+    }
+
     #[test]
     fn pushes_a_warning_naming_the_registration_error() {
         let mut doc = InternalDocument::new("plain");
@@ -2972,12 +2997,20 @@ mod issue_271_builtin_registration_warning_tests {
     /// injectable variant, so a concurrent pipeline run expecting `None` would race
     /// this test — same reasoning as the other process-global-static tests in this
     /// crate (see `initialization::tests::processor_cache_rebuilds_when_registry_changes_after_first_use`).
+    #[test]
+    fn run_pipeline_surfaces_a_forced_builtin_registration_failure() {
+        run_global_state_child("run_pipeline_surfaces_a_forced_builtin_registration_failure_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn run_pipeline_surfaces_a_forced_builtin_registration_failure() {
+    #[ignore = "run in an isolated subprocess by run_pipeline_surfaces_a_forced_builtin_registration_failure"]
+    async fn run_pipeline_surfaces_a_forced_builtin_registration_failure_child() {
         use crate::core::pipeline::initialization::test_support::set_registration_error;
         use crate::types::internal::InternalDocument;
 
+        if crate::utils::test_support::child_test_root(CHILD_ROOT).is_none() {
+            return;
+        }
         set_registration_error(Some("summarization: boom".to_string()));
 
         let mut doc = InternalDocument::new("plain");
@@ -3010,7 +3043,7 @@ mod time_limit_vector_tests {
             cancel_token: Some(token.clone()),
             chunking: Some(ChunkingConfig {
                 embedding: embedding.then(EmbeddingConfig::default),
-                max_characters: 321,
+                max_size: 321,
                 ..ChunkingConfig::default()
             }),
             ..ExtractionConfig::default()
@@ -3029,7 +3062,7 @@ mod time_limit_vector_tests {
 
         let chunking = trimmed.chunking.expect("chunking stays");
         assert!(chunking.embedding.is_none());
-        assert_eq!(chunking.max_characters, 321, "the chunk shape is unchanged");
+        assert_eq!(chunking.max_size, 321, "the chunk shape is unchanged");
     }
 
     #[test]
@@ -3053,7 +3086,7 @@ mod time_limit_vector_tests {
     }
 
     /// Dropping the embedding changes how a semantic chunker places its boundaries (it falls back to
-    /// structural boundaries under the `max_characters` ceiling); chunks must still come out.
+    /// structural boundaries under the `max_size` ceiling); chunks must still come out.
     #[cfg(feature = "chunking")]
     #[test]
     fn a_semantic_chunker_still_produces_chunks_without_vectors_after_a_time_limit_stop() {
@@ -3063,7 +3096,7 @@ mod time_limit_vector_tests {
         let mut config = config_with(&token, true);
         if let Some(chunking) = config.chunking.as_mut() {
             chunking.chunker_type = crate::chunking::ChunkerType::Semantic;
-            chunking.max_characters = 120;
+            chunking.max_size = 120;
             chunking.overlap = 0;
         }
         let (trimmed, _) = config_without_chunk_vectors_after_time_limit(&config).expect("embeddings are dropped");
@@ -3078,10 +3111,7 @@ mod time_limit_vector_tests {
         features::execute_chunking(&mut result, &trimmed, None).expect("chunking must succeed");
 
         let chunks = result.chunks.expect("chunks are produced without vectors");
-        assert!(
-            chunks.len() > 1,
-            "the text exceeds max_characters, so it splits: {chunks:?}"
-        );
+        assert!(chunks.len() > 1, "the text exceeds max_size, so it splits: {chunks:?}");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
         assert!(chunks.iter().all(|chunk| chunk.content.chars().count() <= 120));
     }

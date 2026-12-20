@@ -42,7 +42,7 @@ fn load_fixture(relative: &str) -> Option<Vec<u8>> {
 
 fn ocr_disabled_config() -> ExtractionConfig {
     ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..ExtractionConfig::default()
     }
 }

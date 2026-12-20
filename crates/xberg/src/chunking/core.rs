@@ -52,7 +52,7 @@ use super::validation::validate_utf8_boundaries;
 ///
 /// # fn example() -> xberg::Result<()> {
 /// let config = ChunkingConfig {
-///     max_characters: 500,
+///     max_size: 500,
 ///     overlap: 50,
 ///     trim: true,
 ///     chunker_type: ChunkerType::Text,
@@ -124,6 +124,10 @@ pub(crate) enum HeadingScope {
 ///
 /// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
 /// its boundaries are the character-sizing ones and no chunk carries a token count.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this entry point"
+)]
 pub(crate) fn chunk_text_with_heading_source(
     text: &str,
     config: &ChunkingConfig,
@@ -164,6 +168,10 @@ pub(crate) fn chunk_text_with_heading_source(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this function"
+)]
 fn chunk_with_configured_sizing(
     text: &str,
     config: &ChunkingConfig,
@@ -294,7 +302,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Sp
                 .read()
                 .lookup(model);
             if let Some(backend) = registered {
-                let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_characters))
+                let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
                     .with_sizer(TokenizerBackendSizer(backend))
                     .with_overlap(config.overlap)
                     .map(|c| c.with_trim(config.trim))
@@ -312,7 +320,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Sp
                     },
                     other => other,
                 })?;
-                let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_characters))
+                let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
                     .with_sizer(tokenizer)
                     .with_overlap(config.overlap)
                     .map(|c| c.with_trim(config.trim))
@@ -321,7 +329,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Sp
             }
         }
         _ => {
-            let chunk_config = build_chunk_config(config.max_characters, config.overlap, config.trim)?;
+            let chunk_config = build_chunk_config(config.max_size, config.overlap, config.trim)?;
             (split_with_config(text, &config.chunker_type, chunk_config), None)
         }
     })
@@ -591,7 +599,7 @@ fn inject_table_headers(
 /// # Arguments
 ///
 /// * `text` - The text to split into chunks
-/// * `max_characters` - Maximum characters per chunk
+/// * `max_size` - Maximum characters per chunk
 /// * `overlap` - Character overlap between consecutive chunks
 /// * `trim` - Whether to trim whitespace from boundaries
 /// * `chunker_type` - Type of chunker to use (Text or Markdown)
@@ -618,13 +626,13 @@ fn inject_table_headers(
 #[cfg(test)]
 pub(crate) fn chunk_text_with_type(
     text: &str,
-    max_characters: usize,
+    max_size: usize,
     overlap: usize,
     trim: bool,
     chunker_type: ChunkerType,
 ) -> Result<ChunkingResult> {
     let config = ChunkingConfig {
-        max_characters,
+        max_size,
         overlap,
         trim,
         chunker_type,

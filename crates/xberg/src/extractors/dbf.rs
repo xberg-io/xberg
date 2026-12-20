@@ -580,7 +580,12 @@ mod tests {
 
         // DBF rows are emitted as a table, so the memo text lands in the table's cells
         // (and its rendered markdown), not in an element's own `text`.
-        let rendered: String = doc.tables.iter().map(|table| table.markdown.as_str()).collect();
+        let rendered: String = doc
+            .tables
+            .iter()
+            .map(crate::table_to_markdown)
+            .collect::<Vec<_>>()
+            .join("");
         assert!(
             rendered.contains("Sidecar-resolved memo text."),
             "memo content from the .dbt sidecar must appear in the extracted document: {rendered:?}"

@@ -408,6 +408,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FutureOr<RendererCapabilities> Function()
+  dco_decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig)
   dco_decode_DartFn_Inputs_extract_input_extraction_config_Output_extracted_document_AnyhowException(
     dynamic raw,
@@ -475,11 +481,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
-
-  @protected
-  Map<String, Uint8List> dco_decode_Map_String_list_prim_u_8_strict_None(
-    dynamic raw,
-  );
 
   @protected
   ArcDocumentExtractor
@@ -943,6 +944,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata dco_decode_box_autoadd_ocr_metadata(dynamic raw);
 
   @protected
+  OcrMode dco_decode_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig dco_decode_box_autoadd_ocr_pipeline_config(dynamic raw);
 
   @protected
@@ -952,9 +956,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation dco_decode_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy dco_decode_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox dco_decode_box_autoadd_ocr_table_bounding_box(
@@ -1079,6 +1080,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SummarizationConfig dco_decode_box_autoadd_summarization_config(dynamic raw);
+
+  @protected
+  Table dco_decode_box_autoadd_table(dynamic raw);
 
   @protected
   TableGrid dco_decode_box_autoadd_table_grid(dynamic raw);
@@ -1269,6 +1273,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversionOptions dco_decode_conversion_options(dynamic raw);
+
+  @protected
+  CoordinateOrigin dco_decode_coordinate_origin(dynamic raw);
+
+  @protected
+  CoordinateUnit dco_decode_coordinate_unit(dynamic raw);
 
   @protected
   CoreProperties dco_decode_core_properties(dynamic raw);
@@ -1895,6 +1905,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement> dco_decode_list_ocr_element(dynamic raw);
 
   @protected
+  List<OcrPageCoordinateFrame> dco_decode_list_ocr_page_coordinate_frame(
+    dynamic raw,
+  );
+
+  @protected
   List<OcrPageFailure> dco_decode_list_ocr_page_failure(dynamic raw);
 
   @protected
@@ -1935,6 +1950,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfFormField> dco_decode_list_pdf_form_field(dynamic raw);
+
+  @protected
+  List<PdfPageCoordinateFrame> dco_decode_list_pdf_page_coordinate_frame(
+    dynamic raw,
+  );
 
   @protected
   List<PiiCategory> dco_decode_list_pii_category(dynamic raw);
@@ -1978,11 +1998,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
 
   @protected
-  List<(String, Uint8List)> dco_decode_list_record_string_list_prim_u_8_strict(
-    dynamic raw,
-  );
-
-  @protected
   List<(String, List<String>)> dco_decode_list_record_string_list_string(
     dynamic raw,
   );
@@ -2010,6 +2025,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Table> dco_decode_list_table(dynamic raw);
+
+  @protected
+  List<TableCellAnnotation> dco_decode_list_table_cell_annotation(dynamic raw);
 
   @protected
   List<TableCellStyle> dco_decode_list_table_cell_style(dynamic raw);
@@ -2138,6 +2156,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata dco_decode_ocr_metadata(dynamic raw);
 
   @protected
+  OcrMode dco_decode_ocr_mode(dynamic raw);
+
+  @protected
+  OcrPageCoordinateFrame dco_decode_ocr_page_coordinate_frame(dynamic raw);
+
+  @protected
   OcrPageFailure dco_decode_ocr_page_failure(dynamic raw);
 
   @protected
@@ -2175,11 +2199,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, List<String>>? dco_decode_opt_Map_String_list_String_None(
-    dynamic raw,
-  );
-
-  @protected
-  Map<String, Uint8List>? dco_decode_opt_Map_String_list_prim_u_8_strict_None(
     dynamic raw,
   );
 
@@ -2418,6 +2437,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrElementConfig? dco_decode_opt_box_autoadd_ocr_element_config(dynamic raw);
 
   @protected
+  OcrMode? dco_decode_opt_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig? dco_decode_opt_box_autoadd_ocr_pipeline_config(
     dynamic raw,
   );
@@ -2429,9 +2451,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? dco_decode_opt_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy? dco_decode_opt_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox? dco_decode_opt_box_autoadd_ocr_table_bounding_box(
@@ -2669,6 +2688,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw);
 
   @protected
+  List<OcrPageCoordinateFrame>? dco_decode_opt_list_ocr_page_coordinate_frame(
+    dynamic raw,
+  );
+
+  @protected
   List<OcrPageFailure>? dco_decode_opt_list_ocr_page_failure(dynamic raw);
 
   @protected
@@ -2693,6 +2717,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfAnnotation>? dco_decode_opt_list_pdf_annotation(dynamic raw);
+
+  @protected
+  List<PdfPageCoordinateFrame>? dco_decode_opt_list_pdf_page_coordinate_frame(
+    dynamic raw,
+  );
 
   @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw);
@@ -2808,6 +2837,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PdfMetadata dco_decode_pdf_metadata(dynamic raw);
 
   @protected
+  PdfPageCoordinateFrame dco_decode_pdf_page_coordinate_frame(dynamic raw);
+
+  @protected
   PiiCategory dco_decode_pii_category(dynamic raw);
 
   @protected
@@ -2895,11 +2927,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
 
   @protected
-  (String, Uint8List) dco_decode_record_string_list_prim_u_8_strict(
-    dynamic raw,
-  );
-
-  @protected
   (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
 
   @protected
@@ -2934,6 +2961,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelationshipKind dco_decode_relationship_kind(dynamic raw);
+
+  @protected
+  RendererCapabilities dco_decode_renderer_capabilities(dynamic raw);
 
   @protected
   RerankedDocument dco_decode_reranked_document(dynamic raw);
@@ -3029,6 +3059,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TableCell dco_decode_table_cell(dynamic raw);
+
+  @protected
+  TableCellAnnotation dco_decode_table_cell_annotation(dynamic raw);
 
   @protected
   TableCellStyle dco_decode_table_cell_style(dynamic raw);
@@ -3440,11 +3473,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, List<String>> sse_decode_Map_String_list_String_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Map<String, Uint8List> sse_decode_Map_String_list_prim_u_8_strict_None(
     SseDeserializer deserializer,
   );
 
@@ -4012,6 +4040,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata sse_decode_box_autoadd_ocr_metadata(SseDeserializer deserializer);
 
   @protected
+  OcrMode sse_decode_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig sse_decode_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -4023,9 +4054,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation sse_decode_box_autoadd_ocr_rotation(SseDeserializer deserializer);
-
-  @protected
-  OcrStrategy sse_decode_box_autoadd_ocr_strategy(SseDeserializer deserializer);
 
   @protected
   OcrTableBoundingBox sse_decode_box_autoadd_ocr_table_bounding_box(
@@ -4196,6 +4224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SummarizationConfig sse_decode_box_autoadd_summarization_config(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Table sse_decode_box_autoadd_table(SseDeserializer deserializer);
 
   @protected
   TableGrid sse_decode_box_autoadd_table_grid(SseDeserializer deserializer);
@@ -4430,6 +4461,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversionOptions sse_decode_conversion_options(SseDeserializer deserializer);
+
+  @protected
+  CoordinateOrigin sse_decode_coordinate_origin(SseDeserializer deserializer);
+
+  @protected
+  CoordinateUnit sse_decode_coordinate_unit(SseDeserializer deserializer);
 
   @protected
   CoreProperties sse_decode_core_properties(SseDeserializer deserializer);
@@ -5196,6 +5233,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement> sse_decode_list_ocr_element(SseDeserializer deserializer);
 
   @protected
+  List<OcrPageCoordinateFrame> sse_decode_list_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OcrPageFailure> sse_decode_list_ocr_page_failure(
     SseDeserializer deserializer,
   );
@@ -5252,6 +5294,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PdfPageCoordinateFrame> sse_decode_list_pdf_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PiiCategory> sse_decode_list_pii_category(SseDeserializer deserializer);
 
   @protected
@@ -5303,11 +5350,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<(String, Uint8List)> sse_decode_list_record_string_list_prim_u_8_strict(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<(String, List<String>)> sse_decode_list_record_string_list_string(
     SseDeserializer deserializer,
   );
@@ -5347,6 +5389,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Table> sse_decode_list_table(SseDeserializer deserializer);
+
+  @protected
+  List<TableCellAnnotation> sse_decode_list_table_cell_annotation(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TableCellStyle> sse_decode_list_table_cell_style(
@@ -5501,6 +5548,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata sse_decode_ocr_metadata(SseDeserializer deserializer);
 
   @protected
+  OcrMode sse_decode_ocr_mode(SseDeserializer deserializer);
+
+  @protected
+  OcrPageCoordinateFrame sse_decode_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OcrPageFailure sse_decode_ocr_page_failure(SseDeserializer deserializer);
 
   @protected
@@ -5550,11 +5605,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, List<String>>? sse_decode_opt_Map_String_list_String_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Map<String, Uint8List>? sse_decode_opt_Map_String_list_prim_u_8_strict_None(
     SseDeserializer deserializer,
   );
 
@@ -5877,6 +5927,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OcrMode? sse_decode_opt_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig? sse_decode_opt_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -5888,11 +5941,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? sse_decode_opt_box_autoadd_ocr_rotation(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  OcrStrategy? sse_decode_opt_box_autoadd_ocr_strategy(
     SseDeserializer deserializer,
   );
 
@@ -6228,6 +6276,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OcrPageCoordinateFrame>? sse_decode_opt_list_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OcrPageFailure>? sse_decode_opt_list_ocr_page_failure(
     SseDeserializer deserializer,
   );
@@ -6260,6 +6313,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfAnnotation>? sse_decode_opt_list_pdf_annotation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PdfPageCoordinateFrame>? sse_decode_opt_list_pdf_page_coordinate_frame(
     SseDeserializer deserializer,
   );
 
@@ -6395,6 +6453,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PdfMetadata sse_decode_pdf_metadata(SseDeserializer deserializer);
 
   @protected
+  PdfPageCoordinateFrame sse_decode_pdf_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PiiCategory sse_decode_pii_category(SseDeserializer deserializer);
 
   @protected
@@ -6498,11 +6561,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  (String, Uint8List) sse_decode_record_string_list_prim_u_8_strict(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   (String, List<String>) sse_decode_record_string_list_string(
     SseDeserializer deserializer,
   );
@@ -6543,6 +6601,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RelationshipKind sse_decode_relationship_kind(SseDeserializer deserializer);
+
+  @protected
+  RendererCapabilities sse_decode_renderer_capabilities(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RerankedDocument sse_decode_reranked_document(SseDeserializer deserializer);
@@ -6652,6 +6715,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TableCell sse_decode_table_cell(SseDeserializer deserializer);
+
+  @protected
+  TableCellAnnotation sse_decode_table_cell_annotation(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TableCellStyle sse_decode_table_cell_style(SseDeserializer deserializer);
@@ -7190,6 +7258,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void
   sse_encode_DartFn_Inputs_extract_input_extraction_config_Output_extracted_document_AnyhowException(
     FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig) self,
@@ -7273,12 +7347,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_Map_String_list_String_None(
     Map<String, List<String>> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_Map_String_list_prim_u_8_strict_None(
-    Map<String, Uint8List> self,
     SseSerializer serializer,
   );
 
@@ -7996,6 +8064,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig self,
     SseSerializer serializer,
@@ -8010,12 +8081,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_ocr_rotation(
     OcrRotation self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_ocr_strategy(
-    OcrStrategy self,
     SseSerializer serializer,
   );
 
@@ -8237,6 +8302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SummarizationConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_table(Table self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_table_grid(
@@ -8550,6 +8618,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_conversion_options(
     ConversionOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_coordinate_origin(
+    CoordinateOrigin self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_coordinate_unit(
+    CoordinateUnit self,
     SseSerializer serializer,
   );
 
@@ -9550,6 +9630,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ocr_page_coordinate_frame(
+    List<OcrPageCoordinateFrame> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_ocr_page_failure(
     List<OcrPageFailure> self,
     SseSerializer serializer,
@@ -9618,6 +9704,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_pdf_form_field(
     List<PdfFormField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pdf_page_coordinate_frame(
+    List<PdfPageCoordinateFrame> self,
     SseSerializer serializer,
   );
 
@@ -9694,12 +9786,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_record_string_list_prim_u_8_strict(
-    List<(String, Uint8List)> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_record_string_list_string(
     List<(String, List<String>)> self,
     SseSerializer serializer,
@@ -9749,6 +9835,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_table(List<Table> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_table_cell_annotation(
+    List<TableCellAnnotation> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_table_cell_style(
@@ -9946,6 +10038,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ocr_metadata(OcrMetadata self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ocr_page_coordinate_frame(
+    OcrPageCoordinateFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_ocr_page_failure(
     OcrPageFailure self,
     SseSerializer serializer,
@@ -10008,12 +10109,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_Map_String_list_String_None(
     Map<String, List<String>>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_Map_String_list_prim_u_8_strict_None(
-    Map<String, Uint8List>? self,
     SseSerializer serializer,
   );
 
@@ -10393,6 +10488,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_ocr_mode(
+    OcrMode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig? self,
     SseSerializer serializer,
@@ -10407,12 +10508,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_ocr_rotation(
     OcrRotation? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_ocr_strategy(
-    OcrStrategy? self,
     SseSerializer serializer,
   );
 
@@ -10819,6 +10914,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_ocr_page_coordinate_frame(
+    List<OcrPageCoordinateFrame>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_ocr_page_failure(
     List<OcrPageFailure>? self,
     SseSerializer serializer,
@@ -10863,6 +10964,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_pdf_annotation(
     List<PdfAnnotation>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_pdf_page_coordinate_frame(
+    List<PdfPageCoordinateFrame>? self,
     SseSerializer serializer,
   );
 
@@ -11029,6 +11136,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pdf_metadata(PdfMetadata self, SseSerializer serializer);
 
   @protected
+  void sse_encode_pdf_page_coordinate_frame(
+    PdfPageCoordinateFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_pii_category(PiiCategory self, SseSerializer serializer);
 
   @protected
@@ -11164,12 +11277,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_record_string_list_prim_u_8_strict(
-    (String, Uint8List) self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_record_string_list_string(
     (String, List<String>) self,
     SseSerializer serializer,
@@ -11232,6 +11339,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_relationship_kind(
     RelationshipKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_renderer_capabilities(
+    RendererCapabilities self,
     SseSerializer serializer,
   );
 
@@ -11384,6 +11497,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_table_cell(TableCell self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_table_cell_annotation(
+    TableCellAnnotation self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_table_cell_style(

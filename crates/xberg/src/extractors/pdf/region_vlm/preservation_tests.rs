@@ -41,7 +41,6 @@ fn table_document(cells: [[&str; 4]; 3]) -> InternalDocument {
     let mut document = InternalDocument::default();
     let table_index = document.push_table(crate::types::Table {
         cells: cells.map(|row| row.map(str::to_string).to_vec()).to_vec(),
-        markdown: "native table".to_string(),
         page_number: 1,
         bounding_box: Some(native_box()),
         ..Default::default()

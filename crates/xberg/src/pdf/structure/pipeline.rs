@@ -5691,6 +5691,20 @@ fn table_model_load_failed_warning(model_name: &str) -> crate::types::Processing
     }
 }
 
+/// The warning for an auto-routed table model whose classifier or wireless model failed to load,
+/// which also keeps the document out of the extraction cache.
+#[cfg(feature = "layout-detection")]
+fn table_model_auto_load_failed_warning(model_name: &str) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+    crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("pdf_tables"),
+        message: std::borrow::Cow::Owned(format!(
+            "layout detection found table regions but the {model_name} could not be loaded for a page; \
+             its tables were read with the wired SLANeXT model"
+        )),
+    }
+}
+
 /// The table model loaders; a parameter so tests can simulate a missing model without loading one.
 #[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy)]
@@ -5706,6 +5720,10 @@ struct TableModelLoaders {
         Option<&crate::core::config::acceleration::AccelerationConfig>,
         usize,
     ) -> Option<crate::layout::SlanetLease>,
+    classifier: fn(
+        Option<&crate::core::config::acceleration::AccelerationConfig>,
+        usize,
+    ) -> Option<crate::layout::TableClassifierLease>,
 }
 
 #[cfg(feature = "layout-detection")]
@@ -5713,7 +5731,35 @@ const TABLE_MODEL_LOADERS: TableModelLoaders = TableModelLoaders {
     available: is_table_model_available,
     tatr: crate::layout::take_or_create_tatr,
     slanet: crate::layout::take_or_create_slanet,
+    classifier: crate::layout::take_or_create_table_classifier,
 };
+
+/// Loads the classifier and wireless model for `slanet_auto`; a missing model warns once and keeps
+/// the document out of the cache while table recognition falls back to the wired model.
+#[cfg(feature = "layout-detection")]
+fn load_auto_table_models(
+    loaders: TableModelLoaders,
+    acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    session_thread_budget: usize,
+    warning: &mut Option<crate::types::ProcessingWarning>,
+) -> Option<(crate::layout::TableClassifierLease, crate::layout::SlanetLease)> {
+    let classifier = match (loaders.classifier)(acceleration, session_thread_budget) {
+        Some(classifier) => classifier,
+        None => {
+            tracing::warn!("SLANeXT table classifier unavailable in worker thread");
+            warning.get_or_insert_with(|| table_model_auto_load_failed_warning("table classifier"));
+            return None;
+        }
+    };
+    match (loaders.slanet)("slanet_wireless", acceleration, session_thread_budget) {
+        Some(wireless) => Some((classifier, wireless)),
+        None => {
+            tracing::warn!("SLANeXT wireless model unavailable in worker thread");
+            warning.get_or_insert_with(|| table_model_auto_load_failed_warning("SLANeXT wireless model"));
+            None
+        }
+    }
+}
 
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn extract_document_structure_from_segments(
@@ -6142,20 +6188,12 @@ fn build_document_structure_with_native(
                                 {
                                     let hints = &hints_pages[tp.page_idx];
                                     let mut classifier_pair = if is_auto {
-                                        match (
-                                            crate::layout::take_or_create_table_classifier(
-                                                acceleration,
-                                                session_thread_budget,
-                                            ),
-                                            crate::layout::take_or_create_slanet(
-                                                "slanet_wireless",
-                                                acceleration,
-                                                session_thread_budget,
-                                            ),
-                                        ) {
-                                            (Some(classifier), Some(alternate)) => Some((classifier, alternate)),
-                                            _ => None,
-                                        }
+                                        load_auto_table_models(
+                                            loaders,
+                                            acceleration,
+                                            session_thread_budget,
+                                            &mut table_model_warning,
+                                        )
                                     } else {
                                         None
                                     };

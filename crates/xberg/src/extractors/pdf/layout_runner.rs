@@ -1769,7 +1769,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     let Some(layout_config) = config.resolved_layout_config() else {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
     };
-    if config.force_ocr {
+    if config.ocr_mode.forces_all() {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
@@ -2483,7 +2483,7 @@ mod tests {
         }
 
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(
@@ -2516,7 +2516,7 @@ mod tests {
     async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
         let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);
@@ -3007,6 +3007,45 @@ mod tests {
                 security_limits: &crate::extractors::security::SecurityLimits::default(),
                 images_config: None,
             },
+        );
+        assert!(rendered[0].image.is_some(), "OCR-path gated page must still render");
+        assert!(!rendered[0].run_inference, "gated page must stay out of the ONNX batch");
+    }
+
+    #[test]
+    fn skip_render_keep_rasters_does_not_render_a_gated_page() {
+        let bytes = rotated_pdf(false, 90);
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let decisions = vec![gate_decision(false)];
+        let budget = RenderBudget {
+            security_limits: &crate::extractors::security::SecurityLimits::default(),
+            images_config: None,
+        };
+
+        let skipped = render_layout_chunk(
+            &doc,
+            &[0],
+            0,
+            1,
+            Some(&decisions),
+            GatedPageHandling::SkipRenderKeepRasters,
+            budget,
+        );
+        assert!(skipped[0].image.is_none(), "gated page must not render");
+        assert!(
+            skipped[0].raster_dpi.is_none(),
+            "gated page must not supply a raster DPI"
+        );
+        assert!(!skipped[0].run_inference);
+
+        let rendered = render_layout_chunk(
+            &doc,
+            &[0],
+            0,
+            1,
+            Some(&decisions),
+            GatedPageHandling::RenderWithoutInference,
+            budget,
         );
         assert!(rendered[0].image.is_some(), "OCR-path gated page must still render");
         assert!(!rendered[0].run_inference, "gated page must stay out of the ONNX batch");

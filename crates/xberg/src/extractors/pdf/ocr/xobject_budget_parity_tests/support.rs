@@ -75,7 +75,6 @@ impl OcrBackend for Observer {
                 content: TABLE_PAGE_TEXT.to_string(),
                 tables: vec![crate::types::Table {
                     cells: vec![vec!["Sample".into(), "Count".into()], vec!["Amber".into(), "4".into()]],
-                    markdown: "| Sample | Count |\n| --- | --- |\n| Amber | 4 |".into(),
                     ..Default::default()
                 }],
                 ..Default::default()

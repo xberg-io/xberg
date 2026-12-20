@@ -83,7 +83,7 @@ fn assert_original_budget_error(bytes: &[u8], config: &ExtractionConfig) {
 #[cfg(not(paddle_ocr))]
 fn explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal() {
     let mut config = config();
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     assert_original_budget_error(SCAN, &config);
 }
 
@@ -108,7 +108,7 @@ fn layout_request_keeps_the_original_rgb_render_budget_refusal() {
 #[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
 fn layout_detection_renders_without_the_over_budget_image_and_warns() {
     let mut config = config();
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     config.use_layout_for_markdown = true;
     // The RGB and RGBA rasters alone need about 64 MB, so no render DPI fits this budget.
     config.security_limits.as_mut().unwrap().max_content_size = 40 * 1024 * 1024;
@@ -167,7 +167,11 @@ fn layout_with_ocr_keeps_the_render_budget_refusal() {
 
 fn layout_config(max_content_size: usize, disable_ocr: bool) -> ExtractionConfig {
     let mut config = config();
-    config.disable_ocr = disable_ocr;
+    config.ocr_mode = if disable_ocr {
+        xberg::OcrMode::Disabled
+    } else {
+        xberg::OcrMode::Auto
+    };
     config.use_layout_for_markdown = true;
     config.security_limits.as_mut().unwrap().max_content_size = max_content_size;
     config.output_format = xberg::OutputFormat::Markdown;

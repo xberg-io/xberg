@@ -1855,7 +1855,10 @@ mod plain_page_rerender_tests {
         let native_text = "| a | b |\n| --- | --- |\n| 1 | 2 |[^1]\n\n1: THE NOTE";
         let mut native = page(1, native_text);
         native.tables.push(Arc::new(Table {
-            markdown: "| a | b |\n| --- | --- |\n| 1 | 2 |".to_string(),
+            cells: vec![
+                vec!["a".to_string(), "b".to_string()],
+                vec!["1".to_string(), "2".to_string()],
+            ],
             ..Default::default()
         }));
         let mut doc = office_doc_with(vec![native, page(2, "Next")], &[(1, "Body"), (2, "Next")]);
@@ -1872,7 +1875,6 @@ mod plain_page_rerender_tests {
         let mut doc = InternalDocument::new("pdf");
         let table = |cell: &str| Table {
             cells: vec![vec![cell.to_string()]],
-            markdown: cell.to_string(),
             ..Default::default()
         };
         assert_eq!(doc.push_table(table("first")), 0);

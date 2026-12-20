@@ -207,7 +207,6 @@ fn test_render_djot_image() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     };
     b.push_image(Some("A diagram"), image, None, None);
     let doc = b.build();

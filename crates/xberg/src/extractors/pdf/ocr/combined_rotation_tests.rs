@@ -172,7 +172,6 @@ mod tests {
         Table {
             cells: vec![vec!["Code".into(), "Count".into()], vec!["a".into(), "2".into()]],
             columns: Some(vec!["Code".into(), "Count".into()]),
-            markdown: "| Code | Count |\n|---|---|\n| a | 2 |".into(),
             bounding_box: Some(bbox(case.table, case.scale)),
             page_number: 1,
             ..Default::default()

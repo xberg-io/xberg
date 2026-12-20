@@ -15,7 +15,7 @@ fn split_bidder_names_align_with_ids_and_amounts() {
             PDF,
             "application/pdf",
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 use_cache: false,
                 enable_quality_processing: false,
                 include_document_structure: true,
@@ -76,8 +76,8 @@ fn split_bidder_names_align_with_ids_and_amounts() {
         }
         assert_eq!(&hierarchical_cells, cells);
 
-        let markdown_rows: Vec<Vec<_>> = table
-            .markdown
+        let table_markdown = xberg::table_to_markdown(table);
+        let markdown_rows: Vec<Vec<_>> = table_markdown
             .lines()
             .enumerate()
             .filter(|(index, _)| *index != 1)

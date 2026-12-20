@@ -44,42 +44,6 @@ async fn engine_new_default_cache_is_noop() {
     );
 }
 
-#[cfg(feature = "presets")]
-mod preset_resolver {
-    use std::collections::BTreeMap;
-
-    use xberg::engine::seams::{CorePresetResolver, PresetResolver};
-    use xberg::presets::{Registry, resolve};
-
-    #[test]
-    fn resolves_builtin_identically_to_free_function() {
-        let registry = Registry::global();
-        let preset_id = registry.iter().next().expect("at least one built-in preset").id.clone();
-
-        let resolver = CorePresetResolver;
-        let resolver_preset = resolver.get(&preset_id).expect("resolver returns the built-in preset");
-        let registry_preset = registry.get(&preset_id).expect("registry has the preset");
-
-        let context = BTreeMap::new();
-        let via_seam = resolver
-            .resolve(&resolver_preset, None, &context)
-            .expect("seam resolve succeeds");
-        let via_free = resolve(registry_preset, None, &context).expect("free resolve succeeds");
-
-        assert_eq!(
-            serde_json::to_value(&via_seam).expect("serialize seam result"),
-            serde_json::to_value(&via_free).expect("serialize free result"),
-            "CorePresetResolver must resolve a built-in preset identically to presets::resolve"
-        );
-    }
-
-    #[test]
-    fn get_unknown_preset_returns_none() {
-        let resolver = CorePresetResolver;
-        assert!(resolver.get("definitely-not-a-real-preset-id").is_none());
-    }
-}
-
 #[cfg(feature = "liter-llm")]
 mod llm_client {
     use std::sync::Arc;

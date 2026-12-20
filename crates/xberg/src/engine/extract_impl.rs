@@ -998,7 +998,7 @@ fn classify_layout_batch<'a, I: BatchInputRef + 'a>(
                 && pdf_evidence == PdfBatchEvidence::Likely;
             all_markdown_pdf &= markdown_pdf;
 
-            let ocr_layout_may_run = effective.layout.is_some() && !effective.disable_ocr;
+            let ocr_layout_may_run = effective.layout.is_some() && !effective.ocr_mode.is_disabled();
             let markdown_layout_may_run = effective.layout.is_some()
                 && effective.use_layout_for_markdown
                 && pdf_evidence != PdfBatchEvidence::Unlikely;
@@ -1736,11 +1736,11 @@ async fn extract_uri_input(input: ExtractInput, config: &ExtractionConfig, index
 }
 
 async fn resolve_owned_bytes_mime(
-    bytes: Vec<u8>,
+    bytes: impl Into<bytes::Bytes>,
     mime_type: Option<String>,
     filename: Option<String>,
     config: &ExtractionConfig,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
     crate::core::mime::resolve_owned_bytes_mime(bytes, filename, mime_type, config.mime_detection_policy).await
 }
 

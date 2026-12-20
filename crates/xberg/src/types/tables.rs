@@ -1,5 +1,6 @@
 //! Table-related types for document extraction.
 
+use super::document_structure::TextAnnotation;
 use super::extraction::BoundingBox;
 use serde::{Deserialize, Serialize};
 
@@ -7,35 +8,30 @@ use serde::{Deserialize, Serialize};
 ///
 /// Represents a table detected and extracted from a document (PDF, image, etc.).
 /// Tables are converted to both structured cell data and Markdown format.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)
     pub cells: Vec<Vec<String>>,
-    /// Markdown representation of the table
-    pub markdown: String,
     /// Page number where the table was found (1-indexed)
     pub page_number: u32,
-    /// Bounding box of the table's position. Only populated when position data is
-    /// available from the producing extractor.
+    /// Bounding box of the table's position in the page's coordinate frame. Only populated
+    /// when position data is available from the producing extractor.
     ///
-    /// The coordinate space depends on how the table was produced, and callers must
-    /// know which route produced a given `Table` before interpreting this field:
+    /// The box always uses the same frame as the rest of the page's geometry:
     ///
-    /// - Tables extracted from a PDF's native content, and tables recognized on a
-    ///   scanned PDF page that went through xberg's OCR pipeline (`--force-ocr` /
-    ///   `--ocr-scanned-pages`), are in **PDF points with a bottom-left origin**
-    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). For the OCR
-    ///   case, the pipeline rescales the backend's raw pixel output into this space
-    ///   before it reaches `Table::bounding_box` — see
-    ///   `rescale_ocr_bboxes_to_page_points` in `extractors::pdf::ocr`.
-    /// - Tables detected by OCR on a standalone image with no backing PDF page (for
-    ///   example extracting a bare PNG/JPEG/TIFF) are in **raster pixel coordinates
-    ///   with a top-left origin** (x0=left, y0=top, x1=right, y1=bottom; y increases
-    ///   downward) — the same convention the OCR backend (Tesseract, PaddleOCR,
-    ///   candle-based backends) or the layout detector reported them in. There is no
-    ///   PDF page geometry to rescale into for this case, so the raw pixel box is
-    ///   passed through unchanged.
+    /// - On PDF pages, **PDF points with a bottom-left origin** in raw PDF user space
+    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). The page frame record
+    ///   (`pdf_page_coordinate_frames` / `metadata.additional.pdf_page_coordinate_frames`)
+    ///   names the MediaBox lower-left origin (which may be non-zero or negative), unswapped
+    ///   extent and `/Rotate`. Native PDF tables already use this frame; tables from OCR or
+    ///   layout-detection routes are converted from their raster pixels into it, including
+    ///   the MediaBox origin offset and the top-left to bottom-left flip.
+    /// - On standalone image pages (a bare PNG/JPEG/TIFF with no backing PDF page), the
+    ///   page frame is the processed OCR raster: **raster pixels with a top-left origin**
+    ///   (x0=left, y0=top, x1=right, y1=bottom; y increases downward), matching
+    ///   `OcrElement` geometry and the page's OCR coordinate frame.
+    /// - Formats without page geometry leave this field `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(nullable = false))]
@@ -84,14 +80,103 @@ pub struct Table {
     /// could be determined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Vec<String>>,
+
+    /// Whether the first row of `cells` can be a header row.
+    ///
+    /// `false` when the extractor proved the table has none (native-PDF, Org and Typst tables
+    /// without a header row, CSV without a detected header): Markdown then has an empty header row
+    /// and no cell is marked as a header. `true` does not by itself declare a header; `columns`
+    /// does. Absent in JSON from earlier releases, which reads as `true`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub has_header: bool,
+
+    /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
+    /// cells, for the cells that have one.
+    ///
+    /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
+    /// [`crate::table_to_markdown`] applies these on top of it. Entries are ordered by row and
+    /// column. ~keep
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_annotations: Vec<TableCellAnnotation>,
+}
+
+/// An inline annotation of a single table cell's text, located by grid position.
+///
+/// `annotation` holds byte offsets into `cells[row][col]`. See [`Table::cell_annotations`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct TableCellAnnotation {
+    /// Zero-indexed row of the annotated cell.
+    pub row: u32,
+    /// Zero-indexed column of the annotated cell.
+    pub col: u32,
+    /// The annotated byte range and its kind.
+    pub annotation: TextAnnotation,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            cells: Vec::new(),
+            page_number: 0,
+            bounding_box: None,
+            table_id: None,
+            cell_styles: Vec::new(),
+            columns: None,
+            has_header: true,
+            cell_annotations: Vec::new(),
+        }
+    }
+}
+
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized [`Table`] fields (`cells`, `has_header` and
+/// `cell_annotations`), so it returns the same text before and after a JSON round trip. Every row
+/// is padded to the widest row, and `|` and line breaks inside a cell are escaped. An empty grid
+/// renders as the empty string.
+///
+/// A table with `cell_annotations` is written by the document renderer, which also escapes
+/// Markdown punctuation in its cells, whatever `ExtractionConfig::escape_markdown` was.
+/// Annotations of other kinds than the ones [`Table::cell_annotations`] lists, and ranges that do
+/// not fit their cell, are not applied.
+pub fn table_to_markdown(table: &Table) -> String {
+    if table.cell_annotations.is_empty() {
+        crate::rendering::common::render_cells_markdown(&table.cells, table.has_header)
+    } else {
+        crate::rendering::table_math::render_annotated_table(table)
+    }
 }
 
 impl Table {
+    /// Drop the annotations of cells whose text differs from `before`: their byte ranges no
+    /// longer index it.
+    #[cfg(any(feature = "redaction", feature = "translation"))]
+    pub(crate) fn drop_stale_cell_annotations(&mut self, before: &[Vec<String>]) {
+        fn cell<'a>(grid: &'a [Vec<String>], record: &TableCellAnnotation) -> Option<&'a String> {
+            grid.get(record.row as usize)?.get(record.col as usize)
+        }
+        let cells = &self.cells;
+        self.cell_annotations
+            .retain(|record| cell(cells, record) == cell(before, record));
+    }
+
+    /// Whether the first row of `cells` is a declared header row: `has_header` does not rule
+    /// one out and `columns` names exactly that row.
     pub(crate) fn has_header_row(&self) -> bool {
         let (Some(columns), Some(first_row)) = (self.columns.as_ref(), self.cells.first()) else {
             return false;
         };
-        !columns.is_empty()
+        self.has_header
+            && !columns.is_empty()
             && first_row.len() == columns.len()
             && columns.iter().any(|column| !column.trim().is_empty())
             && first_row
@@ -147,6 +232,115 @@ fn default_span() -> u32 {
 mod tests {
     use super::*;
 
+    fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_owned()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn table_to_markdown_renders_a_headed_table() {
+        let cells = grid(&[&["Name", "Note"], &["a|b", "line\nbreak"], &["short"]]);
+        let table = Table {
+            cells,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "| Name | Note |\n| --- | --- |\n| a\\|b | line<br>break |\n| short |  |\n"
+        );
+    }
+
+    #[test]
+    fn headerless_table_renders_an_empty_header_row() {
+        let table = Table {
+            cells: grid(&[&["1", "2"], &["3", "4"]]),
+            has_header: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "|  |  |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+        );
+        assert_eq!(
+            table_to_markdown(&Table {
+                has_header: false,
+                ..Default::default()
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn table_without_has_header_key_reads_as_headed() {
+        let table: Table = serde_json::from_str(r#"{"cells":[["A"],["B"]],"markdown":"","page_number":1}"#).unwrap();
+        assert!(table.has_header);
+        assert_eq!(table_to_markdown(&table), "| A |\n| --- |\n| B |\n");
+        let headed = serde_json::to_value(&table).unwrap();
+        assert!(headed.get("has_header").is_none(), "{headed}");
+        let headerless = serde_json::to_value(Table {
+            has_header: false,
+            ..table
+        })
+        .unwrap();
+        assert_eq!(headerless["has_header"], false);
+    }
+
+    #[test]
+    fn has_header_false_overrides_columns_that_name_the_first_row() {
+        let table = Table {
+            cells: grid(&[&["A", "B"], &["1", "2"]]),
+            columns: Some(vec!["A".to_owned(), "B".to_owned()]),
+            has_header: false,
+            ..Default::default()
+        };
+        assert!(!table.has_header_row());
+    }
+
+    #[test]
+    fn table_to_markdown_applies_cell_annotations_to_plain_cells() {
+        let annotated = |has_header| Table {
+            cells: grid(&[&["x2", "H2O"], &["a|b", "plain"]]),
+            has_header,
+            cell_annotations: vec![
+                TableCellAnnotation {
+                    row: 0,
+                    col: 0,
+                    annotation: crate::types::builder::superscript(1, 2),
+                },
+                TableCellAnnotation {
+                    row: 0,
+                    col: 1,
+                    annotation: crate::types::builder::subscript(1, 2),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&annotated(true)),
+            "| x<sup>2</sup> | H<sub>2</sub>O |\n| --- | --- |\n| a\\|b | plain |\n"
+        );
+        assert_eq!(
+            table_to_markdown(&annotated(false)),
+            "|  |  |\n| --- | --- |\n| x<sup>2</sup> | H<sub>2</sub>O |\n| a\\|b | plain |\n"
+        );
+        let restored: Table = serde_json::from_str(&serde_json::to_string(&annotated(true)).unwrap()).unwrap();
+        assert_eq!(table_to_markdown(&restored), table_to_markdown(&annotated(true)));
+    }
+
+    #[test]
+    fn table_to_markdown_is_stable_across_a_json_round_trip() {
+        for has_header in [true, false] {
+            let table = Table {
+                cells: grid(&[&["A", "B|C"], &["d\ne", ""]]),
+                has_header,
+                ..Default::default()
+            };
+            let restored: Table = serde_json::from_str(&serde_json::to_string(&table).unwrap()).unwrap();
+            assert_eq!(table_to_markdown(&restored), table_to_markdown(&table));
+        }
+    }
+
     #[test]
     fn physical_header_requires_matching_nonblank_declared_cells() {
         type HeaderCase<'a> = (&'a [&'a str], Option<&'a [&'a str]>, bool);
@@ -185,7 +379,6 @@ mod tests {
                 vec!["A".to_string(), "B".to_string()],
                 vec!["C".to_string(), "D".to_string()],
             ],
-            markdown: "| A | B |\n|---|---|\n| C | D |".to_string(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 50.0,
@@ -197,6 +390,7 @@ mod tests {
         };
 
         let json = serde_json::to_string(&table).unwrap();
+        assert!(!json.contains("\"markdown\""));
         assert!(json.contains("\"bounding_box\""));
         assert!(json.contains("\"x0\":50.0"));
         assert!(json.contains("\"y1\":700.0"));
@@ -215,7 +409,6 @@ mod tests {
     fn test_table_without_bounding_box_serialization() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 2,
             bounding_box: None,
             ..Default::default()
@@ -240,7 +433,6 @@ mod tests {
     fn test_table_bounding_box_clone_and_debug() {
         let table = Table {
             cells: vec![],
-            markdown: String::new(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 10.0,
@@ -265,7 +457,6 @@ mod tests {
                 vec!["Header1".to_string(), "Header2".to_string()],
                 vec!["Val1".to_string(), "Val2".to_string()],
             ],
-            markdown: "| Header1 | Header2 |\n|---|---|\n| Val1 | Val2 |".to_string(),
             page_number: 3,
             bounding_box: Some(BoundingBox {
                 x0: 72.0,
@@ -280,7 +471,6 @@ mod tests {
         let deserialized: Table = serde_json::from_value(json_value).unwrap();
 
         assert_eq!(deserialized.cells, original.cells);
-        assert_eq!(deserialized.markdown, original.markdown);
         assert_eq!(deserialized.page_number, original.page_number);
         assert_eq!(deserialized.bounding_box, original.bounding_box);
     }
@@ -292,7 +482,6 @@ mod tests {
                 vec!["Name".to_string(), "Age".to_string()],
                 vec!["Alice".to_string(), "30".to_string()],
             ],
-            markdown: "| Name | Age |\n|---|---|\n| Alice | 30 |".to_string(),
             page_number: 1,
             table_id: Some("table-1".to_string()),
             columns: Some(vec!["Name".to_string(), "Age".to_string()]),
@@ -312,7 +501,6 @@ mod tests {
     fn test_table_id_and_columns_omitted_when_absent() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 1,
             ..Default::default()
         };

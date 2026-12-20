@@ -84,7 +84,10 @@ fn test_default_config_populates_tables_on_text_layer_pdf() {
             t.cells.iter().any(|r| r.len() >= 2),
             "table has no row with ≥2 cols: {t:?}"
         );
-        assert!(!t.markdown.trim().is_empty(), "table markdown empty: {t:?}");
+        assert!(
+            !xberg::table_to_markdown(t).trim().is_empty(),
+            "table markdown empty: {t:?}"
+        );
         assert!(t.page_number >= 1, "page_number must be 1-indexed: {t:?}");
         if let Some(bbox) = &t.bounding_box {
             assert!(bbox.y0 < bbox.y1, "bbox y0 must be less than y1: {bbox:?}");
@@ -216,7 +219,7 @@ fn test_bordered_two_column_table_detected_via_pipeline() {
         table.cells.iter().map(|r| r.len()).collect::<Vec<_>>()
     );
     assert!(
-        !table.markdown.trim().is_empty(),
+        !xberg::table_to_markdown(table).trim().is_empty(),
         "table must produce non-empty markdown"
     );
 }
@@ -267,7 +270,7 @@ fn test_stroke_width_vertical_rules_table_detected_via_pipeline() {
         result.tables.len(),
         1,
         "pipeline must detect exactly the stroke-width-ruled table (no heuristic duplicates); got: {:?}",
-        result.tables.iter().map(|t| &t.markdown).collect::<Vec<_>>()
+        result.tables.iter().map(xberg::table_to_markdown).collect::<Vec<_>>()
     );
     let table = &result.tables[0];
     assert!(

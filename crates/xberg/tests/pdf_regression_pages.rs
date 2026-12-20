@@ -64,10 +64,7 @@ const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-de
 /// them: a snapshot of the defective output would pin the defect, and a missing snapshot would fail
 /// the run. `known_defect_ocr_pages_still_read_empty` goes red when an entry no longer applies. ~keep
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
-const OCR_KNOWN_DEFECTS: &[(&str, &str)] = &[(
-    "synthetic-3697-cm-wrapped-before-marked-content.pdf",
-    "xberg-io/xberg#4487: the OCR route reads the page as empty",
-)];
+const OCR_KNOWN_DEFECTS: &[(&str, &str)] = &[];
 /// CI's `RUST_MIN_STACK`: debug builds with the full feature set overflow the 2 MiB thread default.
 const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPORTED: usize = 20;
@@ -289,7 +286,7 @@ models, and XBERG_STAGED_LAYOUT_DIR names the staged copy."
         };
         match self {
             Route::Native => ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..base
             },
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]

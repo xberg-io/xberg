@@ -648,9 +648,9 @@ async fn upstream_review_detached_mixed_pipeline_preserves_pdf_frame() {
                 single_backend_config(fixture)
             };
             if forced {
-                config.force_ocr = true;
+                config.ocr_mode = xberg::OcrMode::Force;
             } else {
-                config.force_ocr_pages = Some(vec![1]);
+                config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
             }
             config.include_document_structure = true;
             config.pdf_options = Some(
@@ -710,7 +710,7 @@ async fn upstream_review_detached_mixed_pipeline_preserves_pdf_frame() {
 async fn structured_ocr_handoff_pdf_supplied_geometry_and_missing_caption_geometry_obey_margins() {
     register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut config = config("geometry");
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     config.include_document_structure = true;
     config.pdf_options = Some(
         serde_json::from_value(serde_json::json!({
@@ -755,7 +755,7 @@ async fn structured_ocr_handoff_pdf_supplied_geometry_and_missing_caption_geomet
 async fn structured_ocr_handoff_pdf_preserves_raw_table_once() {
     register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut config = config("structured");
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     let output = xberg::extract(
         xberg::ExtractInput::from_bytes(blank_pdf(), "application/pdf", None),
         &config,

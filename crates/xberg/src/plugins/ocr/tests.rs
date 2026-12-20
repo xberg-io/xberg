@@ -137,7 +137,7 @@ fn test_ocr_backend_default_table_detection() {
     let backend = MockOcrBackend {
         languages: vec!["eng".to_string()],
     };
-    assert!(!backend.supports_table_detection());
+    assert!(!backend.capabilities().table_detection);
 }
 
 /// Regression test for the sceptre confidence-gating failure: a backend that reports a
@@ -151,7 +151,10 @@ fn should_default_to_uncalibrated_for_a_backend_that_does_not_declare_semantics(
         languages: vec!["eng".to_string()],
     };
 
-    assert_eq!(backend.confidence_semantics(), ConfidenceSemantics::Uncalibrated);
+    assert_eq!(
+        backend.capabilities().confidence_semantics,
+        ConfidenceSemantics::Uncalibrated
+    );
 }
 
 /// Gating code reaches a backend as `&dyn OcrBackend` out of the registry, never as a
@@ -197,17 +200,116 @@ fn should_report_declared_semantics_through_a_trait_object() {
             vec!["eng".to_string()]
         }
 
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Legibility { scale_max: 255.0 }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 255.0 },
+                ..Default::default()
+            }
         }
     }
 
     let backend: &dyn OcrBackend = &CalibratedBackend;
 
-    match backend.confidence_semantics() {
+    match backend.capabilities().confidence_semantics {
         ConfidenceSemantics::Legibility { scale_max } => assert_eq!(scale_max, 255.0),
         other => panic!("expected the declared Legibility semantics, got {other:?}"),
     }
+}
+
+/// `capabilities()` of a backend that overrides only the given old hook.
+macro_rules! capabilities_of_a_backend_overriding {
+    ($hook:ident -> $ty:ty = $value:expr) => {{
+        struct OldHookBackend;
+
+        impl Plugin for OldHookBackend {
+            fn name(&self) -> &str {
+                "old-hook"
+            }
+
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+
+            fn initialize(&self) -> Result<()> {
+                Ok(())
+            }
+
+            fn shutdown(&self) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        #[async_trait]
+        impl OcrBackend for OldHookBackend {
+            async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> Result<ExtractedDocument> {
+                unreachable!("this backend exists only to declare one capability")
+            }
+
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+
+            fn supports_language(&self, _lang: &str) -> bool {
+                true
+            }
+
+            fn $hook(&self) -> $ty {
+                $value
+            }
+        }
+
+        let backend: &dyn OcrBackend = &OldHookBackend;
+        backend.capabilities()
+    }};
+}
+
+/// A generated host-language bridge overrides the old hooks and inherits `capabilities()`.
+/// Each case overrides exactly one hook, so a mapping that is dropped or crossed fails.
+#[test]
+fn should_map_each_overridden_old_hook_into_capabilities() {
+    let semantics = ConfidenceSemantics::Legibility { scale_max: 255.0 };
+    let orientation = PageOrientationHandling::RecognisesRotatedText;
+    let none = OcrCapabilities::default();
+
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(supports_table_detection -> bool = true),
+        OcrCapabilities {
+            table_detection: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(supports_document_processing -> bool = true),
+        OcrCapabilities {
+            document_processing: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(emits_structured_markdown -> bool = true),
+        OcrCapabilities {
+            emits_structured_markdown: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(
+            confidence_semantics -> ConfidenceSemantics = ConfidenceSemantics::Legibility { scale_max: 255.0 }
+        ),
+        OcrCapabilities {
+            confidence_semantics: semantics,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(
+            page_orientation_handling -> PageOrientationHandling = PageOrientationHandling::RecognisesRotatedText
+        ),
+        OcrCapabilities {
+            page_orientation_handling: orientation,
+            ..none
+        }
+    );
 }
 
 /// Regression guard for the rotation-handling capability: a backend that does not declare
@@ -223,7 +325,7 @@ fn should_default_to_requires_upright_for_a_backend_that_does_not_declare_orient
 
     let dynamic: &dyn OcrBackend = &backend;
     assert_eq!(
-        dynamic.page_orientation_handling(),
+        dynamic.capabilities().page_orientation_handling,
         PageOrientationHandling::RequiresUpright
     );
 }
@@ -590,4 +692,212 @@ async fn default_process_image_owned_hands_the_buffer_to_process_image_uncopied(
     backend.process_image_owned(image, &OcrConfig::default()).await.unwrap();
 
     assert_eq!(*backend.0.lock().unwrap(), Some(expected));
+}
+
+#[test]
+fn should_default_every_capability_to_the_least_capable_value() {
+    assert_eq!(
+        OcrCapabilities::default(),
+        OcrCapabilities {
+            table_detection: false,
+            document_processing: false,
+            emits_structured_markdown: false,
+            confidence_semantics: ConfidenceSemantics::Uncalibrated,
+            page_orientation_handling: PageOrientationHandling::RequiresUpright,
+        }
+    );
+}
+
+#[test]
+fn should_accept_a_partial_capabilities_object_when_deserializing() {
+    let capabilities: OcrCapabilities = serde_json::from_str(r#"{"table_detection": true}"#).unwrap();
+
+    assert_eq!(
+        capabilities,
+        OcrCapabilities {
+            table_detection: true,
+            ..Default::default()
+        }
+    );
+}
+
+mod replace {
+    use super::*;
+    use crate::plugins::registry::OcrBackendRegistry;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Tracked {
+        initialized: Arc<AtomicUsize>,
+        shut_down: Arc<AtomicUsize>,
+        fail_initialize: bool,
+    }
+
+    impl Tracked {
+        fn new(fail_initialize: bool) -> (Arc<Self>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+            let initialized = Arc::new(AtomicUsize::new(0));
+            let shut_down = Arc::new(AtomicUsize::new(0));
+            let backend = Arc::new(Self {
+                initialized: Arc::clone(&initialized),
+                shut_down: Arc::clone(&shut_down),
+                fail_initialize,
+            });
+            (backend, initialized, shut_down)
+        }
+    }
+
+    impl Plugin for Tracked {
+        fn name(&self) -> &str {
+            "tracked-ocr"
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> Result<()> {
+            if self.fail_initialize {
+                return Err(crate::XbergError::Other("initialize failed".to_string()));
+            }
+            self.initialized.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn shutdown(&self) -> Result<()> {
+            self.shut_down.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl OcrBackend for Tracked {
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> Result<ExtractedDocument> {
+            Ok(ExtractedDocument::default())
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+    }
+
+    fn registered_address(registry: &OcrBackendRegistry) -> *const () {
+        let snapshot = registry.registered_snapshot();
+        let (_, backend) = snapshot
+            .iter()
+            .find(|(name, _)| name == "tracked-ocr")
+            .expect("tracked-ocr stays registered");
+        Arc::as_ptr(backend).cast::<()>()
+    }
+
+    #[test]
+    fn should_report_false_and_register_when_the_name_is_free() {
+        let mut registry = OcrBackendRegistry::new();
+        let (backend, initialized, _) = Tracked::new(false);
+
+        assert!(!registry.replace(backend).unwrap());
+
+        assert!(registry.list().contains(&"tracked-ocr".to_string()));
+        assert_eq!(initialized.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn should_shut_down_the_displaced_backend_and_keep_the_new_one() {
+        let mut registry = OcrBackendRegistry::new();
+        let (first, _, first_shut_down) = Tracked::new(false);
+        let (second, second_initialized, second_shut_down) = Tracked::new(false);
+        registry.register(Arc::clone(&first) as Arc<dyn OcrBackend>).unwrap();
+        let second_address = Arc::as_ptr(&second).cast::<()>();
+
+        assert!(registry.replace(second).unwrap());
+
+        assert_eq!(registered_address(&registry), second_address);
+
+        assert_eq!(first_shut_down.load(Ordering::SeqCst), 1);
+        assert_eq!(second_initialized.load(Ordering::SeqCst), 1);
+        assert_eq!(second_shut_down.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn should_keep_the_previous_backend_running_when_the_new_one_fails_to_initialize() {
+        let mut registry = OcrBackendRegistry::new();
+        let (first, _, first_shut_down) = Tracked::new(false);
+        let (broken, _, _) = Tracked::new(true);
+        let first_address = Arc::as_ptr(&first).cast::<()>();
+        registry.register(first).unwrap();
+
+        assert!(registry.replace(broken).is_err());
+
+        assert_eq!(registered_address(&registry), first_address);
+
+        assert_eq!(first_shut_down.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn should_not_shut_down_a_backend_replaced_by_itself() {
+        let mut registry = OcrBackendRegistry::new();
+        let (backend, _, shut_down) = Tracked::new(false);
+        registry.register(backend.clone()).unwrap();
+
+        assert!(registry.replace(backend).unwrap());
+
+        assert_eq!(shut_down.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn should_read_a_legacy_per_capability_hook_through_the_default_capabilities() {
+    struct LegacyHostBackend;
+
+    impl Plugin for LegacyHostBackend {
+        fn name(&self) -> &str {
+            "legacy-host"
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl OcrBackend for LegacyHostBackend {
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> Result<ExtractedDocument> {
+            Ok(ExtractedDocument::default())
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+
+        fn supports_table_detection(&self) -> bool {
+            true
+        }
+
+        fn confidence_semantics(&self) -> ConfidenceSemantics {
+            ConfidenceSemantics::Legibility { scale_max: 1.0 }
+        }
+    }
+
+    assert_eq!(
+        LegacyHostBackend.capabilities(),
+        OcrCapabilities {
+            table_detection: true,
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 1.0 },
+            ..Default::default()
+        }
+    );
 }

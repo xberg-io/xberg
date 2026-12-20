@@ -63,6 +63,36 @@ pub(crate) use pages::source_short_circuits_ocr_page_text;
 /// Internal marker consumed by page derivation before publishing metadata. ~keep
 pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
 
+/// The picture text that the pipeline left out of prebuilt pages because the output format's
+/// renderer keeps none of it, as `(page number, text)` pairs. Consumed before publishing
+/// metadata: the plain fallback of a failed render writes that text, so page content gets it
+/// back. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
+
+/// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn append_page_picture_text(
+    prebuilt_pages: &mut Option<Vec<crate::types::PageContent>>,
+    ocr_text_pages: &mut Vec<u32>,
+    page_number: u32,
+    text: &str,
+) {
+    let Some(page) = prebuilt_pages
+        .as_mut()
+        .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
+    else {
+        return;
+    };
+    if !page.content.is_empty() {
+        page.content.push_str("\n\n");
+    }
+    page.content.push_str(text);
+    if !ocr_text_pages.contains(&page_number) {
+        ocr_text_pages.push(page_number);
+    }
+}
+
 /// Whether a backend contributed its own page structure: a public `DocumentStructure`, or a
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
@@ -708,6 +738,36 @@ pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool
     validated_table_grid_occupancy(table, grid).is_some()
 }
 
+/// A valid retained grid records the source's per-cell header roles and decides the header row of
+/// the rendered table, so the published `has_header` must say the same, or `table_to_markdown`
+/// promotes a first row the document renderer wrote as data. ~keep
+fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
+    // The renderer keeps a DOCX table's first row as its header whatever the grid says; see
+    // `build_comrak_ast_with_table_mode`. ~keep
+    if doc.source_format == "docx" {
+        return;
+    }
+    for element in &doc.elements {
+        let ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(table) = doc.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        let Some(grid) = crate::types::document_structure::decode_retained_grid(element.attributes.as_ref()) else {
+            continue;
+        };
+        if validated_table_grid_occupancy(table, &grid).is_none() || !grid.cells.iter().any(|cell| cell.row == 0) {
+            continue;
+        }
+        let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+        if table.has_header == has_header {
+            continue;
+        }
+        table.has_header = has_header;
+    }
+}
+
 pub(crate) fn validated_table_grid_occupancy(table: &Table, grid: &TableGrid) -> Option<Vec<Vec<bool>>> {
     if grid.rows == 0
         || grid.cols == 0
@@ -843,7 +903,21 @@ fn compute_formatted_content_observed(
     plain_from_ir: bool,
     plain: &str,
 ) -> Option<String> {
-    match output_format {
+    // Taken before any renderer runs, so that no output publishes it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
+    // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
+    // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
+    // `pre_rendered_content`; without an element tree or a requested format to render from, that
+    // content is the whole result and must be returned rather than replaced by an empty render.
+    if !matches!(output_format, crate::core::config::OutputFormat::Plain)
+        && doc.elements.is_empty()
+        && doc.metadata.output_format.is_none()
+        && doc.pre_rendered_content.is_some()
+    {
+        return doc.pre_rendered_content.take();
+    }
+    let formatted_content = match output_format {
         crate::core::config::OutputFormat::Plain => None,
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
@@ -882,7 +956,18 @@ fn compute_formatted_content_observed(
             }
         }
         crate::core::config::OutputFormat::Custom(name) => compute_custom_formatted_content(doc, name, observer, plain),
+    };
+    // No rendering means `content` is plain, which has the text of every picture. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if formatted_content.is_none() {
+        for (page_number, text) in withheld_picture_text
+            .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
+            .unwrap_or_default()
+        {
+            append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
+        }
     }
+    formatted_content
 }
 
 fn compute_custom_formatted_content(
@@ -1063,6 +1148,9 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    // Before the pages copy the tables. ~keep
+    crate::rendering::table_math::publish_cell_annotations(&mut doc);
+    align_header_flag_with_retained_grids(&mut doc);
 
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
@@ -1115,6 +1203,26 @@ fn derive(
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 
+    // Typed per-page coordinate frames: keep a 1.x document readable by folding its
+    // `metadata.additional` arrays into the typed fields when the typed carrier is empty,
+    // then dual-write both keys so 1.x consumers still see them through 2.0.
+    let legacy_frames = crate::types::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
+    let mut pdf_page_coordinate_frames = std::mem::take(&mut doc.pdf_page_coordinate_frames);
+    if pdf_page_coordinate_frames.is_empty() {
+        pdf_page_coordinate_frames = legacy_frames.1;
+    }
+    let mut ocr_page_coordinate_frames = std::mem::take(&mut doc.ocr_page_coordinate_frames);
+    if ocr_page_coordinate_frames.is_empty() {
+        ocr_page_coordinate_frames = legacy_frames.0;
+    }
+    crate::types::coordinate_frame::dual_write_coordinate_frames(
+        &mut doc.metadata,
+        &ocr_page_coordinate_frames,
+        &pdf_page_coordinate_frames,
+    );
+    let pdf_page_coordinate_frames = (!pdf_page_coordinate_frames.is_empty()).then_some(pdf_page_coordinate_frames);
+    let ocr_page_coordinate_frames = (!ocr_page_coordinate_frames.is_empty()).then_some(ocr_page_coordinate_frames);
+
     let metadata = doc.metadata;
 
     let extraction_method = metadata
@@ -1137,6 +1245,8 @@ fn derive(
         images,
         pages,
         ocr_elements,
+        pdf_page_coordinate_frames,
+        ocr_page_coordinate_frames,
         document,
         processing_warnings: std::mem::take(&mut doc.processing_warnings),
         annotations: std::mem::take(&mut doc.annotations),

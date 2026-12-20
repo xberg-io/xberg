@@ -547,6 +547,43 @@ mod tests {
     }
 
     #[test]
+    fn page_start_inside_requires_a_page_start_strictly_before_line_end() {
+        let boundaries = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: 10,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: 10,
+                byte_end: 20,
+                page_number: 2,
+            },
+        ];
+        let index = PageIndex::new(&boundaries).unwrap();
+        assert_eq!(
+            index.page_start_inside(2, 10),
+            None,
+            "a page starting at line_end does not start inside the line"
+        );
+
+        let boundaries = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: 9,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: 9,
+                byte_end: 20,
+                page_number: 2,
+            },
+        ];
+        let index = PageIndex::new(&boundaries).unwrap();
+        assert_eq!(index.page_start_inside(2, 10), Some(9));
+    }
+
+    #[test]
     fn page_index_rejects_invalid_boundaries_at_construction() {
         let unsorted = [
             PageBoundary {

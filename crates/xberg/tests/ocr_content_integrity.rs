@@ -171,7 +171,6 @@ fn test_ocr_table_text_not_duplicated_in_content() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: false,
         ..Default::default()
     };
@@ -347,7 +346,7 @@ enerqnco mc)
                 }),
                 ..Default::default()
             }),
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             output_format: output_format.clone(),
             use_cache: false,
             ..Default::default()
@@ -405,7 +404,7 @@ Total   00"#;
                 }),
                 ..Default::default()
             }),
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             output_format: output_format.clone(),
             use_cache: false,
             ..Default::default()

@@ -193,7 +193,7 @@ async fn the_mixed_route_layout_pass_opens_a_user_password_pdf_with_the_configur
             backend: BACKEND.to_string(),
             ..Default::default()
         });
-        config.force_ocr_pages = Some(vec![1]);
+        config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
         let run = super::ocr::extract_mixed_ocr_native_with_single_block_pages(
             page,
             &boundaries,

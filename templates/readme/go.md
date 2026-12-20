@@ -236,7 +236,7 @@ lang := "eng"
 useCache := true
 cfg := xberg.ExtractionConfig{
 	UseCache: &useCache,
-	ForceOcr: false,
+	OcrMode:  xberg.OcrModeAuto{},
 	Images:   &xberg.ImageExtractionConfig{},
 	Ocr: &xberg.OcrConfig{
 		Backend: "tesseract",

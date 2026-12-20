@@ -19,7 +19,7 @@ fn extract(output_format: OutputFormat) -> String {
         .join("tests/fixtures/pdf/regressions/margin_note/gh3926-margin-note-beside-table.pdf");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {path:?}: {e}"));
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format,

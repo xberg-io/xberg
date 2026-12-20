@@ -72,7 +72,7 @@ fn grouped_headers_survive_with_and_without_inset_backgrounds() {
         for padding in [None, Some(0.), Some(4.), Some(8.)] {
             for filled_rules in [false, true] {
                 let config = ExtractionConfig {
-                    disable_ocr: true,
+                    ocr_mode: xberg::OcrMode::Disabled,
                     include_document_structure: true,
                     use_cache: false,
                     enable_quality_processing: false,
@@ -120,7 +120,7 @@ fn grouped_headers_survive_with_and_without_inset_backgrounds() {
                     .collect();
                 assert_eq!(headers, [("First", 0, 2), ("Second", 2, 2), ("Third", 4, 2)]);
                 assert_eq!(
-                    result.tables[0].markdown,
+                    xberg::table_to_markdown(&result.tables[0]),
                     concat!(
                         "| First |  | Second |  | Third |  |\n",
                         "| --- | --- | --- | --- | --- | --- |\n",

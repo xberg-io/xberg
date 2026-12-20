@@ -41,7 +41,6 @@ impl OcrBackend for TableRead {
         read.content = format!("{PROSE}\n\n{TABLE}\nEvery accepted word must survive.");
         read.tables = vec![Table {
             cells: vec![vec!["Region".into(), "Total".into()], vec!["North".into(), "10".into()]],
-            markdown: TABLE.into(),
             page_number: 1,
             ..Default::default()
         }];
@@ -93,7 +92,7 @@ fn declined_mixed_plain_keeps_accepted_prose_and_renders_table_rows() {
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Plain,
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![2] },
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()

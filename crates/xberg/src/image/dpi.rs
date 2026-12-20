@@ -195,7 +195,6 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
         ocr_text_only,
         append_ocr_text,
         output_format,
-        include_data_base64,
         #[cfg(feature = "svg")]
         svg,
     } = images;
@@ -212,8 +211,7 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
         && *run_ocr_on_images == default.run_ocr_on_images
         && *ocr_text_only == default.ocr_text_only
         && *append_ocr_text == default.append_ocr_text
-        && *output_format == default.output_format
-        && *include_data_base64 == default.include_data_base64;
+        && *output_format == default.output_format;
     #[cfg(feature = "svg")]
     let unchanged = unchanged && *svg == default.svg;
     !unchanged

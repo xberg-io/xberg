@@ -228,7 +228,7 @@ fn accepted_mixed_ocr_tables(structured_pages: &ahash::AHashMap<u32, InternalDoc
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn accepted_mixed_ocr_coordinate_frames(
     structured_pages: &ahash::AHashMap<u32, InternalDocument>,
-) -> Vec<crate::types::internal::OcrPageCoordinateFrame> {
+) -> Vec<crate::types::OcrPageCoordinateFrame> {
     let mut page_numbers = structured_pages.keys().copied().collect::<Vec<_>>();
     page_numbers.sort_unstable();
     page_numbers
@@ -336,33 +336,18 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 #[cfg(feature = "pdf")]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
     let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
-    authenticate_for_count(&document, configured_passwords(config));
+    let _ = crate::pdf::native::authenticate_with_passwords(&document, configured_passwords(config));
     document.page_count().ok()
 }
 
 /// The passwords `pdf_options.passwords` configures, in order.
 #[cfg(feature = "pdf")]
-fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
     config
         .pdf_options
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or_default()
-}
-
-/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
-/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
-/// the document as it was: the count then fails and the caller decides what that means.
-#[cfg(feature = "pdf")]
-fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
-    if document.authenticate(b"").unwrap_or(false) {
-        return;
-    }
-    for password in passwords {
-        if document.authenticate(password.as_bytes()).unwrap_or(false) {
-            return;
-        }
-    }
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
@@ -1303,7 +1288,7 @@ fn record_implausible_text_pages(
     // clean bill of health on a document the check never got to look at (issue #1709). Forced
     // OCR is the exception: it discards the native layer, so the caller never receives the text
     // this notice is about and has already taken the action it would advise. ~keep
-    if !config.force_ocr && scan.judged == 0 && !scan.unjudged.is_empty() {
+    if !config.ocr_mode.forces_all() && scan.judged == 0 && !scan.unjudged.is_empty() {
         crate::core::diagnostics::push_warning_deduped(
             warnings,
             crate::types::ProcessingWarning {
@@ -1422,9 +1407,7 @@ fn scanned_pages_to_ocr(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
 ) -> Option<Vec<u32>> {
-    use crate::core::config::OcrStrategy;
-
-    if !matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }) {
+    if !config.requests_scanned_pages() {
         return None;
     }
 
@@ -3367,7 +3350,9 @@ pub(crate) async fn recognize_formula_regions_for_test(
 /// the leveled frame, so a PDF extraction refuses it.
 fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
     #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
-    if let Some(ocr) = config.ocr.as_ref() {
+    if !config.effective_disable_ocr()
+        && let Some(ocr) = config.ocr.as_ref()
+    {
         crate::image::deskew::reject_for_pdf(ocr)?;
     }
     #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
@@ -3696,7 +3681,7 @@ fn whole_document_ocr_hints(
             .native_page_layers = layers;
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+    if !config.requests_scanned_pages()
         && config.ocr.as_ref().is_some_and(ocr::uses_default_ocr_pipeline)
         && let Some([boundary]) = boundaries
         && boundary.page_number == 1
@@ -4787,7 +4772,7 @@ fn outlined_pdf_reports_whether_an_attachment_tree_exists() {
 async fn outlined_pdf_keeps_its_attachment_after_the_outline_pass() {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let extractor = PdfExtractor::new();
@@ -4869,7 +4854,7 @@ async fn incremental_update_without_outline_still_reports_its_revision() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let document = PdfExtractor::new()

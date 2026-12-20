@@ -674,12 +674,12 @@ pub(crate) fn validate_dpi(dpi: i32) -> Result<()> {
 
 /// Validate chunk size parameters.
 ///
-/// Checks that max_chars > 0 and max_overlap < max_chars.
+/// Checks that max_size > 0 and overlap < max_size.
 ///
 /// # Arguments
 ///
-/// * `max_chars` - The maximum characters per chunk
-/// * `max_overlap` - The maximum overlap between chunks
+/// * `max_size` - The maximum size per chunk
+/// * `overlap` - The maximum overlap between chunks
 ///
 /// # Returns
 ///
@@ -692,23 +692,20 @@ pub(crate) fn validate_dpi(dpi: i32) -> Result<()> {
 ///
 /// assert!(validate_chunking_params(1000, 200).is_ok());
 /// assert!(validate_chunking_params(500, 50).is_ok());
-/// assert!(validate_chunking_params(0, 100).is_err()); // max_chars must be > 0
-/// assert!(validate_chunking_params(100, 150).is_err()); // overlap >= max_chars
+/// assert!(validate_chunking_params(0, 100).is_err()); // max_size must be > 0
+/// assert!(validate_chunking_params(100, 150).is_err()); // overlap >= max_size
 /// ```
-pub(crate) fn validate_chunking_params(max_chars: usize, max_overlap: usize) -> Result<()> {
-    if max_chars == 0 {
+pub(crate) fn validate_chunking_params(max_size: usize, overlap: usize) -> Result<()> {
+    if max_size == 0 {
         return Err(XbergError::Validation {
-            message: "max_chars must be greater than 0".to_string(),
+            message: "max_size must be greater than 0".to_string(),
             source: None,
         });
     }
 
-    if max_overlap >= max_chars {
+    if overlap >= max_size {
         return Err(XbergError::Validation {
-            message: format!(
-                "max_overlap ({}) must be less than max_chars ({})",
-                max_overlap, max_chars
-            ),
+            message: format!("overlap ({}) must be less than max_size ({})", overlap, max_size),
             source: None,
         });
     }
@@ -783,7 +780,7 @@ pub(crate) fn validate_csv_delimiter(delimiter: &str) -> Result<()> {
     }
 }
 
-/// Whether enabling layout detection while `output_format` stays [`crate::OutputFormat::Plain`]
+/// Whether enabling layout detection while `output_format` is [`crate::OutputFormat::Plain`]
 /// wastes the layout pass.
 ///
 /// Layout detection exists to feed the structured-reconstruction pipeline that turns
@@ -794,9 +791,9 @@ pub(crate) fn validate_csv_delimiter(delimiter: &str) -> Result<()> {
 /// structured, never plain."
 ///
 /// This is a pure predicate meant to back a *warning*, not a validation error and not a
-/// coercion: `Plain` stays the default output format and layout stays off by default, so a
-/// caller combining both deliberately is still free to do so. Pass the fully resolved values
-/// (after every override has been applied), not raw CLI flags.
+/// coercion: layout stays off by default, so a caller combining both deliberately is still
+/// free to do so. Pass the fully resolved values (after every override has been applied), not
+/// raw CLI flags.
 ///
 /// # Arguments
 ///

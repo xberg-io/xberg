@@ -1,6 +1,9 @@
 #[test]
 fn omitted_and_explicit_zero_margins_preserve_hidden_layer_projection() {
-    let mut config = crate::ExtractionConfig::default();
+    let mut config = crate::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
     assert!(super::super::preserves_requested_projection(&config));
 
     for (top, bottom, expected) in [

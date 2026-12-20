@@ -7,7 +7,11 @@ use xberg::{ExtractedDocument, ExtractionConfig, OcrConfig, OutputFormat, PageCo
 fn plain_pages_config(force_ocr: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
-        force_ocr,
+        ocr_mode: if force_ocr {
+            xberg::OcrMode::Force
+        } else {
+            xberg::OcrMode::Auto
+        },
         output_format: OutputFormat::Plain,
         ocr: Some(OcrConfig::default()),
         pages: Some(PageConfig {

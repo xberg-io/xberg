@@ -4,7 +4,7 @@ target: wasm
 ---
 
 ```typescript title="WASM"
-import init, { WasmExtractInput, extract } from "@xberg-io/xberg-wasm";
+import init, { WasmExtractInput, extract, tableToMarkdown } from "@xberg-io/xberg-wasm";
 
 await init();
 
@@ -17,9 +17,7 @@ if (file) {
 
   result.results[0].tables?.forEach((table) => {
     console.log(`Table with ${table.cells?.length ?? 0} rows`);
-    if (table.markdown) {
-      console.log(table.markdown);
-    }
+    console.log(tableToMarkdown(table));
     table.cells?.forEach((row: string[]) => console.log(row.join(" | ")));
   });
 }

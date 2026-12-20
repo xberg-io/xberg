@@ -74,7 +74,7 @@ fn should_inherit_runtime_environment_without_inheriting_xberg_overrides() {
         config
             .apply_env_overrides()
             .expect("only the explicit case override applies");
-        assert_eq!((config.use_cache, config.disable_ocr), (true, true));
+        assert_eq!((config.use_cache, config.ocr_mode.is_disabled()), (true, true));
         return;
     }
     if std::env::var("XBERG_ENV_INHERITANCE_STAGE").as_deref() == Ok("seeded") {
@@ -125,7 +125,7 @@ fn should_accept_case_insensitive_booleans_and_numeric_ocr_flags() {
     };
     config.apply_env_overrides().expect("supported boolean spellings");
     assert_eq!(
-        (config.use_cache, config.disable_ocr, config.strict_parse),
+        (config.use_cache, config.ocr_mode.is_disabled(), config.strict_parse),
         (true, true, false)
     );
 }
@@ -146,7 +146,7 @@ fn should_reject_numeric_cache_flag_before_applying_later_overrides() {
         validation_message(error),
         "Invalid value for XBERG_CACHE_ENABLED: '1'. Must be 'true' or 'false'."
     );
-    assert!(!config.disable_ocr);
+    assert!(!config.ocr_mode.is_disabled());
 }
 
 #[test]
@@ -168,13 +168,13 @@ fn should_validate_chunk_size_against_existing_overlap_before_override() {
         .expect_err("existing overlap is validated first");
     assert_eq!(
         validation_message(error),
-        format!("max_overlap ({}) must be less than max_chars (1)", defaults.overlap)
+        format!("overlap ({}) must be less than max_size (1)", defaults.overlap)
     );
     assert_eq!(config.ocr.expect("earlier override is retained").language, ["fra"]);
     let chunking = config.chunking.expect("parent is created before validation");
     assert_eq!(
-        (chunking.max_characters, chunking.overlap),
-        (defaults.max_characters, defaults.overlap)
+        (chunking.max_size, chunking.overlap),
+        (defaults.max_size, defaults.overlap)
     );
 }
 
@@ -266,4 +266,16 @@ fn should_trim_csv_prefixes_and_preserve_duplicates() {
     let csv = config.csv.expect("CSV parent");
     assert_eq!(csv.delimiter.as_deref(), Some("|"));
     assert_eq!(csv.comment_prefixes, ["#", "//", "#"]);
+}
+
+#[test]
+fn should_lift_only_the_disable_switch_when_disable_ocr_is_false() {
+    const NAME: &str = "should_lift_only_the_disable_switch_when_disable_ocr_is_false";
+    if !run_in_isolated_environment(NAME, &[("XBERG_DISABLE_OCR", "false")]) {
+        return;
+    }
+    let mut config: ExtractionConfig =
+        serde_json::from_str(r#"{"disable_ocr": true, "force_ocr_pages": [3]}"#).unwrap();
+    config.apply_env_overrides().unwrap();
+    assert_eq!(config.ocr_mode, crate::OcrMode::ForcePages { pages: vec![3] });
 }

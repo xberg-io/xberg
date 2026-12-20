@@ -276,9 +276,20 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             "ocr.vlm_config",
         ),
         (
-            serde_json::json!({"disable_ocr": true, "ocr": {"backend": "vlm", "vlm_config": llm}}),
-            serde_json::json!({"disable_ocr": false, "ocr": {"backend": "vlm", "vlm_config": llm}}),
+            serde_json::json!({"ocr_mode": {"mode": "disabled"}, "ocr": {"backend": "vlm", "vlm_config": llm}}),
+            serde_json::json!({"ocr_mode": {"mode": "auto"}, "ocr": {"backend": "vlm", "vlm_config": llm}}),
             "ocr.vlm_config",
+        ),
+        (
+            serde_json::json!({
+                "ocr_mode": {"mode": "disabled"},
+                "ocr": {"pipeline": {"stages": [{"backend": "vlm", "vlm_config": llm}]}}
+            }),
+            serde_json::json!({
+                "ocr_mode": {"mode": "auto"},
+                "ocr": {"pipeline": {"stages": [{"backend": "vlm", "vlm_config": llm}]}}
+            }),
+            "ocr.pipeline.stages[0].vlm_config",
         ),
         (
             serde_json::json!({"ocr": {"enabled": false, "backend": "vlm", "vlm_config": llm}}),
@@ -377,7 +388,7 @@ fn should_reject_request_config_that_wakes_a_dormant_operator_vlm_stage() {
 #[test]
 fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
     let effective = super::super::ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ocr: Some(super::super::OcrConfig {
             backend: "vlm".to_string(),
             vlm_config: Some(operator_vlm()),
@@ -386,7 +397,11 @@ fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
         ..Default::default()
     };
     let input = |disable_ocr| super::super::FileExtractionConfig {
-        disable_ocr: Some(disable_ocr),
+        ocr_mode: Some(if disable_ocr {
+            crate::OcrMode::Disabled
+        } else {
+            crate::OcrMode::Auto
+        }),
         ..Default::default()
     };
 
@@ -395,6 +410,29 @@ fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
         Err(env_credentials_error("ocr.vlm_config"))
     );
     assert_eq!(reject_caller_input_llm_stages(&effective, &input(true), false), Ok(()));
+}
+
+#[test]
+fn should_reject_per_input_1x_key_that_wakes_a_dormant_operator_stage() {
+    let effective = super::super::ExtractionConfig {
+        ocr_mode: crate::OcrMode::Disabled,
+        ocr: Some(super::super::OcrConfig {
+            backend: "vlm".to_string(),
+            vlm_config: Some(operator_vlm()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = |json: &str| serde_json::from_str::<super::super::FileExtractionConfig>(json).unwrap();
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input(r#"{"disable_ocr":false}"#), false),
+        Err(env_credentials_error("ocr.vlm_config"))
+    );
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input(r#"{"disable_ocr":true}"#), false),
+        Ok(())
+    );
 }
 
 #[test]
@@ -742,6 +780,25 @@ fn should_reject_legacy_paddle_cache_dir_alias_at_both_ocr_levels() {
     assert_eq!(
         validate_caller_extraction_config(&pipeline),
         Err("Caller extraction config may not set ocr.pipeline.stages[0].paddle_ocr_config.cache_dir".to_string())
+    );
+}
+
+#[test]
+fn should_read_the_1x_paddle_key_from_a_request_at_both_ocr_levels() {
+    let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_config": {"modelTier": "server"}});
+    let mut caller = serde_json::json!({"ocr": engine.clone()});
+    caller["ocr"]["pipeline"] = serde_json::json!({"stages": [engine]});
+
+    let ocr = resolve_caller_extraction_config(&crate::ExtractionConfig::default(), Some(&caller))
+        .expect("a 1.x request is accepted")
+        .ocr
+        .expect("an ocr block");
+
+    assert_eq!(ocr.paddle_ocr_settings.expect("ocr settings").model_tier, "server");
+    let stage = &ocr.pipeline.expect("a pipeline").stages[0];
+    assert_eq!(
+        stage.paddle_ocr_settings.as_ref().expect("stage settings").model_tier,
+        "server"
     );
 }
 

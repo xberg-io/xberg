@@ -46,7 +46,7 @@ impl OcrBackend for CapturingBackend {
 
 fn config(ocr: Option<OcrConfig>) -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         use_cache: false,
         tessdata_model: Some(TessdataModel::Best),
         ocr,

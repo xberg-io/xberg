@@ -792,11 +792,8 @@ impl ModelSelection {
                 && (pdf || children || mime.is_none_or(str::is_empty))
                 && cfg!(feature = "pdf")
                 && config.ocr.is_some()
-                && if config.force_ocr {
-                    languages.as_slice() == ["eng"]
-                } else {
-                    matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
-                };
+                && !config.ocr_mode.forces_all()
+                && !config.requests_scanned_pages();
             if !mixed_pdf_khmer && !crate::ocr::processor::script_retry::may_retry_language(&languages.join("+")) {
                 return None;
             }
@@ -1179,9 +1176,9 @@ mod tests {
         let dependency = CacheDependency::for_config(&config, Some("text/plain"));
         assert!(dependency.model.is_none());
         assert_eq!(fingerprint(&[dependency], None).await.unwrap().as_deref(), Some(""));
-        config.disable_ocr = true;
+        config.ocr_mode = crate::OcrMode::Disabled;
         assert_eq!(orientation_context(&config).await.as_deref(), Some(""));
-        config.disable_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr.as_mut().unwrap().enabled = false;
         assert!(
             CacheDependency::for_config(&config, Some("application/pdf"))
@@ -1260,7 +1257,7 @@ mod tests {
         with_section.use_cache = false;
         assert!(selected(&with_section, Some("image/png")).is_empty());
         with_section.use_cache = true;
-        with_section.disable_ocr = true;
+        with_section.ocr_mode = crate::OcrMode::Disabled;
         assert!(selected(&with_section, Some("image/png")).is_empty());
     }
 
@@ -1316,7 +1313,7 @@ mod tests {
             "an Office file with no depth left extracts no children"
         );
         let disabled = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(selected(&disabled, "application/zip"), 0);

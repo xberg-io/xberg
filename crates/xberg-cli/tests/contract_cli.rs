@@ -31,7 +31,7 @@ fn test_cli_config_json_flag_basic_parsing() {
 fn test_cli_nested_config_deserialization() {
     let config_str = r#"{
         "chunking": {
-            "max_characters": 1000,
+            "max_size": 1000,
             "overlap": 200
         },
         "ocr": {
@@ -45,8 +45,8 @@ fn test_cli_nested_config_deserialization() {
     assert!(config.ocr.is_some(), "OCR config should be present");
 
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 1000, "max_chars should be 1000");
-    assert_eq!(chunking.overlap, 200, "max_overlap should be 200");
+    assert_eq!(chunking.max_size, 1000, "max_size should be 1000");
+    assert_eq!(chunking.overlap, 200, "overlap should be 200");
 
     let ocr = config.ocr.unwrap();
     assert_eq!(ocr.backend, "tesseract", "backend should be tesseract");
@@ -58,7 +58,7 @@ fn test_cli_force_ocr_flag_parsing() {
 
     let config: ExtractionConfig = serde_json::from_str(config_str).expect("Failed to deserialize force_ocr config");
 
-    assert!(config.force_ocr, "force_ocr should be true");
+    assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
     assert!(config.use_cache, "use_cache should still be true by default");
 }
 
@@ -90,7 +90,7 @@ fn test_cli_complex_config_deserialization() {
             "language": "eng"
         },
         "chunking": {
-            "max_characters": 2000,
+            "max_size": 2000,
             "overlap": 400
         }
     }"#;
@@ -99,7 +99,7 @@ fn test_cli_complex_config_deserialization() {
 
     assert!(!config.use_cache);
     assert!(config.enable_quality_processing);
-    assert!(config.force_ocr);
+    assert!(config.ocr_mode.forces_all());
     assert_eq!(config.max_concurrent_extractions, Some(16));
 
     assert!(config.ocr.is_some());
@@ -110,7 +110,7 @@ fn test_cli_complex_config_deserialization() {
     assert_eq!(ocr.language, vec!["eng".to_string()]);
 
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 2000);
+    assert_eq!(chunking.max_size, 2000);
     assert_eq!(chunking.overlap, 400);
 }
 
@@ -125,7 +125,7 @@ fn test_cli_empty_config_uses_defaults() {
         config.enable_quality_processing,
         "Default enable_quality_processing should be true"
     );
-    assert!(!config.force_ocr, "Default force_ocr should be false");
+    assert!(!config.ocr_mode.forces_all(), "Default force_ocr should be false");
     assert_eq!(
         config.max_concurrent_extractions, None,
         "Default max_concurrent_extractions should be None"
@@ -148,7 +148,7 @@ fn test_cli_roundtrip_preserves_all_fields() {
         serde_json::from_value(serialized).expect("Failed to deserialize roundtripped config");
 
     assert!(!reparsed.use_cache);
-    assert!(reparsed.force_ocr);
+    assert!(reparsed.ocr_mode.forces_all());
     assert_eq!(reparsed.max_concurrent_extractions, Some(12));
 }
 
@@ -205,14 +205,14 @@ fn test_cli_base64_encoded_config_simulation() {
 
     let config: ExtractionConfig = serde_json::from_str(&decoded).expect("Failed to deserialize base64-decoded config");
 
-    assert!(config.force_ocr);
+    assert!(config.ocr_mode.forces_all());
     assert_eq!(config.output_format, OutputFormat::Markdown);
 }
 
 #[test]
 fn test_cli_partial_override_merging() {
     let base_config = ExtractionConfig::default();
-    let override_json = json!({"force_ocr": true, "use_cache": false});
+    let override_json = json!({"ocr_mode": {"mode": "force"}, "use_cache": false});
 
     let mut base_json = serde_json::to_value(&base_config).expect("Failed to serialize base config");
 
@@ -226,7 +226,7 @@ fn test_cli_partial_override_merging() {
 
     let merged: ExtractionConfig = serde_json::from_value(base_json).expect("Failed to deserialize merged config");
 
-    assert!(merged.force_ocr, "Override should apply force_ocr");
+    assert!(merged.ocr_mode.forces_all(), "Override should apply ocr_mode");
     assert!(!merged.use_cache, "Override should apply use_cache");
     assert!(
         merged.enable_quality_processing,
@@ -241,7 +241,7 @@ fn test_cli_invalid_json_error_handling() {
     let result = serde_json::from_str::<ExtractionConfig>(invalid_json_str);
 
     if let Ok(config) = result {
-        assert!(config.force_ocr);
+        assert!(config.ocr_mode.forces_all());
     }
 }
 
@@ -259,7 +259,7 @@ fn test_cli_whitespace_handling_in_json() {
         let config: ExtractionConfig =
             serde_json::from_str(config_str).unwrap_or_else(|_| panic!("Failed to parse: {}", config_str));
 
-        assert!(config.force_ocr);
+        assert!(config.ocr_mode.forces_all());
     }
 }
 
@@ -299,7 +299,7 @@ fn test_cli_config_consistency_across_formats() {
     let programmatic_config = ExtractionConfig {
         use_cache: false,
         enable_quality_processing: true,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: OutputFormat::Markdown,
         max_concurrent_extractions: Some(4),
         ..Default::default()
@@ -315,7 +315,10 @@ fn test_cli_config_consistency_across_formats() {
         deserialized.enable_quality_processing,
         programmatic_config.enable_quality_processing
     );
-    assert_eq!(deserialized.force_ocr, programmatic_config.force_ocr);
+    assert_eq!(
+        deserialized.ocr_mode.forces_all(),
+        programmatic_config.ocr_mode.forces_all()
+    );
     assert_eq!(deserialized.output_format, programmatic_config.output_format);
     assert_eq!(
         deserialized.max_concurrent_extractions,

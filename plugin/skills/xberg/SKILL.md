@@ -10,8 +10,8 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:2875c8de5de95f55403aa723fe9c7f76bf6f4f5fb47032138bf88c3214856960
-Source-Hash: blake3:a890a4849a5be4a12ad9a0afe23bb96acf127016be5147ce7e9612bb62903de4
+Content-Hash: blake3:2a350670878a2dd70c2f478e0ce68e3b8707e2ee222a6e5b3278b03345ecbf58
+Source-Hash: blake3:84c24d8a08bb7a8e02ac8eb41caff3aa7b2f2a2f46e129d5cf28752251b97b22
 Schema-Version: v1
 -->
 
@@ -299,7 +299,7 @@ config = ExtractionConfig(force_ocr=True)  # OCR even if text is extractable
 | Text content | `content`              | `content`             | `content`               | Extracted text (str/String)                   |
 | MIME type    | `mime_type`            | `mimeType`            | `mime_type`             | Input document MIME type                      |
 | Metadata     | `metadata`             | `metadata`            | `metadata`              | Document metadata (flat mapping)              |
-| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells + markdown        |
+| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells (render with `table_to_markdown`)        |
 | Languages    | `detected_languages`   | `detectedLanguages`   | `detected_languages`    | Detected languages (if enabled)               |
 | Chunks       | `chunks`               | `chunks`              | `chunks`                | Text chunks (if chunking enabled)             |
 | Images       | `images`               | `images`             | `images`                | Extracted images (if enabled)                 |

@@ -15,7 +15,7 @@ const FACTORS: [usize; 4] = [1, 2, 4, 8];
 
 fn config(chunker_type: ChunkerType) -> ChunkingConfig {
     ChunkingConfig {
-        max_characters: 1_000,
+        max_size: 1_000,
         overlap: 200,
         trim: true,
         chunker_type,

@@ -516,12 +516,13 @@ fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::type
     let columns = table.cells.first().cloned();
     crate::types::Table {
         cells: table.cells,
-        markdown: table.markdown,
         page_number: table.page_number,
         bounding_box,
         table_id: Some(format!("table-{}", index + 1)),
         columns,
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 
@@ -1017,23 +1018,20 @@ impl OcrBackend for TesseractBackend {
         .to_vec()
     }
 
-    fn supports_table_detection(&self) -> bool {
-        true
-    }
-
-    /// Tesseract's mean per-word classifier confidence, 0-100, is validated to track
-    /// legibility: on a scanned ordinance, prose pages scored 89-95 and pure line-art
-    /// drawings scored 36-62. It is safe to use as an absolute quality gate.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
-    }
-
-    /// The raster the pipeline hands a backend is in the page's raw MediaBox axes, which for a
-    /// `/Rotate`d page is sideways. Default PSM 3 does not compensate for that (a display-rotated
-    /// bid table scored 0.35 page confidence sideways and 0.87 upright, #2172), and the
-    /// `auto_rotate` detector is optional, so the upright-raster route must always apply. ~keep
-    fn page_orientation_handling(&self) -> crate::plugins::PageOrientationHandling {
-        crate::plugins::PageOrientationHandling::RequiresUpright
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            table_detection: true,
+            // Tesseract's mean per-word classifier confidence, 0-100, is validated to track
+            // legibility: on a scanned ordinance, prose pages scored 89-95 and pure line-art
+            // drawings scored 36-62. It is safe to use as an absolute quality gate.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            // The raster the pipeline hands a backend is in the page's raw MediaBox axes, which for a
+            // `/Rotate`d page is sideways. Default PSM 3 does not compensate for that (a display-rotated
+            // bid table scored 0.35 page confidence sideways and 0.87 upright, #2172), and the
+            // `auto_rotate` detector is optional, so the upright-raster route must always apply. ~keep
+            page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            ..Default::default()
+        }
     }
 
     #[cfg_attr(alef, alef(skip))]
@@ -1987,7 +1985,7 @@ mod tests {
     #[test]
     fn test_tesseract_backend_supports_table_detection() {
         let backend = TesseractBackend::new();
-        assert!(backend.supports_table_detection());
+        assert!(backend.capabilities().table_detection);
     }
 
     #[test]
@@ -2977,5 +2975,22 @@ mod probe_tests {
         let check = probe_with_dirs(&config_with_tessdata(dir.path(), &["xx9"]), &[dir.path()]);
         assert_eq!(check.status, ProbeStatus::Fail);
         assert!(check.message.contains("xx9"));
+    }
+
+    #[test]
+    fn converted_ocr_table_keeps_its_first_row_as_the_header() {
+        let table = convert_ocr_table(
+            0,
+            crate::types::OcrTable {
+                cells: vec![
+                    vec!["h1".to_string(), "h2".to_string()],
+                    vec!["a".to_string(), "b".to_string()],
+                ],
+                markdown: String::new(),
+                page_number: 1,
+                bounding_box: None,
+            },
+        );
+        assert!(table.has_header);
     }
 }

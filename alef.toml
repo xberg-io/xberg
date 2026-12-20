@@ -1783,10 +1783,6 @@ exclude_functions = [
   "embed_multi_vector_async",
 ]
 
-[crates.node.extra_dependencies]
-# Required by alef-emitted #[serde_with::serde_as] attribute on HashMap<_, Vec<u8>>
-serde_with = "3"
-
 [[crates.node.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
@@ -2066,7 +2062,6 @@ exclude_functions = [
   "cells_to_markdown",
   "calculate_quality_score",
   "reconstruct_table",
-  "table_to_markdown",
   "build_cell_grid",
   "post_process_table",
   "is_well_formed_table",
@@ -3251,8 +3246,6 @@ types = [
   "xberg::engine::seams::ProgressSink",
   "xberg::engine::seams::ProgressEvent",
   "xberg::engine::seams::NoopProgressSink",
-  "xberg::engine::seams::PresetResolver",
-  "xberg::engine::seams::CorePresetResolver",
   "xberg::engine::seams::LlmClient",
   "xberg::engine::seams::LiterLlmClient",
 

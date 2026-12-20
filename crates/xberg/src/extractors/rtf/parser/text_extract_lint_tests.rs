@@ -67,7 +67,14 @@ fn should_preserve_table_cells_placeholders_and_paragraph_metadata_in_both_modes
         assert_eq!(text, "Before\n\n[TABLE_ROW]\n\nAfter");
         assert_eq!((tables.len(), images.len()), (1, 0));
         assert_eq!(tables[0].cells, vec![vec!["A", "B"]]);
-        assert_eq!(tables[0].markdown, expected_table);
+        assert_eq!(
+            crate::table_to_markdown(&tables[0]),
+            if plain {
+                "| A | B |\n| --- | --- |\n"
+            } else {
+                expected_table
+            }
+        );
         assert_eq!(
             metadata
                 .iter()

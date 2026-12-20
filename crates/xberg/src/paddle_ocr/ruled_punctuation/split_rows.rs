@@ -42,7 +42,6 @@ impl RowRecovery {
         if let [table] = tables
             && table.cells == self.stock
         {
-            table.markdown = crate::table_core::table_to_markdown(&self.recovered);
             table.cells = self.recovered;
         }
     }

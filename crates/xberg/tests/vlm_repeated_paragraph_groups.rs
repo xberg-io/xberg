@@ -132,7 +132,7 @@ fn config(output_format: OutputFormat, content_filter: Option<ContentFilterConfi
             backend: "tesseract".to_string(),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format,
         content_filter,
         pages: Some(PageConfig {

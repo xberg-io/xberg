@@ -92,7 +92,7 @@ fn normalize_whitespace(text: &str) -> String {
 async fn extract_via_forced_paddle_ocr(bytes: Vec<u8>) -> String {
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "paddle-ocr".to_string(),
             language: vec!["en".to_string()],

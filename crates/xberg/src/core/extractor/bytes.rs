@@ -222,20 +222,16 @@ async fn run_byte_extraction(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    if config.force_ocr && config.effective_disable_ocr() {
+    if config.requests_forced_ocr() && config.effective_disable_ocr() {
         return Err(crate::XbergError::Validation {
-            message: "force_ocr and disable_ocr cannot both be true".to_string(),
+            message: "ocr_mode forces OCR, but OCR is disabled".to_string(),
             source: None,
         });
     }
 
-    if matches!(
-        config.ocr_strategy,
-        crate::core::config::OcrStrategy::ScannedPages { .. }
-    ) && config.effective_disable_ocr()
-    {
+    if config.requests_scanned_pages() && config.effective_disable_ocr() {
         return Err(crate::XbergError::Validation {
-            message: "ocr_strategy selects scanned pages for OCR, but disable_ocr is true".to_string(),
+            message: "ocr_mode selects scanned pages for OCR, but OCR is disabled".to_string(),
             source: None,
         });
     }

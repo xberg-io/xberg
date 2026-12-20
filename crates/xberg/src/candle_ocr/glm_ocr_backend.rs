@@ -626,13 +626,13 @@ impl OcrBackend for GlmOcrBackend {
         OcrBackendType::Candle
     }
 
-    fn emits_structured_markdown(&self) -> bool {
-        true
-    }
-
-    /// GLM-OCR reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            emits_structured_markdown: true,
+            // GLM-OCR reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling has not been measured for this backend; it stays on the trait's

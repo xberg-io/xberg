@@ -566,11 +566,7 @@ fn coordinate_frames_are_ordered_by_page_number() {
             page_number,
             ..Default::default()
         }]);
-        doc.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
-            page_number,
-            width,
-            height,
-        ));
+        doc.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(page_number, width, height));
         doc
     }
 
@@ -644,7 +640,7 @@ fn a_page_without_valid_dimensions_does_not_get_a_frame() {
 
     {
         let mut page = crate::types::internal::InternalDocument::new("pdf");
-        page.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(1, 1700, 2200));
+        page.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(1, 1700, 2200));
         assert!(
             page.prebuilt_ocr_elements.is_none(),
             "test setup: no public elements on this page"
@@ -711,7 +707,7 @@ fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() 
 #[test]
 fn carry_page_ocr_payload_forward_keeps_the_frame() {
     let mut existing = crate::types::internal::InternalDocument::new("pdf");
-    existing.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(4, 1700, 2200));
+    existing.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(4, 1700, 2200));
     existing.prebuilt_ocr_elements = Some(vec![crate::types::OcrElement {
         text: "word".to_string(),
         page_number: 4,
@@ -876,7 +872,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
     // without one it is as if unset.
     let vlm = with_model(Some(FormulaModel::Vlm), true);
     let vlm_ocr_disabled = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..vlm.clone()
     };
     for config in [vlm, vlm_ocr_disabled] {

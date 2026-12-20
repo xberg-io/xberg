@@ -356,7 +356,6 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_the_text_the_document_and_
                 vec!["Item".to_string(), "Amount".to_string()],
                 vec!["Services".to_string(), "1172".to_string()],
             ],
-            markdown: "| Item | Amount |\n| --- | --- |\n| Services | 1172 |".to_string(),
             columns: Some(vec!["Item".to_string(), "Amount".to_string()]),
             page_number: 1,
             ..Default::default()
@@ -390,16 +389,16 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_the_text_the_document_and_
         "a table carried on the document must be repaired too"
     );
     assert_eq!(
-        document.tables[0].markdown,
-        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&document.tables[0]),
+        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
     assert_eq!(
         tables[0].cells[1][1], "1,172",
         "and so must the separately returned table list, which is a different object by this point"
     );
     assert_eq!(
-        tables[0].markdown,
-        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&tables[0]),
+        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
 }
 
@@ -410,7 +409,6 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_text_and_tables_without_a_
     let mut text = "Total: 1172 units".to_string();
     let mut tables = vec![crate::types::Table {
         cells: vec![vec!["1172".to_string()]],
-        markdown: "| 1172 |".to_string(),
         page_number: 1,
         ..Default::default()
     }];
@@ -419,7 +417,7 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_text_and_tables_without_a_
 
     assert_eq!(text, "Total: 1,172 units");
     assert_eq!(tables[0].cells[0][0], "1,172");
-    assert_eq!(tables[0].markdown, "| 1,172 |");
+    assert_eq!(crate::table_to_markdown(&tables[0]), "| 1,172 |\n| --- |\n");
 }
 
 #[test]
@@ -470,7 +468,6 @@ fn apply_numeric_repair_to_structured_ocr_pages_repairs_elements_tables_and_head
             vec!["Year 2019".to_string(), "Amount".to_string()],
             vec!["Services".to_string(), "1172".to_string()],
         ],
-        markdown: "| Year 2019 | Amount |\n| --- | --- |\n| Services | 1172 |".to_string(),
         columns: Some(vec!["Year 2019".to_string(), "Amount".to_string()]),
         page_number: 1,
         ..Default::default()
@@ -490,8 +487,8 @@ fn apply_numeric_repair_to_structured_ocr_pages_repairs_elements_tables_and_head
         "the header-row copy must move with cells[0], or the two disagree"
     );
     assert_eq!(
-        page.tables[0].markdown,
-        "| Year 2,019 | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&page.tables[0]),
+        "| Year 2,019 | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
 }
 

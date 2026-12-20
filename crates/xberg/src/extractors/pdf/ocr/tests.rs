@@ -546,9 +546,16 @@ Name: ___
     }
 
     fn ocr_table(markdown: &str, page_number: u32) -> crate::types::Table {
+        let cells = vec![
+            markdown
+                .trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .collect(),
+        ];
         crate::types::Table {
-            cells: vec![vec!["a".to_string(), "b".to_string()]],
-            markdown: markdown.to_string(),
+            cells,
             page_number,
             bounding_box: None,
             ..Default::default()
@@ -917,7 +924,6 @@ Name: ___
             },
             tables: vec![Table {
                 cells: vec![vec!["header".to_string()], vec!["value".to_string()]],
-                markdown: "| header |\n| --- |\n| value |\n".to_string(),
                 page_number: 99,
                 ..Default::default()
             }],

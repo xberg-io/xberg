@@ -22,7 +22,6 @@ fn ocr_markdown_config() -> ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }
@@ -36,7 +35,6 @@ fn ocr_plain_config() -> ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     }
 }
@@ -289,7 +287,8 @@ fn test_inlined_table_matches_structured_table() {
         .expect("Should extract table image with OCR");
 
     for table in &result.tables {
-        let table_md = table.markdown.trim();
+        let table_md = xberg::table_to_markdown(table);
+        let table_md = table_md.trim();
         if !table_md.is_empty() {
             assert!(
                 result.content.contains(table_md),

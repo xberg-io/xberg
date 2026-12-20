@@ -84,7 +84,7 @@ fn table_pdf(separator_state: &str) -> Vec<u8> {
 
 fn extract(separator_state: &str) -> ExtractedDocument {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         include_document_structure: true,

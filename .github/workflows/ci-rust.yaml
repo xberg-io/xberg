@@ -666,13 +666,15 @@ jobs:
       # `--lib` with TRACT_FEATURES ("ocr,...") compiles extraction::image's
       # `#[cfg(test)]`/`#[cfg(all(test, feature = "ocr"))]` modules unconditionally --
       # their include_bytes! jp2 fixtures must exist at compile time. `email`/`office`
-      # are not in TRACT_FEATURES, so no other corpus dirs are pulled in. ~keep
+      # are not in TRACT_FEATURES, so no other corpus dirs are pulled in. The lease
+      # scan is read by the orientation qualification step below. ~keep
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
         with:
           include: |
             images/**
             pdf/ocr_test*.pdf
+            pdf/evalmatch/scanned_lease_rotated_180.pdf
 
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1

@@ -431,7 +431,7 @@ pub fn render_page(
     page_num: usize,
     options: &RenderOptions,
 ) -> Result<RenderedImage> {
-    render_page_impl(doc, page_num, options, None)
+    render_page_impl(doc, page_num, options, None, None)
         .map(|(image, _, _)| image)
         .map_err(|(error, _)| error)
 }
@@ -445,6 +445,25 @@ pub fn render_png_page_with_budget(
     max_working_bytes: usize,
 ) -> Result<RenderedImage> {
     render_png_page_with_dpi_budget(doc, page_num, dpi, dpi, max_working_bytes).map(|(image, _)| image)
+}
+
+/// Internal Core bridge for caller-supplied canvas and working-set limits.
+#[doc(hidden)]
+pub fn render_png_page_with_canvas_limits(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    options: &RenderOptions,
+    max_working_bytes: usize,
+    max_edge: u32,
+    max_pixels: u64,
+) -> Result<RenderedImage> {
+    let budget = page_renderer::PngRenderBudget {
+        max_working_bytes,
+        minimum_dpi: options.dpi,
+    };
+    render_page_impl(doc, page_num, options, Some(budget), Some((max_edge, max_pixels)))
+        .map(|(image, _, _)| image)
+        .map_err(|(error, _)| error)
 }
 
 /// Internal Core bridge for selecting the highest admitted PNG raster DPI at or above the floor.
@@ -502,8 +521,13 @@ pub fn render_rgb8_page_with_budget_evidence(
         max_working_bytes,
         minimum_dpi,
     };
-    let (image, dpi, type0_ink_loss) =
-        render_page_impl(doc, page_num, &RenderOptions::with_dpi(dpi).as_raw(), Some(budget))?;
+    let (image, dpi, type0_ink_loss) = render_page_impl(
+        doc,
+        page_num,
+        &RenderOptions::with_dpi(dpi).as_raw(),
+        Some(budget),
+        None,
+    )?;
     let raster = Rgb8Raster {
         width: image.width,
         height: image.height,
@@ -566,7 +590,7 @@ pub fn render_png_page_with_budget_evidence(
         max_working_bytes,
         minimum_dpi,
     };
-    render_page_impl(doc, page_num, &RenderOptions::with_dpi(dpi), Some(budget))
+    render_page_impl(doc, page_num, &RenderOptions::with_dpi(dpi), Some(budget), None)
 }
 
 /// One page rendered twice at the same size: as drawn, and with every glyph left unpainted.
@@ -804,12 +828,14 @@ fn render_page_impl(
     page_num: usize,
     options: &RenderOptions,
     png_budget: Option<page_renderer::PngRenderBudget>,
+    canvas_limits: Option<(u32, u64)>,
 ) -> std::result::Result<(RenderedImage, u32, bool), (crate::Error, bool)> {
     // The rasterizer decodes text through the same font paths as extraction, so
     // it needs the document in scope for those recoveries to be counted rather
     // than lost (GH#1547). ~keep
     let _recovery_scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
     let mut renderer = PageRenderer::new(options.clone());
+    renderer.canvas_limits = canvas_limits;
     let result = renderer.render_page_with_budget(page_num, doc, png_budget);
     if let Err(error) = &result {
         crate::error::trace_failure("render_page", error);

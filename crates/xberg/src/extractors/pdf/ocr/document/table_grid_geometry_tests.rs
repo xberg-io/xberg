@@ -143,7 +143,7 @@ fn public_pdf_page_frame_converts_tables_and_retained_cells_together() {
         &mut document,
         PublicOcrOutputFrame::PdfPage {
             raster: (140, 100),
-            points: (280.0, 300.0),
+            page_box: crate::extractors::pdf::ocr::rendering::PageBoxPt::from_size((280.0, 300.0)),
         },
     );
     assert_eq!(document.tables[0].bounding_box, Some(bbox(20.0, 60.0, 220.0, 240.0)));
@@ -205,4 +205,57 @@ fn missing_table_rectangle_keeps_the_element_flip_fallback() {
         grid(&final_document).cells[0].bbox,
         Some(bbox(20.0, 180.0, 220.0, 240.0))
     );
+}
+
+#[test]
+fn ocr_table_boxes_use_the_pdf_page_frame_including_media_box_origin() {
+    let page_box = PageBoxPt {
+        llx: 10.0,
+        lly: -100.0,
+        urx: 622.0,
+        ury: 692.0,
+    };
+    let mut table = Table {
+        cells: vec![vec!["A".to_owned(), "B".to_owned()]],
+        page_number: 1,
+        bounding_box: Some(bbox(0.0, 0.0, 306.0, 396.0)),
+        ..Default::default()
+    };
+    rescale_ocr_bboxes_to_page_box(None, std::slice::from_mut(&mut table), 612, 792, page_box);
+    assert_eq!(
+        table.bounding_box,
+        Some(bbox(10.0, 296.0, 316.0, 692.0)),
+        "a top-left half-page OCR box must map onto the raw MediaBox frame"
+    );
+    let full = Table {
+        bounding_box: Some(bbox(0.0, 0.0, 612.0, 792.0)),
+        ..Default::default()
+    };
+    let mut tables = vec![full];
+    rescale_ocr_bboxes_to_page_box(None, &mut tables, 612, 792, page_box);
+    assert_eq!(
+        tables[0].bounding_box,
+        Some(bbox(10.0, -100.0, 622.0, 692.0)),
+        "the whole raster must map exactly onto the MediaBox"
+    );
+}
+
+#[test]
+fn pipeline_ocr_page_document_keeps_table_boxes_in_the_page_frame() {
+    let page_box = PageBoxPt {
+        llx: 10.0,
+        lly: -100.0,
+        urx: 622.0,
+        ury: 692.0,
+    };
+    let table = Table {
+        cells: vec![vec!["A".to_owned(), "B".to_owned()]],
+        page_number: 1,
+        bounding_box: Some(bbox(0.0, 0.0, 306.0, 396.0)),
+        ..Default::default()
+    };
+    let document =
+        build_pipeline_ocr_page_document_in_page_box(None, vec![table], Vec::new(), "A B", 1, (612, 792), page_box)
+            .expect("a table-bearing page document is built");
+    assert_eq!(document.tables[0].bounding_box, Some(bbox(10.0, 296.0, 316.0, 692.0)));
 }

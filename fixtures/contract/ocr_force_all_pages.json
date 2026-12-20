@@ -5,7 +5,7 @@
   "docs": {
     "topic": "ocr",
     "title": "Force OCR on every PDF page",
-    "description": "Enable force_ocr to OCR pages that already contain native text",
+    "description": "Set ocr_mode to force to OCR pages that already contain native text",
     "presentation": {
       "operations": [
         {
@@ -48,7 +48,7 @@
     }
   ],
   "config": {
-    "force_ocr": true,
+    "ocr_mode": { "mode": "force" },
     "ocr": {
       "enabled": true,
       "backend": "tesseract",

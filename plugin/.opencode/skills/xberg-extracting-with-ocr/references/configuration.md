@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19
-Source-Hash: blake3:a890a4849a5be4a12ad9a0afe23bb96acf127016be5147ce7e9612bb62903de4
+Content-Hash: blake3:cb56d488db4be480f6e76c9623e97e63bff759bd91ca909aab1a2f5a54bff75d
+Source-Hash: blake3:84c24d8a08bb7a8e02ac8eb41caff3aa7b2f2a2f46e129d5cf28752251b97b22
 Schema-Version: v1
 -->
 
@@ -254,7 +254,8 @@ inject_placeholders = true
 | `ocr_text_only`       | boolean        | `false`    | Render image OCR as plain text without the markdown placeholder |
 | `append_ocr_text`     | boolean        | `false`    | Append OCR text after the image placeholder            |
 | `output_format`       | string/table   | `"native"` | Re-encode format: `native`, `png`, `jpeg`, `webp` (tagged by `type`) |
-| `include_data_base64` | boolean        | `false`    | Populate `ExtractedImage.data_base64`                  |
+
+Image bytes in `ExtractedImage.data` are serialized as standard padded Base64 in JSON; input JSON may also use the 1.x integer-array shape.
 
 ### Chunking Configuration
 

@@ -26,8 +26,8 @@ fn test_extraction_config_serialization_includes_all_fields() {
         "Missing 'enable_quality_processing' field"
     );
     assert!(
-        json.get("force_ocr").is_some(),
-        "Missing 'force_ocr' field in serialized config"
+        json.get("ocr_mode").is_some(),
+        "Missing 'ocr_mode' field in serialized config"
     );
     assert!(
         json.get("max_concurrent_extractions").is_some(),
@@ -52,7 +52,7 @@ fn test_extraction_config_defaults_are_correct() {
         config.enable_quality_processing,
         "Default enable_quality_processing should be true"
     );
-    assert!(!config.force_ocr, "Default force_ocr should be false");
+    assert!(!config.ocr_mode.forces_all(), "Default force_ocr should be false");
     assert_eq!(
         config.max_concurrent_extractions, None,
         "Default max_concurrent_extractions should be None"
@@ -77,7 +77,8 @@ fn test_extraction_config_serialization_roundtrip() {
         "enable_quality_processing should survive roundtrip"
     );
     assert_eq!(
-        config.force_ocr, deserialized.force_ocr,
+        config.ocr_mode.forces_all(),
+        deserialized.ocr_mode.forces_all(),
         "force_ocr should survive roundtrip"
     );
     assert_eq!(
@@ -100,7 +101,7 @@ fn test_extraction_config_json_structure() {
     let expected_fields = vec![
         "use_cache",
         "enable_quality_processing",
-        "force_ocr",
+        "ocr_mode",
         "max_concurrent_extractions",
         "result_format",
         "output_format",
@@ -127,8 +128,8 @@ fn test_extraction_config_values_are_correct_types() {
         "enable_quality_processing should be boolean"
     );
     assert!(
-        json.get("force_ocr").expect("Value not found").is_boolean(),
-        "force_ocr should be boolean"
+        json.get("ocr_mode").expect("Value not found").is_object(),
+        "ocr_mode should be an object"
     );
     assert!(
         json.get("result_format").expect("Value not found").is_string(),
@@ -144,7 +145,7 @@ fn test_extraction_config_values_are_correct_types() {
 fn test_extraction_config_with_custom_values() {
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         max_concurrent_extractions: Some(8),
         ..ExtractionConfig::default()
     };
@@ -152,7 +153,10 @@ fn test_extraction_config_with_custom_values() {
     let json = serde_json::to_value(&config).expect("Failed to serialize");
 
     assert_eq!(json.get("use_cache").expect("Value not found"), &json!(false));
-    assert_eq!(json.get("force_ocr").expect("Value not found"), &json!(true));
+    assert_eq!(
+        json.get("ocr_mode").expect("Value not found"),
+        &json!({"mode": "force"})
+    );
     assert_eq!(
         json.get("max_concurrent_extractions").expect("Value not found"),
         &json!(8)
@@ -172,7 +176,7 @@ fn test_extraction_config_partial_json_parsing() {
         config.enable_quality_processing,
         "Omitted enable_quality_processing should use default"
     );
-    assert!(!config.force_ocr, "Omitted force_ocr should use default");
+    assert!(!config.ocr_mode.forces_all(), "Omitted force_ocr should use default");
 }
 
 #[test]
@@ -187,7 +191,7 @@ fn test_extraction_config_empty_json_uses_defaults() {
         config.enable_quality_processing,
         default_config.enable_quality_processing
     );
-    assert_eq!(config.force_ocr, default_config.force_ocr);
+    assert_eq!(config.ocr_mode.forces_all(), default_config.ocr_mode.forces_all());
     assert_eq!(config.result_format, default_config.result_format);
     assert_eq!(config.output_format, default_config.output_format);
 }
@@ -227,9 +231,7 @@ fn test_extraction_config_no_unknown_fields_in_default() {
         "use_cache",
         "enable_quality_processing",
         "ocr",
-        "force_ocr",
-        "ocr_strategy",
-        "disable_ocr",
+        "ocr_mode",
         // GH#1752 split three behaviours out of "is an `ocr` block present": each is an
         // Option<bool> whose None reproduces the previous derived behaviour. ~keep
         "ocr_near_empty_fallback",
@@ -318,7 +320,6 @@ fn test_extraction_config_needs_image_processing() {
         run_ocr_on_images: true,
         ocr_text_only: false,
         append_ocr_text: false,
-        include_data_base64: false,
         output_format: xberg::core::config::extraction::ImageOutputFormat::Native,
         #[cfg(feature = "svg")]
         svg: xberg::core::config::extraction::SvgOptions::default(),
@@ -344,7 +345,7 @@ fn test_extraction_config_field_presence_consistency() {
     let json1 = serde_json::to_value(&config).expect("Failed to serialize");
 
     let config2 = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..ExtractionConfig::default()
     };
     let json2 = serde_json::to_value(&config2).expect("Failed to serialize");

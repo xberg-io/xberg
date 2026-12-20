@@ -54,7 +54,7 @@ fn sanitize_config() -> ExtractionConfig {
             },
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }
@@ -73,7 +73,7 @@ fn no_sanitize_config() -> ExtractionConfig {
             },
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }

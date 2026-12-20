@@ -151,7 +151,7 @@ async fn should_extract_user_tables_in_deterministic_name_and_row_order() {
         ]
     );
     assert_eq!(
-        document.tables[0].markdown,
+        xberg::table_to_markdown(&document.tables[0]),
         "| id | label | amount | optional | payload |\n\
          | --- | --- | --- | --- | --- |\n\
          | 1 | A\\|B | 3.5 |  | [BLOB: 3 bytes] |\n"
@@ -528,7 +528,10 @@ async fn should_extract_the_same_tables_from_a_path_as_from_bytes() {
     ];
     assert_eq!(from_bytes.tables[0].cells, expected_cells);
     assert_eq!(from_path.tables[0].cells, expected_cells);
-    assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
+    assert_eq!(
+        xberg::table_to_markdown(&from_path.tables[0]),
+        xberg::table_to_markdown(&from_bytes.tables[0])
+    );
     assert_eq!(from_path.content, from_bytes.content);
     assert_eq!(
         from_path.content,

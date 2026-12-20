@@ -11,8 +11,8 @@ Enum.with_index(tables, 1) |> Enum.each(fn {table, index} ->
   cells = table["cells"] || []
   IO.puts("Rows: #{length(cells)}")
 
-  # Access table markdown representation
-  markdown = table["markdown"]
+  # Render table markdown
+  markdown = Xberg.table_to_markdown(table)
   IO.puts("Markdown representation:")
   IO.puts(markdown)
 end)

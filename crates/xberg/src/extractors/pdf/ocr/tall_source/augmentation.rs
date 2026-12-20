@@ -98,7 +98,7 @@ impl PrimaryProof {
         };
         if bounds.left >= bounds.right
             || bounds.top >= bounds.bottom
-            || table.markdown.len() > MAX_PRIMARY_BYTES
+            || crate::table_to_markdown(table).len() > MAX_PRIMARY_BYTES
             || table.cells.len() > MAX_OWNERS
             || table.cells.iter().map(Vec::len).sum::<usize>() > MAX_OWNERS
             || table.cells.iter().flatten().map(String::len).sum::<usize>() > MAX_PRIMARY_BYTES
@@ -121,7 +121,7 @@ impl PrimaryProof {
                 bottom: exact_pixel(bounds.y1, frame.1)?,
             });
         }
-        let page_owners = page_owners(primary, table.markdown.clone(), bounds, &words)?;
+        let page_owners = page_owners(primary, crate::table_to_markdown(table), bounds, &words)?;
         Some(Self {
             frame,
             raster,
@@ -138,7 +138,7 @@ impl PrimaryProof {
             && accepted_raw_read(selected)
             && matches!(selected.tables.as_slice(), [table]
                 if table.bounding_box == self.original_table.bounding_box
-                    && table.markdown == self.original_table.markdown
+                    && crate::table_to_markdown(table) == crate::table_to_markdown(&self.original_table)
                     && table.cells == self.original_table.cells)
     }
 }

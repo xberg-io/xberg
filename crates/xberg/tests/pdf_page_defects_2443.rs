@@ -21,7 +21,7 @@ async fn extract_page(stem: &str, digest: &str) -> ExtractedDocument {
     );
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
@@ -57,7 +57,7 @@ async fn should_keep_a_three_column_list_beside_a_section_divider_out_of_a_table
         document
             .tables
             .iter()
-            .all(|table| !table.markdown.contains("Social Security")),
+            .all(|table| !xberg::table_to_markdown(table).contains("Social Security")),
         "the publication list columns are not a table: {:?}",
         document.tables
     );

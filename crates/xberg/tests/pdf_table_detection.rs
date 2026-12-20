@@ -53,7 +53,6 @@ const TABLE_PDFS: &[&str] = &[
 fn table_detection_config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
-        force_ocr: false,
         ..Default::default()
     }
 }
@@ -198,7 +197,7 @@ fn should_produce_well_formed_tables_for_documents_with_tabular_content() {
             if table.cells.iter().all(Vec::is_empty) {
                 defects.push(format!("{label}: every row has zero cells"));
             }
-            if table.markdown.trim().is_empty() {
+            if xberg::table_to_markdown(table).trim().is_empty() {
                 defects.push(format!("{label}: empty markdown for a {}-row grid", table.cells.len()));
             }
             if table.page_number == 0 {

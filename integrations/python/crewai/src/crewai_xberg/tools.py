@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
-from xberg import ExtractInput, ExtractionResult, extract, extract_batch
+from xberg import ExtractInput, ExtractionResult, extract, extract_batch, table_to_markdown
 
 OutputFormat = Literal["plain", "markdown", "html"]
 
@@ -100,7 +100,7 @@ def _build_config(options: _ExtractionOptions) -> dict[str, Any]:
     """
     config: dict[str, Any] = {"output_format": options.output_format}
     if options.force_ocr:
-        config["force_ocr"] = True
+        config["ocr_mode"] = {"mode": "force"}
     if options.chunk:
         config["chunking"] = {}
     if options.extract_keywords:
@@ -161,7 +161,8 @@ def _format_document(document: Any) -> str:
 
     tables = getattr(document, "tables", None)
     if tables:
-        blocks = [table.markdown for table in tables if getattr(table, "markdown", None)]
+        blocks = [table_to_markdown(table).strip() for table in tables]
+        blocks = [block for block in blocks if block]
         if blocks:
             parts.append("## Tables\n" + "\n\n".join(blocks))
 

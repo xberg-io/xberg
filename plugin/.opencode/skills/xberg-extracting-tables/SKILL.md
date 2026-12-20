@@ -5,8 +5,8 @@ name: xberg-extracting-tables
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:80d26904ff70da39df4ee2b35bcfc06a186b30c0d2566cf4b60832cd42e475ef
-Source-Hash: blake3:a890a4849a5be4a12ad9a0afe23bb96acf127016be5147ce7e9612bb62903de4
+Content-Hash: blake3:ef182100351901239921d994b8c25e3e734333b3e8cfb0437fdeb9fba56e96ea
+Source-Hash: blake3:84c24d8a08bb7a8e02ac8eb41caff3aa7b2f2a2f46e129d5cf28752251b97b22
 Schema-Version: v1
 -->
 
@@ -38,8 +38,9 @@ Two surfaces, picked via `--format` (CLI shape) and `--content-format`
 - **Markdown tables in `content`** — `--content-format markdown`. Tables
   appear inline as `| col | col |` blocks. Good for LLM ingestion.
 - **Structured `tables` array** — `--format json`. Each entry has
-  `cells[][]` (rows × cols), `markdown` (pre-rendered), `page_number`,
-  `bounding_box`. Use this when downstream code needs exact cell access.
+  `cells[][]` (rows × cols), `page_number`, `bounding_box`; render Markdown
+  with `table_to_markdown` / `tableToMarkdown`. Use this when downstream code
+  needs exact cell access.
   (`bounding_box` is omitted when no position data is available.)
 
 Both are populated at once when `--layout` is on. The `tables` array is
@@ -112,7 +113,7 @@ From Python, structured tables live on the document in the result envelope
 (`result.results[0].tables`):
 
 ```python
-from xberg import ExtractInput, extract, ExtractionConfig, LayoutDetectionConfig
+from xberg import ExtractInput, extract, ExtractionConfig, LayoutDetectionConfig, table_to_markdown
 
 config = ExtractionConfig(
     layout=LayoutDetectionConfig(table_model="tatr"),
@@ -120,8 +121,8 @@ config = ExtractionConfig(
 )
 result = await extract(ExtractInput(uri="report.pdf"), config)
 for table in result.results[0].tables:
-    print(table.markdown)        # rendered markdown
-    print(table.cells[0][0])     # cell access
+    print(table_to_markdown(table))  # rendered markdown
+    print(table.cells[0][0])         # cell access
 ```
 
 Node.js mirrors this (`extract`, `output.results[0].tables`, camelCase fields).

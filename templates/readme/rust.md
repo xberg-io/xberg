@@ -149,7 +149,7 @@ async fn main() -> xberg::Result<()> {
     let document = &output.results[0];
 
     for table in &document.tables {
-        println!("{}", table.markdown);
+        println!("{}", xberg::table_to_markdown(table));
     }
     Ok(())
 }

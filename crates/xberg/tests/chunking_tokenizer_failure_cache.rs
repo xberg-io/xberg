@@ -69,7 +69,7 @@ async fn a_result_chunked_while_the_tokenizer_failed_is_not_served_from_the_cach
     let config = ExtractionConfig {
         use_cache: true,
         chunking: Some(ChunkingConfig {
-            max_characters: 20,
+            max_size: 20,
             overlap: 0,
             chunker_type: ChunkerType::Text,
             sizing: ChunkSizing::Tokenizer {

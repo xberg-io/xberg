@@ -119,7 +119,7 @@ fn config(base: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_layout_for_markdown: base,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         enable_quality_processing: false,
         output_format: OutputFormat::Plain,
         max_concurrent_extractions: Some(2),
@@ -192,6 +192,32 @@ async fn real_batch_resolves_layout_options_from_false_base() {
 #[serial_test::serial]
 async fn real_batch_resolves_layout_options_from_true_base() {
     base_matrix(true).await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn extract_input_layout_and_config_reach_batch_extraction() {
+    let registered = Registered::new(false);
+    let config = config(false);
+    let mut enabled = ExtractInput::from_bytes(b"enabled".to_vec(), "text/plain", None);
+    enabled.use_layout_for_markdown = Some(true);
+    let mut overridden = ExtractInput::from_bytes(b"overridden".to_vec(), "text/plain", None);
+    overridden.config = Some(FileExtractionConfig {
+        enable_quality_processing: Some(true),
+        ..Default::default()
+    });
+
+    let output = xberg::extract_batch(vec![enabled, overridden], &config).await.unwrap();
+    assert_output(&output, &["enabled", "overridden"]);
+    let receipts = registered.receipts();
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|row| (row.identity.as_str(), row.before, row.quality))
+            .collect::<Vec<_>>(),
+        [("enabled", true, false), ("overridden", false, true)]
+    );
 }
 
 #[tokio::test]

@@ -913,3 +913,155 @@ fn soft_masked_form_snapshot_stays_inside_the_clip() {
 
 #[path = "form_snapshot_tests.rs"]
 mod forms;
+
+/// A page with a spot ink and process paint under a soft mask whose form 6 is missing.
+#[test]
+fn a_failed_soft_mask_restores_the_spot_and_process_planes() {
+    let control = paint_document(
+        "0.2 0.4 0.6 0.8 k 0 0 64 32 re f /Spot cs 0.4 scn 0 32 64 32 re f",
+        OVERPRINT,
+        SEPARATION,
+        true,
+    );
+    let failed = paint_document(
+        "0.2 0.4 0.6 0.8 k 0 0 64 32 re f /Spot cs 0.4 scn 0 32 64 32 re f \
+         /GS gs /Spot cs 0.8 scn 0 32 64 32 re f \
+         /GS gs q 64 0 0 64 0 0 cm /Im Do Q",
+        "/SMask << /Type /Mask /S /Alpha /G 999 0 R >> /ca 0.7",
+        SEPARATION,
+        true,
+    );
+    let render = |doc: &PdfDocument| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.force_cmyk_sidecar = true;
+        let image = renderer.render_page(doc, 0).expect("synthetic page renders");
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("the sidecar is forced on");
+        (image.data, sidecar.cmyk().to_vec(), sidecar.spot_state().to_vec())
+    };
+    let (rgba, cmyk, spots) = render(&control);
+    assert!(cmyk.iter().any(|&byte| byte != 0), "the control paints a process plane");
+    assert!(spots.iter().any(|&byte| byte != 0), "the control paints a spot plane");
+    let (failed_rgba, failed_cmyk, failed_spots) = render(&failed);
+    assert_eq!(failed_rgba, rgba, "a failed soft mask keeps the pixmap pre-paint");
+    assert_eq!(failed_cmyk, cmyk, "a failed soft mask restores the process plane");
+    assert_eq!(failed_spots, spots, "a failed soft mask restores the spot planes");
+}
+
+/// A page whose isolated soft-masked group paints process and spot colour over a painted page.
+fn soft_masked_group_sidecar_document(mask: &str, with_group: bool) -> PdfDocument {
+    let separation = "/Spot [/Separation /Spot /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
+                      /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>]";
+    let page = if with_group {
+        "0.2 0.4 0.6 0.8 k 0 0 64 64 re f /Spot cs 0.4 scn 0 0 64 64 re f /GS gs /Grp Do"
+    } else {
+        "0.2 0.4 0.6 0.8 k 0 0 64 64 re f /Spot cs 0.4 scn 0 0 64 64 re f"
+    };
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 64 64] /Contents 4 0 R \
+             /Resources << /XObject << /Grp 5 0 R >> \
+             /ExtGState << /GS << /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >> \
+             /ColorSpace << {separation} >> >> >>"
+        ),
+        stream("", page),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 64 64] /Group << /S /Transparency /I true >> \
+                 /Resources << /ColorSpace << {separation} >> >>"
+            ),
+            "0.9 0.1 0.2 0.3 k 20 20 6 12 re f /Spot cs 0.8 scn 26 20 6 12 re f",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 64 64] /Group << /S /Transparency /CS /DeviceGray >>",
+            mask,
+        ),
+    ];
+    document_from_objects(&objects)
+}
+
+#[test]
+fn a_soft_masked_group_keeps_the_parent_planes_outside_its_paint() {
+    let render = |doc: &PdfDocument| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.force_cmyk_sidecar = true;
+        renderer.render_page(doc, 0).expect("synthetic page renders");
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("the sidecar is forced on");
+        (sidecar.cmyk().to_vec(), sidecar.spot_state().to_vec())
+    };
+    let control = render(&soft_masked_group_sidecar_document("0.5 g 0 0 64 64 re f", false));
+    let identity = render(&soft_masked_group_sidecar_document("1 g 0 0 64 64 re f", true));
+    let masked = render(&soft_masked_group_sidecar_document("0.5 g 0 0 64 64 re f", true));
+    let pixels = 64 * 64;
+    let changed: Vec<usize> = (0..pixels)
+        .filter(|&pixel| {
+            identity.0[pixel * 4..pixel * 4 + 4] != control.0[pixel * 4..pixel * 4 + 4]
+                || identity.1[pixel] != control.1[pixel]
+        })
+        .collect();
+    assert!(!changed.is_empty(), "the group paints process and spot colour");
+    for pixel in 0..pixels {
+        if !changed.contains(&pixel) {
+            assert_eq!(
+                masked.0[pixel * 4..pixel * 4 + 4],
+                control.0[pixel * 4..pixel * 4 + 4],
+                "pixel {pixel}: the process plane outside the group must equal its pre-group bytes"
+            );
+            assert_eq!(
+                masked.1[pixel], control.1[pixel],
+                "pixel {pixel}: the spot planes outside the group must equal their pre-group bytes"
+            );
+        }
+    }
+    assert!(
+        changed
+            .iter()
+            .any(|&pixel| masked.0[pixel * 4..pixel * 4 + 4] != identity.0[pixel * 4..pixel * 4 + 4]),
+        "the soft mask must attenuate the group's process paint"
+    );
+    assert!(
+        changed.iter().any(|&pixel| masked.1[pixel] != identity.1[pixel]),
+        "the soft mask must attenuate the group's spot paint"
+    );
+}
+
+#[test]
+fn a_region_snapshot_reserves_only_its_rectangle() {
+    let source = vec![0u8; 64 * 64 * 4];
+    let rect = PixelRect {
+        left: 3,
+        top: 5,
+        right: 7,
+        bottom: 9,
+    };
+    let snapshot = RgbaSnapshot::of(&source, (64, 64), Some(rect));
+    assert_eq!(snapshot.byte_len(), 4 * 4 * 4);
+    assert!(
+        snapshot.capacity() <= snapshot.byte_len() * 4,
+        "a {}-pixel snapshot reserved {} bytes for a {} byte rectangle",
+        rect.area(),
+        snapshot.capacity(),
+        snapshot.byte_len()
+    );
+}
+
+#[test]
+fn a_soft_masked_inline_image_stencil_keeps_the_whole_process_plane() {
+    let doc = paint_document_with_mask(
+        "/GS gs 0 0 0 1 k q 64 0 0 64 0 0 cm \
+         BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q",
+        "/SMask << /Type /Mask /S /Luminosity /G 6 0 R >> /ca 0.7",
+        "",
+        false,
+        "0 g 0 0 64 64 re f",
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.force_cmyk_sidecar = true;
+    renderer.render_page(&doc, 0).expect("synthetic page renders");
+    let sidecar = renderer.cmyk_sidecar.as_ref().expect("the sidecar is forced on");
+    assert!(
+        sidecar.cmyk().iter().all(|&byte| byte == 0),
+        "a zero-value soft mask must return the stencil's process write to its pre-paint plane"
+    );
+}

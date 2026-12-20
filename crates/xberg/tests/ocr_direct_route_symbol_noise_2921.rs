@@ -53,8 +53,11 @@ impl OcrBackend for ScriptedBackend {
         document.tables = self.tables.clone();
         Ok(document)
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 
@@ -88,7 +91,6 @@ fn real_page() -> String {
 fn table() -> Table {
     Table {
         cells: vec![vec!["a".into(), "b".into()], vec!["1".into(), "2".into()]],
-        markdown: "| a | b |\n|---|---|\n| 1 | 2 |".into(),
         page_number: 1,
         ..Default::default()
     }
@@ -125,7 +127,7 @@ async fn run_with_quality(
     let _guard = Unregister(name);
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
         output_format: OutputFormat::Plain,
         result_format,
         pages: Some(PageConfig {

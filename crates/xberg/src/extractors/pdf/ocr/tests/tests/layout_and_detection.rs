@@ -43,8 +43,11 @@ async fn test_formulas_accumulated_and_renumbered_per_page() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -864,7 +867,7 @@ fn should_keep_ocr_page_tables_when_page_is_replaced_by_ocr() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 1, "the OCR'd page's table must survive the merge");
-    assert_eq!(doc.tables[0].markdown, "| a | b |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| a | b |\n| --- | --- |\n");
     assert_eq!(doc.tables[0].page_number, 2);
 
     let table_indices: Vec<u32> = doc
@@ -924,8 +927,8 @@ fn should_reindex_ocr_page_assets_against_parent_collections() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 2);
-    assert_eq!(doc.tables[0].markdown, "| pre-existing |");
-    assert_eq!(doc.tables[1].markdown, "| a | b |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| pre-existing |\n| --- |\n");
+    assert_eq!(crate::table_to_markdown(&doc.tables[1]), "| a | b |\n| --- | --- |\n");
     assert_eq!(doc.images.len(), 2);
     assert_eq!(doc.images[1].image_index, 1, "merged image must be re-indexed to 1");
     assert_eq!(
@@ -983,7 +986,7 @@ fn should_emit_reference_for_unreferenced_ocr_page_table() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 1);
-    assert_eq!(doc.tables[0].markdown, "| orphan |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| orphan |\n| --- |\n");
     let table_indices: Vec<u32> = doc
         .elements
         .iter()
@@ -1076,7 +1079,10 @@ fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     .expect("a backend result with tables must produce a page document");
 
     assert_eq!(page_doc.tables.len(), 1, "backend table must be kept");
-    assert_eq!(page_doc.tables[0].markdown, "| x | y |");
+    assert_eq!(
+        crate::table_to_markdown(&page_doc.tables[0]),
+        "| x | y |\n| --- | --- |\n"
+    );
     assert_eq!(page_doc.tables[0].page_number, 3, "table renumbered onto its page");
     let elements = page_doc
         .prebuilt_ocr_elements
@@ -1315,14 +1321,14 @@ fn assembled_page_scale_takes_the_page_own_size() {
     let rasters = [Some((1700, 2200)), Some((1000, 500))];
     let sizes = [(612.0_f32, 792.0_f32), (200.0, 250.0)];
 
-    let letter = assembled_page_scale(1, false, 0, &rasters, |index| sizes[index]).expect("page 1 scales");
+    let letter = assembled_page_scale(1, false, 0, &rasters, |index| Some(sizes[index])).expect("page 1 scales");
     assert!((letter.0 - 612.0 / 1700.0).abs() < 1e-9, "x factor {letter:?}");
     assert!((letter.1 - 792.0 / 2200.0).abs() < 1e-9, "y factor {letter:?}");
 
-    let second = assembled_page_scale(2, false, 0, &rasters, |index| sizes[index]).expect("page 2 scales");
+    let second = assembled_page_scale(2, false, 0, &rasters, |index| Some(sizes[index])).expect("page 2 scales");
     assert_eq!(second, (0.2, 0.5), "each page uses its own size and raster");
 
-    let offset = assembled_page_scale(3, false, 2, &rasters, |index| sizes[index]).expect("offset page scales");
+    let offset = assembled_page_scale(3, false, 2, &rasters, |index| Some(sizes[index])).expect("offset page scales");
     assert_eq!(offset, letter, "the run's page offset maps page 3 to index 0");
 }
 
@@ -1350,7 +1356,7 @@ fn assembled_page_scale_leaves_a_page_already_in_points_alone() {
     let rasters = [Some((1000, 1000)), Some((1000, 1000))];
 
     scale_assembled_ocr_bboxes(&mut doc, |page| {
-        assembled_page_scale(page, page == 1, 0, &rasters, |_| (500.0, 500.0))
+        assembled_page_scale(page, page == 1, 0, &rasters, |_| Some((500.0, 500.0)))
     });
 
     assert_eq!(doc.elements[0].bbox, Some(raw), "page 1 holds points already");
@@ -1375,10 +1381,19 @@ fn assembled_page_scale_skips_an_empty_or_missing_raster() {
 
     let rasters = [Some((0, 800)), Some((600, 0)), None];
     for page in 1..=3 {
-        assert_eq!(assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0)), None);
+        assert_eq!(
+            assembled_page_scale(page, false, 0, &rasters, |_| Some((612.0, 792.0))),
+            None
+        );
     }
-    assert_eq!(assembled_page_scale(9, false, 0, &rasters, |_| (612.0, 792.0)), None);
-    assert_eq!(assembled_page_scale(1, false, 1, &rasters, |_| (612.0, 792.0)), None);
+    assert_eq!(
+        assembled_page_scale(9, false, 0, &rasters, |_| Some((612.0, 792.0))),
+        None
+    );
+    assert_eq!(
+        assembled_page_scale(1, false, 1, &rasters, |_| Some((612.0, 792.0))),
+        None
+    );
 
     let raw = BoundingBox {
         x0: 10.0,
@@ -1392,9 +1407,22 @@ fn assembled_page_scale_skips_an_empty_or_missing_raster() {
     element.bbox = Some(raw);
     doc.push_element(element);
     scale_assembled_ocr_bboxes(&mut doc, |page| {
-        assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0))
+        assembled_page_scale(page, false, 0, &rasters, |_| Some((612.0, 792.0)))
     });
     assert_eq!(doc.elements[0].bbox, Some(raw));
+}
+
+/// #4347 — a page whose point size cannot be resolved (no render state, no pre-rendered geometry,
+/// no detached page) keeps its box rather than scaling by a fabricated page size.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_page_scale_skips_a_page_without_a_point_size() {
+    let rasters = [Some((1700, 2200))];
+    assert_eq!(assembled_page_scale(1, false, 0, &rasters, |_| None), None);
+    assert_eq!(
+        assembled_page_scale(1, false, 0, &rasters, |_| Some((0.0, 792.0))),
+        None
+    );
 }
 
 /// #1423 — table bboxes get the full pixel->point conversion *and* the top-left ->

@@ -291,7 +291,7 @@ curl -X POST "http://localhost:8000/extract" \
 | `coordinates=true`                    | Always included when available       | Bounding boxes in element metadata |
 | `languages=["eng"]`                   | `ocr.language="eng"`                 | OCR language                       |
 | `extract_image_block_types=["image"]` | `images.extract_images=true`         | Image extraction                   |
-| `chunking_strategy="by_title"`        | `chunking.max_chars=1000`            | Text chunking (basic)              |
+| `chunking_strategy="by_title"`        | `chunking.max_size=1000`            | Text chunking (basic)              |
 | `embedding_model="..."`               | `chunking.embedding.model="..."`     | Embedding generation               |
 
 ## Migration Checklist
@@ -344,7 +344,7 @@ asyncio.run(main(pdf_bytes))
 ## Performance Tips
 
 1. **Enable Caching**: `use_cache: true` (default) for repeated extractions
-2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `disable_ocr: true`. Searchable PDFs already skip OCR by default (`force_ocr: false`)
+2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `ocr_mode: {"mode": "disabled"}`. Searchable PDFs already skip OCR by default (`{"mode": "auto"}`)
 3. **Limit Page Extraction**: Only enable `pages` if you need per-page content
 4. **Batch Processing**: Send multiple files in single request (up to 10MB total)
 5. **Use Embeddings Wisely**: Enable only for chunked content destined for vector DB

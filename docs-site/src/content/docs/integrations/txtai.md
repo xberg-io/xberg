@@ -58,7 +58,7 @@ from txtai_xberg import XbergPipeline
 from xberg import ChunkingConfig, ExtractionConfig
 
 pipeline = XbergPipeline(
-    config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200)),
+    config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200)),
 )
 documents = pipeline.to_documents(["report.pdf", "notes.docx"])
 

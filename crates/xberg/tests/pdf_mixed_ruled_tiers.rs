@@ -195,7 +195,7 @@ fn should_qualify_exact_strict_and_bordered_fixture_tiers() {
 fn assert_public_tables(grids: &[Grid]) {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
@@ -228,7 +228,7 @@ fn assert_public_tables(grids: &[Grid]) {
         assert!(bbox.x0 < bbox.x1 && bbox.y0 < bbox.y1);
         for text in expected.iter().flatten() {
             assert_eq!(
-                table.markdown.matches(text).count(),
+                xberg::table_to_markdown(table).matches(text).count(),
                 1,
                 "cell appears once in table markdown"
             );
@@ -309,7 +309,7 @@ fn assert_public_columns_preserve_native_header(grid: Grid, detector: TableDetec
     for (format, structure) in cases {
         let config = ExtractionConfig {
             use_cache: false,
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             output_format: format.clone(),
             include_document_structure: structure,
             pdf_options: Some(PdfConfig {
@@ -397,7 +397,7 @@ fn crossed_frame_pdf() -> Vec<u8> {
 fn should_keep_the_outer_columns_of_rules_stopping_short_of_a_crossed_frame() {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,

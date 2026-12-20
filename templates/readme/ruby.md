@@ -143,7 +143,7 @@ document = output.results.first
 
 document.tables.each_with_index do |table, index|
   puts "Table #{index}:"
-  puts table.markdown
+  puts Xberg.table_to_markdown(table)
 end
 ```
 
@@ -176,8 +176,8 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
-    max_chars: 1000,
-    max_overlap: 200
+    max_size: 1000,
+    overlap: 200
   )
 )
 
@@ -248,7 +248,7 @@ puts "Detected languages: #{document.detected_languages}"
 
 - `ExtractionResult` – Envelope with `results`, `errors`, and `summary`.
 - `ExtractedDocument` – Per-document item at `output.results.first` with content, metadata, tables, and chunks.
-- `Table` – Table with `cells`, `markdown`, and `page_number`.
+- `Table` – Table with `cells`, `has_header`, `cell_annotations`, and `page_number`.
 - `Metadata` – Typed document metadata.
 
 ## System Requirements

@@ -13,7 +13,6 @@ fn test_mcp_basic_config_json_matches_rust_core() {
     let rust_config = ExtractionConfig {
         use_cache: true,
         enable_quality_processing: true,
-        force_ocr: false,
         output_format: OutputFormat::Plain,
         result_format: xberg::types::ResultFormat::Unified,
         ..Default::default()
@@ -42,9 +41,14 @@ fn test_mcp_basic_config_json_matches_rust_core() {
         "MCP enable_quality_processing must match Rust core"
     );
     assert_eq!(
-        rust_json.get("force_ocr"),
-        mcp_serialized.get("force_ocr"),
-        "MCP force_ocr must match Rust core"
+        rust_json.get("ocr_mode"),
+        mcp_serialized.get("ocr_mode"),
+        "MCP ocr_mode must match Rust core"
+    );
+    assert_eq!(
+        mcp_serialized.get("ocr_mode"),
+        Some(&json!({"mode": "auto"})),
+        "a 1.x force_ocr=false reads as the automatic mode"
     );
     assert_eq!(
         rust_json.get("output_format"),
@@ -65,7 +69,7 @@ fn test_mcp_ocr_config_nested_matches_rust_core() {
     let config: ExtractionConfig = serde_json::from_value(mcp_json).expect("Failed to deserialize OCR config");
 
     assert!(config.ocr.is_some(), "OCR config should be present");
-    assert!(config.force_ocr, "force_ocr should be true");
+    assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
 
     if let Some(ocr) = &config.ocr {
         assert_eq!(ocr.backend, "tesseract", "OCR backend should be tesseract");
@@ -89,7 +93,7 @@ fn test_mcp_chunking_config_nested_matches_rust_core() {
     assert!(config.chunking.is_some(), "Chunking config should be present");
 
     if let Some(chunking) = &config.chunking {
-        assert_eq!(chunking.max_characters, 500, "max_chars should be 500");
+        assert_eq!(chunking.max_size, 500, "max_chars should be 500");
         assert_eq!(chunking.overlap, 50, "max_overlap should be 50");
     }
 
@@ -127,7 +131,7 @@ fn test_mcp_full_config_preserves_all_fields() {
         config.enable_quality_processing,
         "enable_quality_processing should be true"
     );
-    assert!(config.force_ocr, "force_ocr should be true");
+    assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
     assert_eq!(
         config.max_concurrent_extractions,
         Some(8),
@@ -143,10 +147,11 @@ fn test_mcp_full_config_preserves_all_fields() {
         "use_cache should survive roundtrip"
     );
     assert_eq!(
-        roundtrip_json.get("force_ocr"),
-        full_config_json.get("force_ocr"),
-        "force_ocr should survive roundtrip"
+        roundtrip_json.get("ocr_mode"),
+        Some(&json!({"mode": "force"})),
+        "a 1.x force_ocr=true is written as the force mode"
     );
+    assert_eq!(roundtrip_json.get("force_ocr"), None, "the 1.x key is not written back");
     assert_eq!(
         roundtrip_json.get("max_concurrent_extractions"),
         full_config_json.get("max_concurrent_extractions"),
@@ -174,9 +179,14 @@ fn test_mcp_default_config_matches_rust_core_defaults() {
         "enable_quality_processing default should match"
     );
     assert_eq!(
-        mcp_json_serialized.get("force_ocr"),
-        rust_json.get("force_ocr"),
-        "force_ocr default should match"
+        mcp_json_serialized.get("ocr_mode"),
+        rust_json.get("ocr_mode"),
+        "ocr_mode default should match"
+    );
+    assert_eq!(
+        mcp_json_serialized.get("ocr_mode"),
+        Some(&json!({"mode": "auto"})),
+        "the default OCR mode is automatic"
     );
     assert_eq!(
         mcp_json_serialized.get("result_format"),
@@ -236,7 +246,7 @@ fn test_mcp_partial_override_preserves_defaults() {
 
     let config: ExtractionConfig = serde_json::from_value(partial_json).expect("Failed to deserialize partial config");
 
-    assert!(config.force_ocr, "force_ocr override should be applied");
+    assert!(config.ocr_mode.forces_all(), "force_ocr override should be applied");
 
     assert!(config.use_cache, "use_cache should retain default when not overridden");
     assert!(
@@ -284,5 +294,5 @@ fn test_mcp_config_json_keys_case_sensitive() {
         serde_json::from_value(lowercase_json).expect("Failed to deserialize lowercase config");
 
     assert!(config.use_cache, "use_cache should be true");
-    assert!(!config.force_ocr, "force_ocr should be false");
+    assert!(!config.ocr_mode.forces_all(), "force_ocr should be false");
 }

@@ -1470,6 +1470,9 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
     }
+    if first_numeric_row >= MAX_MERGED_HEADER_ROWS && starts_with_label_row(table) && second_row_is_body_shaped(table) {
+        return 1;
+    }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
@@ -1534,6 +1537,71 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
                 >= required
         })
         .unwrap_or(first_numeric_row)
+}
+
+/// Fewest later rows that must share the second row's filled cells for it to read as a body row.
+const BODY_SHAPE_MIN_REPEATS: usize = 3;
+
+/// Whether the row under a label header is a body row the digit count misses: it holds a
+/// digit, leaves blank a column the header labels, is no parenthesized unit line, and at least
+/// [`BODY_SHAPE_MIN_REPEATS`] later rows fill exactly its cells. A ledger opens a page with a date
+/// group row (`02 Jan 2026` alone in the first column) or with a transaction whose description has
+/// no digit (`CARD PAYMENT | 59,887.81 | | 7,135,500.74`); both fall short of
+/// [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the header, though the same shapes
+/// recur down the table. A second header line fills every labelled column (`Account | Note | 2025
+/// | 2024` under `| | Group | Group`), or labels its columns with years alone (`name | 2025 | |
+/// 2026` under `Account | Opening | Movement | Closing`). ~keep
+fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
+    let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
+    let Some(second) = table.get(1) else {
+        return false;
+    };
+    let shape = filled(second);
+    let leaves_a_labelled_cell_blank = table[0]
+        .iter()
+        .zip(second)
+        .any(|(label, cell)| !label.trim().is_empty() && cell.trim().is_empty());
+    digit_cell_count(second) > 0
+        && leaves_a_labelled_cell_blank
+        && !digit_cells_are_bare_years(second)
+        && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
+        && table
+            .iter()
+            .skip(2)
+            .filter(|row| filled(row) == shape)
+            .take(BODY_SHAPE_MIN_REPEATS)
+            .count()
+            == BODY_SHAPE_MIN_REPEATS
+}
+
+/// Whether the cells of `row` with a digit are two or more four-digit years that repeat or run
+/// one year apart, as header lines label their columns `2025 | 2026` or `Actual 2025 | Budget 2025`
+/// with the years alone. A ledger row of whole amounts (`Rent | 2000 | | 2005`) can look like years
+/// one by one, but rarely like a run of adjacent years. ~keep
+fn digit_cells_are_bare_years(row: &[String]) -> bool {
+    let mut years = Vec::new();
+    for cell in row.iter().map(|cell| cell.trim()).filter(|cell| cell_has_digit(cell)) {
+        let is_year = cell.len() == 4
+            && cell.bytes().all(|byte| byte.is_ascii_digit())
+            && (cell.starts_with("19") || cell.starts_with("20"));
+        match cell.parse::<u16>() {
+            Ok(year) if is_year => years.push(year),
+            _ => return false,
+        }
+    }
+    years.sort_unstable();
+    years.len() >= 2 && years.windows(2).all(|pair| pair[1] - pair[0] <= 1)
+}
+
+/// Whether the first row holds two or more labels and no digit. Unlike
+/// [`starts_with_complete_label_row`] it may leave a cell blank: over a description split across
+/// columns by a long reference number (`REVERSAL | 7893490581 TRANSACTION | UNSUCCESSFUL`) the
+/// header has nothing above the split-off part, and the row under it is still judged by its own
+/// shape ([`second_row_is_body_shaped`]). ~keep
+fn starts_with_label_row(table: &[Vec<String>]) -> bool {
+    table
+        .first()
+        .is_some_and(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2 && digit_cell_count(row) == 0)
 }
 
 /// Whether the first row labels every column and holds no digit, as a column header row does.
@@ -2526,6 +2594,51 @@ pub(crate) fn is_well_formed_definition_grid(
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
+/// Fewest values each column of an exclusive value pair must hold.
+const EXCLUSIVE_VALUE_PAIR_MIN_VALUES: usize = 2;
+
+/// How many data rows fill exactly one column of an exclusive value pair.
+///
+/// A ledger sets each amount under `Debit` or under `Credit`, never both, so every transaction row
+/// leaves one of the two blank; with its date group rows that share alone can pass the empty-cell
+/// limit. Two adjacent columns after the first whose cells are all values, each holding at least
+/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], never both filled in one row, and headed by two different
+/// labels, are one amount split by its sign: the blank beside each amount is not a missing cell.
+/// One amount column split by its values' widths leaves a header cell blank. ~keep
+pub(crate) fn exclusive_value_pair_fills(header: &[String], data_rows: &[Vec<String>], columns: usize) -> usize {
+    let mut fills = 0;
+    let mut column = 1;
+    while column + 1 < columns {
+        let cells = |index: usize| {
+            data_rows
+                .iter()
+                .map(move |row| row.get(index).map_or("", |cell| cell.trim()))
+        };
+        let values = |index: usize| cells(index).filter(|cell| !cell.is_empty()).count();
+        let exclusive = cells(column)
+            .zip(cells(column + 1))
+            .all(|(left, right)| left.is_empty() || right.is_empty());
+        let all_values = [column, column + 1]
+            .iter()
+            .all(|&index| cells(index).all(|cell| cell.is_empty() || crate::table_core::text_is_value(cell)));
+        let label = |index: usize| header.get(index).map_or("", |cell| cell.trim());
+        let labelled_apart =
+            !label(column).is_empty() && !label(column + 1).is_empty() && label(column) != label(column + 1);
+        if exclusive
+            && all_values
+            && labelled_apart
+            && values(column) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+            && values(column + 1) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+        {
+            fills += values(column) + values(column + 1);
+            column += 2;
+        } else {
+            column += 1;
+        }
+    }
+    fills
+}
+
 fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: bool, definition_grid: bool) -> bool {
     if grid.len() < 2 {
         tracing::debug!(
@@ -2563,17 +2676,20 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
     let max_cols = grid.iter().map(|r| r.len()).max().unwrap_or(0);
     let total_cells = grid.len() * max_cols;
     if total_cells > 0 {
-        let empty_cells = grid.len() * max_cols
+        let paired_fills = exclusive_value_pair_fills(&grid[0], data_rows, max_cols);
+        let empty_cells = (grid.len() * max_cols
             - grid
                 .iter()
                 .flat_map(|row| row.iter())
                 .filter(|cell| !cell.trim().is_empty())
-                .count();
+                .count())
+        .saturating_sub(paired_fills);
         if !record_table && empty_cells * 100 > total_cells * max_empty_cell_percent {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "empty_cell_share",
                 empty_cells,
+                paired_fills,
                 total_cells,
                 limit_percent = max_empty_cell_percent,
                 rows = grid.len(),
@@ -3714,6 +3830,13 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "pdf")]
+    fn string_grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    #[cfg(feature = "pdf")]
     fn make_seg(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
             text: text.to_string(),
@@ -4329,6 +4452,61 @@ mod tests {
 
         assert_eq!(find_data_start(&table, true), 2);
         assert_eq!(find_data_start(&table, false), 2);
+    }
+
+    #[test]
+    fn ledger_group_row_under_the_header_is_body() {
+        let table = string_grid(&[
+            &["Narration", "Debit", "Credit", "Balance"],
+            &["02 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI AJALA/PAYMENT/1082988018", "", "191,199.00", "574,232.00"],
+            &["03 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI MBA/PAYMENT/2040572773", "", "61,008.00", "635,240.00"],
+            &["04 Jan 2026", "", "", ""],
+            &["ATM WDL 62144121", "35,789.00", "", "599,451.00"],
+            &["05 Jan 2026", "", "", ""],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn ledger_transaction_without_digits_in_its_description_is_body() {
+        let table = string_grid(&[
+            &["Narration", "Debit", "Credit", "Balance"],
+            &["CARD PAYMENT PALM MART LAGOS NG", "59,887.81", "", "7,135,500.74"],
+            &["WEB PURCHASE BAOBAB FUELS 0260702369", "14,465.71", "", "7,121,035.03"],
+            &["CARD PAYMENT SUNRISE PHARMACY", "52,753.00", "", "7,068,282.03"],
+            &["INWARD TRANSFER", "", "65,797.91", "7,134,079.94"],
+            &["POS PURCHASE GINGER KITCHEN", "20,000.00", "", "7,114,079.94"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn second_header_line_of_bare_years_joins_the_header() {
+        let table = string_grid(&[
+            &["Account", "Opening", "Movement", "Closing"],
+            &["name", "2025", "", "2026"],
+            &["Cash 1001", "1200", "", "1500"],
+            &["Receivables 1100", "4000", "", "3750"],
+            &["Inventory 1200", "2100", "", "2200"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 2);
+    }
+
+    #[test]
+    fn ledger_row_of_whole_amounts_is_not_a_year_header() {
+        for balance in ["2050", "2005"] {
+            let table = string_grid(&[
+                &["Narration", "Debit", "Credit", "Balance"],
+                &["Rent", "2000", "", balance],
+                &["Invoice 123", "100", "", "1950"],
+                &["Power", "150", "", "1800"],
+                &["Water", "100", "", "1700"],
+                &["Refund", "", "300", "2000"],
+            ]);
+            assert_eq!(find_data_start(&table, true), 1, "{balance}");
+        }
     }
 
     #[test]
@@ -5432,6 +5610,53 @@ mod tests {
     fn test_well_formed_rejects_single_column() {
         let grid = vec![vec!["Header".into()], vec!["Row 1".into()], vec!["Row 2".into()]];
         assert!(!is_well_formed_table(&grid), "Single-column grid should be rejected");
+    }
+
+    #[test]
+    fn debit_credit_pair_fills_count_the_amount_beside_each_blank() {
+        let data = string_grid(&[
+            &["02 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI AJALA", "", "191,199.00", "574,232.00"],
+            &["POS/ORBIT ELECTRONICS", "41,934.65", "", "532,297.35"],
+            &["ATM WDL 62144121", "35,789.00", "", "496,508.35"],
+            &["03 Jan 2026", "", "", ""],
+            &["TRANSFER FROM BOLA LAWAL", "", "105,329.82", "601,838.17"],
+        ]);
+        let header = string_grid(&[&["Narration", "Debit", "Credit", "Balance"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 4);
+    }
+
+    /// One amount column split in two by the widths of its values leaves the second half without a
+    /// header, so its blanks still count against the grid.
+    #[test]
+    fn amount_column_split_under_one_label_is_not_a_value_pair() {
+        let data = string_grid(&[
+            &["Postage", "", "35.00", ""],
+            &["Rent", "191,199.00", "", ""],
+            &["Stationery", "", "12.40", ""],
+            &["Equipment", "41,934.65", "", ""],
+        ]);
+        let header = string_grid(&[&["Item", "Amount", "", "Note"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 0);
+    }
+
+    #[test]
+    fn value_pair_filled_together_or_holding_words_is_not_exclusive() {
+        let both = string_grid(&[
+            &["Widget", "4", "2.50", "10.00"],
+            &["Gadget", "", "3.00", "3.00"],
+            &["Sprocket", "2", "", "8.00"],
+            &["Bolt", "6", "", "1.20"],
+        ]);
+        let header = string_grid(&[&["Item", "Qty", "Price", "Total"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &both, 4), 0);
+        let words = string_grid(&[
+            &["Alpha", "12", "", "x"],
+            &["Beta", "", "see note", "y"],
+            &["Gamma", "7", "", "z"],
+            &["Delta", "", "14", "w"],
+        ]);
+        assert_eq!(exclusive_value_pair_fills(&header, &words, 4), 0);
     }
 
     #[test]

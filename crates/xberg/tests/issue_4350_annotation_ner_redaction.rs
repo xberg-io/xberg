@@ -16,10 +16,22 @@ use xberg::{ExtractionConfig, LlmConfig};
 
 const NAME: &str = "Zarnak Quorlim";
 
-fn make_note_pdf(body: &str, note: &str) -> Vec<u8> {
-    let content = format!("BT /F1 12 Tf 72 700 Td ({body}) Tj ET");
+/// Escape text for a PDF literal string.
+fn pdf_literal(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+        .replace('\n', "\\n")
+}
+
+fn make_note_pdf_with_author(body: &str, author: &str, note: &str) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 700 Td ({}) Tj ET", pdf_literal(body));
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
-    let annotation = format!("<< /Type /Annot /Subtype /Text /Rect [72 650 92 670] /T ({NAME}) /Contents ({note}) >>");
+    let annotation = format!(
+        "<< /Type /Annot /Subtype /Text /Rect [72 650 92 670] /T ({}) /Contents ({}) >>",
+        pdf_literal(author),
+        pdf_literal(note)
+    );
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -46,6 +58,10 @@ fn make_note_pdf(body: &str, note: &str) -> Vec<u8> {
     pdf
 }
 
+fn make_note_pdf(body: &str, note: &str) -> Vec<u8> {
+    make_note_pdf_with_author(body, NAME, note)
+}
+
 fn completion(entities: serde_json::Value) -> ResponseTemplate {
     let entities = json!({ "entities": entities }).to_string();
     ResponseTemplate::new(200).set_body_json(json!({
@@ -54,6 +70,16 @@ fn completion(entities: serde_json::Value) -> ResponseTemplate {
             "finish_reason": "stop" }],
         "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
     }))
+}
+
+/// A provider that reports one mention with the given category for every request.
+async fn start_mention_server(mention: &str, category: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(completion(json!([{ "text": mention, "category": category }])))
+        .mount(&server)
+        .await;
+    server
 }
 
 /// A provider that reports `NAME` as a person, except for a request holding `not_a_person_in`.
@@ -134,4 +160,46 @@ fn ner_redaction_reads_an_annotation_whose_text_content_also_holds() {
     let annotations = result.annotations.expect("annotations must still be returned");
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
+}
+
+/// #4593: the annotation text joins fields with a line break, so an NER mention that spans an
+/// annotation's author and note fields is cut at that break and both parts are redacted in
+/// the returned fields. The engine must call `split_at_field_breaks` for this to happen.
+#[test]
+fn ner_redaction_cuts_a_mention_spanning_two_annotation_fields_at_the_field_break() {
+    const MENTION: &str = "Zarnak\nQuorlim";
+    let runtime = tokio::runtime::Runtime::new().expect("runtime for the mock provider");
+    let server = runtime.block_on(start_mention_server(MENTION, "person"));
+    let pdf = make_note_pdf_with_author(
+        "Apply online at the town portal.",
+        "Zarnak",
+        "Quorlim handles the application.",
+    );
+
+    let result = redact_with_ner(server.uri(), &pdf);
+
+    let annotations = result.annotations.expect("annotations must still be returned");
+    assert_eq!(annotations.len(), 1, "{annotations:?}");
+    assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
+    assert_eq!(
+        annotations[0].content.as_deref(),
+        Some("[REDACTED] handles the application.")
+    );
+}
+
+/// #4593 control: a line break inside one annotation field is not a field break, so a mention
+/// containing it stays one entity and the field is redacted as a whole.
+#[test]
+fn ner_redaction_keeps_a_mention_with_a_line_break_inside_one_annotation_field_whole() {
+    const MENTION: &str = "Bank of\nAmerica";
+    let runtime = tokio::runtime::Runtime::new().expect("runtime for the mock provider");
+    let server = runtime.block_on(start_mention_server(MENTION, "organization"));
+    let pdf = make_note_pdf_with_author("Apply online at the town portal.", MENTION, "Loan file.");
+
+    let result = redact_with_ner(server.uri(), &pdf);
+
+    let annotations = result.annotations.expect("annotations must still be returned");
+    assert_eq!(annotations.len(), 1, "{annotations:?}");
+    assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
+    assert_eq!(annotations[0].content.as_deref(), Some("Loan file."));
 }

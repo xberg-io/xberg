@@ -48,16 +48,29 @@ fn reads_deskewed_raster(backend: &str) -> bool {
     matches!(backend, "paddle-ocr" | "paddleocr" | "sceptre")
 }
 
+/// The pipeline the extraction route actually runs: the synthesized one when PDF OCR routing
+/// builds it, else only an explicit pipeline when the PDF feature is absent.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipelineConfig> {
+    config.effective_pipeline()
+}
+
+#[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
+fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipelineConfig> {
+    config.pipeline.clone()
+}
+
 /// Refuses a PDF extraction that asks PaddleOCR or Sceptre to deskew. The PDF route maps
 /// boxes back to the page frame, margins and points, and knows only the quarter-turn it
 /// applied, not the leveling angle, so the boxes would land off the text.
 pub(crate) fn reject_for_pdf(config: &OcrConfig) -> crate::Result<()> {
-    let stage_requests = config.pipeline.as_ref().is_some_and(|pipeline| {
-        pipeline.stages.iter().any(|stage| {
+    let requests_deskew = match route_pipeline(config) {
+        Some(pipeline) => pipeline.stages.iter().any(|stage| {
             reads_deskewed_raster(&stage.backend) && options_request_deskew(stage.backend_options.as_ref())
-        })
-    });
-    if (reads_deskewed_raster(&config.backend) && requested(config)) || stage_requests {
+        }),
+        None => reads_deskewed_raster(&config.backend) && requested(config),
+    };
+    if requests_deskew {
         return Err(crate::XbergError::validation(
             "ocr.backend_options.deskew is not supported for PDF input: the boxes would stay in the leveled \
              page frame. Use it on image input, or remove the option for PDFs"
@@ -254,6 +267,23 @@ mod tests {
     }
 
     #[test]
+    fn refuses_an_estimate_when_the_unrotated_profile_is_as_sharp_as_the_best() {
+        let ink = ink_lines(12, 20, 0.75);
+        let level = profile_sharpness(&ink, 0.0);
+        let tilted = profile_sharpness(&ink, -0.75);
+
+        assert!(
+            tilted >= level,
+            "the tilted profile must be at least as sharp: {tilted} < {level}"
+        );
+        assert!(
+            tilted < level * MIN_PROFILE_GAIN,
+            "the gain guard must reject this tilt"
+        );
+        assert_eq!(correction_angle_of_ink(&ink), None);
+    }
+
+    #[test]
     fn estimates_to_the_fine_step_not_the_coarse_one() {
         for skew in [1.4_f32, -2.1, 3.6] {
             let angle = correction_angle_of_ink(&ink_lines(10, 900, skew)).expect("a skewed page has an angle");
@@ -347,6 +377,43 @@ mod tests {
         assert!(reject_for_pdf(&config("paddle-ocr", false)).is_ok());
         assert!(reject_for_pdf(&config("tesseract", true)).is_ok());
         assert!(reject_for_pdf(&staged).is_err());
+    }
+
+    #[test]
+    fn pdf_input_refuses_deskew_for_the_paddleocr_alias() {
+        let config = OcrConfig {
+            backend: "paddleocr".to_string(),
+            backend_options: Some(serde_json::json!({ "deskew": true })),
+            ..OcrConfig::default()
+        };
+
+        assert!(reject_for_pdf(&config).is_err());
+    }
+
+    #[test]
+    fn pdf_input_refuses_a_paddle_ocr_stage_under_a_tesseract_top_level_backend() {
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "tesseract",
+            "pipeline": { "stages": [
+                { "backend": "paddle-ocr", "priority": 100, "backend_options": { "deskew": true } }
+            ]}
+        }))
+        .unwrap();
+
+        assert!(reject_for_pdf(&config).is_err());
+    }
+
+    #[test]
+    fn pdf_input_ignores_deskew_on_a_stage_that_does_not_read_the_raster() {
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "tesseract",
+            "pipeline": { "stages": [
+                { "backend": "tesseract", "priority": 100, "backend_options": { "deskew": true } }
+            ]}
+        }))
+        .unwrap();
+
+        assert!(reject_for_pdf(&config).is_ok());
     }
 
     #[test]

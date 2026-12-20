@@ -214,17 +214,16 @@ fn build_csv_table_and_metadata(rows: FlatRows, delimiter: char) -> (Table, CsvM
     let has_header = detect_header(&rows);
     let column_types = infer_column_types(&rows, has_header);
 
-    let markdown = build_markdown_table(&rows, has_header);
     let content_text = render_plain_text(&rows);
     let cells = rows.into_rows();
     let columns = has_header.then(|| cells.first().cloned()).flatten();
 
     let table = Table {
         cells,
-        markdown,
         page_number: 1,
         bounding_box: None,
         columns,
+        has_header,
         ..Default::default()
     };
 
@@ -681,6 +680,7 @@ fn render_plain_text(rows: &impl CsvRows) -> String {
 }
 
 /// Build a Markdown table from parsed rows.
+#[cfg(test)]
 fn build_markdown_table(rows: &impl CsvRows, has_header: bool) -> String {
     if rows.row_count() == 0 {
         return String::new();

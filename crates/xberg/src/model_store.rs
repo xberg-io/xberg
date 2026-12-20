@@ -310,6 +310,8 @@ mod tests {
         let file = root.path().join("models--o--r/snapshots/abc/model.onnx");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, payload).unwrap();
+        set_directory_modes(root.path(), 0o755);
+        set_mode(&file, 0o644);
         (root, file)
     }
 
@@ -354,6 +356,15 @@ mod tests {
         seal_model_store(root.path()).unwrap();
 
         assert!(vouches(&file, &sha(b"other"), &roots(&root), runtime_trust()).is_none());
+    }
+
+    #[test]
+    fn a_group_writable_directory_is_not_trusted() {
+        let (root, file) = store(b"weights");
+        seal_model_store(root.path()).unwrap();
+        set_directory_modes(&root.path().join("models--o--r"), 0o775);
+
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
