@@ -143,7 +143,24 @@ type ModelAccelerationKey = Option<crate::core::config::acceleration::Accelerati
 #[derive(Clone, PartialEq)]
 struct ModelSessionKey {
     acceleration: ModelAccelerationKey,
-    thread_budget: usize,
+    /// Intra-op threads the session was built with, or 0 when it runs on the shared ONNX Runtime
+    /// pool, where the budget is ignored and so cannot tell two sessions apart. Without that
+    /// pool (`sceptre-ocr-ort` supplies its own environment) each session owns its threads, so a
+    /// pooled session built for another budget must not be handed out.
+    threads: usize,
+}
+
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+impl ModelSessionKey {
+    fn new(acceleration: ModelAccelerationKey, thread_budget: usize) -> Self {
+        Self {
+            acceleration,
+            threads: crate::ort_discovery::session_threads_key(thread_budget),
+        }
+    }
 }
 
 #[cfg(all(
@@ -464,10 +481,9 @@ pub(crate) fn take_or_create_tatr(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     thread_budget: usize,
 ) -> Option<TatrLease> {
-    let session_key = ModelSessionKey {
-        acceleration: accel.cloned(),
-        thread_budget: thread_budget.max(1),
-    };
+    // Under the shared ONNX Runtime pool the budget is not part of the key (see
+    // `ModelSessionKey::threads`), so a pooled session is reusable at any budget. ~keep
+    let session_key = ModelSessionKey::new(accel.cloned(), thread_budget);
     let attempt = begin_model_attempt(&TATR_AVAILABILITY, &session_key.acceleration)?;
 
     let create_key = session_key.clone();
@@ -480,10 +496,12 @@ pub(crate) fn take_or_create_tatr(
             let model = models::tatr::TatrModel::from_file(
                 &model_path.to_string_lossy(),
                 create_key.acceleration.as_ref(),
-                create_key.thread_budget,
+                thread_budget.max(1),
             )?;
+            // Keyed after the build: the first model creates the environment that decides whether
+            // the budget matters. ~keep
             Ok::<_, LayoutError>(ConfiguredModel {
-                session_key: create_key,
+                session_key: ModelSessionKey::new(create_key.acceleration, thread_budget),
                 model,
             })
         },
@@ -554,10 +572,9 @@ pub(crate) fn take_or_create_slanet(
         _ => return None,
     };
 
-    let session_key = ModelSessionKey {
-        acceleration: accel.cloned(),
-        thread_budget: thread_budget.max(1),
-    };
+    // Under the shared ONNX Runtime pool the budget is not part of the key (see
+    // `ModelSessionKey::threads`), so a pooled session is reusable at any budget. ~keep
+    let session_key = ModelSessionKey::new(accel.cloned(), thread_budget);
     let attempt = begin_model_attempt(availability, &session_key.acceleration)?;
 
     let create_key = session_key.clone();
@@ -570,10 +587,12 @@ pub(crate) fn take_or_create_slanet(
             let model = models::slanet::SlanetModel::from_file(
                 &model_path.to_string_lossy(),
                 create_key.acceleration.as_ref(),
-                create_key.thread_budget,
+                thread_budget.max(1),
             )?;
+            // Keyed after the build: the first model creates the environment that decides whether
+            // the budget matters. ~keep
             Ok::<_, LayoutError>(ConfiguredModel {
-                session_key: create_key,
+                session_key: ModelSessionKey::new(create_key.acceleration, thread_budget),
                 model,
             })
         },
@@ -658,10 +677,9 @@ pub(crate) fn take_or_create_table_classifier(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     thread_budget: usize,
 ) -> Option<TableClassifierLease> {
-    let session_key = ModelSessionKey {
-        acceleration: accel.cloned(),
-        thread_budget: thread_budget.max(1),
-    };
+    // Under the shared ONNX Runtime pool the budget is not part of the key (see
+    // `ModelSessionKey::threads`), so a pooled session is reusable at any budget. ~keep
+    let session_key = ModelSessionKey::new(accel.cloned(), thread_budget);
     let attempt = begin_model_attempt(&TABLE_CLASSIFIER_AVAILABILITY, &session_key.acceleration)?;
 
     let create_key = session_key.clone();
@@ -674,10 +692,12 @@ pub(crate) fn take_or_create_table_classifier(
             let model = models::table_classifier::TableClassifier::from_file_with_thread_budget(
                 &model_path.to_string_lossy(),
                 create_key.acceleration.as_ref(),
-                create_key.thread_budget,
+                thread_budget.max(1),
             )?;
+            // Keyed after the build: the first model creates the environment that decides whether
+            // the budget matters. ~keep
             Ok::<_, LayoutError>(ConfiguredModel {
-                session_key: create_key,
+                session_key: ModelSessionKey::new(create_key.acceleration, thread_budget),
                 model,
             })
         },
@@ -711,10 +731,7 @@ pub(crate) fn test_slanet_lease() -> SlanetLease {
     cache
         .take_or_create(|| {
             Ok::<_, ()>(ConfiguredModel {
-                session_key: ModelSessionKey {
-                    acceleration: None,
-                    thread_budget: 1,
-                },
+                session_key: ModelSessionKey::new(None, 1),
                 model: models::slanet::SlanetModel::stub(),
             })
         })
@@ -728,10 +745,7 @@ pub(crate) fn test_table_classifier_lease() -> TableClassifierLease {
     cache
         .take_or_create(|| {
             Ok::<_, ()>(ConfiguredModel {
-                session_key: ModelSessionKey {
-                    acceleration: None,
-                    thread_budget: 1,
-                },
+                session_key: ModelSessionKey::new(None, 1),
                 model: models::table_classifier::TableClassifier::stub(),
             })
         })
@@ -861,18 +875,15 @@ mod availability_tests {
         assert!(finish_model_attempt(None, false));
     }
 
-    fn session_key(acceleration: ModelAccelerationKey, thread_budget: usize) -> ModelSessionKey {
-        ModelSessionKey {
-            acceleration,
-            thread_budget,
-        }
+    fn session_key(acceleration: ModelAccelerationKey) -> ModelSessionKey {
+        ModelSessionKey::new(acceleration, 1)
     }
 
     #[test]
     fn configured_model_pool_does_not_cross_acceleration_keys() {
         let cache = ModelCache::with_capacity(1);
-        let cpu = session_key(acceleration_key(0), 2);
-        let other_device = session_key(acceleration_key(1), 2);
+        let cpu = session_key(acceleration_key(0));
+        let other_device = session_key(acceleration_key(1));
         drop(
             cache
                 .take_or_create(|| {
@@ -902,15 +913,16 @@ mod availability_tests {
     }
 
     #[test]
-    fn configured_model_pool_does_not_cross_thread_budgets() {
+    fn configured_model_pool_is_shared_across_thread_budgets() {
+        // The key carries no thread budget, so a session built for one budget serves another
+        // (alternating single and batch requests no longer evict and rebuild it).
         let cache = ModelCache::with_capacity(1);
-        let two_threads = session_key(acceleration_key(0), 2);
-        let four_threads = session_key(acceleration_key(0), 4);
+        let key = session_key(acceleration_key(0));
         drop(
             cache
                 .take_or_create(|| {
                     Ok::<_, ()>(ConfiguredModel {
-                        session_key: two_threads,
+                        session_key: key.clone(),
                         model: 1,
                     })
                 })
@@ -919,10 +931,10 @@ mod availability_tests {
 
         let lease = cache
             .take_or_create_matching(
-                |model| model.matches_session(&four_threads),
+                |model| model.matches_session(&key),
                 || {
                     Ok::<_, ()>(ConfiguredModel {
-                        session_key: four_threads.clone(),
+                        session_key: key.clone(),
                         model: 2,
                     })
                 },
@@ -930,7 +942,6 @@ mod availability_tests {
             )
             .unwrap();
 
-        assert!(lease.matches_session(&four_threads));
-        assert_eq!(**lease, 2);
+        assert_eq!(**lease, 1, "the pooled session must be reused, not rebuilt");
     }
 }

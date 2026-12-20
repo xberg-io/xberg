@@ -200,7 +200,9 @@ pub(crate) mod onnx;
 // exposes them without having a session to apply them to.
 mod ort_options;
 
-pub use ort_options::{OrtSessionOptions, ort_session_options, set_ort_session_options};
+pub use ort_options::{
+    OrtSessionOptions, ort_session_options, ort_sessions_per_model, set_ort_session_options, set_ort_sessions_per_model,
+};
 
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
 #[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]

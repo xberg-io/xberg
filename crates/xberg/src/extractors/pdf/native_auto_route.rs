@@ -1185,6 +1185,7 @@ mod held_inputs_tests {
                 detections: &mut detections,
                 acceleration_override: &mut acceleration,
                 rendered_pages: &mut rendered_pages,
+                degraded_pages: &[],
                 native_only: &mut native_only,
             },
         };

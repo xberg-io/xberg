@@ -24,6 +24,13 @@ impl Failure {
 pub(super) struct ImageBudget {
     limit: usize,
     failure: Option<Failure>,
+    /// The latest admission's refusal, and whether it is the one retained in `failure`.
+    current: Option<(Failure, bool)>,
+    /// Leave a page-level JPEG whose admission exceeds `limit` unpainted instead of refusing the page.
+    omit_over_budget: bool,
+    omitted: u32,
+    /// Set while a scratch replay of a placement runs: its omissions are not new placements.
+    replaying: bool,
 }
 
 /// How an admitted JPEG is decoded.
@@ -124,7 +131,53 @@ impl Placement {
 
 impl ImageBudget {
     pub(super) fn new(limit: usize) -> Self {
-        Self { limit, failure: None }
+        Self {
+            limit,
+            failure: None,
+            current: None,
+            omit_over_budget: false,
+            omitted: 0,
+            replaying: false,
+        }
+    }
+
+    /// A budget that leaves an image its working set would push past `limit` unpainted, counting it
+    /// in [`Self::omitted`]. The limit itself is unchanged, and every other refusal still fails the page.
+    pub(super) fn omitting_over_budget(limit: usize) -> Self {
+        Self {
+            omit_over_budget: true,
+            ..Self::new(limit)
+        }
+    }
+
+    /// Mark the scratch replay of an already-counted placement; budget checks stay active.
+    pub(super) fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
+
+    /// Images left unpainted because they exceeded the budget.
+    pub(super) fn omitted(&self) -> u32 {
+        self.omitted
+    }
+
+    /// Whether the latest admission's refusal is one to omit its image for: only a measured excess,
+    /// never an unqualified image. Withdraws that refusal when it is the one retained, so the page is
+    /// not refused; a refusal retained from an earlier image or mask stays.
+    pub(super) fn omit_refused(&mut self) -> bool {
+        let current = self.current.take();
+        if !self.omit_over_budget {
+            return false;
+        }
+        let Some((Failure::Exceeded { .. }, retained)) = current else {
+            return false;
+        };
+        if retained {
+            self.failure = None;
+        }
+        if !self.replaying {
+            self.omitted += 1;
+        }
+        true
     }
 
     /// [`Self::admit_jpeg_at`] for an image painted at its own pixel size, where no pre-resize runs.
@@ -335,6 +388,7 @@ impl ImageBudget {
     }
 
     fn admit_required(&mut self, required: std::result::Result<u64, String>) -> Result<()> {
+        self.current = None;
         let failure = match required {
             Ok(required) if self.fits(required) => return Ok(()),
             Ok(required) => Failure::Exceeded {
@@ -343,8 +397,11 @@ impl ImageBudget {
             },
             Err(reason) => Failure::Unqualified(reason),
         };
+        let retained = self.failure.is_none();
         self.failure.get_or_insert_with(|| failure.clone());
-        Err(failure.error())
+        let error = failure.error();
+        self.current = Some((failure, retained));
+        Err(error)
     }
 
     pub(super) fn exceeded(&self) -> bool {

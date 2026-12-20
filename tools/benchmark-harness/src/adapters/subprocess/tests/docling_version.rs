@@ -99,3 +99,49 @@ fn docling_version_falls_back_to_module_version() {
 fn docling_version_is_unknown_when_all_sources_are_empty() {
     assert_eq!(docling_version_from_site(None, None, Some("")), "unknown");
 }
+
+#[cfg(unix)]
+fn python_wrapper_adapter(adapter_name: &str, distribution: Option<(&str, &str)>) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let site = tempfile::tempdir().unwrap();
+    if let Some((name, version)) = distribution {
+        let metadata_dir = site.path().join(format!("{name}-{version}.dist-info"));
+        std::fs::create_dir(&metadata_dir).unwrap();
+        std::fs::write(
+            metadata_dir.join("METADATA"),
+            format!("Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"),
+        )
+        .unwrap();
+    }
+    let python = which::which("python3").unwrap();
+    let wrapper = site.path().join("isolated-python");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nexec \"{}\" -S \"$@\"\n", python.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    SubprocessAdapter::new(
+        adapter_name,
+        wrapper,
+        vec![],
+        vec![("PYTHONPATH".to_string(), site.path().to_string_lossy().into_owned())],
+        vec!["pdf".to_string()],
+    )
+    .version()
+}
+
+#[cfg(unix)]
+#[test]
+fn python_wrapper_adapters_report_the_framework_version_not_the_interpreter() {
+    for name in ["markitdown", "unstructured", "pymupdf4llm"] {
+        assert_eq!(python_wrapper_adapter(name, Some((name, "9.8.7"))), "9.8.7", "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn python_wrapper_adapter_without_the_package_reports_unknown() {
+    assert_eq!(python_wrapper_adapter("markitdown", None), "unknown");
+}

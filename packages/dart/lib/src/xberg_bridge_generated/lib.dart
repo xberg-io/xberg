@@ -15470,9 +15470,11 @@ class OrtSessionOptions {
   /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
   final bool cpuArena;
 
-  /// Intra-op thread count. `None` (default) uses the standard thread budget
-  /// (`min(cores, 8)` or the cgroup quota). Values below 1, negative ones included, are
-  /// raised to 1. Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+  /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+  /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
+  /// Values below 1, negative ones included, are raised to 1. The pool is created with the
+  /// first model load, so set this before then: a later change does not resize it (a warning
+  /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
   /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
   /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
   final PlatformInt64? maxThreads;

@@ -191,12 +191,8 @@ impl SlanetModel {
         let builder =
             Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
                 .with_optimization_level(GraphOptimizationLevel::All)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?
-                .with_intra_threads(thread_budget)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?
-                .with_inter_threads(1)
                 .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
-        let mut builder = crate::ort_discovery::without_spinning(builder)?;
+        let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
         Ok(builder.commit_from_file(path)?)
     }
 

@@ -165,6 +165,61 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert str(error) == "failed to configure Docling with OCR explicitly enabled"
         assert isinstance(error.__cause__, ImportError)
 
+    def test_empty_first_pass_retries_with_the_full_page_converter(self) -> None:
+        """An empty render is retried once with the fallback converter before being reported."""
+        wrapper = _load_wrapper()
+        primary = mock.Mock()
+        primary.convert.return_value = types.SimpleNamespace(
+            document=mock.Mock(**{"export_to_markdown.return_value": " "})
+        )
+        retry = mock.Mock()
+        retry.convert.return_value = types.SimpleNamespace(
+            document=mock.Mock(**{"export_to_markdown.return_value": "scanned text"})
+        )
+
+        with mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1):
+            payload = wrapper.extract_sync("scan.pdf", primary, "markdown", lambda: retry)
+
+        assert payload["content"] == "scanned text"
+        retry.convert.assert_called_once_with("scan.pdf")
+
+    def test_non_empty_first_pass_never_builds_the_fallback(self) -> None:
+        """A successful first pass must not pay for the full-page retry."""
+        wrapper = _load_wrapper()
+        primary = mock.Mock()
+        primary.convert.return_value = types.SimpleNamespace(
+            document=mock.Mock(**{"export_to_markdown.return_value": "text"})
+        )
+        fallback = mock.Mock()
+
+        with mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1):
+            wrapper.extract_sync("doc.pdf", primary, "markdown", fallback)
+
+        fallback.assert_not_called()
+
+    def test_still_empty_after_retry_reports_docling_status_and_errors(self) -> None:
+        """The failed row keeps docling's own verdict when the retry is empty too."""
+        wrapper = _load_wrapper()
+        failed = types.SimpleNamespace(
+            document=mock.Mock(**{"export_to_markdown.return_value": ""}),
+            status=_FAILURE,
+            errors=["ocr engine missing"],
+        )
+        primary = mock.Mock()
+        primary.convert.return_value = failed
+        retry = mock.Mock()
+        retry.convert.return_value = failed
+
+        with (
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            payload = wrapper.extract_sync("scan.pdf", primary, "markdown", lambda: retry)
+
+        assert payload["content"] == ""
+        assert payload["metadata"]["status"] == "FAILURE"
+        assert "ocr engine missing" in payload["metadata"]["partial_errors"]
+
     def test_batch_uses_jobkit_single_lazy_ordered_timed(self) -> None:
         """The jobkit stream is consumed once, in order, inside the timer."""
         wrapper = _load_wrapper()

@@ -14,9 +14,13 @@ import platform
 import resource
 import sys
 import time
-from typing import Any
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
 from docling.document_converter import DocumentConverter
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _get_peak_memory_bytes() -> int:
@@ -45,7 +49,9 @@ def _tesseract_to_easyocr_langs(ocr_language: str | None) -> list[str]:
     return langs
 
 
-def create_converter(ocr_enabled: bool, ocr_language: str | None = None) -> DocumentConverter:
+def create_converter(
+    ocr_enabled: bool, ocr_language: str | None = None, force_full_page_ocr: bool = False
+) -> DocumentConverter:
     """Create a DocumentConverter with OCR explicitly toggled.
 
     In docling 2.x, ``DocumentConverter`` does not accept a ``pipeline_options``
@@ -54,19 +60,28 @@ def create_converter(ocr_enabled: bool, ocr_language: str | None = None) -> Docu
     its default PDF pipeline, which pulls an incompatible PP-OCRv6 torch model
     and fails every PDF/image extraction. We build explicit PDF and image
     format options with ``do_ocr`` set from ``ocr_enabled``.
+
+    The OCR engine is pinned to EasyOCR. Docling's default is ``OcrAutoOptions``, which picks
+    whichever engine imports first (ocrmac on macOS, then nemotron/rapidocr/easyocr on Linux)
+    and only logs a warning when none loads, so a scanned page can convert to an empty document
+    on one host and succeed on another. EasyOCR is what the benchmark workflow prefetches.
+    ``force_full_page_ocr`` OCRs every page regardless of its text layer or bitmap coverage.
     """
     try:
         from docling.datamodel.base_models import InputFormat
-        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.datamodel.pipeline_options import EasyOcrOptions, PdfPipelineOptions
         from docling.document_converter import ImageFormatOption, PdfFormatOption
 
         pdf_options = PdfPipelineOptions()
         pdf_options.do_ocr = ocr_enabled
-        easyocr_langs = _tesseract_to_easyocr_langs(ocr_language)
-        if ocr_enabled and easyocr_langs:
-            # Docling's default OCR engine is EasyOCR; override its language list so the
-            # fixture's script (Korean/Japanese) is recognized instead of the eng default.
-            pdf_options.ocr_options.lang = easyocr_langs
+        if ocr_enabled:
+            ocr_options = EasyOcrOptions(force_full_page_ocr=force_full_page_ocr)
+            easyocr_langs = _tesseract_to_easyocr_langs(ocr_language)
+            if easyocr_langs:
+                # Override EasyOCR's default language list so the fixture's script
+                # (Korean/Japanese) is recognized instead of the default.
+                ocr_options.lang = easyocr_langs
+            pdf_options.ocr_options = ocr_options
         return DocumentConverter(
             format_options={
                 InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
@@ -78,22 +93,55 @@ def create_converter(ocr_enabled: bool, ocr_language: str | None = None) -> Docu
         raise RuntimeError(f"failed to configure Docling with OCR explicitly {state}") from exc
 
 
+def full_page_fallback(ocr_enabled: bool, ocr_language: str | None) -> Callable[[], DocumentConverter] | None:
+    """Lazily built full-page-OCR converter for ``extract_sync``'s empty-result retry, if OCR is on."""
+    if not ocr_enabled:
+        return None
+    return cache(lambda: create_converter(True, ocr_language, force_full_page_ocr=True))
+
+
 def _render(document: Any, output_format: str) -> str:
     if output_format == "plaintext":
         return document.export_to_text(traverse_pictures=True)
     return document.export_to_markdown(traverse_pictures=True)
 
 
-def extract_sync(file_path: str, converter: DocumentConverter, output_format: str = "markdown") -> dict[str, Any]:
-    """Extract using synchronous single-file API."""
+def extract_sync(
+    file_path: str,
+    converter: DocumentConverter,
+    output_format: str = "markdown",
+    fallback_converter: Callable[[], DocumentConverter] | None = None,
+) -> dict[str, Any]:
+    """Extract using synchronous single-file API.
+
+    When ``fallback_converter`` is given and the first pass renders nothing, the document is
+    converted once more with it (full-page OCR) before being reported empty: a scanned page whose
+    image the default pass did not treat as OCR-worthy then still yields text. ~keep
+    """
     start = time.perf_counter()
     result = converter.convert(file_path)
     content = _render(result.document, output_format)
+    if not content.strip() and fallback_converter is not None:
+        print(f"docling returned empty content for {file_path}; retrying with full-page OCR", file=sys.stderr)
+        result = fallback_converter().convert(file_path)
+        content = _render(result.document, output_format)
     duration_ms = (time.perf_counter() - start) * 1000.0
+
+    metadata: dict[str, Any] = {"framework": "docling", "output_format": output_format}
+    if not content.strip():
+        # An empty render is otherwise indistinguishable from a conversion that never ran OCR;
+        # record docling's own verdict so the failed row says why. ~keep
+        metadata["status"] = result.status.name
+        if result.errors:
+            metadata["partial_errors"] = str(result.errors)
+        print(
+            f"docling returned empty content for {file_path}: status={result.status.name} errors={result.errors}",
+            file=sys.stderr,
+        )
 
     return {
         "content": content,
-        "metadata": {"framework": "docling", "output_format": output_format},
+        "metadata": metadata,
         "_extraction_time_ms": duration_ms,
         "_peak_memory_bytes": _get_peak_memory_bytes(),
     }
@@ -245,7 +293,11 @@ def _protocol_stdout() -> Any:
     return protocol_out
 
 
-def run_server(converter: DocumentConverter, output_format: str) -> None:
+def run_server(
+    converter: DocumentConverter,
+    output_format: str,
+    fallback_converter: Callable[[], DocumentConverter] | None = None,
+) -> None:
     """Persistent single-file server: read one request per stdin line, write one JSON line.
 
     Requests are ``{"path": ..., "format": ...}`` (a plain path line still works). Extraction runs
@@ -264,7 +316,7 @@ def run_server(converter: DocumentConverter, output_format: str) -> None:
             continue
         request_format = request.get("format") or output_format
         try:
-            result = extract_sync(file_path, converter, request_format)
+            result = extract_sync(file_path, converter, request_format, fallback_converter)
         except Exception as e:
             result = {"error": str(e), "_extraction_time_ms": 0}
         _echo_request_id(result, request)
@@ -404,7 +456,7 @@ def main() -> None:
     try:
         if mode == "server":
             converter = create_converter(ocr_enabled, ocr_language)
-            run_server(converter, output_format)
+            run_server(converter, output_format, full_page_fallback(ocr_enabled, ocr_language))
 
         elif mode == "server-batch":
             run_server_batch(ocr_enabled, output_format, ocr_language)
@@ -414,7 +466,9 @@ def main() -> None:
                 print("Error: sync mode requires exactly one file", file=sys.stderr)
                 sys.exit(1)
             converter = create_converter(ocr_enabled, ocr_language)
-            payload = extract_sync(file_paths[0], converter, output_format)
+            payload = extract_sync(
+                file_paths[0], converter, output_format, full_page_fallback(ocr_enabled, ocr_language)
+            )
             print(json.dumps(payload), end="")
 
         elif mode == "batch":
