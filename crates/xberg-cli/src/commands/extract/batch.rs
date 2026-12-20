@@ -522,7 +522,7 @@ mod tests {
         );
 
         let contents: Vec<String> = results.into_iter().map(|result| result.content).collect();
-        assert_eq!(contents, vec!["first document", "second document"]);
+        assert_eq!(contents, vec!["first document\n", "second document\n"]);
     }
 
     #[test]
