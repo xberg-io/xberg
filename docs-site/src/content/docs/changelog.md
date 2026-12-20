@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **api:** current Open WebUI's Docling engine works against Xberg: `POST /v1/convert/file/async` queues conversions on the existing async job store, `GET /v1/status/poll/{task_id}` reports Docling-compatible task status, and `GET /v1/result/{task_id}` returns the result as `document.md_content` with `status`. When `XBERG_API_TOKEN` is set, `X-Api-Key` is accepted as an equivalent credential header on every protected route (#4442).
 - **ocr:** `ImagePreprocessingConfig::skip_upscale` keeps a raster below `target_dpi` at its own resolution and reports its real source DPI to Tesseract instead of upscaling it; rasters above `target_dpi` and the dimension clamp still resize. Defaults to `false`; on a 96 DPI scan skipping the upscale raised character error rate from 1.16% to 2.56% (#3791).
 - **pdf:** Rust `ExtractionConfig::render_admission_hook` runs before automatic mixed PDF OCR page rasterization with each page's planned width and height; returning `RenderAdmissionDecision::Skip` leaves the page unrendered and un-OCR'd, and an unset hook keeps existing behavior (#3791).
 - **pdf:** `xberg::pdf::render::pdf_page_proven_source_dpi` and `PdfRenderSession::page_proven_source_dpi` expose the placement-proven source DPI of a scan page so callers can render it at its own resolution (#3791).

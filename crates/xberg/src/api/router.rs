@@ -29,7 +29,10 @@ use super::{
         detect_handler, extract_async_handler, extract_handler, formats_handler, health_handler, info_handler,
         job_status_handler, not_found_handler, version_handler,
     },
-    openweb::{openweb_docling_handler, openweb_external_handler},
+    openweb::{
+        openweb_docling_async_handler, openweb_docling_handler, openweb_docling_result_handler,
+        openweb_docling_status_handler, openweb_external_handler,
+    },
     readiness::{Readiness, ready_handler},
     types::{ApiSizeLimits, ApiState},
 };
@@ -188,6 +191,15 @@ fn build_api_state(
         #[cfg(feature = "prometheus")]
         prometheus_registry,
     }
+}
+
+/// Request and response headers that carry API credentials and must be marked sensitive
+/// so logging middleware never prints their values.
+fn sensitive_credential_headers() -> [axum::http::HeaderName; 2] {
+    [
+        axum::http::header::AUTHORIZATION,
+        axum::http::HeaderName::from_static("x-api-key"),
+    ]
 }
 
 /// Build the CORS layer for `server_config`. Cross-origin access is denied unless
@@ -375,7 +387,8 @@ fn build_router_with_bounds(
             .route("/extract", post(extract_handler))
             .route("/extract-async", post(extract_async_handler))
             .route("/process", put(openweb_external_handler))
-            .route("/v1/convert/file", post(openweb_docling_handler)),
+            .route("/v1/convert/file", post(openweb_docling_handler))
+            .route("/v1/convert/file/async", post(openweb_docling_async_handler)),
         Router::new()
             .route("/cache/clear", delete(cache_clear_handler))
             .route("/cache/warm", post(cache_warm_handler)),
@@ -390,6 +403,8 @@ fn build_router_with_bounds(
         .route("/formats", get(formats_handler))
         .route("/info", get(info_handler))
         .route("/version", get(version_handler))
+        .route("/v1/status/poll/{task_id}", get(openweb_docling_status_handler))
+        .route("/v1/result/{task_id}", get(openweb_docling_result_handler))
         .route("/cache/stats", get(cache_stats_handler))
         .route("/cache/manifest", get(cache_manifest_handler));
 
@@ -419,7 +434,7 @@ fn build_router_with_bounds(
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(CompressionLayer::new())
         .layer(CatchPanicLayer::new())
-        .layer(SetSensitiveHeadersLayer::new([axum::http::header::AUTHORIZATION]))
+        .layer(SetSensitiveHeadersLayer::new(sensitive_credential_headers()))
         // Per-request and per-response events are demoted to DEBUG so the default
         .layer(
             TraceLayer::new_for_http()
@@ -559,6 +574,58 @@ mod tests {
         holder.abort();
     }
 
+    #[tokio::test]
+    async fn marks_authorization_and_x_api_key_headers_sensitive() {
+        use axum::{
+            body::Body,
+            http::{HeaderMap, HeaderValue, Request, StatusCode},
+            response::Response,
+        };
+        use tower::ServiceExt;
+
+        async fn probe(headers: HeaderMap) -> Response {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::OK;
+            for name in sensitive_credential_headers() {
+                let state = if headers.get(&name).is_some_and(|value| value.is_sensitive()) {
+                    "sensitive"
+                } else {
+                    "plain"
+                };
+                response.headers_mut().insert(name, HeaderValue::from_static(state));
+            }
+            response
+        }
+
+        let router = Router::new()
+            .route("/probe", get(probe))
+            .layer(SetSensitiveHeadersLayer::new(sensitive_credential_headers()));
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/probe")
+                    .header("Authorization", "Bearer secret")
+                    .header("X-Api-Key", "secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        for name in sensitive_credential_headers() {
+            let value = response
+                .headers()
+                .get(&name)
+                .unwrap_or_else(|| panic!("{name} response probe missing"));
+            assert_eq!(
+                value.to_str().unwrap(),
+                "sensitive",
+                "{name} request header must be marked sensitive"
+            );
+            assert!(value.is_sensitive(), "{name} response header must be marked sensitive");
+        }
+    }
+
     mod access_control {
         use super::*;
         use axum::{
@@ -631,6 +698,79 @@ mod tests {
                     StatusCode::OK
                 );
             }
+        }
+
+        #[tokio::test]
+        async fn accepts_the_token_via_x_api_key_on_protected_routes() {
+            let router = router(&[], Some(TOKEN));
+            for uri in ["/info", "/version"] {
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri(uri)
+                            .header("X-Api-Key", TOKEN)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            }
+        }
+
+        #[tokio::test]
+        async fn rejects_wrong_missing_or_ambiguous_x_api_key() {
+            let router = router(&[], Some(TOKEN));
+            for api_key in ["wrong", "", "s3cret-token-extra"] {
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/info")
+                            .header("X-Api-Key", api_key)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{api_key:?}");
+            }
+
+            for headers in [
+                [("X-Api-Key", TOKEN), ("X-Api-Key", "wrong")],
+                [("X-Api-Key", "wrong"), ("X-Api-Key", TOKEN)],
+                [("X-Api-Key", TOKEN), ("Authorization", "Bearer wrong")],
+                [("X-Api-Key", "wrong"), ("Authorization", "Bearer s3cret-token")],
+            ] {
+                let mut request = Request::builder().uri("/info");
+                for (name, value) in headers {
+                    request = request.header(name, value);
+                }
+                let response = router
+                    .clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{headers:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn accepts_matching_bearer_and_x_api_key_together() {
+            let router = router(&[], Some(TOKEN));
+            let response = router
+                .oneshot(
+                    Request::builder()
+                        .uri("/info")
+                        .header("X-Api-Key", TOKEN)
+                        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
         }
 
         #[tokio::test]
