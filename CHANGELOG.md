@@ -294,6 +294,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** long repeated running headers and footers are classified on every page as header and footer nodes and keep their furniture layer when the page furniture budget would otherwise clear it, so default output no longer repeats them in the body; shorter lines keep their existing deletion rule and `include_headers`/`include_footers` still select whether retained furniture is rendered (#4674).
 - **pdf:** side-by-side bullet columns are rejected as tables and read one column at a time top to bottom, so items from neighbouring columns no longer alternate or merge (#4260).
 - **pdf:** ligature-space repair only joins spaces the extractor inferred from glyph positioning, carrying inferred-space offsets from `TextSpan` through `SegmentData`, so an encoded space between a word ending in `f` and an `i`/`l`/`f` word (`relief for`) is never welded in a short document (#4256).
 - **ocr:** a scanned PDF page's default fast-model read is followed by a second read with no binarization and a contrast stretch, and the words only that read finds are added to the default read by word box and reading order. The best model, an explicit preprocessing policy and non-scan pages are unchanged (#4043).
