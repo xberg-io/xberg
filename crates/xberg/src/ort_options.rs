@@ -2,17 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Process-wide memory and threading options applied to the ONNX Runtime sessions of
-/// embeddings, reranking, sparse embeddings, late-interaction engines and PaddleOCR.
+/// Process-wide ONNX Runtime session options shared by every ORT-backed feature.
 ///
-/// The pure-Rust tract PaddleOCR backend ignores these options, and a build with neither
-/// `onnx-runtime` nor `paddle-ocr-ort` exposes them without having a session to apply them to.
+/// `memory_pattern` and `cpu_arena` apply to sessions xberg builds itself: embeddings,
+/// reranking, sparse embeddings, late-interaction, local classification/captioning and
+/// PaddleOCR. The pure-Rust tract PaddleOCR backend ignores them, and a build with neither
+/// `onnx-runtime` nor `paddle-ocr-ort` exposes these options without having a session to apply
+/// them to.
 ///
-/// PaddleOCR applies `memory_pattern` and `cpu_arena` only; its intra-op thread count
-/// is not changed by `max_threads`.
-///
-/// Other ORT users (layout detection, SLANet, TATR, the inference backend, Whisper,
-/// GLiNER) build their own sessions and are not affected.
+/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the
+/// process shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR,
+/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+/// table-classifier caches drop the per-session thread budget from their keys while the shared
+/// pool is active, so a changed budget reuses the resident session instead of rebuilding it.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -122,7 +125,9 @@ fn clamp_sessions_per_model(n: usize) -> usize {
 ///
 /// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
 /// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
-/// the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default.
+/// the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default; a call overrides the
+/// variable for the rest of the process. This function has no language binding yet, so
+/// applications using a binding set `XBERG_ORT_SESSIONS_PER_MODEL` instead.
 // ~keep Not part of `OrtSessionOptions`: that DTO is mirrored field-for-field by every language
 // binding, which are generated and cannot grow a field here.
 #[cfg_attr(alef, alef(skip))]
@@ -137,6 +142,8 @@ pub fn set_ort_sessions_per_model(sessions: usize) {
 
 /// Sessions each dense-embedding and reranker model is served by; see
 /// [`set_ort_sessions_per_model`].
+///
+/// Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
 #[cfg_attr(alef, alef(skip))]
 pub fn ort_sessions_per_model() -> usize {
     match SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire) {
