@@ -296,6 +296,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **redaction:** national phone forms no longer redact the tail of hyphenated ISBN and DOI numbers, decimals, exponent tails, single-digit table lists or year/page ranges, while real North American numbers keep their whole span (#4680).
+- **redaction:** driver-licence and VAT detection now uses only rules with a public specification: driver-licence sources are cited for GB, ES, IE, FR and BR, the unsourced BR check digits and Polish slash-layout detector are removed, BG VAT keeps the sourced nine-digit EIK and ten-digit EGN forms, and LV VAT follows the Register of Natural Persons personal-code format and the OECD legal-entity shape without an unpublished check digit (#4682).
 - **pdf:** paragraph text is built line by line and lines are joined from the last and first word, so hyphen welds, CJK joins, line-break spaces and raised note-number gaps no longer depend on which paragraph holds a line, and moving a paragraph break leaves the words unchanged (#4666).
 - **pdf:** a middle-dot ellipsis (`· · ·`) in a subscripted formula row such as `a21 a22 · · · a2n` stays in its paragraph instead of splitting into a middle-dot list item, keeping all dots in plain and Markdown output (#4676).
 - **pdf:** long repeated running headers and footers are classified on every page as header and footer nodes and keep their furniture layer when the page furniture budget would otherwise clear it, so default output no longer repeats them in the body; shorter lines keep their existing deletion rule and `include_headers`/`include_footers` still select whether retained furniture is rendered (#4674).

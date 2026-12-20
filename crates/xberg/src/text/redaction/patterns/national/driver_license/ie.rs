@@ -1,13 +1,16 @@
 //! Ireland: the driver number printed on the licence, nine digits.
 //!
-//! Sources: the driver number is item 4d of the card licence and learner permit (item 5 of the
-//! paper licence), S.I. No. 508/2020 <https://www.irishstatutebook.ie/eli/2020/si/508/made/en/print>
-//! and the NDLS FAQ <https://www.ndls.ie/help/faq.html>. The nine-digit length is stated in the RSA
-//! and NDLS portal guidance as found by search; the pages were not opened to quote the sentence.
+//! Sources: S.I. No. 508/2020, Schedule 9, Part 1A, item 1, names the number at item 4d "Driver
+//! number" (item 5 of a licence issued before 19 January 2013),
+//! <https://www.irishstatutebook.ie/eli/2020/si/508/made/en/print>. The NDLS FAQ,
+//! <https://www.ndls.ie/help/faq>, states: "This is a 9 digit number that appears in field 4d on
+//! your learner permit and remains with you throughout your driving history." and "This is a 9
+//! digit number that appears in field 5 of your paper driving licence or field 4d on your plastic
+//! card driving licence and this number remains with you throughout your driving history."
 //!
-//! Its structure is not published
-//! by the National Driver Licence Service and no check digit is known, so only the length is
-//! verified and the number is reported after a keyword.
+//! Its structure is not published and no check digit is known, so only the nine-digit length is
+//! verified and the number is reported after a keyword; any nine-digit run after `NDLS` is
+//! redacted, even when it is not a driver number.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
