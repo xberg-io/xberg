@@ -548,3 +548,94 @@ fn n6_an_ocr_word_that_one_row_has_used_is_not_used_again() {
         );
     }
 }
+
+/// The word with its first letter in upper case. ~keep
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+#[test]
+fn n7_a_word_before_the_anchor_more_than_three_lines_away_is_no_copy() {
+    for [a, b, c, e] in SHARED {
+        let w = WORDS;
+        let row = format!("{} {}", w[a], w[b]);
+        let near = format!("{}\n{}\n{}\n{}\n{}", w[a], w[a], w[c], w[e], w[b]);
+        assert_eq!(written(&[&row], &row, &near, &[]), "", "{row}: two lines between");
+        let far = format!("{}\n{}\n{}\n{}\n{} {}\n{}", w[a], w[a], w[c], w[e], w[c], w[e], w[b]);
+        assert_eq!(written(&[&row], &row, &far, &[]), row, "{row}: three lines between");
+    }
+}
+
+#[test]
+fn n8_a_word_that_an_earlier_row_has_used_never_anchors_a_later_row() {
+    for [a, b, c, _] in SHARED {
+        let w = WORDS;
+        let (first_row, second) = (format!("{} {}", w[a], w[b]), format!("{} {}", w[a], w[c]));
+        let ocr = format!("{}\n{}\n{}\n{}", w[a], w[b], w[c], capital(w[a]));
+        let source = format!("{first_row}\n{second}");
+        assert_eq!(
+            written(&[&first_row, &second], &source, &ocr, &[]),
+            second,
+            "{first_row}"
+        );
+    }
+}
+
+#[test]
+fn n9_a_copy_that_a_row_not_restored_holds_is_spent_by_the_first_row_that_takes_it() {
+    for [a, b, c, e] in SHARED {
+        let w = WORDS;
+        let (first_row, second) = (format!("{} {}", w[a], w[b]), format!("{} {}", w[a], w[c]));
+        let source = format!("{first_row}\n{second}\n{} {}", w[a], w[e]);
+        let ocr = format!("{first_row}\n{second}");
+        assert_eq!(
+            written(&[&first_row, &second], &source, &ocr, &[]),
+            second,
+            "{first_row}: exact copy"
+        );
+        let misread = format!("{} {}\n{second}", capital(w[a]), w[b]);
+        assert_eq!(
+            written(&[&first_row, &second], &source, &misread, &[]),
+            format!("{first_row}\n{second}"),
+            "{first_row}: copy in another case"
+        );
+    }
+}
+
+#[test]
+fn n10_a_row_with_no_word_is_written_and_takes_no_copy() {
+    for [a, b, _, _] in SHARED {
+        let w = WORDS;
+        let row = format!("{} {}", w[a], w[b]);
+        let ocr = format!("{row}\n• . . .");
+        assert_eq!(
+            written(&["• . . .", &row], &format!("• . . .\n{row}"), &ocr, &[]),
+            "• . . ."
+        );
+    }
+}
+
+#[test]
+fn n11_a_line_with_no_word_between_the_lines_of_a_case_only_copy_stays() {
+    for [a, b, c, _] in SHARED {
+        let w = WORDS;
+        let row = format!("{} {} {}", w[a], w[b], w[c]);
+        let ocr = format!(
+            "{} {}\n•\n{}",
+            w[a].to_uppercase(),
+            w[b].to_uppercase(),
+            w[c].to_uppercase()
+        );
+        let page = without_covered_words(&first(&[&row], &row), &ocr, &ahash::AHashSet::new());
+        assert_eq!(page.lines, row, "the row is written, {row}");
+        let filled: Vec<Option<usize>> = page.misread_ocr_rows.iter().map(|misread| misread.line).collect();
+        assert_eq!(
+            filled,
+            [Some(0), Some(2)],
+            "the bullet line is no word of the run, {row}"
+        );
+    }
+}
