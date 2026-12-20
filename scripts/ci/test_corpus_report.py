@@ -113,9 +113,13 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         parents = [w["argv"][3].split("/")[-2] for w in attached]
         assert parents == [number[titles[0]], number[night]], "the night joins the root, the group joins the night"
 
-    def test_should_file_nothing_for_a_document_that_lost_one_word(self) -> None:
+    def test_should_file_a_document_that_lost_one_word(self) -> None:
         done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt"))
-        assert (done.returncode, self.writes()) == (0, []), done.stderr
+        assert done.returncode == 0, done.stderr
+        filed = [
+            w["input"]["title"] for w in self.writes() if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")
+        ]
+        assert "bug(txt): 1 TXT document loses words" in filed
 
     def test_should_file_nothing_for_a_run_with_no_regression(self) -> None:
         done = self.report(self.checked())
