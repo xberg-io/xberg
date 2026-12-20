@@ -233,7 +233,8 @@
 /// Invalidate cached tables with no `has_header` or `cell_annotations`, and PDFs whose ruled band without a header row had its first data row rendered as one (#4265). ~keep
 /// Invalidate cached PDFs whose AcroForm fields were stored without their page (#4349). ~keep
 /// Invalidate cached results whose PDF/OCR result now carries typed per-page coordinate frames and whose OCR table boxes use the PDF page frame (#4265). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 130;
+/// Invalidate cached PDFs whose placed pictures lost small labels when the stated resolution was near the OCR target (#4502). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 131;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
