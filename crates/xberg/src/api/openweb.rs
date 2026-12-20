@@ -999,6 +999,18 @@ mod tests {
         assert_ne!(markdown, json, "X-Config output_format should change rendered content");
     }
 
+    const PROBE_CHILD_ROOT: &str = "XBERG_API_OPENWEB_PROBE_CHILD";
+
+    fn run_probe_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, PROBE_CHILD_ROOT, child, |_| {});
+    }
+
+    fn in_probe_child() -> bool {
+        crate::utils::test_support::child_test_root(PROBE_CHILD_ROOT).is_some()
+    }
+
     async fn assert_drop_cancels(request: Request<Body>, mut probe: crate::cancellation::probe::Probe) {
         let extraction_service = crate::service::ExtractionServiceBuilder::new()
             .build()
@@ -1024,9 +1036,17 @@ mod tests {
         crate::cancellation::probe::assert_cancelled(&token).await;
     }
 
+    #[test]
+    fn dropping_an_openweb_external_request_cancels_its_extraction() {
+        run_probe_child("dropping_an_openweb_external_request_cancels_its_extraction_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_an_openweb_external_request_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_an_openweb_external_request_cancels_its_extraction"]
+    async fn dropping_an_openweb_external_request_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let probe = crate::cancellation::probe::Probe::register("openweb-external");
         let request = Request::builder()
             .method("PUT")
@@ -1038,9 +1058,17 @@ mod tests {
         assert_drop_cancels(request, probe).await;
     }
 
+    #[test]
+    fn dropping_a_docling_request_cancels_its_extraction() {
+        run_probe_child("dropping_a_docling_request_cancels_its_extraction_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_a_docling_request_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_a_docling_request_cancels_its_extraction"]
+    async fn dropping_a_docling_request_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let probe = crate::cancellation::probe::Probe::register("openweb-docling");
         let body = format!(
             "--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"probe.txt\"\r\n\

@@ -4,6 +4,18 @@
 use super::*;
 use crate::XbergError;
 
+const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_STAGE_FAILURE_REGISTRY_CHILD";
+
+fn run_global_registry_child(child: &str) {
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    let qualified = format!("{module}::{child}");
+    crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
+}
+
+fn in_global_registry_child() -> bool {
+    crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_some()
+}
+
 async fn publishable_after(error: XbergError) -> bool {
     scope(async {
         assert!(can_publish_outer_result());
@@ -142,11 +154,19 @@ impl crate::plugins::PostProcessor for FailsOnFirstItem {
 }
 
 /// Runs the batch path of this build: concurrent with `tokio-runtime`, sequential without it.
+#[test]
+fn a_failed_item_does_not_mark_the_next_item_of_its_batch() {
+    run_global_registry_child("a_failed_item_does_not_mark_the_next_item_of_its_batch_child");
+}
+
 #[tokio::test]
-#[serial_test::serial]
-async fn a_failed_item_does_not_mark_the_next_item_of_its_batch() {
+#[ignore = "run in an isolated subprocess by a_failed_item_does_not_mark_the_next_item_of_its_batch"]
+async fn a_failed_item_does_not_mark_the_next_item_of_its_batch_child() {
     use crate::core::config::{ExtractInput, ExtractionConfig};
 
+    if !in_global_registry_child() {
+        return;
+    }
     let processor = Arc::new(FailsOnFirstItem(std::sync::Mutex::default()));
     crate::plugins::register_post_processor(processor.clone()).unwrap();
     let inputs = ["stage failure item one", "stage failure item two"]

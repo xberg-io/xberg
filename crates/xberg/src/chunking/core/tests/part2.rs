@@ -1067,14 +1067,17 @@ fn test_chunk_reclassified_after_heading_context_resolved() {
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
-    use crate::chunking::tokenizer_cache::{
-        TokenizerSource, get_or_init_tokenizer_from_source, seed_pretrained_for_test,
-    };
+    use crate::chunking::tokenizer_cache::seed_pretrained_for_test;
     use std::sync::Arc;
 
     const BERT: &[u8] = include_bytes!("../../testdata/bert-base-uncased.tokenizer.json");
     let model = "offline-bert-3818";
-    let tokenizer = get_or_init_tokenizer_from_source(&TokenizerSource::Bytes(BERT)).unwrap();
+    // The shared `Bytes(BERT)` cache entry is borrowed by other tokenizer tests running in
+    // parallel, so counting references to it would measure their activity, not this sizer. Seed
+    // the unique pretrained key with its own tokenizer instead. ~keep
+    let mut tokenizer = tokenizers::Tokenizer::from_bytes(BERT).expect("bundled tokenizer parses");
+    tokenizer.with_truncation(None).unwrap();
+    let tokenizer = Arc::new(tokenizer);
     seed_pretrained_for_test(model, Arc::clone(&tokenizer));
     let strong_before = Arc::strong_count(&tokenizer);
 
