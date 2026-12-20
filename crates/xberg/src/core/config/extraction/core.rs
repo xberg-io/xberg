@@ -1027,10 +1027,7 @@ impl ExtractionConfig {
     /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
     /// carries the pages, or a redaction pass counts its findings on them before they are dropped.
     /// An extractor that is not asked for them keeps one copy of each table, in the document.
-    #[cfg_attr(
-        not(any(feature = "excel", feature = "excel-wasm", feature = "office")),
-        allow(dead_code)
-    )]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
         self.normalized()
             .pages

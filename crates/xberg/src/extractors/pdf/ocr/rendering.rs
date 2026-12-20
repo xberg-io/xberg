@@ -59,6 +59,7 @@ impl PageSource {
     }
 
     /// Whether `self` and `other` are the same allocation.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ptr_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Png(a), Self::Png(b)) => std::sync::Arc::ptr_eq(a, b),
@@ -68,6 +69,7 @@ impl PageSource {
     }
 
     /// Bytes this page itself keeps live: its pixels, plus its PNG once that exists.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(super) fn retained_bytes(&self) -> usize {
         match self {
             Self::Png(png) => png.capacity(),
@@ -1424,7 +1426,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
         }
     })?;
     let rotation = page_rotations.get(page_idx).copied().unwrap_or(0);
-    let upright = upright_rgb8_page(rendered, rotation, security_limits, page_idx, true)?.into_rgb8();
+    let upright = upright_rgb8_page(rendered, rotation, security_limits, page_idx)?.into_rgb8();
     let (width, height) = upright.dimensions();
     Ok((
         (
@@ -1554,18 +1556,17 @@ pub(super) fn render_one_selected_page(
             source: Some(render_error_source(error, exceeded)),
         }
     })?;
-    Ok((
-        (idx, upright_rgb8_page(rendered, rotation, security_limits, idx, false)?),
-        dpi,
-    ))
+    Ok(((idx, upright_rgb8_page(rendered, rotation, security_limits, idx)?), dpi))
 }
 
 /// Admit turning a held `width` x `height` RGB8 page of `held` bytes a quarter turn.
 ///
-/// Charged as the PNG route charged the same turn (the held PNG, its decoded pixels, the turned
-/// copy and the re-encode): the held pixels stand in for the PNG, and the decoded copy the PNG
-/// route made is charged although no decode happens. The pixels are never smaller than the PNG, so
-/// the raw route refuses every page the encoded route refused. ~keep
+/// Charged as the allocations that exist while the turn runs: the held page and its turned RGB8
+/// copy (three bytes a pixel). Nothing is decoded or encoded by a turn of pixels, and a PNG form is
+/// made later, under its own charge, only when a consumer asks for it. The PNG route's decode,
+/// turn and re-encode charge (13 bytes a pixel) refused a 2550x3300 page the render planner had
+/// admitted (11 bytes a pixel at render time), so the same scanned page that OCR'd upright failed
+/// to OCR once the PDF declared `/Rotate`. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn validate_page_turn(
     width: u32,
@@ -1574,11 +1575,8 @@ pub(super) fn validate_page_turn(
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<()> {
     let live = u64::try_from(held).unwrap_or(u64::MAX);
-    let pixels = u64::from(width).saturating_mul(u64::from(height));
-    let additional = pixels
-        .saturating_mul(3 + 3 + OCR_PNG_ENCODE_BYTES_PER_PIXEL)
-        .saturating_add(OCR_PNG_ENCODE_FIXED_BYTES);
-    crate::extraction::image_decode::validate_image_live_bytes(width, height, live, additional, security_limits)
+    let turned = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(3);
+    crate::extraction::image_decode::validate_image_live_bytes(width, height, live, turned, security_limits)
 }
 
 /// The rendered page as an upright RGB8 image: `xberg_native_pdf` has applied `/Rotate`, so the
@@ -1589,7 +1587,6 @@ fn upright_rgb8_page(
     rotation: u32,
     security_limits: &crate::extractors::security::SecurityLimits,
     idx: usize,
-    charge_png_turn: bool,
 ) -> crate::Result<image::DynamicImage> {
     let (width, height) = (rendered.width, rendered.height);
     let img = image::RgbImage::from_raw(width, height, rendered.data).ok_or_else(|| crate::XbergError::Parsing {
@@ -1598,14 +1595,7 @@ fn upright_rgb8_page(
     })?;
     let correction = crate::pdf::render::ocr_page_correction_degrees(rotation);
     if correction != 0 {
-        if charge_png_turn {
-            // The full-OCR route held the page as a PNG that was decoded, turned and re-encoded.
-            validate_page_turn(width, height, img.as_raw().len(), security_limits)?;
-        } else {
-            // The selected-page route only ever held the raster beside its turned copy. ~keep
-            let live = u64::try_from(img.as_raw().len()).unwrap_or(u64::MAX);
-            crate::extraction::image_decode::validate_image_live_bytes(width, height, live, live, security_limits)?;
-        }
+        validate_page_turn(width, height, img.as_raw().len(), security_limits)?;
     }
     Ok(crate::pdf::render::rotate_dynamic_image(
         image::DynamicImage::ImageRgb8(img),

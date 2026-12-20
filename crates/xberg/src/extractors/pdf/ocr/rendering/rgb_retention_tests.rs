@@ -188,25 +188,37 @@ async fn output_png_async_matches_sync_and_does_not_populate_the_transient_cache
     );
 }
 
-/// The selected-page route charges a turn as it always did (the raster beside its turned copy),
-/// not as the full-OCR route's decode-turn-encode of a held PNG.
+/// A turn is charged as the raster beside its turned copy, on both routes. The full-OCR route used to
+/// charge the PNG route's decode, turn and re-encode (13 bytes a pixel), which refused a 2550x3300
+/// page at the default limit although the render planner had just admitted it and a turn of pixels
+/// allocates only the copy: every page of a `/Rotate` PDF failed to OCR.
 #[test]
-fn selected_page_turn_is_charged_as_the_raster_and_its_copy_only() {
-    let (width, height) = (600u32, 800u32);
-    let raster = || xberg_native_pdf::rendering::Rgb8Raster {
+fn a_turn_is_charged_as_the_raster_and_its_copy_only() {
+    let raster = |width: u32, height: u32| xberg_native_pdf::rendering::Rgb8Raster {
         width,
         height,
         data: vec![255; (width * height * 3) as usize],
     };
-    let limits = crate::extractors::security::SecurityLimits {
-        max_content_size: 4_000_000,
-        ..Default::default()
-    };
     // Rotation 90 needs a quarter turn back.
     assert_ne!(crate::pdf::render::ocr_page_correction_degrees(90), 0);
-    upright_rgb8_page(raster(), 90, &limits, 0, false).expect("selected route admits the raster beside its copy");
+
+    let tight = crate::extractors::security::SecurityLimits {
+        max_content_size: 600 * 800 * 3 * 2,
+        ..Default::default()
+    };
+    upright_rgb8_page(raster(600, 800), 90, &tight, 0).expect("the raster beside its copy fits exactly");
+    let too_tight = crate::extractors::security::SecurityLimits {
+        max_content_size: 600 * 800 * 3 * 2 - 1,
+        ..Default::default()
+    };
     assert!(
-        upright_rgb8_page(raster(), 90, &limits, 0, true).is_err(),
-        "the full-OCR route still charges the PNG decode, turn and re-encode"
+        upright_rgb8_page(raster(600, 800), 90, &too_tight, 0).is_err(),
+        "a budget below the raster and its copy must still refuse the turn"
     );
+
+    // A letter page at the default 300 DPI under the default 100 MiB limit.
+    let defaults = crate::extractors::security::SecurityLimits::default();
+    let turned = upright_rgb8_page(raster(2550, 3300), 90, &defaults, 0)
+        .expect("a default-DPI letter page must turn under the default limit");
+    assert_eq!((turned.width(), turned.height()), (3300, 2550));
 }

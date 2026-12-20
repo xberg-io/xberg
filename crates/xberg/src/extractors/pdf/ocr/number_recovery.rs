@@ -318,18 +318,25 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
     let Some(allowance) = run.budget.reserve_work(&config) else {
         return Ok(None);
     };
+    // A raster page keeps its RGB pixels for the whole batch beside the PNG made here; that allocation
+    // is part of what this proof retains. A stored PNG page has no such second copy. ~keep
+    let held_rgb = match &raster {
+        super::rendering::PageSource::Raster(page) => page.rgb().len(),
+        super::rendering::PageSource::Png(_) => 0,
+    };
     // The page is encoded only now, once every earlier gate has let this page's proof run. ~keep
     let raster = raster.png()?;
+    let held = raster.capacity().saturating_add(held_rgb);
     let mut limits = proof_limits(&config);
     limits.max_content_size = allowance;
     let mut bounded = config.clone();
     let max_iterations = limits.max_iterations;
     bounded.security_limits = Some(limits);
     let media = source.media;
-    let proof = match source.prepare(allowance.saturating_sub(raster.capacity()), max_iterations) {
+    let proof = match source.prepare(allowance.saturating_sub(held), max_iterations) {
         Ok(Preparation::Ready((numbers, shape))) => SourceProof { media, numbers, shape },
         Ok(Preparation::MeasuredDecline(bytes)) => {
-            let measured = raster.capacity().saturating_add(bytes);
+            let measured = held.saturating_add(bytes);
             if measured > allowance || !cancelled(&config) {
                 run.budget.settle_work(allowance, measured);
             }
@@ -351,7 +358,7 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
         return Ok(None);
     }
     let media = proof.media;
-    match verify_source(raster, &proof, &directory, &bounded, &run, Some(allowance)) {
+    match verify_source_holding(raster, held_rgb, &proof, &directory, &bounded, &run, Some(allowance)) {
         Ok(numbers) => Ok(Some((numbers, media))),
         Err(error) => {
             run.budget.retain_failed_work();
@@ -522,8 +529,22 @@ fn candidates(chars: &[TextChar]) -> Vec<Number> {
     numbers
 }
 
+#[cfg(test)]
 fn verify_source(
     encoded: std::sync::Arc<Vec<u8>>,
+    proof: &SourceProof,
+    directory: &str,
+    config: &ExtractionConfig,
+    run: &Run,
+    reserved: Option<usize>,
+) -> crate::Result<Vec<Number>> {
+    verify_source_holding(encoded, 0, proof, directory, config, run, reserved)
+}
+
+/// [`verify_source`] for a page whose `held_rgb` bytes of RGB pixels stay allocated beside `encoded`.
+fn verify_source_holding(
+    encoded: std::sync::Arc<Vec<u8>>,
+    held_rgb: usize,
     proof: &SourceProof,
     directory: &str,
     config: &ExtractionConfig,
@@ -547,11 +568,18 @@ fn verify_source(
     let raster = crate::extraction::image_decode::decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
         &encoded,
         &limits,
-        u64::try_from(encoded.capacity().saturating_add(shape.retained_bytes())).unwrap_or(u64::MAX),
+        u64::try_from(
+            encoded
+                .capacity()
+                .saturating_add(held_rgb)
+                .saturating_add(shape.retained_bytes()),
+        )
+        .unwrap_or(u64::MAX),
     )?;
     let raster = image::DynamicImage::ImageRgb8(raster);
     let measured = encoded
         .capacity()
+        .saturating_add(held_rgb)
         .saturating_add(shape.retained_bytes())
         .saturating_add(raster.as_bytes().len());
     if cancelled(config) || (reserved.is_none() && !run.budget.charge(measured, config)) {
@@ -560,7 +588,10 @@ fn verify_source(
     let processor = run
         .processor
         .get_or_try_init(|| OcrProcessor::new(None).map_err(proof_error))?;
-    let source_retained = encoded.capacity().saturating_add(raster.as_bytes().len());
+    let source_retained = encoded
+        .capacity()
+        .saturating_add(held_rgb)
+        .saturating_add(raster.as_bytes().len());
     let retained = source_retained.saturating_add(shape.retained_bytes());
     let mut recognition = recognition_config(
         directory,

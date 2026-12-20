@@ -1548,8 +1548,22 @@ pub(crate) enum OcrSource<'a> {
 }
 
 impl OcrSource<'_> {
-    /// Bytes the source holds alive for the read.
+    /// Bytes this read's own accounting holds for the source.
+    ///
+    /// An encoded image is held as its encoded bytes. A raw raster is the page the caller keeps for
+    /// the whole batch (the pipeline reserves it, and the working copy made from it is charged where
+    /// it is taken), so it is not charged again beside that copy: the PNG it replaces cost the read
+    /// only its few encoded bytes, and charging the full uncompressed page here refused every 300 DPI
+    /// letter page at the default limit and downscaled it to a fraction of its resolution. ~keep
     fn retained_len(&self) -> usize {
+        match self {
+            Self::Encoded(bytes) => bytes.len(),
+            Self::Rgb(_) => 0,
+        }
+    }
+
+    /// Size of the source as given, for diagnostics.
+    fn byte_len(&self) -> usize {
         match self {
             Self::Encoded(bytes) => bytes.len(),
             Self::Rgb(raw) => raw.pixels.len(),
@@ -2930,7 +2944,7 @@ pub(super) fn perform_ocr_source(
     log_ci_debug(ci_debug_enabled, "perform_ocr:start", || {
         format!(
             "bytes={} language={} output={} use_cache={}",
-            source.retained_len(),
+            source.byte_len(),
             config.language,
             config.output_format,
             config.use_cache
@@ -2938,7 +2952,7 @@ pub(super) fn perform_ocr_source(
     });
 
     let _span = tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::tesseract_page",
-        input_bytes = source.retained_len(),
+        input_bytes = source.byte_len(),
         psm = config.psm,
         language = %config.language
     )
@@ -3814,13 +3828,13 @@ impl OcrRequest<'_> {
                                     .map(image::DynamicImage::into_rgb8)
                             }
                             OcrSource::Rgb(raw) => {
-                                // The working copy is admitted beside the held raster before it exists. ~keep
-                                let live = u64::try_from(raw.pixels.len()).unwrap_or(u64::MAX);
+                                // The working copy is admitted before it exists, as a decode is. ~keep
+                                let copy = u64::try_from(raw.pixels.len()).unwrap_or(u64::MAX);
                                 crate::extraction::image_decode::validate_image_live_bytes(
                                     raw.width,
                                     raw.height,
-                                    live,
-                                    live,
+                                    0,
+                                    copy,
                                     &self.security_limits,
                                 )
                                 .ok()

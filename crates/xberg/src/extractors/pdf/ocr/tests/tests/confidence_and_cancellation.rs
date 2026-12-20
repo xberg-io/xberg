@@ -212,7 +212,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let pdf = two_page_pdf_second_page_rotated(90);
+    let pdf = two_page_pdf_second_page_oversized();
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingOcrBackend { calls: calls.clone() });
     crate::plugins::register_ocr_backend(backend).unwrap();
@@ -252,7 +252,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     let success_warnings = take_xberg_native_pdf_render_warnings();
     crate::plugins::unregister_ocr_backend("cancel-counting-backend").unwrap();
 
-    let error = failed.expect_err("rotating the second page must exceed the budget");
+    let error = failed.expect_err("rendering the second page must exceed the budget");
     assert!(
         error.to_string().contains("security_limits.max_content_size"),
         "{error}"

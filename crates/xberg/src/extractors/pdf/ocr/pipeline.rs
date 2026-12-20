@@ -104,12 +104,12 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PageBoxPt, PreRenderedPageGeometry,
-    XObjectRecoveryOutcome, admit_render_pages, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
-    raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
-    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
-    share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
-    whole_page_raster_for_ocr_page,
+    XObjectRecoveryOutcome, admit_render_pages, fallback_render_document, open_pdf_for_full_ocr_limited,
+    open_pdf_for_page_ocr_limited, page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry,
+    pre_rendered_page_source_dpi, raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects,
+    recover_page_text_from_image_xobjects, render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config,
+    rgb_for_png_encode, share_rendered_page_images, single_block_for_ocr_page, valid_page_indices,
+    validate_png_encode_pages_individually, whole_page_raster_for_ocr_page,
 };
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::scoring::{
@@ -10202,8 +10202,8 @@ pub(super) fn upright_raster_for_backend(
 
 /// The raster's pixels turned by `degrees`, read in place: only the turned copy is allocated.
 ///
-/// Admitted as the PNG route's decode, turn and re-encode of the same page was, so the raw route
-/// never takes a turn the encoded route refused. ~keep
+/// Admitted as the allocations it makes: the held pixels (and any PNG made from them) beside the
+/// turned copy. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn rotate_raster_page(
     raster: &crate::plugins::OcrRaster,
@@ -10211,7 +10211,12 @@ fn rotate_raster_page(
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<(Vec<u8>, u32, u32)> {
     let (width, height) = (raster.width(), raster.height());
-    super::rendering::validate_page_turn(width, height, raster.rgb().len(), security_limits)?;
+    super::rendering::validate_page_turn(
+        width,
+        height,
+        raster.rgb().len().saturating_add(raster.encoded_len()),
+        security_limits,
+    )?;
     let view = image::ImageBuffer::<image::Rgb<u8>, &[u8]>::from_raw(width, height, raster.rgb()).ok_or_else(|| {
         crate::XbergError::Parsing {
             message: format!("Rendered page does not hold {width}x{height} RGB pixels"),

@@ -253,6 +253,25 @@ fn should_bound_crop_attempts_across_one_run() {
     );
 }
 
+/// A raster page keeps its RGB pixels beside the PNG the proof reads, so those pixels count against
+/// the recovery budget: the same page is admitted to the engine with none held and refused when the
+/// held pixels fill the allowance (the refusal comes before any engine call).
+#[test]
+fn should_charge_the_held_rgb_of_a_raster_page_to_the_recovery_budget() {
+    let (root, config) = invalid_auxiliary_models();
+    let (raster, proof, _) = verifier_fixture();
+    let directory = root.path().to_str().unwrap();
+    let admitted = verify_source_holding(raster.clone(), 0, &proof, directory, &config, &Run::default(), None)
+        .err()
+        .expect("an admitted attempt must reach the deliberately invalid model");
+    assert!(matches!(admitted, crate::XbergError::Ocr { .. }), "{admitted:?}");
+    let held = proof_limits(&config).max_content_size;
+    let refused = verify_source_holding(raster, held, &proof, directory, &config, &Run::default(), None)
+        .err()
+        .expect("held pixels that fill the allowance must refuse the proof");
+    assert!(!matches!(refused, crate::XbergError::Ocr { .. }), "{refused:?}");
+}
+
 #[test]
 fn should_allow_async_heartbeat_while_native_source_preparation_waits() {
     let (_root, config) = invalid_auxiliary_models();
