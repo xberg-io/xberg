@@ -247,7 +247,12 @@ mod vector_count {
         let chunks = result.chunks.expect("chunking is configured");
         assert!(chunks.len() > 1, "the document must be split");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_some()));
-        assert_eq!(count, chunks.len(), "each chunk is embedded exactly once");
+        let distinct: std::collections::HashSet<&str> = chunks.iter().map(|chunk| chunk.content.as_str()).collect();
+        assert_eq!(
+            count,
+            distinct.len(),
+            "each distinct chunk text is embedded once; repeated texts share its vector"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

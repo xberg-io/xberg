@@ -1020,7 +1020,15 @@ pub(super) fn execute_final_chunking(
         if let Some(split) = provisional.vector_stages
             && let Some(chunking) = split.deferred.chunking.as_ref()
         {
-            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred, &provisional.memo);
+            // The deferred dense stage runs only for a non-semantic chunker, whose provisional
+            // pass attached no dense vectors; a semantic chunker's deferred config leaves
+            // `embedding` unset. The provisional store therefore cannot carry a vector here. ~keep
+            attach_chunk_vectors(
+                result,
+                &chunking.resolve_preset(),
+                &split.deferred,
+                &EmbeddingMemo::default(),
+            );
         }
         return Ok(());
     }
