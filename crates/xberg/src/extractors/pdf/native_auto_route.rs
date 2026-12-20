@@ -1078,7 +1078,16 @@ impl HiddenLayerReads {
             .confidence_by_page
             .extend(self.confidence.into_iter().filter(|(page, _)| pages.contains_key(page)));
         routing.fallback_warnings.extend(self.warnings);
-        routing.page_failures.extend(self.page_failures);
+        for failure in self.page_failures {
+            match routing
+                .page_failures
+                .iter_mut()
+                .find(|known| known.page == failure.page)
+            {
+                Some(known) => known.recovered |= failure.recovered,
+                None => routing.page_failures.push(failure),
+            }
+        }
         pages
     }
 }
@@ -1437,6 +1446,27 @@ mod hidden_layer_reads_tests {
         assert_eq!(put, ("AAAAA\n\nXYZW".to_owned(), ExtractionMethod::Mixed));
         let map = routing.results_map.unwrap();
         assert_eq!((map[&1].as_str(), map[&2].as_str()), ("AAAAA", "XYZW"));
+    }
+
+    #[test]
+    fn a_page_the_probe_and_the_route_both_failed_keeps_one_failure_record() {
+        let failure = |error: &str, recovered| crate::types::OcrPageFailure {
+            page: 2,
+            error: error.to_owned(),
+            recovered,
+        };
+        let mut routing = OcrRoutingState {
+            page_failures: vec![failure("route", false)],
+            ..Default::default()
+        };
+        let routed = (NATIVE.to_owned(), ExtractionMethod::Native);
+        let probe = HiddenLayerReads {
+            pages: [(1, "XYZ".to_owned())].into_iter().collect(),
+            page_failures: vec![failure("probe", true), failure("probe", true)],
+            ..Default::default()
+        };
+        put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, probe);
+        assert_eq!(routing.page_failures, vec![failure("route", true)]);
     }
 
     #[test]

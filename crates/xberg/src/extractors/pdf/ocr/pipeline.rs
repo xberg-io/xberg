@@ -5087,9 +5087,23 @@ impl MixedOcrContext<'_> {
                         });
                     match merged {
                         Some(merged) => {
-                            // The page document holds the read without the added lines; the merged
-                            // text rebuilds the page, so it must not be replaced by that document. ~keep
-                            self.structured_ocr_pages.remove(&page);
+                            // The page document renders instead of the merged text, so it takes the added
+                            // lines itself and keeps its tables and images. Its paragraphs are dropped: the
+                            // rebuild from them would discard those lines. ~keep
+                            let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
+                            let added = merged.strip_prefix(read).unwrap_or_default();
+                            if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
+                                for line in added.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                                    document.push_element(crate::types::internal::InternalElement::text(
+                                        crate::types::internal::ElementKind::OcrText {
+                                            level: crate::types::ocr_elements::OcrElementLevel::Block,
+                                        },
+                                        line,
+                                        0,
+                                    ));
+                                }
+                                self.ocr_page_paragraphs.remove(&page);
+                            }
                             accepted_replacements.insert(page, merged);
                         }
                         None => {
