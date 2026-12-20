@@ -790,7 +790,7 @@ fn text_under_a_fill_pattern_is_attenuated_by_its_soft_mask() {
 }
 
 #[test]
-fn a_soft_masked_paint_keeps_the_whole_process_plane_for_a_write_to_it() {
+fn a_soft_masked_paint_keeps_only_its_rectangle_of_the_process_plane_for_a_write_to_it() {
     let pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
     let mut renderer = renderer_with_spot_sidecar();
     let gs = crate::content::graphics_state::GraphicsState {
@@ -818,7 +818,7 @@ fn a_soft_masked_paint_keeps_the_whole_process_plane_for_a_write_to_it() {
     let process = mask
         .and_then(|mask| mask.process)
         .expect("a process write keeps the plane");
-    assert_eq!(process.byte_len(), FULL_BYTES);
+    assert_eq!(process.byte_len(), 8 * 4 * 4);
 }
 
 /// Text shows placed upright, skewed, off the raster edge and as a kerned array.
@@ -1064,4 +1064,157 @@ fn a_soft_masked_inline_image_stencil_keeps_the_whole_process_plane() {
         sidecar.cmyk().iter().all(|&byte| byte == 0),
         "a zero-value soft mask must return the stencil's process write to its pre-paint plane"
     );
+}
+
+/// A page with a process and spot painted backdrop and form `/Grp` under `/GS`, whose
+/// resources carry the spot ink `SEPARATION`.
+fn sidecar_group_document(
+    group: &str,
+    ext_g_state: &str,
+    bbox: &str,
+    form_content: &str,
+    page_content: &str,
+) -> PdfDocument {
+    let mask = format!(
+        "0.8 g 0 0 {} {SIZE} re f 0.3 g {} 0 {} {SIZE} re f",
+        SIZE / 2,
+        SIZE / 2,
+        SIZE / 2
+    );
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
+             /Resources << /XObject << /Grp 5 0 R >> /ExtGState << /GS << {ext_g_state} >> >> \
+             /ColorSpace << {SEPARATION} >> >> >>"
+        ),
+        stream("", page_content),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox {bbox} /Group << /S /Transparency {group} >> \
+                 /Resources << /ExtGState << /GS << {ext_g_state} /Half << /ca 0.5 >> >> >> \
+                 /ColorSpace << {SEPARATION} >> >>"
+            ),
+            form_content,
+        ),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 {SIZE} {SIZE}] \
+                 /Group << /S /Transparency /CS /DeviceGray >>"
+            ),
+            &mask,
+        ),
+    ];
+    document_from_objects(&objects)
+}
+
+/// The rendered pixels, both sidecar planes and the group canvas bytes with narrowed and
+/// whole-page group snapshots.
+fn render_sidecar_both(doc: &PdfDocument) -> [(Vec<u8>, Vec<u8>, Vec<u8>, usize); 2] {
+    let render = |full: bool| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.force_cmyk_sidecar = true;
+        renderer.full_group_snapshots = full;
+        let image = renderer.render_page(doc, 0).expect("synthetic page renders");
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
+        (
+            image.data,
+            sidecar.cmyk().to_vec(),
+            sidecar.spot_state().to_vec(),
+            renderer.group_canvas_bytes.load(Ordering::Relaxed),
+        )
+    };
+    [render(false), render(true)]
+}
+
+#[test]
+fn a_sidecar_group_snapshot_copies_only_its_rectangle_of_each_plane() {
+    let mut renderer = renderer_with_spot_sidecar();
+    let rect = PixelRect {
+        left: 3,
+        top: 5,
+        right: 11,
+        bottom: 9,
+    };
+    let snapshot = super::super::super::group_compositing::GroupSidecar::capture(&renderer, Some(rect))
+        .expect("the renderer has a sidecar");
+    let (spots, cmyk) = snapshot.into_snapshots();
+    assert_eq!(cmyk.byte_len(), 8 * 4 * 4);
+    assert_eq!(spots.byte_len(), 8 * 4 * 2);
+
+    renderer.full_group_snapshots = true;
+    let snapshot = super::super::super::group_compositing::GroupSidecar::capture(&renderer, Some(rect))
+        .expect("the renderer has a sidecar");
+    let (spots, cmyk) = snapshot.into_snapshots();
+    assert_eq!(cmyk.byte_len(), SIZE as usize * SIZE as usize * 4);
+    assert_eq!(spots.byte_len(), SIZE as usize * SIZE as usize * 2);
+}
+
+#[test]
+fn sidecar_groups_render_the_same_planes_as_whole_page_snapshots() {
+    let ext_g_states = [
+        "",
+        "/BM /Multiply",
+        "/SMask << /Type /Mask /S /Luminosity /G 6 0 R >>",
+        "/SMask << /Type /Mask /S /Luminosity /G 6 0 R >> /BM /Multiply",
+    ];
+    let clips = ["", "q 12 12 30 30 re W n ", "q 8 8 36 28 re W n "];
+    let form_content = "0.9 0.1 0.2 0.3 k 20.3 18.6 12 10 re f \
+                        /Spot cs 0.8 scn 26 20 6 12 re f \
+                        3 w 0 0 1 0 K 16 15 m 40 39 l S";
+    let page_prefix = "0.2 0.4 0.6 0.8 k 0 0 64 64 re f /Spot cs 0.4 scn 0 0 64 64 re f ";
+    for group in ["/I true", "/I false", "/I true /K true", "/I false /K true"] {
+        for ext in ext_g_states {
+            for clip in clips {
+                let page_content = format!(
+                    "{page_prefix}{clip}/GS gs /Grp Do{}",
+                    if clip.is_empty() { "" } else { " Q" }
+                );
+                let doc = sidecar_group_document(group, ext, "[8 8 36 28]", form_content, &page_content);
+                let [narrowed, full] = render_sidecar_both(&doc);
+                let case = format!("group {group} ext {ext} clip {clip}");
+                assert_eq!(narrowed.0, full.0, "{case}: rendered pixels differ");
+                assert_eq!(narrowed.1, full.1, "{case}: process planes differ");
+                assert_eq!(narrowed.2, full.2, "{case}: spot planes differ");
+                assert!(full.3 >= FULL_BYTES, "{case}: control canvases cover at least the page");
+                assert!(
+                    narrowed.3 > 0 && narrowed.3 < full.3,
+                    "{case}: group canvases took {} of {} bytes",
+                    narrowed.3,
+                    full.3
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_group_canvas_holds_only_the_pixels_its_bbox_and_clip_can_reach() {
+    let content = "0 0.4 1 rg 20.3 20.7 12 10 re f /Half gs 1 0 0 rg 24.5 22.5 10 8 re f";
+    for (group, ext, case) in [
+        ("/I true", "/ca 1", "isolated"),
+        ("/I false", "/ca 1", "nonisolated"),
+        ("/I true /K true", "/ca 1", "knockout isolated"),
+        ("/I false /K true", "/ca 1", "knockout nonisolated"),
+        ("/I false", "/BM /Multiply", "blended recovery"),
+        (
+            "/I true",
+            "/SMask << /Type /Mask /S /Luminosity /G 6 0 R >> /ca 0.7",
+            "soft masked",
+        ),
+    ] {
+        let doc = group_document(ext, group, "[18 18 34 34]", content);
+        let [narrowed, full] = render_sidecar_both(&doc);
+        assert_eq!(narrowed.0, full.0, "{case}: rendered pixels differ");
+        assert_eq!(narrowed.1, full.1, "{case}: process planes differ");
+        assert_eq!(narrowed.2, full.2, "{case}: spot planes differ");
+        assert!(full.3 >= FULL_BYTES, "{case}: control canvases cover at least the page");
+        assert!(
+            narrowed.3 > 0 && narrowed.3 < full.3,
+            "{case}: group canvases took {} of {} bytes",
+            narrowed.3,
+            full.3
+        );
+    }
 }
