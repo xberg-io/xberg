@@ -5,6 +5,8 @@
     not(target_arch = "wasm32")
 ))]
 
+use std::sync::Mutex;
+
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, extract};
 
 /// The progressive label scan: its page render is refused at the 80 MiB budget below, since the
@@ -25,7 +27,17 @@ fn config() -> ExtractionConfig {
     .expect("automatic direct Tesseract with default recognition thresholds")
 }
 
+static LAYOUT_RUNS: Mutex<()> = Mutex::new(());
+
 fn run(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+    let _serial = config
+        .layout
+        .is_some()
+        .then(|| LAYOUT_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    run_unserialised(bytes, config)
+}
+
+fn run_unserialised(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -208,7 +220,45 @@ fn ocr_does_not_read_a_layout_raster_that_omitted_the_page_image() {
 #[test]
 #[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
 fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
-    let document = run(SCAN, &layout_config(70 * 1024 * 1024, true)).expect("the floor render fits");
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const FLOOR: &str = "layout raster DPI reduced to fit the render budget";
+    const DETECTED: &str = "layout-for-markdown: detection succeeded";
+
+    struct Capture(&'static Mutex<Vec<String>>);
+
+    struct Message(String);
+
+    impl tracing::field::Visit for Message {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0 = format!("{value:?}");
+            }
+        }
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            if message.0 == FLOOR || message.0 == DETECTED {
+                self.0.lock().unwrap().push(message.0);
+            }
+        }
+    }
+
+    // The layout raster renders on a blocking-pool thread that no scoped default reaches, so the
+    // capture is the process default, and `run` serialises the layout runs that could also emit it. ~keep
+    static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Capture(&EVENTS)))
+        .expect("no other subscriber owns this test binary");
+    let _serial = LAYOUT_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    EVENTS.lock().unwrap().clear();
+    let document = run_unserialised(SCAN, &layout_config(70 * 1024 * 1024, true)).expect("the floor render fits");
+    // The scan has no text, so the document carries no layout regions: the runner's own events show
+    // that page 1 was rasterised at the floor and that detection then ran on that raster. ~keep
+    assert_eq!(*EVENTS.lock().unwrap(), [FLOOR, DETECTED]);
+    assert_eq!(document.pages.as_ref().map(Vec::len), Some(1), "page 1 is recorded");
     let messages = messages(&document);
     assert!(
         !messages

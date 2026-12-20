@@ -182,6 +182,27 @@ fn omitting_budget_leaves_an_over_budget_image_unpainted_and_nothing_else() {
     assert!(unqualified.error().is_some());
 }
 
+#[test]
+fn a_knockout_page_counts_an_omitted_image_once_not_per_scratch_replay() {
+    let jpeg = source::jpeg(LARGE);
+    let document = source::from_objects(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Group << /S /Transparency /K true >> /Resources << /XObject << /Im0 5 0 R >> >> >>".to_vec(),
+        source::stream("", b"q 32 0 0 32 0 0 cm /Im0 Do Q"),
+        source::stream(
+            &format!("/Type /XObject /Subtype /Image /Width {LARGE} /Height {LARGE} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"),
+            &jpeg,
+        ),
+    ]);
+    let mut omitting = renderer();
+    omitting.omit_over_budget_images = true;
+    omitting
+        .render_page_with_budget(0, &document, tight_budget())
+        .expect("the over-budget image is left out instead of refusing the page");
+    assert_eq!(omitting.omitted_images(), 1);
+}
+
 fn over_budget_image(dimension: u32) -> crate::extractors::images::PdfImage {
     crate::extractors::images::PdfImage::new(
         dimension,

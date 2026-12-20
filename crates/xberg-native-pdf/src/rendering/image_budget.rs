@@ -29,6 +29,8 @@ pub(super) struct ImageBudget {
     /// Leave a page-level JPEG whose admission exceeds `limit` unpainted instead of refusing the page.
     omit_over_budget: bool,
     omitted: u32,
+    /// Set while a scratch replay of a placement runs: its omissions are not new placements.
+    replaying: bool,
 }
 
 /// How an admitted JPEG is decoded.
@@ -135,6 +137,7 @@ impl ImageBudget {
             current: None,
             omit_over_budget: false,
             omitted: 0,
+            replaying: false,
         }
     }
 
@@ -145,6 +148,11 @@ impl ImageBudget {
             omit_over_budget: true,
             ..Self::new(limit)
         }
+    }
+
+    /// Mark the scratch replay of an already-counted placement; budget checks stay active.
+    pub(super) fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
     }
 
     /// Images left unpainted because they exceeded the budget.
@@ -166,7 +174,9 @@ impl ImageBudget {
         if retained {
             self.failure = None;
         }
-        self.omitted += 1;
+        if !self.replaying {
+            self.omitted += 1;
+        }
         true
     }
 
