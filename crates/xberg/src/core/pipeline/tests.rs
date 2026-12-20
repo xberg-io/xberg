@@ -7,14 +7,17 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use serial_test::serial;
 use std::borrow::Cow;
 
+#[cfg(feature = "summarization")]
 const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_PIPELINE_GLOBAL_REGISTRY_CHILD";
 
+#[cfg(feature = "summarization")]
 fn run_global_registry_child(child: &str) {
     let module = module_path!().split_once("::").expect("crate module prefix").1;
     let qualified = format!("{module}::{child}");
     crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
 }
 
+#[cfg(feature = "summarization")]
 fn in_global_registry_child() -> bool {
     crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_some()
 }
