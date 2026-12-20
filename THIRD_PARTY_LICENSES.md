@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 880 Rust crates
+It covers 15 non-Rust components and 876 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -187,7 +187,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-880 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
+876 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -1033,7 +1033,7 @@ Applies to: zopfli 0.8.4
 
 ### T-01c266bced4a
 
-Source: `COPYING`. Applies to 11 entries.
+Source: `COPYING`. Applies to 12 entries.
 
 ```text
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -1041,7 +1041,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.1, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, walkdir 3.1.1, winapi-util 0.1.11
 
 ### T-0218327e7a48
 
@@ -1751,7 +1751,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 ```
 
-Applies to: rmcp 3.13.0
+Applies to: rmcp 3.16.0
 
 ### T-0444c6991eea
 
@@ -2437,7 +2437,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: `abseil`, `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.2, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.2, jni 0.22.4, lofty 0.26.0, mail-parser 1.0.4, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.11, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.2, xet-core-structures 1.8.2, xet-data 1.8.2, xet-runtime 1.8.2, zune-inflate 0.2.54
+Applies to: `abseil`, `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.2, jni 0.22.4, lofty 0.26.0, mail-parser 1.0.6, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.12, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.2, xet-core-structures 1.8.2, xet-data 1.8.2, xet-runtime 1.8.2, zune-inflate 0.2.54
 
 ### T-077d138387dd
 
@@ -3376,7 +3376,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: v_escape-base 1.0.0, v_htmlescape 1.0.0
+Applies to: v_escape-base 1.1.0, v_htmlescape 1.1.0
 
 ### T-0d25d03b5ab4
 
@@ -3661,7 +3661,7 @@ Applies to: base64 0.13.1, base64 0.22.1
 
 ### T-0f96a83840e1
 
-Source: `LICENSE-MIT`. Applies to 10 entries.
+Source: `LICENSE-MIT`. Applies to 11 entries.
 
 ```text
 The MIT License (MIT)
@@ -3687,7 +3687,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, walkdir 2.5.1
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, walkdir 2.5.1, walkdir 3.1.1
 
 ### T-10f96b27ddb4
 
@@ -3970,7 +3970,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: jsonschema 0.65.0, referencing 0.65.0
+Applies to: jsonschema 0.66.1, referencing 0.66.1
 
 ### T-11a7964ccc0d
 
@@ -6459,7 +6459,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, mel_spec 0.6.0, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.1, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
+Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, mel_spec 0.6.0, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.1, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
 
 ### T-248378d0a338
 
@@ -9647,7 +9647,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: backtrace 0.3.77, cc 1.14.0, cfg-if 1.0.5, cmake 0.1.58, filetime 0.2.30, find-msvc-tools 0.1.18, jobserver 0.1.35, js-sys 0.3.107, openssl-probe 0.2.2, openssl-sys 0.9.118, pkg-config 0.3.34, rustc-demangle 0.1.28, socket2 0.6.5, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107
+Applies to: backtrace 0.3.77, cc 1.15.0, cfg-if 1.0.5, cmake 0.1.58, filetime 0.2.30, find-msvc-tools 0.1.18, jobserver 0.1.35, js-sys 0.3.107, openssl-probe 0.2.2, openssl-sys 0.9.118, pkg-config 0.3.34, rustc-demangle 0.1.28, socket2 0.6.5, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107
 
 ### T-3823dda7cf04
 
@@ -10187,7 +10187,7 @@ Applies to: harfrust 0.16.2
 
 ### T-3bc70e239e91
 
-Source: `LICENSE`. Applies to 5 entries.
+Source: `LICENSE`. Applies to 4 entries.
 
 ```text
 The MIT License
@@ -10213,7 +10213,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.20.2, fancy-regex 0.21.0
+Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.21.0
 
 ### T-3c6921f3dfec
 
@@ -10640,7 +10640,7 @@ Applies to: getrandom 0.2.17
 
 ### T-43070e2d4e53
 
-Source: `LICENSE`. Applies to 5 entries.
+Source: `LICENSE`. Applies to 4 entries.
 
 ```text
                                  Apache License
@@ -10846,7 +10846,7 @@ Source: `LICENSE`. Applies to 5 entries.
    limitations under the License.
 ```
 
-Applies to: lzma-rust2 0.15.8, lzma-rust2 0.25.0, lzma-rust2 0.26.0, sevenz-rust2 0.28.0, utoipa 6.0.0
+Applies to: lzma-rust2 0.15.8, lzma-rust2 0.26.0, sevenz-rust2 0.28.0, utoipa 6.0.0
 
 ### T-436bc5a105d8
 
@@ -11878,7 +11878,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: ext-php-rs 0.17.2
+Applies to: ext-php-rs 0.17.4
 
 ### T-508a77d2e7b5
 
@@ -12483,7 +12483,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: v_escape-base 1.0.0, v_htmlescape 1.0.0
+Applies to: v_escape-base 1.1.0, v_htmlescape 1.1.0
 
 ### T-54a744942eb3
 
@@ -13138,7 +13138,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: zip 9.9.0
+Applies to: zip 9.10.0
 
 ### T-592dc80f1a86
 
@@ -13770,7 +13770,7 @@ Source: `LICENSE_APACHE`. Applies to 1 entry.
    limitations under the License.
 ```
 
-Applies to: ext-php-rs 0.17.2
+Applies to: ext-php-rs 0.17.4
 
 ### T-5dc6bfdd8f30
 
@@ -18293,7 +18293,7 @@ Applies to: litrs 1.1.0
 
 ### T-7e12e5df4bae
 
-Source: `UNLICENSE`. Applies to 12 entries.
+Source: `UNLICENSE`. Applies to 13 entries.
 
 ```text
 This is free and unencumbered software released into the public domain.
@@ -18322,7 +18322,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, walkdir 3.1.1, winapi-util 0.1.11
 
 ### T-7e5886959f67
 
@@ -23610,7 +23610,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.14.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.16.1, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.17.16, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
+Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.15.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.16.1, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.17.16, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
 
 ### T-a65f5d0a945d
 
@@ -25207,7 +25207,7 @@ Applies to: fd-lock 4.0.4
 
 ### T-b05785f9f18e
 
-Source: `MIT.txt`. Applies to 55 entries.
+Source: `MIT.txt`. Applies to 54 entries.
 
 ```text
 MIT License
@@ -25230,7 +25230,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.0.1, crawlberg-robots 2.0.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.2, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.0.3, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.65.0, jsonschema-regex 0.65.0, jsonschema-value 0.65.0, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.4, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.10.5, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.11, tree-sitter-language-pack 2.1.1, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, zune-inflate 0.2.54
+Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.1.0, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.66.1, jsonschema-regex 0.66.1, jsonschema-value 0.66.1, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.6, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, zune-inflate 0.2.54
 
 ### T-b1181a40b2a7
 
@@ -30351,7 +30351,7 @@ Source: `LICENSE`. Applies to 30 entries.
    limitations under the License.
 ```
 
-Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.3.0, heifer-av1-dec 1.3.0, heifer-hevc-dec 1.3.0, heifer-hevc-enc 1.3.0, heifer-isobmff 1.3.0, kurbo 0.13.1, more-asserts 0.3.1, multiversion 0.8.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, ureq-proto 0.7.2, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
+Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.7.0, heifer-av1-dec 1.7.0, heifer-hevc-dec 1.7.0, heifer-hevc-enc 1.7.0, heifer-isobmff 1.7.0, kurbo 0.13.1, more-asserts 0.3.1, multiversion 0.8.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, ureq-proto 0.7.2, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
 
 ### T-cfdb7491dfa8
 
@@ -30725,7 +30725,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: unhwp 0.25.0
+Applies to: unhwp 0.26.0
 
 ### T-d4fffe07c625
 
@@ -33349,7 +33349,7 @@ Applies to: font-types 0.12.7, read-fonts 0.47.0, skrifa 0.50.0
 
 ### T-ebaac853b53f
 
-Source: `LICENSE`. Applies to 3 entries.
+Source: `LICENSE`. Applies to 2 entries.
 
 ```text
 MIT License
@@ -33375,7 +33375,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: cfb 0.14.0, cfb 0.16.0, cfb 0.17.0
+Applies to: cfb 0.14.0, cfb 0.17.0
 
 ### T-ec353d4fecf7
 
@@ -33822,7 +33822,7 @@ Applies to: simple_asn1 0.6.4
 
 ### T-f09adf500d35
 
-Source: `LICENSE`. Applies to 3 entries.
+Source: `LICENSE`. Applies to 2 entries.
 
 ```text
 MIT License
@@ -33848,7 +33848,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: psl 2.1.275, psl 2.1.276, publicsuffix 2.3.0
+Applies to: psl 2.1.276, publicsuffix 2.3.0
 
 ### T-f0cf9b1c62bb
 
@@ -34545,7 +34545,7 @@ for inclusion in the work by you, as defined in the Apache-2.0 license, shall
 be dual licensed as above, without any additional terms or conditions.
 ```
 
-Applies to: tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11
+Applies to: tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12
 
 ### T-f8218253704e
 
@@ -35426,7 +35426,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: heifer 1.3.0, heifer-av1-dec 1.3.0, heifer-hevc-dec 1.3.0, heifer-hevc-enc 1.3.0, heifer-isobmff 1.3.0
+Applies to: heifer 1.7.0, heifer-av1-dec 1.7.0, heifer-hevc-dec 1.7.0, heifer-hevc-enc 1.7.0, heifer-isobmff 1.7.0
 
 ### T-ff3f1cd12af8
 
