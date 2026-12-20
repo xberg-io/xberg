@@ -468,7 +468,8 @@ def edit_distance(a: str, b: str) -> int:
 
 def same_word(lost: str, gained: str) -> bool:
     """Whether OCR plausibly read a lost token as a gained one: one is a prefix or suffix of the other, or they are two
-    edits apart at most."""
+    edits apart at most.
+    """
     a, b = lost.lower(), gained.lower()
     short, long = sorted((a, b), key=len)
     if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
