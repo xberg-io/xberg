@@ -338,7 +338,17 @@ fn build_pending_ocr_tasks(
             indices: vec![idx],
             data: image.data.clone(),
             config: read_config(read_dpi),
-            second_read: second_dpi.map(|dpi| read_config(Some(dpi))),
+            second_read: second_dpi.map(|dpi| {
+                let mut clone = read_config(Some(dpi));
+                // The words of the second read join the text only at a confidence the engine
+                // reports per word. ~keep
+                clone.element_config = Some(crate::types::OcrElementConfig {
+                    include_elements: true,
+                    min_level: crate::types::OcrElementLevel::Word,
+                    ..Default::default()
+                });
+                clone
+            }),
             backend: backend.clone(),
         });
     }
@@ -502,7 +512,10 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, &ocr_config).await;
         if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
             match read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, second_config).await {
-                (Ok(second), _) => first.content = read_union::union_of_reads(&first.content, &second.content),
+                (Ok(second), _) => {
+                    let credible = read_union::credible_words(second.ocr_elements.as_deref());
+                    first.content = read_union::union_of_reads(&first.content, &second.content, credible.as_ref());
+                }
                 (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
             }
         }
@@ -1953,12 +1966,34 @@ mod tests {
                 });
             }
             let content = if low {
-                "START STOP\nPROTECTION ACTIVE"
+                "START STOP\nPROTECTION ACTIVE\nGLYPH NOISE"
             } else {
                 "SCHEMATIC\nSTART STOP"
             };
+            // A low-resolution read also reports a word per token, with the engine's confidence:
+            // the strokes of a diagram come back as letters it is unsure of.
+            let word = |text: &str, recognition: f64| crate::types::OcrElement {
+                text: text.to_string(),
+                level: crate::types::OcrElementLevel::Word,
+                confidence: crate::types::OcrConfidence {
+                    detection: None,
+                    recognition,
+                },
+                ..Default::default()
+            };
+            let ocr_elements = low.then(|| {
+                vec![
+                    word("START", 0.9),
+                    word("STOP", 0.9),
+                    word("PROTECTION", 0.8),
+                    word("ACTIVE", 0.8),
+                    word("GLYPH", 0.1),
+                    word("NOISE", 0.2),
+                ]
+            });
             Ok(ExtractedDocument {
                 content: content.to_string(),
+                ocr_elements,
                 ..Default::default()
             })
         }
@@ -2043,7 +2078,8 @@ mod tests {
     }
 
     /// A picture with large words and small labels is read at both resolutions, and the words of
-    /// the labels the first read lacks are added in place.
+    /// the labels the first read lacks are added in place. The words the engine read with low
+    /// confidence in the second read stay out.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     #[tokio::test]
     async fn a_picture_with_two_text_sizes_keeps_the_words_of_both_reads() {
