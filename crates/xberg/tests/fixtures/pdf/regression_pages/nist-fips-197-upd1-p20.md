@@ -21,8 +21,9 @@ Section 5.2. In particular, the key schedule is represented as an array w of 4 �
 
 CIPHER() is specifed in the pseudocode in Alg. 1.
 
-| Algorithm 1 Pseudocode for CIPHER() |  |  |
+|  |  |  |
 | --- | --- | --- |
+| Algorithm 1 Pseudocode for CIPHER() |  |  |
 | 1: procedure CIPHER( in, Nr, w) |  |  |
 | 2: state ← in | . | See Sec. 3.4 |
 | 3: state ← ADDROUNDKEY( state, w [0 .. 3]) | . | See Sec. 5.1.4 |

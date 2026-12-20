@@ -41,8 +41,8 @@ use super::paragraphs::{
 use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
     collapse_spaced_hyphens, expand_ligatures, expand_ligatures_mapped, finalize_hyphens, finalize_hyphens_mapped,
-    normalize_text_encoding, normalize_unicode_text, normalize_unicode_text_mapped, repair_contextual_ligatures,
-    repair_contextual_ligatures_mapped, repair_ligature_spaces,
+    normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
+    repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
 use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
 
@@ -3266,7 +3266,9 @@ fn blocks_to_paragraphs(
                 next.has_same_rotation(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
+            let whole_visual_line = visual_line_texts.of_segment(line_idx);
             let is_list = starts_new_line
+                && !super::list_marker::opens_middle_dot_ellipsis(whole_visual_line)
                 && (looks_like_list_item(&line.text) || (has_same_line_follower && is_bare_list_marker(&line.text)));
             // A numbered section heading always begins a new element. Without this
             // term a run of same-size, same-weight, evenly-spaced headings
@@ -5096,6 +5098,7 @@ fn finalize_paragraph(
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
         && !is_marker_past_next_line(lines)
+        && !super::list_marker::opens_middle_dot_ellipsis(trimmed)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -5335,6 +5338,9 @@ fn list_marker_is_spaced(text: &str) -> bool {
 pub(crate) fn looks_like_list_item(text: &str) -> bool {
     let t = text.trim_start();
 
+    if super::list_marker::opens_middle_dot_ellipsis(t) {
+        return false;
+    }
     if t.starts_with(super::list_marker::BULLET_GLYPHS) {
         return true;
     }
@@ -7412,7 +7418,6 @@ const RUNNING_MARGIN_SHARE_NUMERATOR: usize = 1;
 const RUNNING_MARGIN_SHARE_DENOMINATOR: usize = 2;
 const RUNNING_MARGIN_BODY_CHARS: usize = 80;
 const RUNNING_MARGIN_MAX_WORDS: usize = 20;
-const RUNNING_MARGIN_MAX_CHARS: usize = 120;
 
 /// Which margin band a paragraph's box sits in: `Some(true)` for the top band a running
 /// header occupies, `Some(false)` for the bottom footer band, `None` for body text.
@@ -7454,8 +7459,7 @@ pub(super) fn running_margin_key(
     }
     let header = running_margin_band(paragraph, frame)?;
     let text = paragraph_text_whitespace_collapsed(paragraph);
-    if text.is_empty() || text.chars().count() > RUNNING_MARGIN_MAX_CHARS || has_deferred_layout_class(paragraph, hints)
-    {
+    if text.is_empty() || has_deferred_layout_class(paragraph, hints) {
         return None;
     }
     Some((running_margin_key_text(&text), header))
@@ -7883,14 +7887,18 @@ fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
         return;
     }
 
+    const MIN_SUBSTANTIVE_CHARS: usize = 80;
+
     if page_furniture_exceeds_budget(paragraphs, |_, paragraph| paragraph.is_page_furniture) {
+        // ~keep Short furniture marks are cleared so the safety valve does not delete them.
+        // ~keep Long furniture is kept either way and stays on its header/footer layer instead of becoming body text.
         for para in paragraphs.iter_mut() {
-            para.is_page_furniture = false;
+            if para.is_page_furniture && paragraph_alphanum_len(para) <= MIN_SUBSTANTIVE_CHARS {
+                para.is_page_furniture = false;
+            }
         }
         return;
     }
-
-    const MIN_SUBSTANTIVE_CHARS: usize = 80;
 
     paragraphs.retain(|p| {
         if !p.is_page_furniture {
@@ -8873,8 +8881,8 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     witnesses: &TextRepairWitnesses,
 ) {
     let bullet_glyphs = source_bullet_glyphs(paragraphs);
-    apply_to_all_segments(paragraphs, |text, monospace| {
-        fused_text_repairs(text, witnesses, monospace)
+    apply_to_all_segments(paragraphs, |text, monospace, inferred_space_offsets| {
+        fused_text_repairs(text, witnesses, monospace, inferred_space_offsets)
     });
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
     split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);

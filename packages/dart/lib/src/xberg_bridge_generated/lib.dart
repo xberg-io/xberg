@@ -11,7 +11,7 @@ part 'lib.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `alef_dart_runtime`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_coordinate_origin_from_core`, `try_convert_coordinate_unit_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacks`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacks`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `capabilities`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `capabilities`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
 /// Extract content from a single bytes or URI input.
 Future<ExtractionResult> extract({
@@ -1293,6 +1293,12 @@ Future<OrientationResult> createOrientationResultFromJson({
 
 Future<BBox> createBBoxFromJson({required String json}) =>
     RustLib.instance.api.crateCreateBBoxFromJson(json: json);
+
+Future<Point2D> createPoint2DFromJson({required String json}) =>
+    RustLib.instance.api.crateCreatePoint2DFromJson(json: json);
+
+Future<PageDeformation> createPageDeformationFromJson({required String json}) =>
+    RustLib.instance.api.crateCreatePageDeformationFromJson(json: json);
 
 Future<LayoutDetection> createLayoutDetectionFromJson({required String json}) =>
     RustLib.instance.api.crateCreateLayoutDetectionFromJson(json: json);
@@ -3130,6 +3136,9 @@ enum CandleTrocrVariant {
   largePrinted,
   baseHandwritten,
   largeHandwritten,
+
+  /// German handwriting (`fhswf/TrOCR_german_handwritten`, AFL-3.0).
+  largeHandwrittenGerman,
 }
 
 /// How a generated image caption interacts with existing alternate text.
@@ -6043,15 +6052,22 @@ class DetectionResult {
   /// All layout detections on this page after postprocessing.
   final List<LayoutDetection> detections;
 
+  /// Page-level geometric deformation predicted by the model (PP-DocLayout-V4).
+  final PageDeformation? deformation;
+
   const DetectionResult({
     required this.pageWidth,
     required this.pageHeight,
     required this.detections,
+    this.deformation,
   });
 
   @override
   int get hashCode =>
-      pageWidth.hashCode ^ pageHeight.hashCode ^ detections.hashCode;
+      pageWidth.hashCode ^
+      pageHeight.hashCode ^
+      detections.hashCode ^
+      deformation.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -6060,7 +6076,8 @@ class DetectionResult {
           runtimeType == other.runtimeType &&
           pageWidth == other.pageWidth &&
           pageHeight == other.pageHeight &&
-          detections == other.detections;
+          detections == other.detections &&
+          deformation == other.deformation;
 }
 
 /// A single contiguous hunk in a unified diff.
@@ -11473,6 +11490,19 @@ class ImagePreprocessingConfig {
   /// requested in that combination (GH#1837).
   final bool normalizeShadedRows;
 
+  /// Leave rasters whose source resolution is below `target_dpi` at their own resolution instead
+  /// of upscaling them.
+  ///
+  /// The built-in Tesseract preprocessing path normally resamples a lower-density raster up to
+  /// `target_dpi`; this option keeps its pixels unresampled and reports the real source
+  /// resolution to Tesseract. Rasters already above `target_dpi` and the
+  /// `max_image_dimension` clamp are still resized as before.
+  ///
+  /// Skipping the upscale trades accuracy on low-density input for speed and memory. On a
+  /// 96 DPI scanned page, skipping the upscale raised character error rate from 1.16% to 2.56%
+  /// (issue #3791). Defaults to `false`.
+  final bool skipUpscale;
+
   const ImagePreprocessingConfig({
     required this.targetDpi,
     required this.autoRotate,
@@ -11482,6 +11512,7 @@ class ImagePreprocessingConfig {
     required this.binarizationMethod,
     required this.invertColors,
     required this.normalizeShadedRows,
+    required this.skipUpscale,
   });
 
   @override
@@ -11493,7 +11524,8 @@ class ImagePreprocessingConfig {
       contrastEnhance.hashCode ^
       binarizationMethod.hashCode ^
       invertColors.hashCode ^
-      normalizeShadedRows.hashCode;
+      normalizeShadedRows.hashCode ^
+      skipUpscale.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -11507,7 +11539,8 @@ class ImagePreprocessingConfig {
           contrastEnhance == other.contrastEnhance &&
           binarizationMethod == other.binarizationMethod &&
           invertColors == other.invertColors &&
-          normalizeShadedRows == other.normalizeShadedRows;
+          normalizeShadedRows == other.normalizeShadedRows &&
+          skipUpscale == other.skipUpscale;
 }
 
 class ImagePreprocessingMetadata {
@@ -12303,17 +12336,23 @@ class LayoutDetection {
   /// Detection confidence score in `[0.0, 1.0]`.
   final double confidence;
 
-  /// Bounding box in image pixel coordinates.
+  /// Axis-aligned bounding box in image pixel coordinates.
   final BBox bbox;
+
+  /// Predicted quadrilateral corners in image pixel coordinates, clockwise from
+  /// the top-left corner, when the model regresses quads (PP-DocLayout-V4).
+  final List<Point2D>? quad;
 
   const LayoutDetection({
     required this.className,
     required this.confidence,
     required this.bbox,
+    this.quad,
   });
 
   @override
-  int get hashCode => className.hashCode ^ confidence.hashCode ^ bbox.hashCode;
+  int get hashCode =>
+      className.hashCode ^ confidence.hashCode ^ bbox.hashCode ^ quad.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -12322,7 +12361,8 @@ class LayoutDetection {
           runtimeType == other.runtimeType &&
           className == other.className &&
           confidence == other.confidence &&
-          bbox == other.bbox;
+          bbox == other.bbox &&
+          quad == other.quad;
 }
 
 /// Layout detection configuration.
@@ -12387,10 +12427,18 @@ class LayoutDetectionConfig {
   /// opt-in and has no effect on standard text/table extraction scores.
   final bool enableChartUnderstanding;
 
+  /// Apply the predicted page-level deformation to image-route layout region
+  /// crops before OCR (roll, shear and perspective rectification).
+  ///
+  /// Only [`LayoutDetectionModel::PpDocLayoutV4`] predicts a page deformation;
+  /// other models leave this a no-op. Defaults to `false` (plain axis-aligned
+  /// crops). PDF pages keep their text-layer geometry and are not rectified.
+  final bool rectifyPages;
+
   /// Layout detection model.
   ///
   /// Defaults to [`LayoutDetectionModel::RtDetr`]. [`LayoutDetectionModel::PpDocLayoutV3`]
-  /// is experimental, ORT-only and bbox-only.
+  /// and [`LayoutDetectionModel::PpDocLayoutV4`] are experimental and ORT-only.
   final LayoutDetectionModel model;
 
   /// With `strategy: auto`, also run the layout model on pages where the
@@ -12416,6 +12464,7 @@ class LayoutDetectionConfig {
     required this.tableOverlapPreference,
     this.acceleration,
     required this.enableChartUnderstanding,
+    this.rectifyPages = false,
     this.model = LayoutDetectionModel.rtDetr,
     this.autoGraphicsPages = true,
     this.vlmRegions = null,
@@ -12431,6 +12480,7 @@ class LayoutDetectionConfig {
       tableOverlapPreference.hashCode ^
       acceleration.hashCode ^
       enableChartUnderstanding.hashCode ^
+      rectifyPages.hashCode ^
       model.hashCode ^
       autoGraphicsPages.hashCode ^
       vlmRegions.hashCode;
@@ -12448,6 +12498,7 @@ class LayoutDetectionConfig {
           tableOverlapPreference == other.tableOverlapPreference &&
           acceleration == other.acceleration &&
           enableChartUnderstanding == other.enableChartUnderstanding &&
+          rectifyPages == other.rectifyPages &&
           model == other.model &&
           autoGraphicsPages == other.autoGraphicsPages &&
           vlmRegions == other.vlmRegions;
@@ -12467,6 +12518,16 @@ enum LayoutDetectionModel {
   /// bounding boxes and classes are used; the model's masks and reading-order
   /// output are ignored. Quality relative to RT-DETR has not been qualified.
   ppDocLayoutV3,
+
+  /// PP-DocLayout-V4 -- experimental, 25 classes mapped to the canonical labels (~137MB download).
+  ///
+  /// Requires the ORT-backed `layout-detection` feature: selecting it on a tract-only
+  /// or WASM build is an error, never a silent fallback to RT-DETR. Emits
+  /// quadrilateral regions in the model's predicted reading order and predicts a
+  /// page-level deformation (roll, shear, perspective). Set `rectify_pages` to
+  /// apply the predicted correction to image-route region crops. Quality relative
+  /// to RT-DETR has not been qualified.
+  ppDocLayoutV4,
 }
 
 /// A detected layout region on a page.
@@ -15454,9 +15515,11 @@ class OrtSessionOptions {
   /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
   final bool cpuArena;
 
-  /// Intra-op thread count. `None` (default) uses the standard thread budget
-  /// (`min(cores, 8)` or the cgroup quota). Values below 1, negative ones included, are
-  /// raised to 1. Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+  /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+  /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
+  /// Values below 1, negative ones included, are raised to 1. The pool is created with the
+  /// first model load, so set this before then: a later change does not resize it (a warning
+  /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
   /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
   /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
   final PlatformInt64? maxThreads;
@@ -15642,8 +15705,9 @@ class PaddleOcrConfig {
   /// Controls the expansion of detected text regions
   final double detDbUnclipRatio;
 
-  /// Maximum side length for detection image (default: 1024)
-  /// Larger images may be resized to this limit for faster inference
+  /// Maximum side length for detection image (default: 4096)
+  /// Larger images are resized to this limit for faster inference; pages up to this long
+  /// side keep their native resolution so small text is not shrunk before detection.
   final PlatformInt64 detLimitSideLen;
 
   /// Batch size for recognition inference (default: 6)
@@ -16111,6 +16175,58 @@ class PageContent {
           nativeContent == other.nativeContent &&
           geometry == other.geometry &&
           viewports == other.viewports;
+}
+
+/// Page-level geometric deformation predicted by a layout model.
+///
+/// PP-DocLayout-V4 predicts a rectifying transform decomposed into a roll angle,
+/// a quadrant confidence, a shear angle and horizontal/vertical perspective
+/// (keystone) coefficients. The four geometric values describe the square
+/// network input (`keep_ratio = false`); with `rectify_pages` enabled the layout
+/// pipeline turns them into a page homography and rectifies image-route region
+/// crops before OCR.
+class PageDeformation {
+  /// Roll angle in degrees, in `[-180, 180]`; a multiple of 90 is a quarter turn.
+  final double rollDegrees;
+
+  /// Confidence in the predicted roll quadrant.
+  final double quadrantConfidence;
+
+  /// Shear angle in degrees.
+  final double shearDegrees;
+
+  /// Horizontal keystone coefficient.
+  final double keystoneX;
+
+  /// Vertical keystone coefficient.
+  final double keystoneY;
+
+  const PageDeformation({
+    required this.rollDegrees,
+    required this.quadrantConfidence,
+    required this.shearDegrees,
+    required this.keystoneX,
+    required this.keystoneY,
+  });
+
+  @override
+  int get hashCode =>
+      rollDegrees.hashCode ^
+      quadrantConfidence.hashCode ^
+      shearDegrees.hashCode ^
+      keystoneX.hashCode ^
+      keystoneY.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageDeformation &&
+          runtimeType == other.runtimeType &&
+          rollDegrees == other.rollDegrees &&
+          quadrantConfidence == other.quadrantConfidence &&
+          shearDegrees == other.shearDegrees &&
+          keystoneX == other.keystoneX &&
+          keystoneY == other.keystoneY;
 }
 
 /// Metadata for individual page/slide/sheet.
@@ -17515,6 +17631,28 @@ class PlanRegionConfig {
           snapTolerance == other.snapTolerance &&
           gapTolerance == other.gapTolerance &&
           maxSegments == other.maxSegments;
+}
+
+/// A point in image pixel coordinates (origin at the top-left, y down).
+class Point2D {
+  /// Horizontal coordinate in pixels.
+  final double x;
+
+  /// Vertical coordinate in pixels.
+  final double y;
+
+  const Point2D({required this.x, required this.y});
+
+  @override
+  int get hashCode => x.hashCode ^ y.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Point2D &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y;
 }
 
 /// A Polygon annotation to append to an existing PDF.
@@ -21366,11 +21504,16 @@ class TrocrBackendOptions {
   /// Optional immutable Hugging Face model revision.
   final String? hfRevision;
 
+  /// Segment a full page into text lines and run TrOCR on each crop. Defaults to
+  /// `false`, which keeps the line-only input contract and rejects tall images.
+  final bool? fullPage;
+
   const TrocrBackendOptions({
     this.variant,
     this.device,
     this.cacheDir,
     this.hfRevision,
+    this.fullPage,
   });
 
   @override
@@ -21378,7 +21521,8 @@ class TrocrBackendOptions {
       variant.hashCode ^
       device.hashCode ^
       cacheDir.hashCode ^
-      hfRevision.hashCode;
+      hfRevision.hashCode ^
+      fullPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -21388,7 +21532,8 @@ class TrocrBackendOptions {
           variant == other.variant &&
           device == other.device &&
           cacheDir == other.cacheDir &&
-          hfRevision == other.hfRevision;
+          hfRevision == other.hfRevision &&
+          fullPage == other.fullPage;
 }
 
 /// Semantic classification of an extracted URI.

@@ -795,16 +795,17 @@ Render individual PDF pages as PNG images. Unlike the extraction pipeline (which
 
 ### Functions
 
-| Function                 | Purpose                                                                    |
-| ------------------------ | -------------------------------------------------------------------------- |
-| `render_pdf_page_to_png` | Render one zero-based page index to PNG bytes at a given DPI               |
-| `pdf_page_count`         | Read the page count without rasterizing, to drive a render loop over pages |
+| Function                       | Purpose                                                                     |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `render_pdf_page_to_png`       | Render one zero-based page index to PNG bytes at a given DPI                |
+| `pdf_page_count`               | Read the page count without rasterizing, to drive a render loop over pages  |
+| `pdf_page_proven_source_dpi`   | Return a scan page's placement-proven source DPI, or `None` when unproven   |
 
 Render a single page, or count first and loop to process every page without
 holding all images in memory:
 
 ```rust title="render_pdf_pages.rs"
-use xberg::{pdf_page_count, render_pdf_page_to_png};
+use xberg::{pdf_page_count, pdf_page_proven_source_dpi, render_pdf_page_to_png};
 
 let pdf_bytes = std::fs::read("document.pdf")?;
 
@@ -812,15 +813,23 @@ let pdf_bytes = std::fs::read("document.pdf")?;
 let png = render_pdf_page_to_png(&pdf_bytes, 0, Some(300), None)?;
 std::fs::write("page-0.png", &png)?;
 
-// Or count pages and render each in turn.
+// Or count pages and render each in turn; a proven scan renders at its own density.
 let count = pdf_page_count(&pdf_bytes, None)?;
 for page_index in 0..count {
-    let png = render_pdf_page_to_png(&pdf_bytes, page_index, Some(150), None)?;
+    let dpi = pdf_page_proven_source_dpi(&pdf_bytes, page_index, None)?
+        .map(|dpi| dpi.round() as i32)
+        .unwrap_or(150);
+    let png = render_pdf_page_to_png(&pdf_bytes, page_index, Some(dpi), None)?;
     std::fs::write(format!("page-{page_index}.png"), &png)?;
 }
 ```
 
 `dpi` defaults to 150 when passed `None`. `password` unlocks encrypted PDFs.
+`pdf_page_proven_source_dpi` returns the placement-proven DPI only when the page
+paints a page-covering image whose placement fixes its resolution and every such
+proven image agrees; it returns `None` for unproven pages. `PdfRenderSession`
+exposes the same value per page as `page_proven_source_dpi` without reopening
+the document.
 
 ### DPI Configuration
 

@@ -855,6 +855,8 @@ pub(crate) fn extract_all_from_native_document(
                         extraction.grids.retain(|_| *mask.next().unwrap_or(&true));
                         let mut mask = keep.iter();
                         extraction.completed.retain(|_| *mask.next().unwrap_or(&true));
+                        let mut mask = keep.iter();
+                        extraction.scripts.retain(|_| *mask.next().unwrap_or(&true));
                     }
                     extraction
                 });
@@ -904,6 +906,9 @@ pub(crate) fn extract_all_from_native_document(
                             .collect();
                         for (metadata, grid) in heuristic_metadata.iter_mut().zip(extraction.grids) {
                             metadata.grid = grid;
+                        }
+                        for (metadata, scripts) in heuristic_metadata.iter_mut().zip(extraction.scripts) {
+                            metadata.scripts = scripts;
                         }
                         combined.extend(extraction.tables);
                         native_grids.extend(heuristic_metadata);
@@ -1812,6 +1817,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         };
         let mut segments = vec![
             segment("header", 1000.01),

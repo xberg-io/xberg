@@ -990,6 +990,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageConfig dco_decode_box_autoadd_page_config(dynamic raw);
 
   @protected
+  PageDeformation dco_decode_box_autoadd_page_deformation(dynamic raw);
+
+  @protected
   PageDimensions dco_decode_box_autoadd_page_dimensions(dynamic raw);
 
   @protected
@@ -1963,6 +1966,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlanRegion> dco_decode_list_plan_region(dynamic raw);
 
   @protected
+  List<Point2D> dco_decode_list_point_2_d(dynamic raw);
+
+  @protected
   List<PresentationHyperlink> dco_decode_list_presentation_hyperlink(
     dynamic raw,
   );
@@ -2481,6 +2487,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageConfig? dco_decode_opt_box_autoadd_page_config(dynamic raw);
 
   @protected
+  PageDeformation? dco_decode_opt_box_autoadd_page_deformation(dynamic raw);
+
+  @protected
   PageDimensions? dco_decode_opt_box_autoadd_page_dimensions(dynamic raw);
 
   @protected
@@ -2724,6 +2733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Point2D>? dco_decode_opt_list_point_2_d(dynamic raw);
+
+  @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw);
 
   @protected
@@ -2775,6 +2787,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageContent dco_decode_page_content(dynamic raw);
+
+  @protected
+  PageDeformation dco_decode_page_deformation(dynamic raw);
 
   @protected
   PageDimensions dco_decode_page_dimensions(dynamic raw);
@@ -2850,6 +2865,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlanRegionConfig dco_decode_plan_region_config(dynamic raw);
+
+  @protected
+  Point2D dco_decode_point_2_d(dynamic raw);
 
   @protected
   PolygonAnnotationInput dco_decode_polygon_annotation_input(dynamic raw);
@@ -4094,6 +4112,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageConfig sse_decode_box_autoadd_page_config(SseDeserializer deserializer);
 
   @protected
+  PageDeformation sse_decode_box_autoadd_page_deformation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PageDimensions sse_decode_box_autoadd_page_dimensions(
     SseDeserializer deserializer,
   );
@@ -5305,6 +5328,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlanRegion> sse_decode_list_plan_region(SseDeserializer deserializer);
 
   @protected
+  List<Point2D> sse_decode_list_point_2_d(SseDeserializer deserializer);
+
+  @protected
   List<PresentationHyperlink> sse_decode_list_presentation_hyperlink(
     SseDeserializer deserializer,
   );
@@ -5981,6 +6007,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PageDeformation? sse_decode_opt_box_autoadd_page_deformation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PageDimensions? sse_decode_opt_box_autoadd_page_dimensions(
     SseDeserializer deserializer,
   );
@@ -6322,6 +6353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Point2D>? sse_decode_opt_list_point_2_d(SseDeserializer deserializer);
+
+  @protected
   Float64List? sse_decode_opt_list_prim_f_64_strict(
     SseDeserializer deserializer,
   );
@@ -6385,6 +6419,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageContent sse_decode_page_content(SseDeserializer deserializer);
+
+  @protected
+  PageDeformation sse_decode_page_deformation(SseDeserializer deserializer);
 
   @protected
   PageDimensions sse_decode_page_dimensions(SseDeserializer deserializer);
@@ -6468,6 +6505,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlanRegionConfig sse_decode_plan_region_config(SseDeserializer deserializer);
+
+  @protected
+  Point2D sse_decode_point_2_d(SseDeserializer deserializer);
 
   @protected
   PolygonAnnotationInput sse_decode_polygon_annotation_input(
@@ -8133,6 +8173,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_page_deformation(
+    PageDeformation self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_page_dimensions(
     PageDimensions self,
     SseSerializer serializer,
@@ -9726,6 +9772,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_point_2_d(List<Point2D> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_presentation_hyperlink(
     List<PresentationHyperlink> self,
     SseSerializer serializer,
@@ -10554,6 +10603,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_page_deformation(
+    PageDeformation? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_page_dimensions(
     PageDimensions? self,
     SseSerializer serializer,
@@ -10974,6 +11029,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_point_2_d(
+    List<Point2D>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_f_64_strict(
     Float64List? self,
     SseSerializer serializer,
@@ -11062,6 +11123,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_page_content(PageContent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_deformation(
+    PageDeformation self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_page_dimensions(
@@ -11158,6 +11225,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlanRegionConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_point_2_d(Point2D self, SseSerializer serializer);
 
   @protected
   void sse_encode_polygon_annotation_input(

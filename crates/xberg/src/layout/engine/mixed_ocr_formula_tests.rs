@@ -66,6 +66,7 @@ impl LayoutModel for FormulaRegionModel {
             class_name: LayoutClass::Formula,
             confidence: 0.9,
             bbox,
+            quad: None,
         }])
     }
 
@@ -593,6 +594,7 @@ impl LayoutModel for UnmatchedFormulaRegionModel {
                 x2: image.width() as f32 * 0.2,
                 y2: image.height() as f32 * 0.99,
             },
+            quad: None,
         }])
     }
 
@@ -811,6 +813,7 @@ async fn formula_recognition_updates_a_real_paired_element_without_duplication()
                 x2: 10.0,
                 y2: 10.0,
             },
+            quad: None,
         }],
     );
     let layout = layout_config(Some(FormulaModel::LatexOcr), STUB_CONFIDENCE_THRESHOLD);
@@ -865,6 +868,7 @@ async fn formula_recognition_inserts_a_sidechannel_only_formula_before_later_pag
                 x2: 10.0,
                 y2: 10.0,
             },
+            quad: None,
         }],
     );
     let layout = layout_config(Some(FormulaModel::LatexOcr), STUB_CONFIDENCE_THRESHOLD);

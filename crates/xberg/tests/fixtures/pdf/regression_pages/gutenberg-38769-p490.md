@@ -8,20 +8,25 @@ $$
 A_{0}+A_{1}n+A_{2}n(n-1)+\cdot\cdot\cdot+A_{r}n(n-1)...(n-r+1),
 $$
 
-| Pr (n) | = A0 n \! | + A1 n \! | (n − 1)\! + · · · + Ar | (n − r)\! |
-| --- | --- | --- | --- | --- |
-| and |  |  |  |  |
-| X ∞ | xn | X ∞ x n | X ∞ xn | X ∞ xn |
-| 0 |  | 0 | 1 | r |
-|  | = (A 0 + A 1 x + A2 x2 + · · · + Ar xr ) ex. ] |  |  |  |
+and
 
 $$
 {}^{X^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{X_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{X^{\infty}}\frac{x^{n}}{(n-1)!}+\cdot\cdot\cdot+A_{r}^{X^{\infty}}
 $$
 
+0 0
+
+$$
+x^{n}
+$$
+
 $$
 {}_{r}(n-r)!
 $$
+
+1
+
+$$=(A_{0}+A_{1}x+A_{2}x^{2}+\cdot\cdot\cdot+A_{r}x^{r})e^{x}.&#93;$$
 
 8. Show that
 

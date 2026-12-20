@@ -12,6 +12,7 @@ from handwriting_baseline import (
     ENGINES,
     char_error_rate,
     command_run,
+    config_json,
     crop_box,
     jobs_for,
     load_manifest,
@@ -156,6 +157,25 @@ def test_should_skip_line_engines_for_items_without_page_xml(tmp_path: Path) -> 
         ("tesseract", "txt"),
         ("candle-trocr-large-handwritten-lines", "xml"),
     ]
+
+
+def test_should_offer_full_page_and_german_trocr_engines() -> None:
+    """The harness runs the full-page segmentation path and the German checkpoint."""
+    for name, variant in [
+        ("candle-trocr-large-handwritten-full-page", "large-handwritten"),
+        ("candle-trocr-large-handwritten-german-full-page", "large-handwritten-german"),
+    ]:
+        engine = ENGINES[name]
+        assert engine.mode == "page"  # noqa: S101
+        assert engine.ocr == {  # noqa: S101
+            "backend": "candle-trocr",
+            "backend_options": {"variant": variant, "full_page": True},
+        }
+        assert '"full_page": true' in config_json(engine, {"ocr_languages": ["eng"]})  # noqa: S101
+    assert ENGINES["candle-trocr-page"].ocr["backend_options"] == {"variant": "large-handwritten"}  # noqa: S101
+    german_lines = ENGINES["candle-trocr-large-handwritten-german-lines"]
+    assert german_lines.mode == "line"  # noqa: S101
+    assert german_lines.ocr["backend_options"] == {"variant": "large-handwritten-german"}  # noqa: S101
 
 
 def test_should_refuse_remote_processing_unless_the_dataset_allows_it(tmp_path: Path) -> None:

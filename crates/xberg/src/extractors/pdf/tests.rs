@@ -4,6 +4,7 @@ use crate::core::config::OcrQualityThresholds;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn test_table_label(table: &crate::types::Table) -> &str {
     table
         .cells
@@ -4030,6 +4031,7 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
         page_width: 4,
         page_height: 3,
         detections: Vec::new(),
+        deformation: None,
     }];
 
     let (images, detections) = prepare_ocr_layout_inputs(vec![std::sync::Arc::new(image)], detections);
@@ -4053,11 +4055,13 @@ fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
             page_width: 4,
             page_height: 3,
             detections: Vec::new(),
+            deformation: None,
         },
         crate::layout::DetectionResult {
             page_width: 16,
             page_height: 12,
             detections: Vec::new(),
+            deformation: None,
         },
     ];
 
@@ -11572,6 +11576,7 @@ mod formula_provider_and_warnings {
             page_width: 1000,
             page_height: 1300,
             detections: vec![region(100.0), region(300.0)],
+            deformation: None,
         };
         (
             vec![std::sync::Arc::new(image::RgbImage::from_pixel(

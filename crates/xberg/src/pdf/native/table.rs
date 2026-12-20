@@ -996,6 +996,9 @@ pub(crate) struct HeuristicTableExtraction {
     /// Whether the table was already completed (a rejoined ruled band) and must
     /// not be re-fragmented by the wrapped-row stitcher. ~keep
     pub(crate) completed: Vec<bool>,
+    /// Cell script annotations recovered from the table's inline script markup, aligned with
+    /// `tables`. ~keep
+    pub(crate) scripts: Vec<Option<scripts::TableScripts>>,
     pub(crate) hierarchy_segments: ExtractedHierarchySegments,
 }
 
@@ -1065,6 +1068,7 @@ pub(crate) fn extract_tables_heuristic(
     let mut tables = Vec::new();
     let mut grids = Vec::new();
     let mut completed = Vec::new();
+    let mut table_scripts = Vec::new();
 
     for page_idx in 0..page_count {
         let page_number = (page_idx + 1) as u32;
@@ -1118,6 +1122,9 @@ pub(crate) fn extract_tables_heuristic(
         }
 
         let lifted_frame = crate::pdf::table_reconstruct::page_has_lifted_rotation_frame(segments, page_height);
+        let turned_page = segments
+            .iter()
+            .any(|segment| !segment.is_unrotated() && !segment.is_oblique());
         // A lifted rotation frame gives `HocrWord`s advance/cross coordinates,
         // not page x/y, so a page-space rule cannot be attributed to its region.
         // Falling back to zero rules keeps the geometric gate (and its
@@ -1127,8 +1134,9 @@ pub(crate) fn extract_tables_heuristic(
         } else {
             vec![0; regions.len()]
         };
-        let column_rules =
-            source_columns::PageRules::new(&paths, source_frame).with_source_words(segments, &words, &sources);
+        let column_rules = source_columns::PageRules::new(&paths, source_frame)
+            .with_turned_page(turned_page)
+            .with_source_words(segments, &words, &sources);
 
         let (page_tables, definition_tables) = reconstruct_page_region_tables(
             &regions,
@@ -1160,6 +1168,19 @@ pub(crate) fn extract_tables_heuristic(
                 crate::pdf::table_reconstruct::turned_table_page_box(segments, page_height, &frame)
                     .or((!lifted_frame).then_some(frame))
             });
+            let annotations = crate::rendering::table_scripts::take_cell_script_markup(&mut table.cells);
+            table.cell_annotations = annotations
+                .iter()
+                .map(|record| crate::types::TableCellAnnotation {
+                    row: record.row as u32,
+                    col: record.col as u32,
+                    annotation: record.annotation.clone(),
+                })
+                .collect();
+            table_scripts.push((!annotations.is_empty()).then(|| scripts::TableScripts {
+                cells: table.cells.clone(),
+                annotations,
+            }));
             tables.push(table);
             grids.push(grid);
             completed.push(complete_table);
@@ -1170,6 +1191,7 @@ pub(crate) fn extract_tables_heuristic(
         tables,
         grids,
         completed,
+        scripts: table_scripts,
         hierarchy_segments: ExtractedHierarchySegments {
             pages: per_page_segments,
             used_structure_tree,
@@ -2345,6 +2367,7 @@ fn reconstruct_region_tables(
         page_number,
         allow_single_column,
         horizontal_rules,
+        column_rules.turned_page(),
     ) else {
         return vec![parent];
     };
@@ -2354,6 +2377,7 @@ fn reconstruct_region_tables(
         page_number,
         allow_single_column,
         horizontal_rules,
+        column_rules.turned_page(),
     ) else {
         return vec![parent];
     };
@@ -2378,14 +2402,16 @@ fn reconstruct_side_by_side_child(
     page_number: u32,
     allow_single_column: bool,
     horizontal_rules: usize,
+    turned_page: bool,
 ) -> Option<Table> {
-    reconstruct_region_table_with_column_gap(
+    reconstruct_region_table_with_column_gap_in_frame(
         region,
         page_height,
         page_number,
         allow_single_column,
         side_by_side_child_gap(region)?,
         horizontal_rules,
+        turned_page,
     )
     .ok()
 }
@@ -3938,6 +3964,25 @@ fn reconstruct_region_table(
     reconstruct_region_table_traced(region, page_height, page_number, allow_single_column, horizontal_rules).ok()
 }
 
+fn reconstruct_region_table_in_frame(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    page_number: u32,
+    allow_single_column: bool,
+    horizontal_rules: usize,
+    turned_page: bool,
+) -> Option<Table> {
+    reconstruct_region_table_traced_in_frame(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        horizontal_rules,
+        turned_page,
+    )
+    .ok()
+}
+
 fn reconstruct_region_table_traced(
     region: &[crate::pdf::table_reconstruct::HocrWord],
     page_height: f32,
@@ -3945,18 +3990,44 @@ fn reconstruct_region_table_traced(
     allow_single_column: bool,
     horizontal_rules: usize,
 ) -> std::result::Result<Table, HeuristicTableRejection> {
-    reconstruct_region_table_with_reason(region, page_height, page_number, allow_single_column, horizontal_rules)
-        .inspect_err(|reason| {
-            tracing::trace!(
-                page = page_number,
-                words = region.len(),
-                horizontal_rules,
-                ?reason,
-                "heuristic table region rejected"
-            );
-        })
+    reconstruct_region_table_traced_in_frame(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        horizontal_rules,
+        false,
+    )
 }
 
+fn reconstruct_region_table_traced_in_frame(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    page_number: u32,
+    allow_single_column: bool,
+    horizontal_rules: usize,
+    turned_page: bool,
+) -> std::result::Result<Table, HeuristicTableRejection> {
+    reconstruct_region_table_with_reason_in_frame(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        horizontal_rules,
+        turned_page,
+    )
+    .inspect_err(|reason| {
+        tracing::trace!(
+            page = page_number,
+            words = region.len(),
+            horizontal_rules,
+            ?reason,
+            "heuristic table region rejected"
+        );
+    })
+}
+
+#[cfg(test)]
 fn reconstruct_region_table_with_reason(
     region: &[crate::pdf::table_reconstruct::HocrWord],
     page_height: f32,
@@ -3964,20 +4035,40 @@ fn reconstruct_region_table_with_reason(
     allow_single_column: bool,
     horizontal_rules: usize,
 ) -> std::result::Result<Table, HeuristicTableRejection> {
+    reconstruct_region_table_with_reason_in_frame(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        horizontal_rules,
+        false,
+    )
+}
+
+fn reconstruct_region_table_with_reason_in_frame(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    page_number: u32,
+    allow_single_column: bool,
+    horizontal_rules: usize,
+    turned_page: bool,
+) -> std::result::Result<Table, HeuristicTableRejection> {
     let region_left = region.iter().map(|w| w.left).min().unwrap_or(0);
     let region_right = region.iter().map(|w| w.left + w.width).max().unwrap_or(0);
     let region_width = region_right.saturating_sub(region_left) as f32;
     let col_gap = heuristic_column_gap(region, region_width);
-    reconstruct_region_table_with_column_gap(
+    reconstruct_region_table_with_column_gap_in_frame(
         region,
         page_height,
         page_number,
         allow_single_column,
         col_gap,
         horizontal_rules,
+        turned_page,
     )
 }
 
+#[cfg(test)]
 fn reconstruct_region_table_with_column_gap(
     region: &[crate::pdf::table_reconstruct::HocrWord],
     page_height: f32,
@@ -3986,7 +4077,27 @@ fn reconstruct_region_table_with_column_gap(
     col_gap: u32,
     horizontal_rules: usize,
 ) -> std::result::Result<Table, HeuristicTableRejection> {
-    let (grid, column_positions) = reconstruct_region_grid(region, col_gap);
+    reconstruct_region_table_with_column_gap_in_frame(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        col_gap,
+        horizontal_rules,
+        false,
+    )
+}
+
+fn reconstruct_region_table_with_column_gap_in_frame(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    page_number: u32,
+    allow_single_column: bool,
+    col_gap: u32,
+    horizontal_rules: usize,
+    turned_page: bool,
+) -> std::result::Result<Table, HeuristicTableRejection> {
+    let (grid, column_positions) = reconstruct_region_grid_in_frame(region, col_gap, turned_page);
     admit_region_grid(
         region,
         grid,
@@ -4261,17 +4372,79 @@ fn is_leader_placeholder(word: &str) -> bool {
     word.chars().count() >= LEADER_PLACEHOLDER_MIN_DOTS && word.chars().all(|c| c == '.' || c == '\u{2026}')
 }
 
+/// The fixed column lefts of a region whose coefficient lines are monospaced 16-character
+/// Fortran fields. Returns `None` unless at least two rows consist solely of uniform-width
+/// Fortran numbers, so ordinary numeric tables keep the detected columns.
+fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord]) -> Option<Vec<u32>> {
+    use crate::pdf::table_reconstruct::looks_like_fortran_number;
+    let row_positions = crate::table_core::detect_rows(region, REGION_ROW_THRESHOLD_RATIO);
+    if row_positions.len() < 2 {
+        return None;
+    }
+    let mut lefts: Vec<u32> = Vec::new();
+    let mut field_rows = 0usize;
+    for (row_index, _) in row_positions.iter().enumerate() {
+        let words: Vec<&crate::pdf::table_reconstruct::HocrWord> = region
+            .iter()
+            .filter(|word| crate::table_core::find_row_index(&row_positions, word) == Some(row_index))
+            .collect();
+        if words.len() < 2 || words.iter().any(|word| !looks_like_fortran_number(word.text.trim())) {
+            continue;
+        }
+        let Some(min_width) = words.iter().map(|word| word.width).min() else {
+            continue;
+        };
+        let max_width = words.iter().map(|word| word.width).max().unwrap_or(0);
+        if min_width < 10 || max_width.saturating_sub(min_width) > 2 {
+            continue;
+        }
+        field_rows += 1;
+        lefts.extend(words.iter().map(|word| word.left));
+    }
+    if field_rows < 2 || lefts.is_empty() {
+        return None;
+    }
+    lefts.sort_unstable();
+    let mut columns: Vec<u32> = Vec::new();
+    for left in lefts {
+        if let Some(last) = columns.last_mut()
+            && left.abs_diff(*last) <= 3
+        {
+            *last = (*last + left) / 2;
+            continue;
+        }
+        columns.push(left);
+    }
+    (columns.len() >= 2).then_some(columns)
+}
+
 fn reconstruct_region_grid(
     region: &[crate::pdf::table_reconstruct::HocrWord],
     col_gap: u32,
+) -> (Vec<Vec<String>>, Vec<u32>) {
+    reconstruct_region_grid_in_frame(region, col_gap, false)
+}
+
+fn reconstruct_region_grid_in_frame(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    col_gap: u32,
+    turned_page: bool,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
     // Take the column positions from the same call that built the grid. `reconstruct_table`
     // now detects columns from post-merge cell tokens, not from `region` directly, so a
     // separate `detect_columns(region, col_gap)` no longer agrees with the grid's column
     // count — and `repair_split_numeric_track` fails safe on a count mismatch, which would
     // have silently switched the repair off rather than reporting anything (#688).
+    let _ = turned_page;
+    if let Some(columns) = fixed_width_fortran_columns(region) {
+        let (grid, column_positions) =
+            crate::table_core::reconstruct_table_with_fixed_columns(region, &columns, REGION_ROW_THRESHOLD_RATIO);
+        if !grid.is_empty() {
+            return (grid, column_positions);
+        }
+    }
     let (mut grid, mut column_positions) =
-        crate::table_core::reconstruct_table_with_columns(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
+        crate::table_core::reconstruct_table_with_columns_for_turned_page(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
     let ledger_columns = grid.iter().map(Vec::len).max().unwrap_or(0);
     let ledger = grid.len() >= 2
         && crate::pdf::table_reconstruct::exclusive_value_pair_fills(&grid[0], &grid[1..], ledger_columns) > 0;
@@ -4304,7 +4477,8 @@ fn admit_region_grid(
 ) -> std::result::Result<Table, HeuristicTableRejection> {
     use crate::pdf::table_reconstruct::{
         is_well_formed_borderless_table, is_well_formed_definition_grid, looks_like_code_listing,
-        post_process_table_with_columns, post_process_table_with_definition_grid, table_to_markdown,
+        post_process_table_with_columns_and_header, post_process_table_with_definition_grid_and_header,
+        table_to_markdown,
     };
 
     if grid.is_empty() || grid[0].is_empty() {
@@ -4331,10 +4505,10 @@ fn admit_region_grid(
     // (xberg-io/xberg#3351).
     let definition_evidence = definition_grid::has_definition_shape(&grid)
         && definition_grid::tracks_align_across_rows(region, &column_positions);
-    let mut cleaned = if definition_evidence {
-        post_process_table_with_definition_grid(grid, true, allow_single_column, &mut column_positions)
+    let (mut cleaned, has_header) = if definition_evidence {
+        post_process_table_with_definition_grid_and_header(grid, true, allow_single_column, &mut column_positions)
     } else {
-        post_process_table_with_columns(grid, true, allow_single_column, &mut column_positions)
+        post_process_table_with_columns_and_header(grid, true, allow_single_column, &mut column_positions)
     }
     .ok_or(HeuristicTableRejection::PostProcessing)?;
     repair_heuristic_header_delimiters(&mut cleaned);
@@ -4384,6 +4558,7 @@ fn admit_region_grid(
         cells: cleaned,
         page_number,
         bounding_box,
+        has_header,
         ..Default::default()
     })
 }
@@ -5789,7 +5964,7 @@ mod tests {
         assert_rejected_wide_parent(&words);
         let (left, _) = split_side_by_side_region(&words).expect("central seam should be credible");
         assert!(
-            reconstruct_side_by_side_child(&left, 792.0, 1, false, 0).is_none(),
+            reconstruct_side_by_side_child(&left, 792.0, 1, false, 0, false).is_none(),
             "uncollapsed wrapped lines must still fail the gate, or this test proves nothing new"
         );
 
@@ -6992,7 +7167,7 @@ mod tests {
             let split = split_side_by_side_region(region).map(|(left, right)| {
                 [&left[..], &right[..]].map(|child| {
                     let bounds = region_horizontal_bounds(child);
-                    let shape = reconstruct_side_by_side_child(child, page_height, 1, false, rule_count)
+                    let shape = reconstruct_side_by_side_child(child, page_height, 1, false, rule_count, false)
                         .map(|table| (table.cells.len(), table.cells[0].len()));
                     (bounds, child.len(), shape)
                 })
@@ -7518,6 +7693,7 @@ mod tests {
                 ocr_heading_spans: None,
                 heading_text: None,
                 ink_extent: None,
+                inferred_space_offsets: Vec::new(),
             }
         }
 
@@ -7573,6 +7749,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

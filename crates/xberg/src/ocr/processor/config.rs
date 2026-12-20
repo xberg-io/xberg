@@ -121,6 +121,9 @@ fn hash_preprocessing(hasher: &mut blake3::Hasher, config: &TesseractConfig) {
                 // `hocr_font_info`, and it would make the feature silently inert whenever an
                 // entry already existed. ~keep
                 preprocessing.normalize_shaded_rows as u8,
+                // `skip_upscale` changes the raster Tesseract reads (unresampled, source DPI),
+                // so a cached upscaled result must not be served to a run that skips the upscale.
+                preprocessing.skip_upscale as u8,
             ]);
             hash_bytes(hasher, preprocessing.binarization_method.as_bytes());
         }
@@ -459,6 +462,26 @@ mod tests {
             hash_config(&off, TEST_TESSDATA_PATH),
             hash_config(&on, TEST_TESSDATA_PATH),
             "normalize_shaded_rows changes the raster OCR reads, so it must change the cache key"
+        );
+    }
+
+    #[test]
+    fn should_distinguish_cache_keys_by_skip_upscale() {
+        let mut off = create_test_config();
+        off.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+            skip_upscale: false,
+            ..Default::default()
+        });
+        let mut on = off.clone();
+        on.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+            skip_upscale: true,
+            ..Default::default()
+        });
+
+        assert_ne!(
+            hash_config(&off, TEST_TESSDATA_PATH),
+            hash_config(&on, TEST_TESSDATA_PATH),
+            "skip_upscale changes the raster OCR reads, so it must change the cache key"
         );
     }
 

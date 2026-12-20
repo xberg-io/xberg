@@ -2,8 +2,9 @@ Chapter 2 | Descriptive Statistics 91
 
 4. The students in Ms. Ramirez's math class have birthdays in each of the four seasons. **Table 2.37** shows the four seasons, the number of students who have birthdays in each season, and the percentage (%) of students in each group. Construct a bar graph showing the number of students.
 
-| Seasons | Number of students | Proportion of population |
+|  |  |  |
 | --- | --- | --- |
+| Seasons | Number of students | Proportion of population |
 | Spring | 8 | 24% |
 | Summer | 9 | 26% |
 | Autumn | 11 | 32% |
@@ -17,8 +18,9 @@ Chapter 2 | Descriptive Statistics 91
    
    **2.38** shows the percentage breakdown of competitors from each school, and the percentage of the entire student population of the county that goes to each school. Construct a bar graph that shows the population percentage of competitors from each school.
 
-| High School | Science competition population | Overall student population |
+|  |  |  |
 | --- | --- | --- |
+| High School | Science competition population | Overall student population |
 | Alabaster | 28.9% | 8.6% |
 | Concordia | 7.6% | 23.2% |
 | Genoa | 12.1% | 15.0% |

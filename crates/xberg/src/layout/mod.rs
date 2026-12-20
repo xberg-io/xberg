@@ -47,13 +47,16 @@ pub mod postprocessing;
 /// Image preprocessing (resize, normalization) for layout model input. Letterbox
 /// preprocessing (ORT-only, YOLO/YOLOX) lives under `feature = "layout-detection"`.
 pub mod preprocessing;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+/// Optional page rectification from PP-DocLayout-V4's predicted deformation.
+pub(crate) mod rectify;
 #[cfg(feature = "layout-detection")]
 /// ONNX Runtime session creation and configuration helpers. ORT-only — used by the
 /// bare-`ort::Session` models (YOLO, TATR, SLANeXT); the seam-based models (RT-DETR,
 /// table classifier, PP-DocLayout-V3) go through `crate::inference` instead.
 pub mod session;
 
-pub use types::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+pub use types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
 #[cfg(layout_detection)]
 pub use engine::{CustomModelVariant, DetectTimings, LayoutEngine, LayoutEngineConfig, ModelBackend};
@@ -413,6 +416,7 @@ pub(crate) fn backend_for_model(model: crate::core::config::layout::LayoutDetect
     match model {
         LayoutDetectionModel::RtDetr => ModelBackend::RtDetr,
         LayoutDetectionModel::PpDocLayoutV3 => ModelBackend::PpDocLayoutV3,
+        LayoutDetectionModel::PpDocLayoutV4 => ModelBackend::PpDocLayoutV4,
     }
 }
 

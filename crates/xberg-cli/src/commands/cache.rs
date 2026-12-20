@@ -610,7 +610,10 @@ fn parse_layout_model(layout_model: Option<&str>) -> Result<xberg::LayoutDetecti
 /// and TATR are not yet cached, so it cannot be relied on to include the selected model.
 #[cfg(feature = "layout-detection")]
 fn selected_model_needs_download(selected: xberg::LayoutDetectionModel) -> bool {
-    selected == xberg::LayoutDetectionModel::PpDocLayoutV3
+    matches!(
+        selected,
+        xberg::LayoutDetectionModel::PpDocLayoutV3 | xberg::LayoutDetectionModel::PpDocLayoutV4
+    )
 }
 
 /// Download (or confirm already cached) the layout-detection model set.
@@ -648,13 +651,28 @@ fn warm_layout_detection(
         }
     }
     if selected_model_needs_download(selected) {
-        if manager.is_pp_doclayout_v3_cached() {
-            already_cached.push("layout (pp_doc_layout_v3)".to_string());
-        } else {
-            manager
-                .ensure_pp_doclayout_v3_model()
-                .context("Failed to download the PP-DocLayout-V3 model")?;
-            downloaded.push("layout (pp_doc_layout_v3)".to_string());
+        match selected {
+            xberg::LayoutDetectionModel::PpDocLayoutV3 => {
+                if manager.is_pp_doclayout_v3_cached() {
+                    already_cached.push("layout (pp_doc_layout_v3)".to_string());
+                } else {
+                    manager
+                        .ensure_pp_doclayout_v3_model()
+                        .context("Failed to download the PP-DocLayout-V3 model")?;
+                    downloaded.push("layout (pp_doc_layout_v3)".to_string());
+                }
+            }
+            xberg::LayoutDetectionModel::PpDocLayoutV4 => {
+                if manager.is_pp_doclayout_v4_cached() {
+                    already_cached.push("layout (pp_doc_layout_v4)".to_string());
+                } else {
+                    manager
+                        .ensure_pp_doclayout_v4_model()
+                        .context("Failed to download the PP-DocLayout-V4 model")?;
+                    downloaded.push("layout (pp_doc_layout_v4)".to_string());
+                }
+            }
+            xberg::LayoutDetectionModel::RtDetr => {}
         }
     }
     Ok(())
@@ -1083,9 +1101,12 @@ mod layout_warm_tests {
     use super::*;
 
     #[test]
-    fn only_pp_doclayout_v3_needs_an_extra_download() {
+    fn only_pp_doclayout_v3_and_v4_need_an_extra_download() {
         assert!(selected_model_needs_download(
             xberg::LayoutDetectionModel::PpDocLayoutV3
+        ));
+        assert!(selected_model_needs_download(
+            xberg::LayoutDetectionModel::PpDocLayoutV4
         ));
         assert!(!selected_model_needs_download(xberg::LayoutDetectionModel::RtDetr));
     }
@@ -1096,6 +1117,10 @@ mod layout_warm_tests {
         assert_eq!(
             parse_layout_model(Some("pp_doc_layout_v3")).unwrap(),
             xberg::LayoutDetectionModel::PpDocLayoutV3
+        );
+        assert_eq!(
+            parse_layout_model(Some("pp_doc_layout_v4")).unwrap(),
+            xberg::LayoutDetectionModel::PpDocLayoutV4
         );
         let error = parse_layout_model(Some("yolo")).unwrap_err();
         assert!(error.to_string().contains("Invalid --layout-model"));

@@ -604,6 +604,38 @@ fn should_bound_issue_2123_same_range_annotation_nesting() {
 }
 
 #[test]
+fn should_classify_transparent_inline_annotations() {
+    for kind in [
+        AnnotationKind::Color { value: "red".into() },
+        AnnotationKind::FontSize { value: "12pt".into() },
+        AnnotationKind::Custom {
+            name: "style".into(),
+            value: None,
+        },
+    ] {
+        assert!(is_transparent_annotation(&kind), "{kind:?}");
+    }
+    for kind in [
+        AnnotationKind::Bold,
+        AnnotationKind::Italic,
+        AnnotationKind::Underline,
+        AnnotationKind::Strikethrough,
+        AnnotationKind::Code,
+        AnnotationKind::Subscript,
+        AnnotationKind::Superscript,
+        AnnotationKind::Highlight,
+        AnnotationKind::Link {
+            url: "https://example.com".into(),
+            title: None,
+        },
+        AnnotationKind::math(false),
+        AnnotationKind::math(true),
+    ] {
+        assert!(!is_transparent_annotation(&kind), "{kind:?}");
+    }
+}
+
+#[test]
 fn should_reject_issue_2123_unmatched_trailing_dollars() {
     assert_eq!(annotated_math("$x$$", &AnnotationKind::math(false)), None);
     assert_eq!(annotated_math("$$x$$$", &AnnotationKind::math(true)), None);

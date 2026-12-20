@@ -525,7 +525,9 @@ Name: ___
                     x2: 30.0,
                     y2: 60.0,
                 },
+                quad: None,
             }],
+            deformation: None,
         }
     }
 

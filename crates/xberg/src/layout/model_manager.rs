@@ -304,6 +304,15 @@ const MODELS: &[ModelDefinition] = &[
         sha256_checksum: "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",
         size_bytes: 130_502_049,
     },
+    ModelDefinition {
+        model_type: "pp_doclayout_v4",
+        hf_repo_id: "PaddlePaddle/PP-DocLayoutV4_onnx",
+        hf_revision: "beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c",
+        remote_filename: "inference.onnx",
+        local_filename: "pp_doclayout_v4.onnx",
+        sha256_checksum: "47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75",
+        size_bytes: 136_832_715,
+    },
 ];
 
 /// All Hub (repo id, revision) pairs the runtime pins across its model set
@@ -554,6 +563,16 @@ impl LayoutModelManager {
         self.is_model_cached("pp_doclayout_v3")
     }
 
+    /// Ensure the PP-DocLayout-V4 layout detection model exists locally, downloading if needed.
+    pub fn ensure_pp_doclayout_v4_model(&self) -> Result<PathBuf, LayoutError> {
+        self.ensure_model("pp_doclayout_v4")
+    }
+
+    /// Check if the PP-DocLayout-V4 model is cached.
+    pub fn is_pp_doclayout_v4_cached(&self) -> bool {
+        self.is_model_cached("pp_doclayout_v4")
+    }
+
     /// Get the cache directory path.
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
@@ -780,6 +799,7 @@ mod tests {
 
         assert!(!manager.is_rtdetr_cached());
         assert!(!manager.is_pp_doclayout_v3_cached());
+        assert!(!manager.is_pp_doclayout_v4_cached());
         assert!(!manager.is_tatr_cached());
         assert_eq!(manager.probe_model_cache("slanet_wired"), ModelCacheProbe::Missing);
         assert_eq!(manager.probe_model_cache("slanet_wireless"), ModelCacheProbe::Missing);
@@ -1107,7 +1127,7 @@ mod tests {
     #[test]
     fn test_manifest_returns_all_layout_models() {
         let entries = LayoutModelManager::manifest();
-        assert_eq!(entries.len(), 7);
+        assert_eq!(entries.len(), 8);
 
         let paths: Vec<&str> = entries.iter().map(|e| e.relative_path.as_str()).collect();
         assert!(paths.iter().all(|path| path.starts_with("models--")));
@@ -1127,6 +1147,27 @@ mod tests {
                 .any(|path| path.ends_with("/v2/classifiers/PP-LCNet_x1_0_table_cls.onnx"))
         );
         assert!(paths.iter().any(|path| path.ends_with("/pp_doclayout_v3/model.onnx")));
+        assert!(paths.iter().any(|path| {
+            path.starts_with("models--PaddlePaddle--PP-DocLayoutV4_onnx/")
+                && path.ends_with("/snapshots/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c/inference.onnx")
+        }));
+        let v4 = entries
+            .iter()
+            .find(|entry| {
+                entry
+                    .relative_path
+                    .starts_with("models--PaddlePaddle--PP-DocLayoutV4_onnx/")
+            })
+            .expect("V4 entry");
+        assert_eq!(v4.size_bytes, 136_832_715);
+        assert_eq!(
+            v4.sha256,
+            "47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75"
+        );
+        assert_eq!(
+            v4.source_url,
+            "https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c/inference.onnx"
+        );
     }
 
     #[test]
