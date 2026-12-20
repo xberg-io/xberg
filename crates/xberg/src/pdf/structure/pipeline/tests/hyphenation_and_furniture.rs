@@ -105,9 +105,14 @@ fn collect_word_witnesses_ignores_single_letter_fragments() {
 /// Neutralisation that must break this test: pass `WordWitnesses::default()` to
 /// `fused_text_repairs` instead of `witnesses.words` in
 /// `apply_text_repair_to_structure_tree_paragraphs`.
+fn with_inferred_spaces(mut segment: SegmentData) -> SegmentData {
+    segment.inferred_space_offsets = segment.text.match_indices(' ').map(|(offset, _)| offset).collect();
+    segment
+}
+
 #[test]
 fn segments_to_paragraphs_preserves_a_witnessed_ligature_space_boundary() {
-    let segments = vec![seg("bedrijf is gesloten", 0.0, 200.0)];
+    let segments = vec![with_inferred_spaces(seg("bedrijf is gesloten", 0.0, 200.0))];
     let witnesses = TextRepairWitnesses {
         hyphens: HyphenWitnesses::default(),
         words: ["bedrijf".to_string()].into_iter().collect(),
@@ -119,24 +124,33 @@ fn segments_to_paragraphs_preserves_a_witnessed_ligature_space_boundary() {
     assert_eq!(paragraph_segment_text(&paragraphs[0]), "bedrijf is gesloten");
 }
 
-/// The same end-to-end path with no witnesses at all welds the real word
-/// boundary, documenting the fix's known false positive at the pipeline level
-/// (not just in the pure `repair_ligature_spaces` unit tests).
+/// An encoded space is a real word boundary and stays split even with no witnesses. An inferred
+/// glyph-gap space at the same pattern is still welded (#4256).
 #[test]
-fn segments_to_paragraphs_welds_an_unwitnessed_ligature_space_boundary() {
-    let segments = vec![seg("bedrijf is gesloten", 0.0, 200.0)];
+fn segments_to_paragraphs_welds_only_an_inferred_ligature_space_boundary() {
+    let encoded = segments_to_paragraphs(
+        vec![seg("bedrijf is gesloten", 0.0, 200.0)],
+        &[(11.0, None)],
+        &[],
+        &TextRepairWitnesses::default(),
+    );
+    assert_eq!(paragraph_segment_text(&encoded[0]), "bedrijf is gesloten");
 
-    let paragraphs = segments_to_paragraphs(segments, &[(11.0, None)], &[], &TextRepairWitnesses::default());
-
-    assert_eq!(paragraph_segment_text(&paragraphs[0]), "bedrijfis gesloten");
+    let inferred = segments_to_paragraphs(
+        vec![with_inferred_spaces(seg("bedrijf is gesloten", 0.0, 200.0))],
+        &[(11.0, None)],
+        &[],
+        &TextRepairWitnesses::default(),
+    );
+    assert_eq!(paragraph_segment_text(&inferred[0]), "bedrijfis gesloten");
 }
 
-/// A monospace face spaces every glyph alike, so `bedrijf is` is two words even when nothing in
-/// the document witnesses either; the same text in a proportional face still welds.
+/// A monospace face spaces every glyph alike, so `bedrijf is` is two words even when its space is
+/// inferred; the same inferred gap in a proportional face still welds.
 #[test]
 fn segments_to_paragraphs_keeps_a_space_after_f_in_monospace_text() {
     for (monospace, expected) in [(true, "bedrijf is gesloten"), (false, "bedrijfis gesloten")] {
-        let mut segment = seg("bedrijf is gesloten", 0.0, 200.0);
+        let mut segment = with_inferred_spaces(seg("bedrijf is gesloten", 0.0, 200.0));
         segment.is_monospace = monospace;
 
         let paragraphs = segments_to_paragraphs(vec![segment], &[(11.0, None)], &[], &TextRepairWitnesses::default());

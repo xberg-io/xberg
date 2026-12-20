@@ -1912,12 +1912,17 @@ pub(super) fn seam_holders(words: &[Vec<String>], holders: &[(&TableCoverage, &W
 /// A monospace face gives every glyph the same advance, so a space in it is a real word boundary
 /// and never the gap a decomposed ligature leaves; the ligature-space weld is skipped for it, or
 /// `of inbound` read `ofinbound`.
-pub(super) fn fused_text_repairs<'a>(text: &'a str, witnesses: &TextRepairWitnesses, monospace: bool) -> Cow<'a, str> {
-    let t1 = normalize_text_encoding(text);
+pub(super) fn fused_text_repairs<'a>(
+    text: &'a str,
+    witnesses: &TextRepairWitnesses,
+    monospace: bool,
+    inferred_space_offsets: &'a [usize],
+) -> Cow<'a, str> {
+    let (t1, inferred_t1) = normalize_text_encoding_with_inferred_spaces(text, inferred_space_offsets);
     let t2 = if monospace {
         Cow::Borrowed(&*t1)
     } else {
-        repair_ligature_spaces(&t1, &witnesses.words)
+        repair_ligature_spaces(&t1, &witnesses.words, &inferred_t1)
     };
     let t3 = expand_ligatures(&t2, witnesses.ocr_text);
     let t3b = collapse_spaced_hyphens(&t3);
