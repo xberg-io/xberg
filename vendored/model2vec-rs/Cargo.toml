@@ -14,7 +14,7 @@ include = ["/src/**", "/Cargo.toml", "/LICENSE", "/README.md", "/XBERG-PATCH.md"
 
 [features]
 default = []
-# WASM: tokenizers' pure-Rust regex backend plus the wasm_js getrandom backend.
+# WASM: tokenizers' pure-Rust regex backend (`unstable_wasm`).
 wasm = ["tokenizers/unstable_wasm"]
 
 [dependencies]

@@ -1155,7 +1155,7 @@ mod tests {
             "/tests/fixtures/test-model-int8/tokenizer.json"
         );
         let mut tok = Tokenizer::from_file(path).expect("load fixture tokenizer");
-        tok.add_special_tokens([tokenizers::AddedToken::from("zzqx", true)]);
+        let _ = tok.add_special_tokens([tokenizers::AddedToken::from("zzqx", true)]);
         let ft = FastWordPiece::from_tokenizer(&tok).expect("fixture is a WordPiece pipeline");
 
         for text in ["ZZQX", "zzqx", "a ZzQx b zzqxs"] {
@@ -1191,7 +1191,7 @@ mod tests {
             let mut tok = Tokenizer::from_str(&json).expect("build tokenizer");
             assert_matches_crate(&tok, &texts);
             assert_json_matches_tokenizer(json.as_bytes());
-            tok.add_tokens([
+            let _ = tok.add_tokens([
                 tokenizers::AddedToken::from("你好", false).normalized(false),
                 tokenizers::AddedToken::from("你好世", false).normalized(false),
                 tokenizers::AddedToken::from("世界", false).normalized(false),
@@ -1627,7 +1627,7 @@ mod tests {
             "/tests/fixtures/test-model-int8/tokenizer.json"
         );
         let mut tok = Tokenizer::from_file(path).expect("load fixture tokenizer");
-        tok.add_tokens([tokenizers::AddedToken::from("hello world", false)]);
+        let _ = tok.add_tokens([tokenizers::AddedToken::from("hello world", false)]);
         assert!(FastWordPiece::from_tokenizer(&tok).is_none());
         assert!(FastWordPiece::from_json(tok.to_string(false).unwrap().as_bytes()).is_none());
     }

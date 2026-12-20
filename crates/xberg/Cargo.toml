@@ -1690,7 +1690,7 @@ optional = true
 # xberg-model2vec: vendored model2vec-rs 0.6.0 (vendored/model2vec-rs), ported to tokenizers 0.23 /
 # safetensors 0.8. Its tokenizers dependency uses `fancy-regex` without `esaxx_fast`
 # (esaxx-rs/cpp forces `/MT`, which breaks Windows MSVC linking, GH#1389), so no feature
-# workaround is needed here. Version-less path dependency; publish-crates injects the version.
+# workaround is needed here. Path dependency with an explicit version, like xberg-libwpd.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.xberg-model2vec]
 path = "../../vendored/model2vec-rs"
 version = "2.0.0"
