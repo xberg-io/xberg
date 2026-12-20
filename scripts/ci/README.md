@@ -212,6 +212,8 @@ Indic, Arabic and Hebrew documents: rebaseline once.
 Rebaselining replaces the reference. The next complete report closes every open group tied to the old reference as
 `not_planned` (the keep-open behaviour above holds only while the reference is unchanged), and the new reference may
 already include the losses of those groups. Record the unresolved regression details of open issues before rebaselining.
+The reference does not record which tokenizer built it, so do not roll this checker back after a rebaseline: the
+older tokenizer splits on combining marks and would report the difference as lost words. Rebaseline again after a rollback.
 
 ## Features
 

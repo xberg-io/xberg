@@ -1919,6 +1919,7 @@ class NoiseTests(unittest.TestCase):
         assert CORPUS.words_of(thai) == {thai: 1}
         assert sorted(CORPUS.words_of(hindi)) == ["दुनिया", "नमस्ते"]
         assert CORPUS.words_of("مَرْحَبًا") == {"مَرْحَبًا": 1}
+        assert CORPUS.words_of("الله\u0670") == {"الله\u0670": 1}
 
     def test_should_count_a_run_of_an_unsegmented_script_by_its_length_and_a_short_one_as_one_word(self) -> None:
         sentence = "这是一个很长的中文句子包含许多汉字用于测试"
