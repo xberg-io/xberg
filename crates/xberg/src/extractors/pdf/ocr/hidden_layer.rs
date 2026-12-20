@@ -26,7 +26,9 @@ pub(in crate::extractors::pdf) use visible_raster::VisibleRasterProof;
 mod ccitt_params;
 use ccitt_params::{decode_is_inverted, supported_group4_params};
 mod layer_judgement;
-pub(super) use layer_judgement::{confident_read_replaces_layer, layer_judged_plausible, pages_to_probe};
+pub(super) use layer_judgement::{
+    confident_read_replaces_layer, layer_is_transcript_of_picture, layer_judged_plausible, pages_to_probe,
+};
 mod source_audit;
 use source_audit::audited_image_name;
 
@@ -996,6 +998,29 @@ fn plain_table_transcript(text: &str, tables: &[crate::types::Table]) -> Option<
             .collect::<Vec<_>>()
             .join("\n\n")
     })
+}
+
+/// The read with each native line that it does not hold as a run of its words added after it. `None` when the
+/// read adds no alphanumeric word that the native text lacks, or a text is over the word bound.
+pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Option<String> {
+    let candidate_words = bounded_words(candidate)?;
+    let native_words = bounded_words(native)?;
+    let native_set: std::collections::HashSet<_> = native_words.iter().copied().collect();
+    if !candidate_words
+        .iter()
+        .any(|word| !native_set.contains(word) && word.chars().any(char::is_alphanumeric))
+    {
+        return None;
+    }
+    let mut merged = candidate.trim_end().to_string();
+    for line in native.lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if !words.is_empty() && count_sequence(&candidate_words, &words) == 0 {
+            merged.push('\n');
+            merged.push_str(line.trim());
+        }
+    }
+    Some(merged)
 }
 
 pub(super) fn keeps_native_lines_in_order(native: &str, candidate: &str) -> bool {

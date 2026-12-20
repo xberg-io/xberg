@@ -431,6 +431,27 @@ fn reflow_place(
     }
 }
 
+/// Whether the first-read lines of a place, with the words that `reflow_place` gave them, still hold
+/// every word the first read holds there. A second-read word that fits no first-read line is not
+/// placed, so a place whose own words were dropped keeps the first read instead of the whole page.
+fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u32; 4], Vec<WordReading>>) -> bool {
+    let first_text = place
+        .first
+        .iter()
+        .map(|&id| first[id].text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let reflowed_text = place
+        .first
+        .iter()
+        .filter_map(|&id| reflowed.get(&first[id].key))
+        .flatten()
+        .map(|word| word.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    text_holds_every_word(&reflowed_text, &first_text)
+}
+
 /// Merges the two hOCR reads of one page place by place, or `None` when the first read stays: no
 /// place is better read by the second, the merged text lacks a word of the first read's text, or
 /// the merge tips a page that the first read keeps into symbol-noise dominance. The page decision
@@ -493,15 +514,21 @@ fn merge_reads_claiming(
                 keep_second.extend(place.second.iter().map(|&id| second[id].key));
             }
             Reading::Second => {
-                from_second += 1;
-                reflow_place(&place, &first, &second, &mut replacements);
-                keep_first.extend(
-                    place
-                        .first
-                        .iter()
-                        .map(|&id| first[id].key)
-                        .filter(|key| replacements.contains_key(key)),
-                );
+                let mut reflowed = HashMap::new();
+                reflow_place(&place, &first, &second, &mut reflowed);
+                if reflow_holds_first_words(&place, &first, &reflowed) {
+                    from_second += 1;
+                    keep_first.extend(
+                        place
+                            .first
+                            .iter()
+                            .map(|&id| first[id].key)
+                            .filter(|key| reflowed.contains_key(key)),
+                    );
+                    replacements.extend(reflowed);
+                } else {
+                    keep_first.extend(place.first.iter().map(|&id| first[id].key));
+                }
             }
         }
     }
@@ -698,6 +725,18 @@ mod tests {
                 ("last paragraph here", Some("")),
             ]
         );
+    }
+
+    #[test]
+    fn a_place_whose_reflow_drops_a_first_word_keeps_the_first_read_while_other_places_take_the_second() {
+        let first = hocr(&[([10, 10, 210, 40], 40, "alpha bravo")]);
+        let second = hocr(&[
+            ([12, 12, 812, 42], 90, "alpha charlie delta bravo"),
+            ([12, 500, 312, 530], 90, "last paragraph here"),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo")
+            .expect("the second-only paragraph is still taken from the second read");
+        assert_eq!(merged.text, "alpha bravo\n\nlast paragraph here");
     }
 
     #[test]
