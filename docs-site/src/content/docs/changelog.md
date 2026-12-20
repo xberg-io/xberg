@@ -296,6 +296,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** ligature-space repair only joins spaces the extractor inferred from glyph positioning, carrying inferred-space offsets from `TextSpan` through `SegmentData`, so an encoded space between a word ending in `f` and an `i`/`l`/`f` word (`relief for`) is never welded in a short document (#4256).
 - **ocr:** a scanned PDF page's default fast-model read is followed by a second read with no binarization and a contrast stretch, and the words only that read finds are added to the default read by word box and reading order. The best model, an explicit preprocessing policy and non-scan pages are unchanged (#4043).
 - **ocr:** PaddleOCR joins detector boxes that share a visual baseline into one left-to-right line, in both the page text and the OCR elements, so table cells on one row are no longer emitted as separate lines (#4259).
 - **ocr:** `tesseract_config.preprocessing.deskew` now levels the raster PaddleOCR and Sceptre read as it does for Tesseract; an explicit `backend_options.deskew` wins, and the raster is deskewed once when both ask for it. A `2.685.95` amount whose decimal comma was read as a dot is repaired to `2.685,95` unconditionally, since that dot shape is invalid in every locale (#4259).

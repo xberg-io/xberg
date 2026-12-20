@@ -41,8 +41,8 @@ use super::paragraphs::{
 use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
     collapse_spaced_hyphens, expand_ligatures, expand_ligatures_mapped, finalize_hyphens, finalize_hyphens_mapped,
-    normalize_text_encoding, normalize_unicode_text, normalize_unicode_text_mapped, repair_contextual_ligatures,
-    repair_contextual_ligatures_mapped, repair_ligature_spaces,
+    normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
+    repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
 use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
 
@@ -8873,8 +8873,8 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     witnesses: &TextRepairWitnesses,
 ) {
     let bullet_glyphs = source_bullet_glyphs(paragraphs);
-    apply_to_all_segments(paragraphs, |text, monospace| {
-        fused_text_repairs(text, witnesses, monospace)
+    apply_to_all_segments(paragraphs, |text, monospace, inferred_space_offsets| {
+        fused_text_repairs(text, witnesses, monospace, inferred_space_offsets)
     });
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
     split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);

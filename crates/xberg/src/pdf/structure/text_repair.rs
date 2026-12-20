@@ -575,17 +575,22 @@ pub(super) fn expand_ligatures_mapped(text: &str, record: bool, absorb_space: bo
 /// elsewhere in the document as a standalone word (see `pipeline::collect_word_witnesses`).
 /// The same character pattern is also an ordinary word boundary whenever a word happens
 /// to end in `f` and the next happens to begin with `i`, `l` or `f` ("relief for",
-/// "bedrijf is"); at the string layer, the two cases are indistinguishable by geometry
-/// or typography, only by whether the document itself uses the word elsewhere (#1591).
+/// "bedrijf is"). Only a space recorded in `inferred_space_offsets` — one the extractor
+/// synthesized from glyph positioning rather than decoded from the PDF string — may be a
+/// decomposed-ligature gap (#4256); an encoded U+0020 is a real word boundary and is never
+/// welded. The witness checks remain as a second gate for an inferred gap that happens to
+/// coincide with an attested word (#1591).
 ///
-/// False positives: a document that uses a real word ending in `f` exactly once, right
-/// before an `i`/`l`/`f`-initial word, with no other occurrence anywhere in the document,
-/// still welds. False negatives: a genuine decomposed-ligature fragment that happens to
-/// coincide with an attested word (e.g. a document containing both `office` and, coincidentally,
-/// a decomposed `of ficial`) is left split. Both failure modes require a coincidence the
-/// 33-word static list this replaces could never have caught either.
-pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWitnesses) -> Cow<'a, str> {
-    if !text.contains("f ") {
+/// False negatives: a genuine decomposed-ligature fragment that happens to coincide with an
+/// attested word (e.g. a document containing both `office` and, coincidentally, a decomposed
+/// `of ficial`) is left split, or a ligature-gap space the extractor path did not mark as
+/// inferred stays split. Both are preferable to welding an encoded word boundary.
+pub(super) fn repair_ligature_spaces<'a>(
+    text: &'a str,
+    word_witnesses: &WordWitnesses,
+    inferred_space_offsets: &[usize],
+) -> Cow<'a, str> {
+    if !text.contains("f ") || inferred_space_offsets.is_empty() {
         return Cow::Borrowed(text);
     }
 
@@ -595,7 +600,10 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     let mut not_english: Option<bool> = None;
 
     while let Some((index, ch)) = chars.next() {
-        if ch == 'f' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
+        if ch == 'f'
+            && chars.peek().is_some_and(|(_, next)| *next == ' ')
+            && inferred_space_offsets.contains(&(index + ch.len_utf8()))
+        {
             let space_end = index + ch.len_utf8() + ' '.len_utf8();
             let right_word = alphabetic_run_at(text, space_end);
             let is_ligature_continuation = right_word.chars().next().is_some_and(|c| matches!(c, 'i' | 'l' | 'f'));
@@ -942,17 +950,62 @@ pub(super) fn normalize_text_encoding(text: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
+/// [`normalize_text_encoding`] together with the inferred-space offsets remapped to the normalized
+/// string. Offsets of spaces the normalization removed are dropped.
+pub(super) fn normalize_text_encoding_with_inferred_spaces<'a>(
+    text: &'a str,
+    inferred_space_offsets: &[usize],
+) -> (Cow<'a, str>, Vec<usize>) {
+    let normalized = normalize_text_encoding(text);
+    if inferred_space_offsets.is_empty() || matches!(normalized, Cow::Borrowed(_)) {
+        return (normalized, inferred_space_offsets.to_vec());
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut mapped = Vec::new();
+    let mut new_byte = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let (old_byte, ch) = chars[index];
+        match ch {
+            '\u{00AD}' => {
+                if chars.get(index + 1).is_none_or(|(_, next)| next.is_whitespace()) {
+                    new_byte += 1;
+                }
+                index += 1;
+            }
+            '\x02' => {
+                index += 1;
+                while index < chars.len() && matches!(chars[index].1, ' ' | '\n') {
+                    index += 1;
+                }
+            }
+            c if c.is_control() && c != '\n' && c != '\r' && c != '\t' => index += 1,
+            _ => {
+                if ch == ' ' && inferred_space_offsets.contains(&old_byte) {
+                    mapped.push(new_byte);
+                }
+                new_byte += ch.len_utf8();
+                index += 1;
+            }
+        }
+    }
+    (normalized, mapped)
+}
+
 /// Apply a text transformation to every segment in every paragraph.
 ///
-/// The repair function receives the segment text and whether its face is monospace, and returns
-/// `Cow<'_, str>`: if it returns `Cow::Borrowed`,
-/// the segment text is unchanged and no allocation is performed. Only
+/// The repair function receives the segment text, whether its face is monospace and the byte
+/// offsets of spaces inferred from positioning, and returns `Cow<'_, str>`: if it returns
+/// `Cow::Borrowed`, the segment text is unchanged and no allocation is performed. Only
 /// `Cow::Owned` results trigger an update.
-pub(super) fn apply_to_all_segments(paragraphs: &mut [PdfParagraph], repair_fn: impl Fn(&str, bool) -> Cow<'_, str>) {
+pub(super) fn apply_to_all_segments(
+    paragraphs: &mut [PdfParagraph],
+    repair_fn: impl for<'a> Fn(&'a str, bool, &'a [usize]) -> Cow<'a, str>,
+) {
     for para in paragraphs {
         for line in &mut para.lines {
             for seg in &mut line.segments {
-                if let Cow::Owned(s) = repair_fn(&seg.text, seg.is_monospace) {
+                if let Cow::Owned(s) = repair_fn(&seg.text, seg.is_monospace, &seg.inferred_space_offsets) {
                     seg.text = s;
                 }
             }
@@ -1255,11 +1308,16 @@ mod tests {
         assert_eq!(expand_ligatures("\u{FB01}nally", false), "finally");
     }
 
+    fn repair_inferred<'a>(text: &'a str, witnesses: &WordWitnesses) -> Cow<'a, str> {
+        let offsets: Vec<usize> = text.match_indices(' ').map(|(offset, _)| offset).collect();
+        repair_ligature_spaces(text, witnesses, &offsets)
+    }
+
     #[test]
     fn test_repair_ligature_spaces_preserves_witnessed_word_boundary() {
         let text = "café kinetics of inhibitor adsorption if flow changes";
         let witnesses: WordWitnesses = ["of", "if"].into_iter().map(str::to_string).collect();
-        let repaired = repair_ligature_spaces(text, &witnesses);
+        let repaired = repair_inferred(text, &witnesses);
 
         assert_eq!(repaired, text);
         assert!(matches!(repaired, Cow::Borrowed(_)));
@@ -1269,23 +1327,43 @@ mod tests {
     fn test_repair_ligature_spaces_repairs_intra_word_breaks() {
         let witnesses = WordWitnesses::default();
         assert_eq!(
-            repair_ligature_spaces("f irst eff iciently signif icant f lange", &witnesses),
+            repair_inferred("f irst eff iciently signif icant f lange", &witnesses),
             "first efficiently significant flange"
         );
     }
 
-    /// GH#1591: `is_common_short_word` used to be the only guard against welding a real
-    /// word boundary, and it only ever checked the LEFT fragment against a hard-coded
-    /// 33-word English list. Without any witness for either fragment, a word boundary
-    /// that happens to end in `f` before an `i`/`l`/`f`-initial word is indistinguishable
-    /// at the string layer from a decomposed ligature, and welds -- this is the fix's
-    /// known false positive, documented rather than silently accepted.
+    /// #4256: an encoded U+0020 is a real word boundary and is never welded, even with no
+    /// witness anywhere in the document. An inferred glyph-gap space at the same pattern may
+    /// still be a decomposed ligature, while an encoded Spanish boundary stays split too.
     #[test]
-    fn test_repair_ligature_spaces_welds_an_unwitnessed_word_boundary() {
+    fn test_repair_ligature_spaces_welds_only_inferred_spaces() {
         let witnesses = WordWitnesses::default();
         assert_eq!(
-            repair_ligature_spaces("relief for the victims", &witnesses),
+            repair_inferred("relief for the victims", &witnesses),
             "relieffor the victims"
+        );
+        assert_eq!(
+            repair_ligature_spaces("relief for the victims", &witnesses, &[]),
+            "relief for the victims"
+        );
+        for encoded in [
+            "la of icina del of icial",
+            "to jest of icjalny dokument",
+            "f irst eff iciently",
+        ] {
+            assert_eq!(repair_ligature_spaces(encoded, &witnesses, &[]), encoded);
+        }
+    }
+
+    /// Only the inferred space is joined in mixed text; an encoded boundary beside it stays.
+    #[test]
+    fn test_repair_ligature_spaces_joins_only_the_inferred_space() {
+        let witnesses = WordWitnesses::default();
+        let text = "la of icina del of icial";
+        let inferred = vec![text.find("of icina").unwrap() + 2];
+        assert_eq!(
+            repair_ligature_spaces(text, &witnesses, &inferred),
+            "la oficina del of icial"
         );
     }
 
@@ -1299,10 +1377,10 @@ mod tests {
             ("uma of icina das of iciais", "uma oficina das oficiais"),
             ("il of idio della valle", "il ofidio della valle"),
         ] {
-            assert_eq!(repair_ligature_spaces(split, &witnesses), joined);
+            assert_eq!(repair_inferred(split, &witnesses), joined);
         }
         for kept in ["the of inbound call", "60% of inbound PDFs if late", "of lines"] {
-            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+            assert_eq!(repair_inferred(kept, &witnesses), kept);
         }
     }
 
@@ -1312,7 +1390,7 @@ mod tests {
     fn english_document_that_names_los_angeles_keeps_of_inbound() {
         let witnesses: WordWitnesses = ["los", "angeles", "call"].into_iter().map(str::to_string).collect();
         assert_eq!(
-            repair_ligature_spaces("the of inbound call", &witnesses),
+            repair_inferred("the of inbound call", &witnesses),
             "the of inbound call"
         );
     }
@@ -1321,11 +1399,11 @@ mod tests {
     fn decomposed_fi_welds_without_a_listed_word() {
         let witnesses = WordWitnesses::default();
         assert_eq!(
-            repair_ligature_spaces("to jest of icjalny dokument", &witnesses),
+            repair_inferred("to jest of icjalny dokument", &witnesses),
             "to jest oficjalny dokument"
         );
         assert_eq!(
-            repair_ligature_spaces("el of icial firma el acta", &witnesses),
+            repair_inferred("el of icial firma el acta", &witnesses),
             "el oficial firma el acta"
         );
     }
@@ -1335,12 +1413,9 @@ mod tests {
     #[test]
     fn test_repair_ligature_spaces_welds_of_before_i_when_the_joined_word_is_attested() {
         let witnesses: WordWitnesses = ["oficina"].into_iter().map(str::to_string).collect();
+        assert_eq!(repair_inferred("la of icina abre", &witnesses), "la oficina abre");
         assert_eq!(
-            repair_ligature_spaces("la of icina abre", &witnesses),
-            "la oficina abre"
-        );
-        assert_eq!(
-            repair_ligature_spaces("the of inbound call", &witnesses),
+            repair_inferred("the of inbound call", &witnesses),
             "the of inbound call"
         );
     }
@@ -1354,11 +1429,11 @@ mod tests {
         let witnesses: WordWitnesses = ["relief", "itself"].into_iter().map(str::to_string).collect();
 
         assert_eq!(
-            repair_ligature_spaces("relief for the victims", &witnesses),
+            repair_inferred("relief for the victims", &witnesses),
             "relief for the victims"
         );
         assert_eq!(
-            repair_ligature_spaces("itself infringes the patent", &witnesses),
+            repair_inferred("itself infringes the patent", &witnesses),
             "itself infringes the patent"
         );
     }
@@ -1371,7 +1446,7 @@ mod tests {
     fn test_repair_ligature_spaces_preserves_dutch_word_boundary_with_witness() {
         let witnesses: WordWitnesses = ["bedrijf"].into_iter().map(str::to_string).collect();
         assert_eq!(
-            repair_ligature_spaces("bedrijf is gesloten", &witnesses),
+            repair_inferred("bedrijf is gesloten", &witnesses),
             "bedrijf is gesloten"
         );
     }
@@ -1381,21 +1456,21 @@ mod tests {
     #[test]
     fn test_repair_ligature_spaces_preserves_word_boundary_via_right_witness() {
         let witnesses: WordWitnesses = ["instructions"].into_iter().map(str::to_string).collect();
-        assert_eq!(repair_ligature_spaces("of instructions", &witnesses), "of instructions");
+        assert_eq!(repair_inferred("of instructions", &witnesses), "of instructions");
     }
 
     #[test]
     fn test_repair_ligature_spaces_keeps_unwitnessed_of_and_if_before_i_or_l() {
         let witnesses = WordWitnesses::default();
         assert_eq!(
-            repair_ligature_spaces("60% of inbound PDFs if late", &witnesses),
+            repair_inferred("60% of inbound PDFs if late", &witnesses),
             "60% of inbound PDFs if late"
         );
-        assert_eq!(repair_ligature_spaces("the of fice", &witnesses), "the office");
+        assert_eq!(repair_inferred("the of fice", &witnesses), "the office");
         for kept in ["of lines", "If inbound", "Of line", "if inbound"] {
-            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+            assert_eq!(repair_inferred(kept, &witnesses), kept);
         }
-        assert_eq!(repair_ligature_spaces("the if fy", &witnesses), "the iffy");
+        assert_eq!(repair_inferred("the if fy", &witnesses), "the iffy");
     }
 
     /// GH#1591: a witness shorter than `MIN_LIGATURE_WITNESS_WORD_LEN` cannot itself
@@ -1404,7 +1479,7 @@ mod tests {
     #[test]
     fn test_repair_ligature_spaces_single_letter_witness_is_ignored() {
         let witnesses: WordWitnesses = ["f"].into_iter().map(str::to_string).collect();
-        assert_eq!(repair_ligature_spaces("f irst", &witnesses), "first");
+        assert_eq!(repair_inferred("f irst", &witnesses), "first");
     }
 
     #[test]

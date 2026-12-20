@@ -368,6 +368,11 @@ fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option
         span.text,
         if trail { " " } else { "" }
     );
+    if lead {
+        for offset in &mut apart.inferred_space_offsets {
+            *offset += 1;
+        }
+    }
     apart.char_widths.clear();
     apart.char_x_offsets.clear();
     Some(apart)
@@ -380,6 +385,7 @@ fn name_kept_radicals(spans: &[TextSpan], removed: &[bool], replacement: &mut [O
         if !removed[index] && is_radical_glyph(&span.font_name, &span.text) {
             let mut kept = replacement[index].take().unwrap_or_else(|| span.clone());
             kept.text = kept.text.replacen(kept.text.trim(), RADICAL, 1);
+            kept.inferred_space_offsets.clear();
             replacement[index] = Some(kept);
         }
     }
@@ -391,6 +397,8 @@ fn trim_trailing_chars(span: &TextSpan, count: usize) -> Option<TextSpan> {
     let kept = span.text.trim_end().chars().count().checked_sub(count)?;
     let mut trimmed = span.clone();
     trimmed.text = span.text.chars().take(kept).collect();
+    let byte_len = trimmed.text.len();
+    trimmed.inferred_space_offsets.retain(|&offset| offset < byte_len);
     if kept == 0 {
         trimmed.bbox.width = 0.0;
         trimmed.char_widths.clear();
@@ -438,6 +446,12 @@ fn trim_leading_chars(span: &TextSpan, count: usize) -> Option<TextSpan> {
     let bytes = span.text.char_indices().nth(count)?.0;
     let mut trimmed = span.clone();
     trimmed.text = span.text[bytes..].to_owned();
+    trimmed.inferred_space_offsets = span
+        .inferred_space_offsets
+        .iter()
+        .filter(|&&offset| offset >= bytes)
+        .map(|offset| offset - bytes)
+        .collect();
     trimmed.bbox.width = (span.bbox.x + span.bbox.width - next.bbox.x).max(0.0);
     trimmed.bbox.x = next.bbox.x;
     let char_count = span.text.chars().count();
@@ -722,6 +736,7 @@ impl Formula<'_> {
     fn to_span(&self, anchor: &TextSpan, delimiters: Delimiters) -> TextSpan {
         let mut span = anchor.clone();
         span.text = delimiters.wrap(&self.tex, self.display);
+        span.inferred_space_offsets.clear();
         span.bbox.x = self.x0;
         span.bbox.y = self.base;
         span.bbox.width = self.x1 - self.x0;
