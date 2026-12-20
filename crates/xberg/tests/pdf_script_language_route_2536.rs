@@ -4,7 +4,7 @@ mod helpers;
 
 use helpers::pdf_picture::{PicturePlacement, with_full_page_picture, with_invisible_text};
 
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -125,7 +125,6 @@ fn extract(source: &[u8], tessdata: &std::path::Path, tweak: impl FnOnce(&mut Ex
             tessdata_path: Some(tessdata.into()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     };
     tweak(&mut config);
@@ -150,7 +149,9 @@ fn english_model() -> tempfile::TempDir {
 fn automatic_english_ocr_keeps_a_native_page_in_a_script_it_cannot_read() {
     let models = english_model();
     for (source, mapped) in [(COMPLETE, 222), (PARTIAL, 28)] {
-        let native = extract(source, models.path(), |config| config.disable_ocr = true);
+        let native = extract(source, models.path(), |config| {
+            config.ocr_mode = xberg::OcrMode::Disabled
+        });
         let automatic = extract(source, models.path(), |_| {});
         assert_eq!(khmer_count(&native.content), mapped);
         assert_eq!(khmer_count(&automatic.content), mapped);
@@ -163,7 +164,7 @@ fn automatic_english_ocr_keeps_a_native_page_in_a_script_it_cannot_read() {
 fn automatic_english_ocr_reads_the_scanned_page_and_keeps_the_khmer_page() {
     let models = english_model();
     let native = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |config| {
-        config.disable_ocr = true
+        config.ocr_mode = xberg::OcrMode::Disabled
     });
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |_| {});
     let native_pages = native.pages.as_ref().unwrap();
@@ -192,7 +193,7 @@ fn automatic_english_ocr_reads_the_scanned_page_and_keeps_the_khmer_page() {
 fn forced_ocr_still_replaces_the_page_so_the_automatic_result_is_the_routing() {
     let models = english_model();
     let forced = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |config| {
-        config.force_ocr = true
+        config.ocr_mode = xberg::OcrMode::Force
     });
     assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
     assert_eq!(khmer_count(&forced.content), 0);
@@ -202,7 +203,9 @@ fn forced_ocr_still_replaces_the_page_so_the_automatic_result_is_the_routing() {
 fn automatic_english_ocr_still_reads_a_scanned_page_whose_khmer_layer_is_invisible() {
     let models = english_model();
     let sidecar = with_invisible_text(SCANNED_ENGLISH_KHMER_OVERLAY);
-    let native = extract(&sidecar, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&sidecar, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert!(khmer_count(&native.content) > 0 && !native.content.contains("bottles"));
     let automatic = extract(&sidecar, models.path(), |_| {});
     assert!(
@@ -217,7 +220,7 @@ fn automatic_english_ocr_still_reads_a_scanned_page_whose_khmer_layer_is_invisib
 fn automatic_english_ocr_keeps_a_khmer_stamp_drawn_over_a_scanned_page() {
     let models = english_model();
     let native = extract(SCANNED_ENGLISH_KHMER_OVERLAY, models.path(), |config| {
-        config.disable_ocr = true
+        config.ocr_mode = xberg::OcrMode::Disabled
     });
     assert_eq!(khmer_count(&native.content), 222, "{:?}", native.content);
     let automatic = extract(SCANNED_ENGLISH_KHMER_OVERLAY, models.path(), |_| {});
@@ -233,7 +236,9 @@ fn automatic_english_ocr_keeps_visible_stamp_and_raster_body_without_a_distinct_
     let models = english_model();
     let source = with_native_english_lines(SCANNED_ENGLISH_KHMER_OVERLAY, &[HIDDEN_SIDECAR], 3);
     let source = with_neighbor_page(&source);
-    let native = extract(&source, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&source, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert_eq!(
         khmer_count(&native.content),
         222,
@@ -282,7 +287,11 @@ fn hidden_budget_heading_cannot_claim_the_painted_budget_paragraph() {
     let source = with_positioned_english_lines(&source, &["Budget"], 0, 8, 24, "VisibleBudget");
     let read = |disable_ocr| {
         extract(&source, models.path(), |config| {
-            config.disable_ocr = disable_ocr;
+            config.ocr_mode = if disable_ocr {
+                xberg::OcrMode::Disabled
+            } else {
+                xberg::OcrMode::Auto
+            };
             config.output_format = OutputFormat::Markdown;
             config.include_document_structure = true;
         })
@@ -359,7 +368,9 @@ fn rejected_raster_read_still_removes_the_distinct_nonpainting_sidecar() {
 fn automatic_english_ocr_keeps_a_khmer_stamp_beside_a_longer_invisible_sidecar() {
     let models = english_model();
     let page = with_full_page_picture(COMPLETE, PicturePlacement::BesideSidecar);
-    let native = extract(&page, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&page, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert!(khmer_count(&native.content) >= 222, "{:?}", native.content);
     let automatic = extract(&page, models.path(), |_| {});
     assert_eq!(
@@ -376,7 +387,7 @@ fn automatic_english_ocr_keeps_a_khmer_stamp_beside_a_longer_invisible_sidecar()
 fn automatic_english_ocr_keeps_a_text_heavy_khmer_page_that_carries_a_figure() {
     let models = english_model();
     let native = extract(KHMER_TEXT_WITH_FIGURE, models.path(), |config| {
-        config.disable_ocr = true
+        config.ocr_mode = xberg::OcrMode::Disabled
     });
     let automatic = extract(KHMER_TEXT_WITH_FIGURE, models.path(), |_| {});
     assert!(khmer_count(&native.content) > 400);
@@ -390,7 +401,7 @@ fn automatic_english_ocr_keeps_a_text_heavy_khmer_page_that_carries_a_figure() {
 fn automatic_english_ocr_keeps_a_short_fully_mapped_khmer_page() {
     let models = english_model();
     let native = extract(KHMER_SHORT_FULLY_MAPPED, models.path(), |config| {
-        config.disable_ocr = true
+        config.ocr_mode = xberg::OcrMode::Disabled
     });
     assert!(!native.content.contains('\u{FFFD}'), "{:?}", native.content);
     let khmer = khmer_count(&native.content);
@@ -407,7 +418,9 @@ fn automatic_ocr_through_an_english_only_pipeline_keeps_the_khmer_page() {
         {"backend": "tesseract", "priority": 100},
         {"backend": "tesseract", "priority": 50, "language": ["eng"]},
     ]});
-    let native = extract(COMPLETE, models.path(), |config| config.disable_ocr = true);
+    let native = extract(COMPLETE, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     let automatic = extract(COMPLETE, models.path(), |config| {
         config.ocr.as_mut().unwrap().pipeline = Some(serde_json::from_value(pipeline).unwrap());
     });
@@ -436,7 +449,9 @@ fn a_scanned_page_with_a_khmer_layer_read_with_english_warns_to_add_khm() {
 #[test]
 fn an_english_stage_before_a_khmer_stage_cannot_replace_the_khmer_layer() {
     let models = english_model();
-    let native = extract(COMPLETE, models.path(), |config| config.disable_ocr = true);
+    let native = extract(COMPLETE, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["eng"]},
         {"backend": "tesseract", "priority": 50, "language": ["khm"]},
@@ -533,7 +548,9 @@ fn a_khmer_stage_before_an_english_stage_keeps_a_complete_layer() {
         (KHMER_SHORT_FULLY_MAPPED, "short"),
         (KHMER_TEXT_WITH_FIGURE, "figure"),
     ] {
-        let native = extract(source, models.path(), |config| config.disable_ocr = true);
+        let native = extract(source, models.path(), |config| {
+            config.ocr_mode = xberg::OcrMode::Disabled
+        });
         let automatic = extract(source, models.path(), khm_then_eng);
         assert!(khmer_count(&native.content) > 0, "{name}");
         assert!(
@@ -557,7 +574,7 @@ fn a_khmer_stage_before_an_english_stage_keeps_a_complete_layer() {
 fn a_khmer_stage_before_an_english_stage_keeps_page_one_and_reads_the_scanned_page_two() {
     let models = english_model_and_unreadable_khmer();
     let native = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |config| {
-        config.disable_ocr = true
+        config.ocr_mode = xberg::OcrMode::Disabled
     });
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), khm_then_eng);
     let native_pages = native.pages.as_ref().unwrap();
@@ -592,7 +609,9 @@ fn a_khmer_stage_before_an_english_stage_keeps_the_complete_page_when_the_khmer_
         eprintln!("skipped: khm.traineddata is not installed");
         return;
     };
-    let native = extract(COMPLETE, models.path(), |config| config.disable_ocr = true);
+    let native = extract(COMPLETE, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     let automatic = extract(COMPLETE, models.path(), khm_then_eng);
     assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
     assert_eq!(automatic.content, native.content);
@@ -625,7 +644,9 @@ fn a_khmer_stage_before_an_english_stage_reads_a_page_that_lost_glyphs_with_ocr(
         eprintln!("skipped: khm.traineddata is not installed");
         return;
     };
-    let native = extract(PARTIAL, models.path(), |config| config.disable_ocr = true);
+    let native = extract(PARTIAL, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     let automatic = extract(PARTIAL, models.path(), khm_then_eng);
     assert_eq!(
         automatic.extraction_method,
@@ -658,7 +679,9 @@ fn picture_warning(document: &ExtractedDocument) -> bool {
 fn automatic_english_ocr_keeps_a_khmer_layer_drawn_over_a_full_page_picture() {
     let models = english_model();
     let flyer = with_full_page_picture(COMPLETE, PicturePlacement::Background);
-    let native = extract(&flyer, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&flyer, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert_eq!(khmer_count(&native.content), 222, "{:?}", native.content);
     for keep_native_content in [false, true] {
         let automatic = extract(&flyer, models.path(), |config| {
@@ -682,7 +705,9 @@ fn automatic_english_ocr_keeps_the_original_english_and_khmer_flyer_words() {
     let models = english_model();
     let flyer = with_full_page_picture(COMPLETE, PicturePlacement::Background);
     let flyer = with_native_english_lines(&flyer, &FLYER_LINES, 0);
-    let native = extract(&flyer, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&flyer, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert_eq!(khmer_count(&native.content), 222);
     let words = normalized_words(&native.content);
     for line in FLYER_LINES {
@@ -774,7 +799,9 @@ fn automatic_english_ocr_reads_scan_with_zero_contrast_white_khmer_stamp() {
     }
 
     let models = english_model();
-    let native = extract(&source, models.path(), |config| config.disable_ocr = true);
+    let native = extract(&source, models.path(), |config| {
+        config.ocr_mode = xberg::OcrMode::Disabled
+    });
     assert_eq!(khmer_count(&native.content), 222);
     assert!(!native.content.contains(RASTER_BODY));
 

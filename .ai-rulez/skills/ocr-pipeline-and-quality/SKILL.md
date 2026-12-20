@@ -56,7 +56,7 @@ outputs are not interchangeable measurements.
 
 ## Quality invariants
 
-- Query `confidence_semantics()` before interpreting confidence. Never threshold `Uncalibrated` output using a
+- Query `capabilities().confidence_semantics` before interpreting confidence. Never threshold `Uncalibrated` output using a
   Tesseract-derived scale.
 - Tesseract font size is typography from hOCR `x_fsize`; Sceptre/Paddle font size is a geometric detection-box proxy.
   Do not compare or threshold them as the same quantity.

@@ -300,7 +300,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         children: 0,
-        digest: "576ab2248e250e53ebf68fe0a0dbb34ba9ae884501a0d04f946c81a5bb22be5b",
+        digest: "167ae18f7ec845fecd8ddf617095948790adcecee798c94e185f6c40e334ad6d",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -310,7 +310,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         children: 0,
-        digest: "6ff78cbb83700be32e6ae663005a7beb2606a19ee8da07c740aa73f175c18eb8",
+        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",

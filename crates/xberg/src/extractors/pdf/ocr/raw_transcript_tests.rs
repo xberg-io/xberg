@@ -55,12 +55,12 @@ impl OcrBackend for LegacyBackend {
         OcrBackendType::Custom
     }
 
-    fn supports_table_detection(&self) -> bool {
-        true
-    }
-
-    fn emits_structured_markdown(&self) -> bool {
-        true
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            table_detection: true,
+            emits_structured_markdown: true,
+            ..Default::default()
+        }
     }
 }
 

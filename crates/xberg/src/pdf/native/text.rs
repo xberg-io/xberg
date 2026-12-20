@@ -111,6 +111,14 @@ pub(crate) type NativeUnifiedExtractionResult = (
     NativeFinancialRows,
 );
 
+/// The scan-grade threshold: the one a scanned-pages request names, even when a stronger
+/// switch (`force_ocr`) shadows it, as the 1.x `ocr_strategy` threshold applied.
+fn scan_grade_min_confidence(extraction_config: Option<&ExtractionConfig>) -> f64 {
+    extraction_config
+        .map(|c| c.requested_strategy_mode().effective_min_confidence())
+        .unwrap_or(crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE)
+}
+
 /// Extract text and metadata from a PDF document in a single pass.
 ///
 /// This is the native equivalent of `extract_text_and_metadata_from_pdf_document`.
@@ -126,9 +134,7 @@ pub(crate) fn extract_text_and_metadata(
         extract_text_from_native_document(doc, page_config, extraction_config, margins)?
     };
 
-    let scanned_min_confidence = extraction_config
-        .map(|c| c.ocr_strategy.effective_min_confidence())
-        .unwrap_or(crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE);
+    let scanned_min_confidence = scan_grade_min_confidence(extraction_config);
     let ocr_quality_thresholds = extraction_config
         .and_then(|c| c.ocr.as_ref())
         .and_then(|o| o.quality_thresholds.clone())
@@ -203,8 +209,8 @@ pub(crate) fn extract_spans_from_page(
 /// boundaries nobody ends up using, which is silent-safe, while being wrong "too narrow" is the
 /// bug this function fixes. ~keep
 pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
-    (cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && config.force_ocr)
-        || config.force_ocr_pages.as_ref().is_some_and(|pages| !pages.is_empty())
+    (cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && config.ocr_mode.forces_all())
+        || config.requests_ocr_pages()
         || config.ocr.is_some()
         || config.ocr_near_empty_fallback == Some(true)
         || config.ocr_scanned_page_quality_gate == Some(true)
@@ -241,7 +247,7 @@ fn extract_text_from_native_document(
         margins,
         preserve_panel_rows: extraction_config.is_some_and(|config| {
             config.output_format == crate::core::config::OutputFormat::Plain
-                && !config.force_ocr
+                && !config.ocr_mode.forces_all()
                 && !config.pdf_options.as_ref().is_some_and(|pdf| pdf.reading_order)
         }),
     };
@@ -4017,6 +4023,26 @@ mod tests {
     use super::*;
     use xberg_native_pdf::geometry::Rect;
     use xberg_native_pdf::layout::TextSpan;
+
+    #[test]
+    fn scan_grade_uses_the_requested_threshold_even_when_force_ocr_shadows_it() {
+        let mut config = ExtractionConfig::default();
+        assert_eq!(
+            scan_grade_min_confidence(Some(&config)),
+            crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE
+        );
+        assert_eq!(
+            scan_grade_min_confidence(None),
+            crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE
+        );
+        config.set_ocr_switches(crate::core::config::extraction::OcrSwitches {
+            force_ocr: true,
+            #[allow(deprecated)]
+            ocr_strategy: crate::core::config::OcrStrategy::ScannedPages { min_confidence: 0.9 },
+            ..Default::default()
+        });
+        assert_eq!(scan_grade_min_confidence(Some(&config)), 0.9);
+    }
 
     fn span(text: &str, x: f32, y: f32, height: f32, font_size: f32) -> TextSpan {
         span_with_width(text, x, y, font_size * 0.6, height, font_size)
@@ -9436,7 +9462,11 @@ mod tests {
             (false, Some(false), false, false),
         ] {
             let config = ExtractionConfig {
-                disable_ocr,
+                ocr_mode: if disable_ocr {
+                    crate::OcrMode::Disabled
+                } else {
+                    crate::OcrMode::Auto
+                },
                 ocr: ocr_enabled.map(|enabled| crate::core::config::OcrConfig {
                     enabled,
                     ..Default::default()
@@ -9640,7 +9670,7 @@ mod tests {
         let pdf = build_paged_text_pdf(2, 3);
         let mut doc = NativeDocument::open_bytes(&pdf).expect("fixture must open");
         let config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..ExtractionConfig::default()
         };
 

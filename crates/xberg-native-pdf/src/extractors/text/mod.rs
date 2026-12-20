@@ -12,6 +12,7 @@ use crate::content::graphics_state::{GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
 use crate::content::parse_and_execute_text_only;
 use crate::content::parse_content_stream;
+use crate::content::parser::parse_and_execute_text_only_with_fonts;
 use crate::error::Result;
 use crate::extract_log_debug;
 use crate::fonts::FontInfo;
@@ -1052,7 +1053,9 @@ pub(crate) fn is_monospace_font(font_name: &str) -> bool {
         "consolas",
         "menlo",
         "fira code", // does NOT match "Fira Sans" (proportional) ~keep
+        "firacode",
         "source code",
+        "sourcecode",
         "inconsolata",
         "cmtt", // pdfTeX Computer Modern Typewriter ~keep
         "texgyrecursor",
@@ -2649,7 +2652,8 @@ pub struct TextExtractor<'doc> {
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
     pen_continuations: AHashSet<SpanKey>,
     /// The page-level spans drawn in render mode 3, the invisible text an OCR layer is drawn in. The
-    /// merge breaks words between such spans (see `merge_adjacent_spans`). Form XObject text is not
+    /// merge breaks words between such spans (see `merge_adjacent_spans`), and a layer that sizes its
+    /// words by their boxes is leveled per line first (`level_ocr_layer_rows`). Form XObject text is not
     /// noted, so a cached form replays the same merge as its first walk. Reset with
     /// `span_sequence_counter`. ~keep
     ocr_layer_spans: AHashSet<SpanKey>,
@@ -2925,7 +2929,9 @@ mod advance;
 mod clustering;
 mod font_provenance;
 mod marked_content;
+mod ocr_layer_rows;
 mod operators;
+pub(crate) use operators::ext_g_state_font;
 mod ordering_snap;
 mod redraw;
 mod run;

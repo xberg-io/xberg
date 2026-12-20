@@ -42,7 +42,11 @@ fn synthetic_scan(commands: &[u8]) -> Vec<u8> {
 async fn public_pdf_result(commands: &[u8], force_ocr: bool) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr,
+        ocr_mode: if force_ocr {
+            xberg::OcrMode::Force
+        } else {
+            xberg::OcrMode::Auto
+        },
         ..Default::default()
     };
     extract_pdf(synthetic_scan(commands), &config).await
@@ -194,7 +198,7 @@ mod automatic_paddle {
         assert!(minimum > 128 && minimum < maximum, "faint ink survives rendering");
         let config = ExtractionConfig {
             use_cache: false,
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..Default::default()
         };
         let tesseract_only = ExtractionConfig {
@@ -214,7 +218,7 @@ mod automatic_paddle {
     async fn explicitly_configured_paddle_stage_can_still_run_on_blank_pdf() {
         let config = ExtractionConfig {
             use_cache: false,
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(OcrConfig {
                 pipeline: Some(pipeline(&["tesseract", "paddleocr"])),
                 ..Default::default()
@@ -263,7 +267,7 @@ mod automatic_paddle {
 
         let config = ExtractionConfig {
             use_cache: false,
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..Default::default()
         };
         let result = extract_pdf(bytes, &config).await;

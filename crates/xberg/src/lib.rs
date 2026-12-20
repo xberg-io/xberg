@@ -23,17 +23,54 @@
 //! - **Extractors**: Format-specific extraction (PDF, images, Office docs, email, etc.)
 //! - **OCR**: Multiple OCR backend support (Tesseract, PaddleOCR, VLM)
 //!
+//! # Supported paths
+//!
+//! Semantic versioning covers the functions, types, traits and constants defined or re-exported at
+//! the crate root, not the modules declared there, and the paths below: they break only in a major
+//! release.
+//! Each needs the Cargo feature its module or item is gated on. Other public paths carry no such
+//! promise. Types owned by other crates are not covered, whether re-exported here or carried in an
+//! error variant.
+//!
+//! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
+//! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
+//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits, their in-crate implementations and
+//!   `ProgressEvent`
+//! - `core::config`: the configuration types it exports; in `core::config::layout`,
+//!   `FormulaModel` and `TableOverlapPreference`
+//! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
+//! - `embeddings`: `EMBEDDING_PRESETS`, `EmbeddingBackend`, `warm_model`
+//! - `embeddings`, `reranking`, `sparse_embeddings`, `late_interaction`: `set_engine_cache_limit`
+//! - `text::ner`: `manifest`, `known_models`, `default_model_name`, `download_model`,
+//!   `get_or_init_backend`, `GlinerManifestEntry`, `GLINER_MODELS_REPO`, `GLINER_MODELS_REVISION`
+//! - `text::classification`: `classify_text`, `classify_chunks_owned`,
+//!   `prepare_text_classification`, `prepare_text_classification_with_abstention`,
+//!   `PreparedTextClassification`
+//! - `text::redaction`: `redact_with_entities`
+//! - `text::summarization::textrank`: `summarize`
+//! - `keywords`: `extract_keywords`
+//! - `layout`: `LayoutModelManager`, `LayoutError`
+//! - `ocr`: `TessdataManager`, `validate_language_code`, `OcrError`
+//! - `formula_recognition`: `manifest`, `models_cached_in`, `ensure_models_in`, `FormulaModelPaths`
+//! - `candle_ocr`: `TrocrBackendOptions`, `PaddleOcrVlBackendOptions`, `GlmOcrBackendOptions`,
+//!   `DeepseekOcrBackendOptions`, and the types of their fields: `CandleDevicePreference`,
+//!   `CandleTrocrVariant`, `PaddleOcrVlTaskKind`, `GlmOcrTaskKind`, `GlmOcrLayoutMode`,
+//!   `CandleDeepseekOcrDtype`
+//! - `ort_discovery`: `parse_execution_provider_override`
+//! - `llm`: `structured::complete_with_json_schema`, `vlm_ocr::VlmOcrBackend`
+//! - `extractors`: `CodeExtractor`
+//!
 //! # Features
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (146 file extensions)
+//! - Comprehensive MIME type detection (150 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro))]
-// Deprecated public compatibility fields remain wired internally until their planned 2.0 removal. ~keep
+// std and dependency deprecations (for example `Atomic::fetch_update`) are addressed when the toolchain pin moves. ~keep
 #![allow(deprecated)]
 #![deny(unsafe_code)]
 // The PDF extractor's async-trait future embeds liter-llm's HTTP/2 client state; proving it `Send`
@@ -232,6 +269,11 @@ pub use heuristics::{
     choose_call_mode, detect_boundaries, score_confidence,
 };
 
+// No `#[cfg]` here: alef applies a root module's gate to every item whose path contains
+// `::structured::`, which would put `extraction::structured::StructuredDataResult` of the bindings
+// behind `heuristics`. The file gates itself. ~keep
+pub mod structured;
+
 #[cfg(feature = "presets")]
 pub mod presets;
 
@@ -325,7 +367,8 @@ pub mod local_classification;
 #[cfg(feature = "captioning-onnx-types")]
 pub mod local_captioning;
 
-// NOTE: `CancellationToken` is intentionally NOT re-exported here.
+// Rust only: the type is `alef(skip)`, and alef does not follow a `crate::` re-export. ~keep
+pub use crate::cancellation::CancellationToken;
 pub use error::{Result, XbergError};
 pub use types::*;
 
@@ -335,16 +378,22 @@ pub use extraction::office_metadata::{CoreProperties, DocxAppProperties};
 
 #[cfg(feature = "redaction")]
 pub use core::extract::extract_with_external_redaction;
+#[cfg(feature = "redaction")]
+pub use core::extract::extract_with_external_redaction_and_call_options;
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub use core::extract::extract_with_layout_pages;
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub use core::extract::extract_with_layout_pages_and_call_options;
 #[cfg(feature = "url-ingestion")]
 pub use core::extract::map_url;
 pub use core::extract::{
-    extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_json,
-    extract_with_input_options,
+    extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_and_call_options,
+    extract_batch_with_input_options_json, extract_batch_with_input_options_json_and_call_options,
+    extract_batch_with_options, extract_with_input_options, extract_with_input_options_and_call_options,
+    extract_with_options,
 };
 #[cfg(feature = "pdf")]
-pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract};
+pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 
@@ -451,7 +500,9 @@ pub use layout::types::RecognizedTable;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub use ocr::types::PSMMode;
 
-pub use core::config::{OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, OcrStrategy, VlmFallbackPolicy};
+#[allow(deprecated)]
+pub use core::config::OcrStrategy;
+pub use core::config::{OcrMode, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, VlmFallbackPolicy};
 
 #[cfg(feature = "auto-rotate-types")]
 pub use doc_orientation::OrientationResult;
@@ -485,6 +536,8 @@ pub use core::mime::{
     SUPPORTED_EXTENSION_COUNT, SUPPORTED_FORMAT_COUNT, SupportedFormat, detect_mime_type_from_bytes,
     get_extensions_for_mime, list_supported_formats,
 };
+// Rust only, like `CancellationToken` above. ~keep
+pub use crate::core::mime::validate_mime_type;
 
 /// Detect the MIME type of a file at the given path.
 ///
@@ -513,16 +566,16 @@ pub use plugins::{
     list_post_processors, list_renderers, list_reranker_backends, list_tokenizer_backends, list_validators,
     ocr_backend_supports_language, ocr_backend_supports_language_for, register_document_extractor,
     register_embedding_backend, register_ocr_backend, register_post_processor, register_renderer,
-    register_reranker_backend, register_tokenizer_backend, register_validator, unregister_document_extractor,
-    unregister_embedding_backend, unregister_ocr_backend, unregister_post_processor, unregister_renderer,
-    unregister_reranker_backend, unregister_tokenizer_backend, unregister_validator,
+    register_reranker_backend, register_tokenizer_backend, register_validator, replace_ocr_backend,
+    unregister_document_extractor, unregister_embedding_backend, unregister_ocr_backend, unregister_post_processor,
+    unregister_renderer, unregister_reranker_backend, unregister_tokenizer_backend, unregister_validator,
 };
 
 #[cfg_attr(alef, alef(skip))]
 pub use plugins::{
     ConfidenceSemantics, DocumentExtractor, EmbeddingBackend, InternalDocumentExtractor, OcrBackend,
-    OcrBackendCapabilities, OcrBackendType, PageOrientationHandling, Plugin, PostProcessor, ProcessingStage, Renderer,
-    RerankerBackend, TokenizerBackend, Validator,
+    OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling, Plugin, PostProcessor,
+    ProcessingStage, Renderer, RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
 #[cfg(feature = "embedding-presets")]
@@ -543,6 +596,16 @@ pub fn embed_texts(texts: Vec<String>, config: &core::config::EmbeddingConfig) -
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_async;
+
+/// The version of the `xberg` crate this build was compiled from, for example `"2.0.0"`.
+///
+/// Equal to the `xberg` package version in `Cargo.toml`. Bindings expose their own version
+/// through their package metadata, so this is not bound to other languages.
+#[cfg_attr(alef, alef(skip))]
+#[must_use]
+pub const fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 
 /// Bound every in-memory model engine cache, or lift the bound with `None`.
 ///
@@ -1053,6 +1116,20 @@ mod public_api_compile_tests {
         }
 
         accept_root_types(None, None, None, None, None);
+    }
+
+    #[test]
+    fn version_matches_the_workspace_manifest() {
+        let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+            .expect("workspace manifest is readable from the xberg crate");
+        let declared = manifest
+            .lines()
+            .skip_while(|line| line.trim() != "[workspace.package]")
+            .find_map(|line| line.trim().strip_prefix("version = "))
+            .map(|value| value.trim_matches('"'))
+            .expect("workspace.package declares a version");
+
+        assert_eq!(crate::version(), declared);
     }
 }
 

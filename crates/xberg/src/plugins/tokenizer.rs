@@ -74,9 +74,11 @@ use std::sync::Arc;
 /// - `count_tokens` must return a non-zero count for non-empty text. The
 ///   registry probes this once at registration and rejects backends that
 ///   report zero — a zero count would make every span appear to fit any
-///   budget. At runtime, a zero count for non-empty text is not trusted:
-///   the chunker substitutes the character count and logs the substitution.
-///   (An implementation may still return 0 for the empty string.)
+///   budget. At runtime, a zero count for non-empty text is a failure: the
+///   chunker sizes the whole document by characters, leaves `token_count`
+///   unset on its chunks and adds a `chunking` processing warning.
+///   (An implementation may still return 0 for the empty string, and for
+///   whitespace-only text.)
 /// - `count_tokens` must not panic; return a best-effort count for text the
 ///   tokenizer can't fully process.
 /// - Counting should be deterministic for a given input — the splitter may

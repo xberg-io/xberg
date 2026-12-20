@@ -59,8 +59,11 @@ impl OcrBackend for Counted {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
@@ -231,6 +234,7 @@ fn custom_backend_reads_do_not_survive_an_extraction() {
     }
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn cancellation_after_the_probe_does_not_publish_its_accepted_read() {

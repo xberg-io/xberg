@@ -114,7 +114,7 @@ curl -F "files=@doc1.pdf" -F "files=@doc2.docx" http://localhost:8000/extract
 
 # With config overrides
 curl -F "files=@scanned.pdf" \
-     -F 'config={"ocr":{"language":"eng"},"force_ocr":true}' \
+     -F 'config={"ocr":{"language":"eng"},"ocr_mode":{"mode":"force"}}' \
      http://localhost:8000/extract
 ```
 

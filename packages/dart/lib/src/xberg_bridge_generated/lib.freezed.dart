@@ -11156,6 +11156,420 @@ as List<OcrPoint>,
 }
 
 /// @nodoc
+mixin _$OcrMode {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OcrMode()';
+}
+
+
+}
+
+/// @nodoc
+class $OcrModeCopyWith<$Res>  {
+$OcrModeCopyWith(OcrMode _, $Res Function(OcrMode) __);
+}
+
+
+/// Adds pattern-matching-related methods to [OcrMode].
+extension OcrModePatterns on OcrMode {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( OcrMode_Auto value)?  auto,TResult Function( OcrMode_ScannedPages value)?  scannedPages,TResult Function( OcrMode_ForcePages value)?  forcePages,TResult Function( OcrMode_Force value)?  force,TResult Function( OcrMode_Disabled value)?  disabled,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case OcrMode_Auto() when auto != null:
+return auto(_that);case OcrMode_ScannedPages() when scannedPages != null:
+return scannedPages(_that);case OcrMode_ForcePages() when forcePages != null:
+return forcePages(_that);case OcrMode_Force() when force != null:
+return force(_that);case OcrMode_Disabled() when disabled != null:
+return disabled(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( OcrMode_Auto value)  auto,required TResult Function( OcrMode_ScannedPages value)  scannedPages,required TResult Function( OcrMode_ForcePages value)  forcePages,required TResult Function( OcrMode_Force value)  force,required TResult Function( OcrMode_Disabled value)  disabled,}){
+final _that = this;
+switch (_that) {
+case OcrMode_Auto():
+return auto(_that);case OcrMode_ScannedPages():
+return scannedPages(_that);case OcrMode_ForcePages():
+return forcePages(_that);case OcrMode_Force():
+return force(_that);case OcrMode_Disabled():
+return disabled(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( OcrMode_Auto value)?  auto,TResult? Function( OcrMode_ScannedPages value)?  scannedPages,TResult? Function( OcrMode_ForcePages value)?  forcePages,TResult? Function( OcrMode_Force value)?  force,TResult? Function( OcrMode_Disabled value)?  disabled,}){
+final _that = this;
+switch (_that) {
+case OcrMode_Auto() when auto != null:
+return auto(_that);case OcrMode_ScannedPages() when scannedPages != null:
+return scannedPages(_that);case OcrMode_ForcePages() when forcePages != null:
+return forcePages(_that);case OcrMode_Force() when force != null:
+return force(_that);case OcrMode_Disabled() when disabled != null:
+return disabled(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  auto,TResult Function( double minConfidence)?  scannedPages,TResult Function( Int64List pages)?  forcePages,TResult Function()?  force,TResult Function()?  disabled,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case OcrMode_Auto() when auto != null:
+return auto();case OcrMode_ScannedPages() when scannedPages != null:
+return scannedPages(_that.minConfidence);case OcrMode_ForcePages() when forcePages != null:
+return forcePages(_that.pages);case OcrMode_Force() when force != null:
+return force();case OcrMode_Disabled() when disabled != null:
+return disabled();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  auto,required TResult Function( double minConfidence)  scannedPages,required TResult Function( Int64List pages)  forcePages,required TResult Function()  force,required TResult Function()  disabled,}) {final _that = this;
+switch (_that) {
+case OcrMode_Auto():
+return auto();case OcrMode_ScannedPages():
+return scannedPages(_that.minConfidence);case OcrMode_ForcePages():
+return forcePages(_that.pages);case OcrMode_Force():
+return force();case OcrMode_Disabled():
+return disabled();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  auto,TResult? Function( double minConfidence)?  scannedPages,TResult? Function( Int64List pages)?  forcePages,TResult? Function()?  force,TResult? Function()?  disabled,}) {final _that = this;
+switch (_that) {
+case OcrMode_Auto() when auto != null:
+return auto();case OcrMode_ScannedPages() when scannedPages != null:
+return scannedPages(_that.minConfidence);case OcrMode_ForcePages() when forcePages != null:
+return forcePages(_that.pages);case OcrMode_Force() when force != null:
+return force();case OcrMode_Disabled() when disabled != null:
+return disabled();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class OcrMode_Auto extends OcrMode {
+  const OcrMode_Auto(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode_Auto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OcrMode.auto()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class OcrMode_ScannedPages extends OcrMode {
+  const OcrMode_ScannedPages({required this.minConfidence}): super._();
+
+
+/// Minimum scan confidence, in `[0.0, 1.0]`. Configuration validation rejects
+/// non-finite or out-of-range values. See [`DEFAULT_SCANNED_MIN_CONFIDENCE`]
+/// for how to pick one.
+ final  double minConfidence;
+
+/// Create a copy of OcrMode
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$OcrMode_ScannedPagesCopyWith<OcrMode_ScannedPages> get copyWith => _$OcrMode_ScannedPagesCopyWithImpl<OcrMode_ScannedPages>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode_ScannedPages&&(identical(other.minConfidence, minConfidence) || other.minConfidence == minConfidence));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,minConfidence);
+}
+
+@override
+String toString() {
+    return 'OcrMode.scannedPages(minConfidence: $minConfidence)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $OcrMode_ScannedPagesCopyWith<$Res> implements $OcrModeCopyWith<$Res> {
+  factory $OcrMode_ScannedPagesCopyWith(OcrMode_ScannedPages value, $Res Function(OcrMode_ScannedPages) _then) = _$OcrMode_ScannedPagesCopyWithImpl;
+@useResult
+$Res call({
+ double minConfidence
+});
+
+
+
+
+}
+/// @nodoc
+class _$OcrMode_ScannedPagesCopyWithImpl<$Res>
+    implements $OcrMode_ScannedPagesCopyWith<$Res> {
+  _$OcrMode_ScannedPagesCopyWithImpl(this._self, this._then);
+
+  final OcrMode_ScannedPages _self;
+  final $Res Function(OcrMode_ScannedPages) _then;
+
+/// Create a copy of OcrMode
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? minConfidence = null,}) {
+  return _then(OcrMode_ScannedPages(
+minConfidence: null == minConfidence ? _self.minConfidence : minConfidence // ignore: cast_nullable_to_non_nullable
+as double,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class OcrMode_ForcePages extends OcrMode {
+  const OcrMode_ForcePages({required this.pages}): super._();
+
+
+/// The 1-indexed pages to OCR.
+ final  Int64List pages;
+
+/// Create a copy of OcrMode
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$OcrMode_ForcePagesCopyWith<OcrMode_ForcePages> get copyWith => _$OcrMode_ForcePagesCopyWithImpl<OcrMode_ForcePages>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode_ForcePages&&const DeepCollectionEquality().equals(other.pages, pages));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(pages));
+}
+
+@override
+String toString() {
+    return 'OcrMode.forcePages(pages: $pages)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $OcrMode_ForcePagesCopyWith<$Res> implements $OcrModeCopyWith<$Res> {
+  factory $OcrMode_ForcePagesCopyWith(OcrMode_ForcePages value, $Res Function(OcrMode_ForcePages) _then) = _$OcrMode_ForcePagesCopyWithImpl;
+@useResult
+$Res call({
+ Int64List pages
+});
+
+
+
+
+}
+/// @nodoc
+class _$OcrMode_ForcePagesCopyWithImpl<$Res>
+    implements $OcrMode_ForcePagesCopyWith<$Res> {
+  _$OcrMode_ForcePagesCopyWithImpl(this._self, this._then);
+
+  final OcrMode_ForcePages _self;
+  final $Res Function(OcrMode_ForcePages) _then;
+
+/// Create a copy of OcrMode
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pages = null,}) {
+  return _then(OcrMode_ForcePages(
+pages: null == pages ? _self.pages : pages // ignore: cast_nullable_to_non_nullable
+as Int64List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class OcrMode_Force extends OcrMode {
+  const OcrMode_Force(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode_Force);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OcrMode.force()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class OcrMode_Disabled extends OcrMode {
+  const OcrMode_Disabled(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OcrMode_Disabled);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OcrMode.disabled()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$OcrStrategy {
 
 
@@ -11354,9 +11768,7 @@ class OcrStrategy_ScannedPages extends OcrStrategy {
   const OcrStrategy_ScannedPages({required this.minConfidence}): super._();
 
 
-/// Minimum scan confidence, in `[0.0, 1.0]`. Configuration validation rejects
-/// non-finite or out-of-range values. See [`DEFAULT_SCANNED_MIN_CONFIDENCE`]
-/// for how to pick one.
+/// Minimum scan confidence, in `[0.0, 1.0]`.
  final  double minConfidence;
 
 /// Create a copy of OcrStrategy

@@ -60,8 +60,13 @@ fn automatic_ocr_preserves_the_mapped_expression_on_the_nist_checklist() {
         let extract = |disable_ocr, force_ocr| {
             let config = ExtractionConfig {
                 use_cache: false,
-                disable_ocr,
-                force_ocr,
+                ocr_mode: if disable_ocr {
+                    xberg::OcrMode::Disabled
+                } else if force_ocr {
+                    xberg::OcrMode::Force
+                } else {
+                    xberg::OcrMode::Auto
+                },
                 output_format: format.clone(),
                 ocr: Some(OcrConfig {
                     tessdata_path: Some(models.path().to_path_buf()),
@@ -180,7 +185,7 @@ fn forced_ocr_restoration_reports_the_unrecovered_glyphs() {
     register_ocr_backend(std::sync::Arc::new(backend)).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: OutputFormat::Markdown,
         ocr: Some(OcrConfig {
             backend: name.clone(),
@@ -220,7 +225,7 @@ fn explicit_pipeline_reports_unrecovered_glyphs_after_a_real_ocr_read() {
     .unwrap();
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: OutputFormat::Markdown,
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),

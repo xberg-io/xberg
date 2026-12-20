@@ -197,7 +197,7 @@ fn config(server: &MockServer, route: Route, allowance: usize) -> ExtractionConf
             extract_pages: true,
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     }

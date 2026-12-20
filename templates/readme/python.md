@@ -89,7 +89,7 @@ from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
     ocr=OcrConfig(backend="tesseract", language="eng"),
-    force_ocr=True,
+    ocr_mode="force",
 )
 
 output = await extract(ExtractInput(kind="uri", uri="scanned.pdf"), config)
@@ -163,7 +163,7 @@ config = ExtractionConfig(
             min_confidence=50.0,
         ),
     ),
-    force_ocr=False,
+    ocr_mode="auto",
     chunking=ChunkingConfig(
         max_chars=1000,
         max_overlap=200,
@@ -478,7 +478,7 @@ For comprehensive documentation, visit [https://xberg.io](https://xberg.io)
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 112 formats (146 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 115 formats (150 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

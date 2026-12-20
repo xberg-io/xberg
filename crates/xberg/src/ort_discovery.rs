@@ -9,8 +9,18 @@
 #[cfg(any(test, ort_session_providers))]
 const XBERG_ORT_EP_ENV_VAR: &str = "XBERG_ORT_EP";
 
+/// Parse a value of the `XBERG_ORT_EP` environment variable.
+///
+/// Accepts `cpu`, `coreml`, `cuda`, `tensorrt` and `auto`, ignoring case and surrounding
+/// whitespace. Returns `None` for any other value, which xberg treats as no override; a host that
+/// wants to reject a misspelled value checks it here before the first model loads.
+///
+/// Available with any of the features for which the build script sets `ort_session_providers`:
+/// `layout-detection`, `embeddings`, `paddle-ocr-ort`, `auto-rotate`, `reranker`, `onnx-runtime`
+/// or `transcription`.
 #[cfg(any(test, ort_session_providers))]
-pub(crate) fn parse_execution_provider_override(
+#[cfg_attr(alef, alef(skip))]
+pub fn parse_execution_provider_override(
     value: &str,
 ) -> Option<crate::core::config::acceleration::ExecutionProviderType> {
     use crate::core::config::acceleration::ExecutionProviderType;

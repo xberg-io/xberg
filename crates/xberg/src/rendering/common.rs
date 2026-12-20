@@ -557,6 +557,12 @@ pub(crate) fn render_table_markdown_into(out: &mut String, cells: &[Vec<String>]
     render_table_markdown_rows(out, cells, true);
 }
 
+pub(crate) fn render_cells_markdown(cells: &[Vec<String>], has_header: bool) -> String {
+    let mut out = String::new();
+    render_table_markdown_rows(&mut out, cells, has_header);
+    out
+}
+
 #[cfg(feature = "pdf")]
 pub(crate) fn render_headerless_table_markdown(cells: &[Vec<String>]) -> String {
     let mut out = String::new();
@@ -599,7 +605,7 @@ fn push_table_row(out: &mut String, row: &[String], num_cols: usize) {
 
 /// Stand-in for a line break inside a table cell. A raw newline ends the table
 /// row, splitting one cell's content across two rows (xberg-io/xberg#163).
-const CELL_LINE_BREAK: &str = "<br>";
+pub(crate) const CELL_LINE_BREAK: &str = "<br>";
 
 /// Push `content` into `out`, escaping every character that would let a cell
 /// break out of its row. Avoids allocation when there is nothing to escape (the
@@ -640,9 +646,16 @@ pub(crate) fn render_table_plain(cells: &[Vec<String>]) -> String {
     out
 }
 
-/// Render a table as djot pipe table (same syntax as GFM).
+/// Render a table as djot pipe table (same syntax as GFM), except that Djot has no line break
+/// inside a pipe-table cell and `<br>` would print literally: a cell's line break becomes a space.
 pub(crate) fn render_table_djot(cells: &[Vec<String>]) -> String {
-    render_table_markdown(cells)
+    let flat = |cell: &String| cell.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    render_table_markdown(
+        &cells
+            .iter()
+            .map(|row| row.iter().map(flat).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Normalize inline text for consistent output across renderers.

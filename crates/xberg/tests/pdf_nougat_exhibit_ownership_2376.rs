@@ -21,7 +21,7 @@ fn source_bytes() -> Vec<u8> {
 fn assert_painted_exhibit_table(bytes: &[u8], last_identifier: &str) {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         include_document_structure: true,
         output_format: OutputFormat::Markdown,
         pages: Some(PageConfig {

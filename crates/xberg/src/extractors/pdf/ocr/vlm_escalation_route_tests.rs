@@ -341,7 +341,7 @@ async fn the_pdf_extractor_shares_one_budget_across_its_page_routes() {
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: Some(vec![1, 2]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1, 2] },
         ocr: Some(OcrConfig {
             backend: LOCAL_BACKEND.to_string(),
             pipeline: Some(pipeline(&[LOCAL_BACKEND, TEST_VLM_BACKEND])),
@@ -372,7 +372,7 @@ async fn the_pdf_extractor_skips_a_whole_document_call_over_the_budget() {
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: LOCAL_BACKEND.to_string(),
             pipeline: Some(pipeline(&[LOCAL_BACKEND, TEST_VLM_BACKEND])),

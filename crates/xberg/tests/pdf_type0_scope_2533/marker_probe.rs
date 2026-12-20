@@ -257,7 +257,7 @@ async fn check_marker_probe() {
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config()
         },
     )

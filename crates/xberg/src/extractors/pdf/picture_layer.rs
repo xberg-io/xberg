@@ -124,7 +124,7 @@ pub(super) async fn read_retained_picture_pages(
     if eligible.peek().is_none() {
         return Ok(additions);
     }
-    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
+    let document = match super::pdf_reopen(config).open(content.clone()) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "could not open PDF for picture-layer OCR");

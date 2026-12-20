@@ -7,7 +7,7 @@
 int main(void) {
     const char *config_json =
         "{"
-        "\"force_ocr\": true,"
+        "\"ocr_mode\": {\"mode\": \"force\"},"
         "\"ocr\": {\"backend\": \"tesseract\", \"language\": \"eng\"}"
         "}";
 

@@ -80,7 +80,7 @@ pub(super) fn backend(
 /// Whether the request leaves the backend choice to Xberg. Every setting that shapes the OCR
 /// read or its output is an explicit choice, even at its default value, as the benchmark adapter
 /// and the default OCR routes already treat a present `tesseract_config`: `tesseract_config`,
-/// `element_config`, `paddle_ocr_settings`/`paddle_ocr_config`, tessdata overrides, numeric
+/// `element_config`, `paddle_ocr_settings`, tessdata overrides, numeric
 /// repair, backend tuning, a pipeline, VLM fallback, layout detection and document structure.
 /// It also needs one Latin-script language PaddleOCR reads with one model.
 ///
@@ -98,7 +98,6 @@ fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &str) -> bool
         && ocr.tesseract_config.is_none()
         && ocr.element_config.is_none()
         && ocr.paddle_ocr_settings.is_none()
-        && ocr.paddle_ocr_config.is_none()
         && ocr.tessdata_path.is_none()
         && ocr.tessdata_bytes.is_none()
         && !ocr.numeric_repair
@@ -450,7 +449,11 @@ async fn retry_with(
     let (selected, adopted) = tracing::Instrument::instrument(
         read_if_better(
             cancel,
-            async || paddle.process_image_owned(bytes, &config).await,
+            async || {
+                paddle
+                    .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
+                    .await
+            },
             primary,
             &thresholds,
         ),

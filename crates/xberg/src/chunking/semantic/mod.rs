@@ -8,6 +8,7 @@ pub mod merge;
 #[cfg(feature = "embeddings")]
 pub mod topic;
 
+use crate::chunking::HeadingScope;
 use crate::chunking::boundaries::PageIndex;
 use crate::chunking::boundary_detection::detect_plain_text_boundaries;
 use crate::chunking::builder::{heading_path_from_context, resolve_token_counter};
@@ -38,7 +39,14 @@ pub(crate) fn chunk_semantic(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
-    chunk_semantic_until(text, config, page_boundaries, &|| false, &Default::default())
+    chunk_semantic_until(
+        text,
+        config,
+        page_boundaries,
+        HeadingScope::Page,
+        &|| false,
+        &Default::default(),
+    )
 }
 
 /// [`chunk_semantic`] that asks `stop` before every embedding batch; once it answers `true`
@@ -47,6 +55,7 @@ pub(crate) fn chunk_semantic_until(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
+    heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
     memo: &EmbeddingMemo,
 ) -> Result<ChunkingResult> {
@@ -82,7 +91,7 @@ pub(crate) fn chunk_semantic_until(
     let ceiling = resolve_ceiling(config);
     let merged = merge::merge_segments(text, &segments, &boundaries, ceiling, config.overlap);
 
-    let chunks = build_chunks(text, merged, page_boundaries, config)?;
+    let chunks = build_chunks(text, merged, page_boundaries, heading_scope, config)?;
 
     Ok(ChunkingResult {
         chunk_count: chunks.len(),
@@ -95,6 +104,7 @@ fn build_chunks(
     text: &str,
     merged: Vec<merge::MergedChunk>,
     page_boundaries: Option<&[PageBoundary]>,
+    heading_scope: HeadingScope,
     config: &ChunkingConfig,
 ) -> Result<Vec<Chunk>> {
     let heading_map = build_heading_map(text);
@@ -107,14 +117,18 @@ fn build_chunks(
     let token_counter = resolve_token_counter(&config.sizing);
 
     for (index, mc) in merged.into_iter().enumerate() {
-        let heading_ctx = resolve_heading_context(mc.byte_start, &heading_map, page_index.as_ref());
+        let heading_ctx = resolve_heading_context(
+            mc.byte_start,
+            &heading_map,
+            page_index.as_ref().filter(|_| heading_scope == HeadingScope::Page),
+        );
         let chunk_type = classify_chunk(&mc.text, heading_ctx.as_ref());
 
         let (first_page, last_page, page_spans) =
             resolve_page_provenance(mc.byte_start, mc.byte_end, page_index.as_ref());
 
         let heading_path = heading_path_from_context(&heading_ctx);
-        let token_count = token_counter.as_ref().map(|counter| counter(&mc.text));
+        let token_count = token_counter.as_ref().and_then(|counter| counter(&mc.text));
         chunks.push(Chunk {
             content: mc.text,
             chunk_type,

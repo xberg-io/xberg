@@ -420,7 +420,7 @@ fn extract_ocr(pdf_path: &std::path::Path) -> Option<xberg::types::ExtractedDocu
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         // The OCR cache is keyed on image bytes + OCR config, not on extractor code, so a
         // cached hit would let this gate pass against a stale result. ~keep
         use_cache: false,

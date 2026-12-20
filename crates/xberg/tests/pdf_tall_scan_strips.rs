@@ -248,7 +248,7 @@ fn disabling_ocr_leaves_the_tall_scan_unrecognized() {
     let result = extract(
         TALL,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..extraction_config()
         },
     );
@@ -277,7 +277,7 @@ fn tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal() {
 #[test]
 fn tall_gray_jpeg_keeps_the_existing_refusal_for_forced_or_very_low_budget_ocr() {
     let forced = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..extraction_config()
     };
     let mut low = extraction_config();

@@ -17,20 +17,23 @@
 //!
 //! # Rust callers
 //!
-//! Rust callers may place one clone in `ExtractionConfig::cancel_token` and
+//! Rust callers pass one clone through [`ExtractOptions::with_cancel`] to an
+//! entry point that takes [`ExtractOptions`] (`extract_with_options`,
+//! `extract_batch_with_options`, the `*_and_call_options` variants and
+//! `split_and_extract_with_options`), or to `ExtractionRequest::with_cancel`, and
 //! retain another clone in the application layer. Calling [`CancellationToken::cancel`]
 //! requests that extraction stop when the active pipeline reaches its next
-//! cancellation checkpoint. Cancellation is cooperative rather than immediate,
+//! cancellation checkpoint. One token passed to a batch call cancels every input
+//! of that batch. Cancellation is cooperative rather than immediate,
 //! so latency depends on the extractor and operation currently in progress.
 //!
 //! # FFI and bindings
 //!
-//! No binding exposes cancellation today. `crates/xberg-ffi` emits no
-//! cancellation handle and no `xberg_cancel*` symbol, and neither do the
-//! Python, Node, JNI, PHP or WASM crates. Both this type and the
-//! `ExtractionConfig::cancel_token` field carry `#[cfg_attr(alef, alef(skip))]`,
-//! so codegen can never emit one — any binding surface would have to be
-//! hand-written and hand-maintained.
+//! No binding can pass this type to the pipeline: it, [`ExtractOptions`] and the
+//! `ExtractionConfig::cancel_token` field carry `#[cfg_attr(alef, alef(skip))]`.
+//! The `xberg_cancel_token_*` symbols and `*_cancellable` functions of
+//! `crates/xberg-ffi` are a separate mechanism that alef generates: they race the
+//! call against their own handle and drop the future when it is cancelled.
 //!
 //! Xberg also uses the same token internally for extraction timeouts and the
 //! REST async-job cancellation path (`DELETE /jobs/{job_id}`).
@@ -44,7 +47,7 @@ use web_time::Instant;
 /// A lightweight, cloneable, one-shot cancellation token.
 ///
 /// Create one with [`CancellationToken::new`], pass one clone to extraction
-/// through `ExtractionConfig::cancel_token`, and retain another clone in the
+/// through [`ExtractOptions::with_cancel`], and retain another clone in the
 /// caller. Calling [`cancel`](Self::cancel) requests cooperative cancellation;
 /// extraction stops when it reaches an existing cancellation checkpoint.
 ///
@@ -57,16 +60,13 @@ use web_time::Instant;
 /// # Example
 ///
 /// ```
-/// use xberg::{ExtractionConfig, cancellation::CancellationToken};
+/// use xberg::cancellation::{CancellationToken, ExtractOptions};
 ///
 /// let caller_token = CancellationToken::new();
-/// let config = ExtractionConfig {
-///     cancel_token: Some(caller_token.clone()),
-///     ..Default::default()
-/// };
+/// let options = ExtractOptions::new().with_cancel(caller_token.clone());
 ///
 /// caller_token.cancel();
-/// assert!(config.cancel_token.is_some_and(|token| token.is_cancelled()));
+/// assert!(options.cancel.is_some_and(|token| token.is_cancelled()));
 /// ```
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Default)]
@@ -75,6 +75,57 @@ pub struct CancellationToken {
     stop: Arc<StopState>,
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
+}
+
+/// Per-call options for the extraction entry points that accept them.
+///
+/// Runtime state that belongs to one call rather than to the configuration. The engine installs
+/// [`cancel`](Self::cancel) into its per-call copy of the configuration, so the caller's
+/// `ExtractionConfig` is never modified. A token set here wins over one set on the configuration.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+#[cfg_attr(alef, alef(skip))]
+pub struct ExtractOptions {
+    /// Cancels the call, or every input of a batch call, when requested.
+    pub cancel: Option<CancellationToken>,
+}
+
+impl ExtractOptions {
+    /// Create options with no cancellation token.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancel the call through `token`.
+    #[must_use]
+    pub fn with_cancel(mut self, token: CancellationToken) -> Self {
+        self.cancel = Some(token);
+        self
+    }
+
+    /// The configuration one call runs with: `config` with this call's token installed.
+    ///
+    /// A token on the configuration and none here still cancels, with a warning, so 1.x callers keep
+    /// working; when both are set this call's token wins.
+    pub(crate) fn apply<'a>(
+        &self,
+        config: &'a crate::core::config::ExtractionConfig,
+    ) -> std::borrow::Cow<'a, crate::core::config::ExtractionConfig> {
+        match (&self.cancel, &config.cancel_token) {
+            (Some(token), _) => {
+                let mut resolved = config.clone();
+                resolved.cancel_token = Some(token.clone());
+                std::borrow::Cow::Owned(resolved)
+            }
+            (None, Some(_)) => {
+                tracing::warn!(
+                    "ExtractionConfig::cancel_token is engine-owned runtime state; pass the token through ExtractOptions"
+                );
+                std::borrow::Cow::Borrowed(config)
+            }
+            (None, None) => std::borrow::Cow::Borrowed(config),
+        }
+    }
 }
 
 /// Soft-stop state of one timed extraction.
@@ -300,11 +351,22 @@ pub(crate) struct CancelOnDrop(Option<CancellationToken>);
 
 #[cfg(any(feature = "api", feature = "mcp"))]
 impl CancelOnDrop {
-    /// Give `config` a fresh token and return the guard that cancels it on drop.
-    pub(crate) fn install(config: &mut crate::core::config::ExtractionConfig) -> Self {
-        let token = CancellationToken::new();
-        config.cancel_token = Some(token.clone());
-        Self(Some(token))
+    /// Create a fresh token and the guard that cancels it on drop.
+    pub(crate) fn new() -> Self {
+        Self(Some(CancellationToken::new()))
+    }
+
+    /// The guarded token, for callers that do not go through [`ExtractOptions`].
+    #[cfg(feature = "api")]
+    pub(crate) fn token(&self) -> CancellationToken {
+        self.0
+            .clone()
+            .expect("only `disarm`, which consumes the guard, removes the token")
+    }
+
+    /// Per-call options carrying the guarded token.
+    pub(crate) fn options(&self) -> ExtractOptions {
+        ExtractOptions { cancel: self.0.clone() }
     }
 
     pub(crate) fn disarm(mut self) {
@@ -345,9 +407,151 @@ impl<'de> Deserialize<'de> for CancellationToken {
     }
 }
 
+/// A post-processor that reports the token of a call whose content it recognises and then never returns.
+#[cfg(all(test, any(feature = "api", feature = "mcp")))]
+pub(crate) mod probe {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+
+    use tokio::sync::mpsc;
+
+    use super::CancellationToken;
+    use crate::core::config::ExtractionConfig;
+    use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+    use crate::types::ExtractedDocument;
+
+    const PREFIX: &str = "cancel-probe:";
+    const NAME: &str = "cancel-probe";
+
+    type Routes = Mutex<HashMap<String, mpsc::UnboundedSender<Option<CancellationToken>>>>;
+
+    fn routes() -> &'static Routes {
+        static ROUTES: OnceLock<Routes> = OnceLock::new();
+        ROUTES.get_or_init(Default::default)
+    }
+
+    struct TokenProbe;
+
+    impl Plugin for TokenProbe {
+        fn name(&self) -> &str {
+            NAME
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl PostProcessor for TokenProbe {
+        async fn process(&self, result: &mut ExtractedDocument, config: &ExtractionConfig) -> crate::Result<()> {
+            #[allow(deprecated)] // the engine carries the per-call token in this field
+            let token = config.cancel_token.clone();
+            if let Some(sender) = routes().lock().unwrap().get(&result.content) {
+                let _ = sender.send(token);
+            }
+            std::future::pending().await
+        }
+
+        fn processing_stage(&self) -> ProcessingStage {
+            ProcessingStage::Early
+        }
+
+        fn should_process(&self, result: &ExtractedDocument, _config: &ExtractionConfig) -> bool {
+            result.content.starts_with(PREFIX)
+        }
+    }
+
+    /// Receives the token of the call whose input is [`Probe::content`].
+    pub(crate) struct Probe {
+        content: String,
+        seen: mpsc::UnboundedReceiver<Option<CancellationToken>>,
+    }
+
+    impl Probe {
+        /// Each test names its own call; the registry is process-wide.
+        pub(crate) fn register(call: &str) -> Self {
+            // Other tests clear the registry, so register on every use; a repeat is rejected harmlessly.
+            // A registry held by another test's extraction rejects the update until it finishes, so retry.
+            // Tests that use a probe are `#[serial]`, which keeps the clearing tests out of the interval
+            // between this registration and the extraction's processor snapshot.
+            for _ in 0..1000 {
+                match register_post_processor(Arc::new(TokenProbe)) {
+                    Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
+            let content = format!("{PREFIX}{call}");
+            let (sender, seen) = mpsc::unbounded_channel();
+            routes().lock().unwrap().insert(content.clone(), sender);
+            Self { content, seen }
+        }
+
+        /// The plain-text content that makes a call reach the probe.
+        pub(crate) fn content(&self) -> &str {
+            &self.content
+        }
+
+        /// The token of the next call that reaches the probe.
+        pub(crate) async fn token(&mut self) -> CancellationToken {
+            tokio::time::timeout(Duration::from_secs(60), self.seen.recv())
+                .await
+                .expect("the extraction must reach the probe")
+                .expect("the probe stays routed")
+                .expect("the call must run with a cancellation token")
+        }
+    }
+
+    pub(crate) async fn assert_cancelled(token: &CancellationToken) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !token.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the extraction's token must be cancelled");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Default)]
+    struct WarningCounter(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarningCounter {
+        fn on_event(&self, event: &tracing::Event<'_>, _context: tracing_subscriber::layer::Context<'_, S>) {
+            let metadata = event.metadata();
+            if *metadata.level() == tracing::Level::WARN && metadata.target() == "xberg::cancellation" {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[allow(deprecated)] // the warning is about callers that still set the field
+    #[test]
+    fn only_a_token_left_on_the_config_warns() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let counter = WarningCounter::default();
+        let subscriber = tracing_subscriber::registry().with(counter.clone());
+        let with_config_token = crate::core::config::ExtractionConfig {
+            cancel_token: Some(CancellationToken::new()),
+            ..Default::default()
+        };
+        let plain = crate::core::config::ExtractionConfig::default();
+        let per_call = ExtractOptions::new().with_cancel(CancellationToken::new());
+
+        tracing::subscriber::with_default(subscriber, || {
+            let _ = per_call.apply(&plain);
+            let _ = per_call.apply(&with_config_token);
+            let _ = ExtractOptions::new().apply(&plain);
+            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+
+            let _ = ExtractOptions::new().apply(&with_config_token);
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+        });
+    }
 
     #[test]
     fn check_cancelled_only_rejects_a_cancelled_token() {
@@ -365,16 +569,14 @@ mod tests {
     #[cfg(any(feature = "api", feature = "mcp"))]
     #[test]
     fn cancel_on_drop_cancels_the_installed_token_only_while_armed() {
-        let mut config = crate::core::config::ExtractionConfig::default();
-        let guard = CancelOnDrop::install(&mut config);
-        let token = config.cancel_token.clone().expect("install sets a token");
+        let guard = CancelOnDrop::new();
+        let token = guard.options().cancel.expect("the guard holds a token");
         assert!(!token.is_cancelled());
         drop(guard);
         assert!(token.is_cancelled(), "dropping the guard must cancel the extraction");
 
-        let mut config = crate::core::config::ExtractionConfig::default();
-        let guard = CancelOnDrop::install(&mut config);
-        let token = config.cancel_token.clone().expect("install sets a token");
+        let guard = CancelOnDrop::new();
+        let token = guard.options().cancel.expect("the guard holds a token");
         guard.disarm();
         assert!(!token.is_cancelled(), "a disarmed guard must leave the token alone");
     }

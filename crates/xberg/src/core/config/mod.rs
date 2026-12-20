@@ -63,8 +63,9 @@ pub use llm::{
     BedrockConfig, CallMode, CredentialProviderConfig, LlmBudgetConfig, LlmCacheConfig, LlmConfig, LlmProviderConfig,
     LlmRateLimitConfig, MergeMode, StructuredExtractionConfig,
 };
+#[allow(deprecated)]
 pub use ocr::{
-    DEFAULT_SCANNED_MIN_CONFIDENCE, DEFAULT_TESSDATA_MODEL, OcrConfig, OcrPipelineConfig, OcrPipelineStage,
+    DEFAULT_SCANNED_MIN_CONFIDENCE, DEFAULT_TESSDATA_MODEL, OcrConfig, OcrMode, OcrPipelineConfig, OcrPipelineStage,
     OcrQualityThresholds, OcrStrategy, TessdataModel, VlmFallbackPolicy,
 };
 // Crate-internal only: the best-effort pipeline selection policy is derived from `OcrConfig`

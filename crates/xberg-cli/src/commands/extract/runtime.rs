@@ -122,6 +122,7 @@ mod tests {
     fn a_failed_streaming_batch_returns_its_error() {
         let token = xberg::cancellation::CancellationToken::new();
         token.cancel();
+        #[allow(deprecated)]
         let config = ExtractionConfig {
             cancel_token: Some(token),
             ..Default::default()

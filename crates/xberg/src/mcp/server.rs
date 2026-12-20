@@ -356,8 +356,8 @@ impl XbergMcp {
         self.reject_remote_input_llm_stage(&input, &config)?;
         self.reject_local_input(&input)?;
 
-        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
-        let output = crate::extract(input, &config).await;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+        let output = crate::extract_with_options(input, &config, &cancel_on_drop.options()).await;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
@@ -398,8 +398,9 @@ impl XbergMcp {
             self.reject_local_input(&options.input)?;
         }
 
-        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
-        let output = crate::extract_batch_with_input_options(inputs, &config).await;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+        let output =
+            crate::extract_batch_with_input_options_and_call_options(inputs, &config, &cancel_on_drop.options()).await;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
@@ -1149,9 +1150,11 @@ impl ServerHandler for XbergMcp {
             .with_server_info(server_info)
             .with_instructions(
                 "Extract content from documents in various formats. Supports PDFs, Word documents, \
-                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Use enable_ocr=true \
-                 for scanned documents, force_ocr=true to always use OCR even if text extraction \
-                 succeeds. Use disable_ocr=true to skip OCR entirely (images return metadata only).",
+                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Scanned \
+                 documents are OCR'd automatically. Pass config={\"ocr_mode\":{\"mode\":\"force\"}} to \
+                 always use OCR even if text extraction succeeds, or \
+                 config={\"ocr_mode\":{\"mode\":\"disabled\"}} to skip OCR entirely (images return \
+                 metadata only).",
             )
     }
 
@@ -1612,14 +1615,14 @@ mod tests {
     #[test]
     fn test_with_config_stores_provided_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ..Default::default()
         };
 
         let server = XbergMcp::with_config(custom_config);
 
-        assert!(server.default_config.force_ocr);
+        assert!(server.default_config.ocr_mode.forces_all());
         assert!(!server.default_config.use_cache);
     }
 
@@ -1981,6 +1984,29 @@ mod tests {
         assert!(instructions.contains("document"));
     }
 
+    #[test]
+    fn the_configs_the_instructions_name_are_accepted_by_the_tools() {
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let instructions = server.get_info().instructions.expect("instructions");
+
+        let modes: Vec<_> = instructions
+            .split("config=")
+            .skip(1)
+            .map(|rest| {
+                let config = serde_json::Deserializer::from_str(rest)
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                    .expect("a config follows")
+                    .expect("the config is JSON");
+                super::super::format::build_config(&server.default_config, Some(config))
+                    .expect("the tools accept the config")
+                    .ocr_mode
+            })
+            .collect();
+
+        assert_eq!(modes, [crate::OcrMode::Force, crate::OcrMode::Disabled]);
+    }
+
     #[tokio::test]
     async fn test_all_tools_are_registered() {
         let router = XbergMcp::tool_router();
@@ -2111,7 +2137,7 @@ mod tests {
     #[test]
     fn test_server_creation_with_custom_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ocr: Some(crate::OcrConfig {
                 backend: "tesseract".to_string(),
@@ -2123,21 +2149,27 @@ mod tests {
 
         let server = XbergMcp::with_config(custom_config.clone());
 
-        assert_eq!(server.default_config.force_ocr, custom_config.force_ocr);
+        assert_eq!(
+            server.default_config.ocr_mode.forces_all(),
+            custom_config.ocr_mode.forces_all()
+        );
         assert_eq!(server.default_config.use_cache, custom_config.use_cache);
     }
 
     #[test]
     fn test_server_clone_preserves_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
 
         let server1 = XbergMcp::with_config(custom_config);
         let server2 = server1.clone();
 
-        assert_eq!(server1.default_config.force_ocr, server2.default_config.force_ocr);
+        assert_eq!(
+            server1.default_config.ocr_mode.forces_all(),
+            server2.default_config.ocr_mode.forces_all()
+        );
     }
 
     #[tokio::test]
@@ -2846,5 +2878,40 @@ mod tests {
             TaskStatus::Failed,
             "extraction from a nonexistent path should settle as a failed task, not hang"
         );
+    }
+
+    fn probe_input(probe: &crate::cancellation::probe::Probe) -> serde_json::Value {
+        serde_json::json!({"kind": "bytes", "bytes": probe.content().as_bytes(), "mime_type": "text/plain"})
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dropping_an_mcp_extract_call_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("mcp-extract");
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let params = serde_json::from_value(serde_json::json!({"input": probe_input(&probe)})).expect("valid params");
+        let call = tokio::spawn(async move { server.extract(Parameters(params)).await });
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        call.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dropping_an_mcp_batch_call_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("mcp-batch");
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let params =
+            serde_json::from_value(serde_json::json!({"inputs": [probe_input(&probe)]})).expect("valid params");
+        let call = tokio::spawn(async move { server.extract_batch(Parameters(params)).await });
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        call.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
     }
 }

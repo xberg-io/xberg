@@ -345,7 +345,7 @@ fn should_retain_raster_words_on_a_mixed_partial_raster_pdf() {
         &bytes,
         "application/pdf",
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )

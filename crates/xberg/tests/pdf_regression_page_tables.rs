@@ -23,7 +23,7 @@ fn page_tables(stem: &str) -> Option<Vec<Table>> {
         return None;
     }
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

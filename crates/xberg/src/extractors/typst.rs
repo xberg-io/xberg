@@ -598,10 +598,12 @@ impl TypstExtractor {
         if columns.is_none() {
             markdown_rows.insert(0, vec![String::new(); effective_cols]);
         }
+        let has_header = columns.is_some();
         let table = Table {
             cells: rows,
             markdown: crate::extraction::cells_to_markdown(&markdown_rows),
             columns,
+            has_header,
             ..Default::default()
         };
         builder.push_table(table, None, None);
@@ -1609,6 +1611,11 @@ Done."#;
             ]
         );
         assert_eq!(document.tables[0].columns, None);
+        assert!(!document.tables[0].has_header);
+        assert_eq!(
+            crate::table_to_markdown(&document.tables[0]),
+            document.tables[0].markdown
+        );
 
         let markdown = crate::rendering::render_markdown(&document);
 
@@ -1668,6 +1675,7 @@ Done."#;
             document.tables[0].columns,
             Some(vec!["Name".to_string(), "Age".to_string()])
         );
+        assert!(document.tables[0].has_header);
 
         let markdown = crate::rendering::render_markdown(&document);
 

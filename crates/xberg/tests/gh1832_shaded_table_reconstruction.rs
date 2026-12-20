@@ -150,7 +150,7 @@ fn config_with_preprocessing(psm: i32, shaded: bool, downstream_otsu: bool) -> E
         ..Default::default()
     };
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
@@ -713,7 +713,7 @@ fn normalized_band_edge_glyphs_do_not_hide_recognized_shaded_rows() {
 #[ignore = "measurement for the unconfigured OCR path; run with --ignored --nocapture"]
 fn measure_unconfigured_ocr_path() {
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),

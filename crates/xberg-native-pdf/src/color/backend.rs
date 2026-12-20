@@ -165,6 +165,63 @@ mod qcms_impl {
     /// `convert_srgb_to_cmyk_pixel` arm is unreachable at runtime.
     pub struct SrgbToCmykTransform(pub(super) core::convert::Infallible);
 
+    /// qcms 0.3 builds a CMYK transform only from the first `A2B0` tag, and only when it is an
+    /// `mft1` or `mft2` table with 4 input and 3 output channels. An `mAB ` table, which many ICC v4
+    /// press profiles use, or an `mBA ` table (qcms reads it for 3 in and 3 out only) leaves it with
+    /// no table, and `Transform::new_to` then hits `debug_assert!(false, "unexpected colorspace")`
+    /// (#4518). Such a profile gets no transform, so the colour falls back the same way a release
+    /// build already does. The grid and entry-count limits mirror qcms' `read_tag_lutType`.
+    fn qcms_reads_cmyk_table(profile: &IccProfile) -> bool {
+        if &profile.header().color_space != b"CMYK" {
+            return true;
+        }
+        let bytes = profile.bytes();
+        let be32 = |at: usize| -> Option<u32> { Some(u32::from_be_bytes(bytes.get(at..)?.get(..4)?.try_into().ok()?)) };
+        let be16 = |at: usize| -> Option<u16> { Some(u16::from_be_bytes(bytes.get(at..)?.get(..2)?.try_into().ok()?)) };
+        let Some(count) = be32(128) else {
+            return false;
+        };
+        let count = (count as usize).min(bytes.len().saturating_sub(132) / 12);
+        let Some(offset) = (0..count).map(|i| 132 + i * 12).find_map(|entry| {
+            (bytes.get(entry..)?.get(..4)? == b"A2B0")
+                .then(|| be32(entry + 4))
+                .flatten()
+        }) else {
+            return false;
+        };
+        let offset = offset as usize;
+        let entry_size: u64 = match bytes.get(offset..).and_then(|rest| rest.get(..4)) {
+            Some(b"mft1") => 1,
+            Some(b"mft2") => 2,
+            _ => return false,
+        };
+        let (Some(&in_chan), Some(&out_chan), Some(&grid)) =
+            (bytes.get(offset + 8), bytes.get(offset + 9), bytes.get(offset + 10))
+        else {
+            return false;
+        };
+        if in_chan != 4 || out_chan != 3 {
+            return false;
+        }
+        let (in_entries, out_entries) = if entry_size == 1 {
+            (256u64, 256u64)
+        } else {
+            let (Some(i), Some(o)) = (be16(offset + 48), be16(offset + 50)) else {
+                return false;
+            };
+            if !(2..=4096).contains(&i) || !(2..=4096).contains(&o) {
+                return false;
+            }
+            (u64::from(i), u64::from(o))
+        };
+        let Some(clut) = u32::from(grid).checked_pow(4).filter(|n| (1..=500_000).contains(n)) else {
+            return false;
+        };
+        let header = if entry_size == 1 { 48 } else { 52 };
+        let end = offset as u64 + header + (in_entries * 4 + u64::from(clut) * 3 + out_entries * 3) * entry_size;
+        end <= bytes.len() as u64
+    }
+
     fn qcms_intent(intent: RenderingIntent) -> qcms::Intent {
         match intent {
             RenderingIntent::Perceptual => qcms::Intent::Perceptual,
@@ -184,6 +241,9 @@ mod qcms_impl {
             intent: RenderingIntent,
             _flags: TransformFlags,
         ) -> Option<Self::SrgbTransform> {
+            if !qcms_reads_cmyk_table(profile) {
+                return None;
+            }
             let src = qcms::Profile::new_from_slice(profile.bytes(), false)?;
             let dst = qcms::Profile::new_sRGB();
             let src_ty = match profile.n_components() {
@@ -273,6 +333,104 @@ mod qcms_impl {
             // Uninhabited under qcms — `build_srgb_to_cmyk` always
             // returns None. ~keep
             match transform.0 {}
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A table body for `kind` with `in_chan` inputs, 2 grid points and 2-entry curves.
+        fn table(kind: &[u8; 4], in_chan: u8, out_chan: u8, grid: u8) -> Vec<u8> {
+            let mut t = vec![0u8; 52];
+            t[..4].copy_from_slice(kind);
+            t[8] = in_chan;
+            t[9] = out_chan;
+            t[10] = grid;
+            t[48..50].copy_from_slice(&2u16.to_be_bytes());
+            t[50..52].copy_from_slice(&2u16.to_be_bytes());
+            t.resize(52 + (2 * 4 + 16 * 3 + 2 * 3) * 2, 0);
+            t
+        }
+
+        /// A profile of `space` whose tag table lists each `(offset, table)` as an `A2B0` tag; a
+        /// `None` table points the tag at `offset` without writing data.
+        fn profile(space: &[u8; 4], tags: &[(u32, Option<Vec<u8>>)]) -> IccProfile {
+            let mut bytes = vec![0u8; 132 + tags.len() * 12];
+            bytes[16..20].copy_from_slice(space);
+            bytes[36..40].copy_from_slice(b"acsp");
+            bytes[128..132].copy_from_slice(&(tags.len() as u32).to_be_bytes());
+            for (i, (offset, data)) in tags.iter().enumerate() {
+                let entry = 132 + i * 12;
+                bytes[entry..entry + 4].copy_from_slice(b"A2B0");
+                let at = match data {
+                    Some(data) => {
+                        let at = bytes.len() as u32;
+                        bytes.extend_from_slice(data);
+                        at
+                    }
+                    None => *offset,
+                };
+                bytes[entry + 4..entry + 8].copy_from_slice(&at.to_be_bytes());
+            }
+            let declared = if space == b"CMYK" { 4 } else { 3 };
+            IccProfile::parse(bytes, declared).expect("synthetic profile parses")
+        }
+
+        fn cmyk(tags: &[(u32, Option<Vec<u8>>)]) -> IccProfile {
+            profile(b"CMYK", tags)
+        }
+
+        #[test]
+        fn cmyk_mba_table_is_rejected() {
+            assert!(!qcms_reads_cmyk_table(&cmyk(&[(0, Some(table(b"mBA ", 3, 3, 2)))])));
+        }
+
+        #[test]
+        fn cmyk_mft2_with_3_in_channels_is_rejected() {
+            assert!(!qcms_reads_cmyk_table(&cmyk(&[(0, Some(table(b"mft2", 3, 3, 2)))])));
+        }
+
+        #[test]
+        fn cmyk_mft2_with_4_in_3_out_is_accepted() {
+            assert!(qcms_reads_cmyk_table(&cmyk(&[(0, Some(table(b"mft2", 4, 3, 2)))])));
+        }
+
+        #[test]
+        fn cmyk_mft2_with_a_zero_grid_or_truncated_data_is_rejected() {
+            assert!(!qcms_reads_cmyk_table(&cmyk(&[(0, Some(table(b"mft2", 4, 3, 0)))])));
+            let mut short = table(b"mft2", 4, 3, 2);
+            short.truncate(60);
+            assert!(!qcms_reads_cmyk_table(&cmyk(&[(0, Some(short))])));
+        }
+
+        #[test]
+        fn first_a2b0_entry_decides() {
+            let bad_then_good = cmyk(&[(0, Some(table(b"mBA ", 3, 3, 2))), (0, Some(table(b"mft2", 4, 3, 2)))]);
+            assert!(!qcms_reads_cmyk_table(&bad_then_good));
+            let good_then_bad = cmyk(&[(0, Some(table(b"mft2", 4, 3, 2))), (0, Some(table(b"mBA ", 3, 3, 2)))]);
+            assert!(qcms_reads_cmyk_table(&good_then_bad));
+        }
+
+        #[test]
+        fn huge_tag_count_with_short_profile_returns_quickly() {
+            let mut profile = cmyk(&[]);
+            let mut bytes = profile.bytes().to_vec();
+            bytes[128..132].copy_from_slice(&u32::MAX.to_be_bytes());
+            profile = IccProfile::parse(bytes, 4).expect("parses");
+            let started = std::time::Instant::now();
+            assert!(!qcms_reads_cmyk_table(&profile));
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        }
+
+        #[test]
+        fn a2b0_offset_u32_max_is_rejected() {
+            assert!(!qcms_reads_cmyk_table(&cmyk(&[(u32::MAX, None)])));
+        }
+
+        #[test]
+        fn non_cmyk_profile_is_untouched() {
+            assert!(qcms_reads_cmyk_table(&profile(b"RGB ", &[])));
         }
     }
 }

@@ -7,6 +7,7 @@ impl PageRenderer {
     pub fn new(options: RenderOptions) -> Self {
         Self {
             options,
+            canvas_limits: None,
             source_image_budget: None,
             masked_widened_bytes: 0,
             masked_fallback_draws: 0,
@@ -43,6 +44,8 @@ impl PageRenderer {
             paint_operator_calls: 0,
             #[cfg(test)]
             rgba_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             smask_form_renders: 0,
             #[cfg(test)]

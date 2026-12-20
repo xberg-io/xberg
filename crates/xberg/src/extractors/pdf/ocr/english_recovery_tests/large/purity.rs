@@ -157,7 +157,7 @@ fn jpeg_masked_pdf(bytes: &[u8], dimension: u32, sample: u8) -> Vec<u8> {
 async fn qualify_affordable_jpeg_mask(bytes: &[u8], model: &std::path::Path) {
     let masked = jpeg_masked_pdf(bytes, 32, 255);
     let mut default = crate::core::config::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         use_cache: false,
         ocr: Some(crate::core::config::OcrConfig {
             tessdata_path: Some(model.to_path_buf()),
