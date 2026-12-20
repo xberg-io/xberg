@@ -967,7 +967,8 @@ jobs:
           UV_NO_SYNC: "1"
         run: |
           set -euo pipefail
-          # Docling's default OCR engine is EasyOCR. docling_extract.py maps `eng` to ["en"]
+          # docling_extract.py pins EasyOCR (Docling's own default is auto-selection, which varies by
+          # host) and maps `eng` to ["en"]
           # (english_g2) and leaves unmapped languages such as `deu` on Docling's default
           # ["fr", "de", "es", "en"] (latin_g2); the image cohort forwards Korean/Japanese.
           # Prefetch each recognition model (plus the shared detection model) into ~/.EasyOCR

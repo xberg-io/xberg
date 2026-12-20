@@ -22,10 +22,16 @@ if [ "${#aggregates[@]}" -eq 0 ]; then
   exit 1
 fi
 
-cpu_model="$(lscpu 2>/dev/null | awk -F': +' '/^Model name/ { print $2; exit }' || true)"
-cores="$(nproc)"
-mem_gib="$(awk '/^MemTotal/ { printf "%.0f", $2 / 1048576 }' /proc/meminfo)"
-kernel="$(uname -sr)"
+# A release note that names no version, or the adapters' "unknown" sentinel, would publish a
+# comparison nobody can reproduce, so refuse it rather than print it.
+bad_versions="$(jq -rs '
+  [.[].run_provenance[]?.provenance.frameworks[]? | select((.version // "" | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $v | $v == "" or $v == "unknown") | .name]
+  | unique | join(", ")
+' "${aggregates[@]}")"
+if [ -n "$bad_versions" ]; then
+  echo "run_provenance has an empty or unknown version for: $bad_versions" >&2
+  exit 1
+fi
 
 versions="$(jq -rs '
   [.[].run_provenance[]?.provenance.frameworks[]? | {name: (.name | sub("^xberg-.*"; "xberg")), version}]
@@ -37,6 +43,11 @@ if [ -z "$versions" ]; then
   echo "aggregated.json carries no framework versions in run_provenance" >&2
   exit 1
 fi
+
+cpu_model="$(lscpu 2>/dev/null | awk -F': +' '/^Model name/ { print $2; exit }' || true)"
+cores="$(nproc)"
+mem_gib="$(awk '/^MemTotal/ { printf "%.0f", $2 / 1048576 }' /proc/meminfo)"
+kernel="$(uname -sr)"
 
 cat <<NOTES
 Comparative benchmark results from workflow run [${RUN_ID}](${RUN_URL}).
