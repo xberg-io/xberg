@@ -2048,6 +2048,57 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "excel", feature = "chunking"))]
+    #[tokio::test]
+    async fn test_markdown_output_with_chunking_keeps_page_text_and_ranges() {
+        let data = build_test_xlsx(&[]);
+        let config = ExtractionConfig {
+            use_cache: false,
+            output_format: crate::core::config::OutputFormat::Markdown,
+            chunking: Some(crate::core::config::ChunkingConfig::default()),
+            ..Default::default()
+        };
+
+        let input = crate::ExtractInput::from_bytes(data, XLSX_MIME, None);
+        let output = crate::extract(input, &config).await.unwrap();
+        let document = &output.results[0];
+
+        assert!(document.content.contains("Hello"), "{}", document.content);
+        let pages = document.pages.as_ref().expect("chunking implies per-page output");
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);
+        let chunks = document.chunks.as_ref().expect("chunks");
+        assert!(!chunks.is_empty());
+        for chunk in chunks {
+            assert!(chunk.content.contains("Hello"));
+            assert_eq!(chunk.metadata.first_page, Some(1));
+            assert_eq!(chunk.metadata.last_page, Some(1));
+            assert!(chunk.metadata.byte_end <= document.content.len());
+        }
+    }
+
+    #[cfg(feature = "excel")]
+    #[tokio::test]
+    async fn test_markdown_output_with_extract_pages_returns_page_content() {
+        let data = build_test_xlsx(&[]);
+        let config = ExtractionConfig {
+            use_cache: false,
+            output_format: crate::core::config::OutputFormat::Markdown,
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let input = crate::ExtractInput::from_bytes(data, XLSX_MIME, None);
+        let output = crate::extract(input, &config).await.unwrap();
+        let pages = output.results[0].pages.as_ref().expect("pages requested");
+
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);
+    }
+
     #[cfg(feature = "excel")]
     #[tokio::test]
     async fn test_path_extraction_builds_page_tables_only_when_pages_are_requested() {
