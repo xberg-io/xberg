@@ -577,6 +577,45 @@ fn paddle_session_thread_budget(total_budget: usize) -> usize {
 use crate::ocr_metadata_keys::OCR_ORIENTATION_CONFIDENCE_METADATA_KEY as ORIENTATION_CONFIDENCE_METADATA_KEY;
 const VERTICAL_TEXT_MIN_ASPECT_RATIO: f32 = 1.5;
 const VERTICAL_COLUMN_MIN_OVERLAP_RATIO: f32 = 0.5;
+/// A box belongs to the same visual line when its vertical center is within half a line
+/// height of the other box's center. Mirrors the same-line rule in `sceptre_ocr::blocks`.
+const SAME_LINE_YCENTER_RATIO: f64 = 0.5;
+
+#[derive(Clone, Copy, Default)]
+struct VisualBounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl VisualBounds {
+    fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    fn center_y(&self) -> f64 {
+        (self.top + self.bottom) / 2.0
+    }
+
+    fn is_vertical(&self) -> bool {
+        self.height() > 0.0 && self.height() >= self.width() * f64::from(VERTICAL_TEXT_MIN_ASPECT_RATIO)
+    }
+
+    fn same_line(&self, other: &Self) -> bool {
+        let self_height = self.height();
+        let other_height = other.height();
+        if self_height <= 0.0 || other_height <= 0.0 {
+            return false;
+        }
+        let tolerance = self_height.min(other_height) * SAME_LINE_YCENTER_RATIO;
+        (self.center_y() - other.center_y()).abs() <= tolerance
+    }
+}
 
 /// Pixel tolerance for grouping word left-edges into the same table column
 /// (see [`crate::table_core::detect_columns`]), used by the table-detection loop in
@@ -1409,12 +1448,21 @@ impl PaddleOcrBackend {
 
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
 
-        let mut line_elements = Vec::with_capacity(text_blocks.len());
+        let line_groups = Self::line_groups(&text_blocks, vertical_cjk);
+        let mut line_elements = Vec::with_capacity(line_groups.len());
         let mut word_elements = Vec::new();
-        for block in &text_blocks {
-            if let Some(group) = detailed_text_block_to_elements(block, 1)? {
-                line_elements.push(group.line);
-                word_elements.extend(group.words);
+        for group in line_groups {
+            let mut lines = Vec::with_capacity(group.len());
+            for index in group {
+                if let Some(block) = text_blocks.get(index)
+                    && let Some(converted) = detailed_text_block_to_elements(block, 1)?
+                {
+                    lines.push(converted.line);
+                    word_elements.extend(converted.words);
+                }
+            }
+            if let Some(line) = Self::merge_line_elements(lines) {
+                line_elements.push(line);
             }
         }
 
@@ -1476,13 +1524,226 @@ impl PaddleOcrBackend {
     }
 
     fn assemble_block_text(blocks: &[xberg_paddle_ocr::DetailedTextBlock], compact_vertical: bool) -> String {
-        // Detector blocks are visual lines, not paragraphs; Markdown keeps single newlines inside a paragraph. ~keep
-        blocks
-            .iter()
-            .map(|block| block.block.text.as_str())
-            .filter(|text| !text.is_empty())
+        if compact_vertical {
+            return blocks
+                .iter()
+                .map(|block| block.block.text.as_str())
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("");
+        }
+        // Detector boxes are fragments, not one-per-line: cells of a table row share a baseline
+        // and must be joined left-to-right into one line. Markdown keeps single newlines inside
+        // a paragraph. ~keep
+        Self::line_groups(blocks, false)
+            .into_iter()
+            .filter_map(|group| {
+                let line = group
+                    .into_iter()
+                    .filter_map(|index| blocks.get(index))
+                    .map(|block| block.block.text.trim())
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (!line.is_empty()).then_some(line)
+            })
             .collect::<Vec<_>>()
-            .join(if compact_vertical { "" } else { "\n" })
+            .join("\n")
+    }
+
+    /// Group detector boxes that share a visual line, ordering each horizontal line left to
+    /// right. Vertical CJK columns keep their detector order and are never fused horizontally.
+    fn line_groups(blocks: &[xberg_paddle_ocr::DetailedTextBlock], compact_vertical: bool) -> Vec<Vec<usize>> {
+        let bounds = blocks
+            .iter()
+            .map(|block| Self::visual_bounds(block).unwrap_or_default())
+            .collect::<Vec<_>>();
+        let has_bounds = blocks
+            .iter()
+            .map(|block| Self::visual_bounds(block).is_some())
+            .collect::<Vec<_>>();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (index, current) in bounds.iter().enumerate() {
+            if compact_vertical || !has_bounds[index] || current.height() <= 0.0 {
+                groups.push(vec![index]);
+                continue;
+            }
+            let matching = groups.iter_mut().find(|members| {
+                members.iter().any(|&member| {
+                    has_bounds[member]
+                        && !(current.is_vertical() && bounds[member].is_vertical())
+                        && current.same_line(&bounds[member])
+                })
+            });
+            if let Some(group) = matching {
+                group.push(index);
+            } else {
+                groups.push(vec![index]);
+            }
+        }
+        if !compact_vertical {
+            for group in &mut groups {
+                group.sort_by(|&left, &right| {
+                    bounds[left]
+                        .left
+                        .total_cmp(&bounds[right].left)
+                        .then_with(|| left.cmp(&right))
+                });
+            }
+        }
+        groups
+    }
+
+    fn visual_bounds(block: &xberg_paddle_ocr::DetailedTextBlock) -> Option<VisualBounds> {
+        let (left, top, right, bottom) = Self::block_bounds(block)?;
+        Some(VisualBounds {
+            left: f64::from(left),
+            top: f64::from(top),
+            right: f64::from(right),
+            bottom: f64::from(bottom),
+        })
+    }
+
+    fn element_visual_bounds(element: &OcrElement) -> VisualBounds {
+        let (left, top, width, height) = element.geometry.to_aabb();
+        VisualBounds {
+            left: f64::from(left),
+            top: f64::from(top),
+            right: f64::from(left.saturating_add(width)),
+            bottom: f64::from(top.saturating_add(height)),
+        }
+    }
+
+    /// Join same-line elements into one line spanning their union. A single element is returned
+    /// unchanged, and an empty group as `None`.
+    fn merge_line_elements(elements: Vec<OcrElement>) -> Option<OcrElement> {
+        let mut elements = elements.into_iter();
+        let mut merged = elements.next()?;
+        let mut parts = Vec::new();
+        let mut left = f64::INFINITY;
+        let mut top = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        let mut bottom = f64::NEG_INFINITY;
+        let mut weighted_recognition = 0.0;
+        let mut detection_sum = 0.0;
+        let mut detection_count = 0usize;
+        let mut weight_sum = 0.0;
+        let include = |element: &OcrElement,
+                       parts: &mut Vec<String>,
+                       left: &mut f64,
+                       top: &mut f64,
+                       right: &mut f64,
+                       bottom: &mut f64,
+                       weighted_recognition: &mut f64,
+                       detection_sum: &mut f64,
+                       detection_count: &mut usize,
+                       weight_sum: &mut f64| {
+            let bounds = Self::element_visual_bounds(element);
+            *left = left.min(bounds.left);
+            *top = top.min(bounds.top);
+            *right = right.max(bounds.right);
+            *bottom = bottom.max(bounds.bottom);
+            let text = element.text.trim();
+            let weight = text.chars().count().max(1) as f64;
+            *weighted_recognition += element.confidence.recognition * weight;
+            *weight_sum += weight;
+            if let Some(detection) = element.confidence.detection {
+                *detection_sum += detection * weight;
+                *detection_count += 1;
+            }
+            parts.push(text.to_string());
+        };
+        include(
+            &merged,
+            &mut parts,
+            &mut left,
+            &mut top,
+            &mut right,
+            &mut bottom,
+            &mut weighted_recognition,
+            &mut detection_sum,
+            &mut detection_count,
+            &mut weight_sum,
+        );
+        let mut merged_count = 1usize;
+        for element in elements {
+            include(
+                &element,
+                &mut parts,
+                &mut left,
+                &mut top,
+                &mut right,
+                &mut bottom,
+                &mut weighted_recognition,
+                &mut detection_sum,
+                &mut detection_count,
+                &mut weight_sum,
+            );
+            merged_count += 1;
+        }
+        if merged_count == 1 {
+            return Some(merged);
+        }
+        let detection = (detection_count > 0).then(|| detection_sum / weight_sum);
+        merged.text = parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        merged.geometry = crate::types::OcrBoundingGeometry::Quadrilateral {
+            points: vec![
+                (left.round() as u32, top.round() as u32).into(),
+                (right.round() as u32, top.round() as u32).into(),
+                (right.round() as u32, bottom.round() as u32).into(),
+                (left.round() as u32, bottom.round() as u32).into(),
+            ],
+        };
+        merged.confidence = crate::types::OcrConfidence {
+            detection,
+            recognition: if weight_sum > 0.0 {
+                weighted_recognition / weight_sum
+            } else {
+                0.0
+            },
+        };
+        Some(merged)
+    }
+
+    fn merge_same_line_elements(elements: &[OcrElement]) -> Vec<OcrElement> {
+        let bounds = elements.iter().map(Self::element_visual_bounds).collect::<Vec<_>>();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (index, current) in bounds.iter().enumerate() {
+            if current.height() <= 0.0 {
+                groups.push(vec![index]);
+                continue;
+            }
+            let matching = groups.iter_mut().find(|members| {
+                members.iter().any(|&member| {
+                    !(current.is_vertical() && bounds[member].is_vertical()) && current.same_line(&bounds[member])
+                })
+            });
+            if let Some(group) = matching {
+                group.push(index);
+            } else {
+                groups.push(vec![index]);
+            }
+        }
+        groups
+            .into_iter()
+            .filter_map(|mut members| {
+                members.sort_by(|&left, &right| {
+                    bounds[left]
+                        .left
+                        .total_cmp(&bounds[right].left)
+                        .then_with(|| left.cmp(&right))
+                });
+                let group = members
+                    .into_iter()
+                    .filter_map(|index| elements.get(index).cloned())
+                    .collect::<Vec<_>>();
+                Self::merge_line_elements(group)
+            })
+            .collect()
     }
 
     fn ranges_share_vertical_column(left_min: u32, left_max: u32, right_min: u32, right_max: u32) -> bool {
@@ -1896,15 +2157,16 @@ impl PaddleOcrBackend {
         use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
         use crate::types::ocr_elements::OcrElementLevel;
 
-        // PaddleOCR has no paragraph concept of its own (only per-line
-        // geometry), so lines are grouped into blocks here and tagged with
-        // the same `hocr_block_id` attribute Tesseract's hOCR parser writes,
-        // letting `pdf::structure::adapters::ocr_doc_to_paragraphs` merge
-        // them with zero changes to its merge logic (#631).
-        let block_ids = crate::ocr::conversion::assign_line_block_ids(line_elements);
+        // Boxes on one visual line are one line first; then PaddleOCR has no paragraph
+        // concept of its own (only per-line geometry), so lines are grouped into blocks
+        // tagged with the same `hocr_block_id` attribute Tesseract's hOCR parser writes,
+        // letting `pdf::structure::adapters::ocr_doc_to_paragraphs` merge them with zero
+        // changes to its merge logic (#631).
+        let merged_lines = Self::merge_same_line_elements(line_elements);
+        let block_ids = crate::ocr::conversion::assign_line_block_ids(&merged_lines);
 
         let mut doc = InternalDocument::new("pdf");
-        for (elem, block_id) in line_elements.iter().zip(block_ids) {
+        for (elem, block_id) in merged_lines.iter().zip(block_ids) {
             let (left, top, width, height) = elem.geometry.to_aabb();
             let bbox = BoundingBox {
                 x0: left as f64,
@@ -3619,6 +3881,37 @@ mod tests {
             PaddleOcrBackend::assemble_block_text(&blocks, false),
             "first visual line\nsecond visual line"
         );
+    }
+
+    #[test]
+    fn detector_boxes_on_one_visual_line_are_joined_left_to_right() {
+        let blocks = vec![
+            detailed_block("32,46", 220, 102, 40, 14),
+            detailed_block("CAM-01", 10, 100, 60, 15),
+            detailed_block("Camiseta algodao", 90, 101, 110, 15),
+            detailed_block("next row", 10, 140, 100, 15),
+        ];
+
+        assert_eq!(
+            PaddleOcrBackend::assemble_block_text(&blocks, false),
+            "CAM-01 Camiseta algodao 32,46\nnext row"
+        );
+    }
+
+    #[test]
+    fn build_ocr_document_groups_same_line_boxes_into_one_line() {
+        let elements = vec![
+            paddle_element_at("32,46", OcrElementLevel::Line, 220, 102, 40),
+            paddle_element_at("CAM-01", OcrElementLevel::Line, 10, 100, 60),
+            paddle_element_at("Camiseta algodao", OcrElementLevel::Line, 90, 101, 110),
+        ];
+
+        let doc = PaddleOcrBackend::build_ocr_document(&elements, &[]);
+
+        let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["CAM-01 Camiseta algodao 32,46"]);
+        let bbox = doc.elements[0].bbox.as_ref().expect("merged line must carry a bbox");
+        assert_eq!((bbox.x0, bbox.x1), (10.0, 260.0));
     }
 
     #[test]

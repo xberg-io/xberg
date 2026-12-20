@@ -15,7 +15,7 @@ use regex::Regex;
 static RE_BIRTH_NUMBER: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[0-9]{6}/?[0-9]{3,4}\b").expect("birth number regex compiles"));
 
-const BIRTH_NUMBER_KEYWORDS: &[&str] = &["rodné číslo", "rodne cislo", "RČ", "birth number"];
+const BIRTH_NUMBER_KEYWORDS: &[&str] = &["rodné číslo", "RODNÉ ČÍSLO", "rodne cislo", "RČ", "rč", "birth number"];
 
 /// Slovak detectors in registry order.
 pub(crate) static DETECTORS: [Detector; 1] = [Detector {
@@ -63,8 +63,58 @@ mod tests {
     }
 
     #[test]
+    fn birth_number_keyword_matches_in_capitals() {
+        for text in [
+            "RODNÉ ČÍSLO: 850512/3451",
+            "RODNE CISLO: 850512/3451",
+            "Rč 850512/3451",
+            "rč 850512/3451",
+        ] {
+            assert_eq!(texts(text), vec!["850512/3451"], "{text}");
+        }
+    }
+
+    #[test]
     fn birth_number_does_not_match_a_wrong_check_or_without_its_keyword() {
         assert!(texts("Ref 850512/3451").is_empty(), "Ref 850512/3451");
         assert!(texts("RČ 850512/3452").is_empty(), "RČ 850512/3452");
+    }
+
+    fn country_of(text: &str, countries: &[&str]) -> Option<String> {
+        let countries: Vec<String> = countries.iter().map(|c| (*c).to_string()).collect();
+        let all = scan_text_in(text, &[PiiCategory::NationalId], &countries).expect("countries are supported");
+        assert_eq!(all.len(), 1, "{text} {countries:?}");
+        all[0].country.clone()
+    }
+
+    #[test]
+    fn a_slovak_context_reports_sk_whatever_the_country_order() {
+        let orders: [&[&str]; 3] = [&[], &["CZ", "SK"], &["SK", "CZ"]];
+        for countries in orders {
+            for text in [
+                "Priezvisko Novák, RČ 850512/3451",
+                "RČ 850512/3451 Priezvisko Novák",
+                "Priezvisko Novák 850512/3451 RČ",
+            ] {
+                assert_eq!(
+                    country_of(text, countries).as_deref(),
+                    Some("SK"),
+                    "{text} {countries:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn language_evidence_outranks_the_keyword_side_and_the_country_order() {
+        // The keyword hits both detectors alike, so only the surname label decides.
+        assert_eq!(
+            country_of("Příjmení Novák 850512/3451 RČ", &["SK", "CZ"]).as_deref(),
+            Some("CZ")
+        );
+        assert_eq!(
+            country_of("RČ 850512/3451 Priezvisko Novák", &["CZ", "SK"]).as_deref(),
+            Some("SK")
+        );
     }
 }

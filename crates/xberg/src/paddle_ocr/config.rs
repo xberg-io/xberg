@@ -10,7 +10,9 @@ use std::path::PathBuf;
 pub(super) const MIN_RECOGNITION_BATCH_SIZE: u32 = 1;
 pub(super) const DEFAULT_RECOGNITION_BATCH_SIZE: u32 = 6;
 pub(super) const MAX_RECOGNITION_BATCH_SIZE: u32 = 64;
-const DEFAULT_DETECTION_LIMIT_SIDE_LEN: u32 = 1024;
+const DEFAULT_DETECTION_LIMIT_SIDE_LEN: u32 = 4096;
+const MIN_DETECTION_LIMIT_SIDE_LEN: u32 = 64;
+const MAX_DETECTION_LIMIT_SIDE_LEN: u32 = 4096;
 
 /// Configuration for PaddleOCR backend.
 ///
@@ -80,8 +82,9 @@ pub struct PaddleOcrConfig {
     /// Controls the expansion of detected text regions
     pub det_db_unclip_ratio: f32,
 
-    /// Maximum side length for detection image (default: 1024)
-    /// Larger images may be resized to this limit for faster inference
+    /// Maximum side length for detection image (default: 4096)
+    /// Larger images are resized to this limit for faster inference; pages up to this long
+    /// side keep their native resolution so small text is not shrunk before detection.
     pub det_limit_side_len: u32,
 
     /// Batch size for recognition inference (default: 6)
@@ -374,11 +377,15 @@ impl PaddleOcrConfig {
 
     /// Sets the maximum side length for detection images.
     ///
+    /// `length` is clamped to `64..=4096` to bound detection memory. A value of `0`
+    /// written through configuration disables downscaling in the engine; use the default
+    /// or an explicit bound for large pages.
+    ///
     /// # Arguments
     ///
     /// * `length` - Maximum side length in pixels
     pub fn with_det_limit_side_len(mut self, length: u32) -> Self {
-        self.det_limit_side_len = length.clamp(64, 4096);
+        self.det_limit_side_len = length.clamp(MIN_DETECTION_LIMIT_SIDE_LEN, MAX_DETECTION_LIMIT_SIDE_LEN);
         self
     }
 
@@ -597,7 +604,7 @@ mod tests {
         assert_eq!(config.det_db_thresh, 0.3);
         assert_eq!(config.det_db_box_thresh, 0.5);
         assert_eq!(config.det_db_unclip_ratio, 1.6);
-        assert_eq!(config.det_limit_side_len, 1024);
+        assert_eq!(config.det_limit_side_len, 4096);
         assert_eq!(config.rec_batch_num, 6);
         assert_eq!(config.padding, 10);
         assert_eq!(config.model_tier, "mobile");
@@ -764,7 +771,7 @@ mod tests {
     #[test]
     fn should_default_detection_side_length_when_omitted() {
         let config: PaddleOcrConfig = serde_json::from_str(r#"{"language":"en"}"#).unwrap();
-        assert_eq!(config.det_limit_side_len, 1024);
+        assert_eq!(config.det_limit_side_len, 4096);
     }
 
     #[test]

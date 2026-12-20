@@ -87,7 +87,7 @@ pub(in crate::text::redaction) fn streams(category: &PiiCategory, countries: &[S
         PiiCategory::IpAddress => 2,
         PiiCategory::PostalCode => 3 + postal_code::extra_passes(countries),
         PiiCategory::Phone => 1 + phone::extra_passes(countries),
-        PiiCategory::DateOfBirth => 4,
+        PiiCategory::DateOfBirth => 5,
         PiiCategory::Email | PiiCategory::Ssn | PiiCategory::CreditCard | PiiCategory::Iban | PiiCategory::SwiftBic => {
             1
         }

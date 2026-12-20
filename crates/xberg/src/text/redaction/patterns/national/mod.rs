@@ -23,6 +23,7 @@ pub(crate) mod cy;
 pub(crate) mod cz;
 pub(crate) mod de;
 pub(crate) mod dk;
+pub(crate) mod driver_license;
 pub(crate) mod ee;
 pub(crate) mod es;
 pub(crate) mod fi;
@@ -38,9 +39,11 @@ pub(crate) mod in_;
 pub(crate) mod it;
 pub(crate) mod jp;
 pub(crate) mod kr;
+mod language;
 pub(crate) mod lt;
 pub(crate) mod lu;
 pub(crate) mod lv;
+pub(crate) mod mrz;
 pub(crate) mod mt;
 pub(crate) mod mx;
 pub(crate) mod nl;
@@ -102,6 +105,10 @@ pub struct Detector {
     pub keywords: &'static [&'static str],
 }
 
+/// Country of a detector that names no state itself, as a machine-readable zone: it runs under
+/// every `countries` filter and is not a supported country.
+pub(crate) const ANY_COUNTRY: &str = "XX";
+
 /// Every country's detector table, in registry order.
 static REGISTRY: &[&[Detector]] = &[
     &de::DETECTORS,
@@ -152,6 +159,8 @@ static REGISTRY: &[&[Detector]] = &[
     &za::DETECTORS,
     &il::DETECTORS,
     &tr::DETECTORS,
+    &driver_license::DETECTORS,
+    &mrz::DETECTORS,
 ];
 
 /// Every detector with its registry position.
@@ -182,13 +191,18 @@ pub fn detectors<'c>(
 ) -> impl Iterator<Item = (usize, &'static Detector)> + 'c {
     registry().filter(move |(_, detector)| {
         &detector.category == category
-            && (countries.is_empty() || countries.iter().any(|code| code == detector.country))
+            && (countries.is_empty()
+                || detector.country == ANY_COUNTRY
+                || countries.iter().any(|code| code == detector.country))
     })
 }
 
 /// Country codes that have at least one detector, sorted and deduplicated.
 pub fn supported_countries() -> Vec<&'static str> {
-    let mut codes: Vec<&'static str> = registry().map(|(_, detector)| detector.country).collect();
+    let mut codes: Vec<&'static str> = registry()
+        .map(|(_, detector)| detector.country)
+        .filter(|country| *country != ANY_COUNTRY)
+        .collect();
     codes.sort_unstable();
     codes.dedup();
     codes
@@ -218,6 +232,7 @@ struct Hit {
     start: usize,
     end: usize,
     keyword: bool,
+    language_rank: u8,
     country_rank: usize,
     index: usize,
     detector: &'static Detector,
@@ -226,7 +241,8 @@ struct Hit {
 /// Visit every candidate and every eligible national identifier of `category`.
 ///
 /// When several detectors validate the same span one wins: a detector whose
-/// keyword matched, then the detector whose country comes first in
+/// keyword matched, then one the surrounding language does not contradict (Czech
+/// against Slovak rodné číslo), then the detector whose country comes first in
 /// `countries`, then registry order.
 ///
 /// The keyword hits and validated spans buffered until then are passed to
@@ -266,7 +282,11 @@ pub(super) fn visit_matches<'s, E>(
                 start: matched.start,
                 end: matched.end,
                 keyword,
-                country_rank: countries.iter().position(|code| code == detector.country).unwrap_or(0),
+                language_rank: language::mismatch(detector.country, text, matched.start, matched.end),
+                country_rank: countries
+                    .iter()
+                    .position(|code| code == detector.country)
+                    .unwrap_or(countries.len()),
                 index,
                 detector,
             };
@@ -284,12 +304,22 @@ pub(super) fn visit_matches<'s, E>(
     Ok(())
 }
 
-/// One hit per span in source order: a detector whose keyword matched, then
-/// the earliest requested country, then registry order.
+/// One hit per span in source order: a detector whose keyword matched, then one
+/// the surrounding language does not contradict, then the earliest requested
+/// country, then registry order.
 fn winners(mut hits: Vec<Hit>) -> Vec<Hit> {
     // Keys are unique (one detector never yields one span twice), so the unstable in-place
     // sort is deterministic and needs no scratch buffer. ~keep
-    hits.sort_unstable_by_key(|hit| (hit.start, hit.end, !hit.keyword, hit.country_rank, hit.index));
+    hits.sort_unstable_by_key(|hit| {
+        (
+            hit.start,
+            hit.end,
+            !hit.keyword,
+            hit.language_rank,
+            hit.country_rank,
+            hit.index,
+        )
+    });
     hits.dedup_by_key(|hit| (hit.start, hit.end));
     hits
 }
@@ -345,10 +375,32 @@ mod tests {
             start: 4,
             end: 15,
             keyword,
+            language_rank: 0,
             country_rank,
             index,
             detector: &de::DETECTORS[index],
         }
+    }
+
+    fn ranked(keyword: bool, language_rank: u8, country_rank: usize, index: usize) -> Hit {
+        Hit {
+            language_rank,
+            ..hit(keyword, country_rank, index)
+        }
+    }
+
+    #[test]
+    fn same_span_precedence_is_keyword_then_language_then_country_then_registry() {
+        let order = |hits: Vec<Hit>| {
+            let kept = winners(hits);
+            assert_eq!(kept.len(), 1);
+            kept[0].index
+        };
+        assert_eq!(order(vec![ranked(false, 0, 0, 0), ranked(true, 1, 1, 3)]), 3);
+        assert_eq!(order(vec![ranked(false, 0, 1, 2), ranked(false, 1, 0, 1)]), 2);
+        assert_eq!(order(vec![ranked(false, 1, 0, 1), ranked(false, 0, 1, 2)]), 2);
+        assert_eq!(order(vec![ranked(false, 0, 1, 1), ranked(false, 0, 0, 2)]), 2);
+        assert_eq!(order(vec![ranked(false, 0, 0, 2), ranked(false, 0, 0, 1)]), 1);
     }
 
     fn winner(hits: Vec<Hit>) -> (bool, usize, usize) {
