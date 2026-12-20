@@ -197,12 +197,12 @@ a run of an unsegmented script counts 1 for each 4 characters. Noise never count
 `3h`, `rrr` or `w_N` opens and grows no issue, though `findings.json` keeps them.
 
 A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
-tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Bil`, `Commer` against
-`Bill`, `Commercial`), so the document is filed only when its lost counted tokens exceed its gained ones. Other documents
-get no credit.
+tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Commer` against
+`Commercial`), so a gained token offsets a lost one only when it plausibly is the same word (a prefix or suffix of it, or
+two edits apart), pair by pair. Other documents get no credit.
 
 A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
-it recovered. A document that does not read, times out or is removed is filed as before. The check itself fails on every
+it recovered; a group whose documents all fall under the filter stays open and makes no recovered claim. A document that does not read, times out or is removed is filed as before. The check itself fails on every
 lost word. The tokenizer keeps combining marks inside tokens, so a reference from before this change differs for Thai,
 Indic, Arabic and Hebrew documents: rebaseline once.
 

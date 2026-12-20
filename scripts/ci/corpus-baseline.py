@@ -63,12 +63,25 @@ from pathlib import Path
 from typing import Any
 
 # `\w` stops at the combining vowel and tone marks of Thai, Indic, Arabic and Hebrew text and at the Japanese prolonged
-# sound mark, which would cut a word into fragments. Those marks stay inside the token. ~keep
-WORD = re.compile(
-    r"[\w\u0300-\u036f\u0591-\u05c7\u064b-\u065f\u0900-\u0963\u0966-\u0dff\u0e00-\u0eff\u0f00-\u0fff"
-    r"\u1000-\u109f\u1780-\u17ff\u3099\u309a\u30fc\uff70]+",
-    re.UNICODE,
+# sound mark, which would cut a word into fragments. Those marks stay inside the token, and only the marks: the Hebrew
+# maqaf and punctuation, the Thai baht sign and the Indic symbols are not word characters. ~keep
+MARK_BLOCKS = (
+    (0x300, 0x36F),
+    (0x591, 0x5C7),
+    (0x64B, 0x65F),
+    (0x900, 0xDFF),
+    (0xE00, 0xEFF),
+    (0xF00, 0xFFF),
+    (0x1000, 0x109F),
+    (0x1780, 0x17FF),
 )
+WORD_MARKS = "".join(
+    re.escape(chr(c))
+    for lo, hi in MARK_BLOCKS
+    for c in range(lo, hi + 1)
+    if unicodedata.category(chr(c)).startswith("M")
+)
+WORD = re.compile(rf"[\w{WORD_MARKS}\u3099\u309a\u30fc\uff70]+", re.UNICODE)
 HERE = Path(__file__).resolve().parent
 # the repository root comes from this file's path, so the default ledger is found from any working directory
 DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv")
@@ -135,8 +148,8 @@ def is_noise(word: str) -> bool:
     """Whether a lost token is noise: OCR garbage that needs no word list to spot. A number is real.
 
     Noise is a token that holds a digit or an underscore beside letters, repeats a character three times in a row,
-    changes from lower to upper case inside the word or mixes case beyond a capital first letter (Latin), is a single letter (a run of an unsegmented script is a word at
-    any length), or is a Latin token of 2 or 3 letters that no word list rates at 4.0 or more. A longer Latin token
+    changes from lower to upper case inside the word or mixes case beyond a capital first letter (Latin), is a single Latin letter (a run of an unsegmented script is a word at
+    any length, and a single letter of another script is a word), or is a Latin token of 2 or 3 letters that no word list rates at 4.0 or more. A longer Latin token
     and a token of any other script is real, so a lost page in any language files.
     """
     if word.isdigit():
@@ -151,7 +164,7 @@ def is_noise(word: str) -> bool:
     if re.search(r"(.)\1\1", word.lower()) or any(x.islower() and y.isupper() for x, y in zip(word, word[1:])):
         return True
     letters = sum(c.isalpha() for c in word)
-    if letters <= 1:
+    if letters == 0 or (letters == 1 and is_latin(word)):
         return True
     if is_latin(word) and word not in (word.lower(), word.upper(), word.capitalize()):
         return True
@@ -443,6 +456,38 @@ def read_ledger(path: str | Path | None) -> Ledger:
     return entries
 
 
+def edit_distance(a: str, b: str) -> int:
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def same_word(lost: str, gained: str) -> bool:
+    """Whether OCR plausibly read a lost token as a gained one: one is a prefix or suffix of the other, or they are two
+    edits apart at most."""
+    a, b = lost.lower(), gained.lower()
+    short, long = sorted((a, b), key=len)
+    if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
+        return True
+    return len(short) >= 4 and edit_distance(a, b) <= 2
+
+
+def matched_gain(lost: dict[str, int], gained: dict[str, int]) -> int:
+    """The counted tokens of `gained` that stand for a counted lost token, each token paired at most once."""
+    free = sorted(w for w in gained if counted_weight(w))
+    credit = 0
+    for w in sorted(w for w in lost if counted_weight(w)):
+        match = next((g for g in free if same_word(w, g)), None)
+        if match:
+            free.remove(match)
+            credit += min(counted_weight(w), counted_weight(match))
+    return credit
+
+
 def regression_row(
     f: str,
     ref: dict[str, Record],
@@ -454,8 +499,8 @@ def regression_row(
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
 
     `gained` holds the words that an OCR document gained against its reference. OCR cuts and joins the same text
-    differently from one build to the next (`Bil`, `Commer` for `Bill`, `Commercial`), so what it gained offsets what it
-    lost; any other document passes none.
+    differently from one build to the next (`Commer` for `Commercial`), so a gained token offsets a lost one only when it
+    plausibly is the same word; any other document passes none.
     """
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
     real = {w: n for w, n in lost.items() if not is_noise(w)}
@@ -471,7 +516,7 @@ def regression_row(
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
         "lost_counted": sum(counted_weight(w) for w in lost),
-        "gained_counted": sum(counted_weight(w) for w in gained or {}),
+        "gained_counted": matched_gain(lost, gained or {}),
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),

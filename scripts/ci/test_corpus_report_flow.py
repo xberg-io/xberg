@@ -1891,10 +1891,10 @@ class NoiseTests(unittest.TestCase):
         with self.with_lists({}):
             assert not CORPUS.is_noise("ну"), "a short word of another script needs no list"
 
-    def test_should_call_a_token_of_one_letter_noise_in_every_script(self) -> None:
+    def test_should_call_a_single_latin_letter_noise_even_when_a_list_rates_it(self) -> None:
         known = {(lang, w): 7.5 for lang in ("en", "de") for w in ("a", "i", "ß", "я")}
         with self.with_lists(known):
-            assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "ß", "я", "à")] == [True] * 6
+            assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "ß", "à")] == [True] * 5
 
     def test_should_call_a_token_noise_when_it_mixes_letters_with_digits_or_underscores(self) -> None:
         with self.with_lists({("en", w): 6.0 for w in ("m0", "7p", "w_n", "word1")}):
@@ -1964,8 +1964,37 @@ class NoiseTests(unittest.TestCase):
             more = CORPUS.regression_row(
                 "a.pdf", {"a.pdf": {"mime": None, "words": 9}}, {"mime": None}, "lost", lost, {"Bill": 1}
             )
-        assert [(r["lost_counted"], r["gained_counted"]) for r in (same, ocr, more)] == [(2, 0), (2, 3), (2, 1)]
+        assert [(r["lost_counted"], r["gained_counted"]) for r in (same, ocr, more)] == [(2, 0), (2, 2), (2, 0)]
         assert [CORPUS.filed(r) for r in (same, ocr, more)] == [True, False, True]
+
+    def test_should_not_offset_a_lost_word_by_an_unrelated_gained_word(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 9}}
+            lost = {"Invoice": 1, "Commer": 1}
+            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Totals": 1, "Commercial": 1})
+        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (2, 1, True)
+
+    def test_should_pair_each_gained_word_with_one_lost_word_only(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 9}}
+            lost = {"Invoice": 1, "Invoices": 1}
+            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Invoiced": 1})
+        assert (built["lost_counted"], built["gained_counted"]) == (2, 1)
+
+    def test_should_relate_words_by_affix_or_two_edits_only(self) -> None:
+        pairs = [("Commer", "Commercial"), ("mercial", "Commercial"), ("Totals", "Totaled"), ("Invoice", "Totals")]
+        assert [CORPUS.same_word(a, b) for a, b in pairs] == [True, True, True, False]
+        assert [CORPUS.same_word(a, b) for a, b in [("ab", "abc"), ("Rate", "Ratify")]] == [False, False]
+
+    def test_should_keep_hebrew_maqaf_and_thai_or_indic_symbols_out_of_words(self) -> None:
+        assert list(CORPUS.words_of("אל־הבית")) == ["אל", "הבית"]
+        assert list(CORPUS.words_of("שָׁלוֹם")) == ["שָׁלוֹם"]
+        assert list(CORPUS.words_of("฿100 ๏ ไทย\u0e48")) == ["100", "ไทย\u0e48"]
+        assert list(CORPUS.words_of("₹5 नमस्ते ௳")) == ["5", "नमस्ते"]
+
+    def test_should_treat_a_single_non_latin_letter_as_a_word_and_a_latin_one_as_noise(self) -> None:
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in ("책", "я", "א", "b", "Q")] == [False, False, False, True, True]
 
     def test_should_file_a_row_of_every_other_kind_and_a_row_with_no_count(self) -> None:
         assert [CORPUS.filed(row("a.epub", kind=k)) for k in ("fails", "timeout", "removed")] == [True] * 3
