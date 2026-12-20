@@ -17,8 +17,14 @@ const KEYWORD_WINDOW: usize = 48;
 
 /// Every country that has a birth keyword table.
 pub(crate) fn supported_countries() -> impl Iterator<Item = &'static str> {
-    LANGS.iter().flat_map(|lang| lang.countries.iter().copied())
+    LANGS
+        .iter()
+        .flat_map(|lang| lang.countries.iter().copied())
+        .chain(ENGLISH_COUNTRIES.iter().copied())
 }
+
+/// Countries served by the always-active English table alone.
+const ENGLISH_COUNTRIES: &[&str] = &["AU", "CA", "GB", "IE", "NZ", "SG", "US", "ZA", "IN", "HK", "MT"];
 
 /// Longest run between a keyword and its date: a few filler words (`am`, `le`, `de`).
 const MAX_GAP_CHARS: usize = 16;
@@ -47,11 +53,11 @@ const LANGS: &[Lang] = &[
         keywords: &["geburtsdatum", "geburtstag", "geboren", "geb."],
     },
     Lang {
-        countries: &["FR", "BE", "CH", "LU"],
+        countries: &["FR", "BE", "CH", "LU", "CA"],
         keywords: &["date de naissance", "né(e) le", "née le", "né le", "naissance"],
     },
     Lang {
-        countries: &["ES"],
+        countries: &["ES", "MX", "AR", "CL", "CO"],
         keywords: &[
             "fecha de nacimiento",
             "nacimiento",
@@ -97,12 +103,119 @@ const LANGS: &[Lang] = &[
         keywords: &["дата рождения", "родилась", "родился", "д.р."],
     },
     Lang {
-        countries: &["JP", "CN", "TW"],
-        keywords: &["生年月日", "誕生日", "出生日期", "出生", "生日"],
+        countries: &["JP", "CN", "TW", "HK"],
+        keywords: &["生年月日", "誕生日", "出生日期", "出生年月日", "出生", "生日"],
     },
     Lang {
         countries: &["KR"],
         keywords: &["생년월일", "생일"],
+    },
+    Lang {
+        countries: &["CZ"],
+        keywords: &["datum narození", "narozena", "narozen", "nar."],
+    },
+    Lang {
+        countries: &["SK"],
+        keywords: &["dátum narodenia", "narodený", "narodená", "nar."],
+    },
+    Lang {
+        countries: &["BG"],
+        keywords: &["дата на раждане", "дата на рождение", "родена", "роден"],
+    },
+    Lang {
+        countries: &["GR", "CY"],
+        keywords: &[
+            "ημερομηνία γέννησης",
+            "ημερομηνία γεννήσεως",
+            "ημερομηνια γεννησης",
+            "ημ/νία γέννησης",
+            "ημ. γέννησης",
+            "γεννήθηκε",
+            "γεννήθηκα",
+            "γεννημένος",
+            "γεννημένη",
+        ],
+    },
+    Lang {
+        countries: &["HR"],
+        keywords: &["datum rođenja", "datum rodjenja", "rođena", "rođen"],
+    },
+    Lang {
+        countries: &["HU"],
+        keywords: &[
+            "születési dátum",
+            "születési idő",
+            "születésnap",
+            "született",
+            "szül. dátum",
+            "szül. idő",
+            "szül.",
+        ],
+    },
+    Lang {
+        countries: &["RO"],
+        keywords: &[
+            "data nașterii",
+            "data nasterii",
+            "data naşterii",
+            "născută",
+            "născut",
+            "nascuta",
+            "nascut",
+        ],
+    },
+    Lang {
+        countries: &["SI"],
+        keywords: &["datum rojstva", "rojstni datum", "rojena", "rojen"],
+    },
+    Lang {
+        countries: &["LT"],
+        keywords: &["gimimo data", "gimęs", "gimusi", "gimė"],
+    },
+    Lang {
+        countries: &["LV"],
+        keywords: &["dzimšanas datums", "dzimis", "dzimusi"],
+    },
+    Lang {
+        countries: &["EE"],
+        keywords: &["sünniaeg", "sünnikuupäev", "sündinud"],
+    },
+    Lang {
+        countries: &["DK"],
+        keywords: &["fødselsdato", "fødselsdag", "født"],
+    },
+    Lang {
+        countries: &["MT"],
+        keywords: &["data tat-twelid", "data ta' twelid", "imwielda", "imwieled"],
+    },
+    Lang {
+        countries: &["TR"],
+        keywords: &["doğum tarihi", "dogum tarihi", "doğum tarİhİ", "doğum günü", "doğum"],
+    },
+    Lang {
+        countries: &["IL"],
+        keywords: &[
+            "תאריך לידה",
+            "תאריך הלידה",
+            "יום הולדת",
+            "נולדה",
+            "נולד",
+            "تاريخ الميلاد",
+            "تاريخ ميلاد",
+            "من مواليد",
+        ],
+    },
+    Lang {
+        countries: &["IN"],
+        keywords: &[
+            "जन्म तिथि",
+            "जन्मतिथि",
+            "जन्म दिनांक",
+            "जन्म की तारीख",
+            "जन्मदिन",
+            "जन्म दिवस",
+            "जन्मदिवस",
+        ],
     },
 ];
 
@@ -242,6 +355,278 @@ const MONTHS: &[&str] = &[
     "октября",
     "ноября",
     "декабря",
+    // Czech, Slovak
+    "ledna",
+    "února",
+    "března",
+    "dubna",
+    "května",
+    "června",
+    "července",
+    "srpna",
+    "září",
+    "října",
+    "listopadu",
+    "prosince",
+    "leden",
+    "únor",
+    "březen",
+    "duben",
+    "květen",
+    "červen",
+    "červenec",
+    "srpen",
+    "říjen",
+    "listopad",
+    "prosinec",
+    "januára",
+    "februára",
+    "marec",
+    "apríla",
+    "mája",
+    "júna",
+    "júla",
+    "augusta",
+    "septembra",
+    "októbra",
+    "novembra",
+    "decembra",
+    "január",
+    "február",
+    "apríl",
+    "máj",
+    "jún",
+    "júl",
+    "október",
+    // Bulgarian
+    "януари",
+    "февруари",
+    "март",
+    "април",
+    "май",
+    "юни",
+    "юли",
+    "август",
+    "септември",
+    "октомври",
+    "ноември",
+    "декември",
+    // Greek
+    "ιανουαρίου",
+    "φεβρουαρίου",
+    "μαρτίου",
+    "απριλίου",
+    "μαΐου",
+    "ιουνίου",
+    "ιουλίου",
+    "αυγούστου",
+    "σεπτεμβρίου",
+    "οκτωβρίου",
+    "νοεμβρίου",
+    "δεκεμβρίου",
+    "ιανουαριου",
+    "φεβρουαριου",
+    "μαρτιου",
+    "απριλιου",
+    "μαιου",
+    "ιουνιου",
+    "ιουλιου",
+    "αυγουστου",
+    "σεπτεμβριου",
+    "οκτωβριου",
+    "νοεμβριου",
+    "δεκεμβριου",
+    // Croatian, Slovenian
+    "siječnja",
+    "veljače",
+    "ožujka",
+    "travnja",
+    "svibnja",
+    "lipnja",
+    "srpnja",
+    "kolovoza",
+    "rujna",
+    "listopada",
+    "studenoga",
+    "studenog",
+    "prosinca",
+    "januarja",
+    "februarja",
+    "aprila",
+    "junija",
+    "julija",
+    "avgusta",
+    "oktobra",
+    "decembra",
+    // Hungarian
+    "január",
+    "február",
+    "március",
+    "április",
+    "május",
+    "június",
+    "július",
+    "augusztus",
+    "szeptember",
+    "október",
+    // Romanian
+    "ianuarie",
+    "februarie",
+    "martie",
+    "aprilie",
+    "iunie",
+    "iulie",
+    "septembrie",
+    "octombrie",
+    "noiembrie",
+    "decembrie",
+    // Lithuanian
+    "sausio",
+    "vasario",
+    "kovo",
+    "balandžio",
+    "gegužės",
+    "birželio",
+    "liepos",
+    "rugpjūčio",
+    "rugsėjo",
+    "spalio",
+    "lapkričio",
+    "gruodžio",
+    // Latvian
+    "janvāra",
+    "februāra",
+    "marta",
+    "aprīļa",
+    "maija",
+    "jūnija",
+    "jūlija",
+    "augusta",
+    "septembra",
+    "oktobra",
+    "novembra",
+    "decembra",
+    "janvārī",
+    "februārī",
+    "martā",
+    "aprīlī",
+    "maijā",
+    "jūnijā",
+    "jūlijā",
+    "augustā",
+    "septembrī",
+    "oktobrī",
+    "novembrī",
+    "decembrī",
+    // Estonian
+    "jaanuar",
+    "veebruar",
+    "märts",
+    "aprill",
+    "juuni",
+    "juuli",
+    "august",
+    "oktoober",
+    "detsember",
+    "jaanuaril",
+    "veebruaril",
+    "märtsil",
+    "aprillil",
+    "mail",
+    "juunil",
+    "juulil",
+    "augustil",
+    "septembril",
+    "oktoobril",
+    "novembril",
+    "detsembril",
+    "jaanuari",
+    "veebruari",
+    "märtsi",
+    "aprilli",
+    "augusti",
+    "septembri",
+    "oktoobri",
+    "novembri",
+    "detsembri",
+    // Danish
+    "marts",
+    // Maltese
+    "jannar",
+    "frar",
+    "marzu",
+    "mejju",
+    "ġunju",
+    "gunju",
+    "lulju",
+    "awwissu",
+    "settembru",
+    "ottubru",
+    "novembru",
+    "diċembru",
+    "dicembru",
+    // Turkish
+    "ocak",
+    "şubat",
+    "subat",
+    "mart",
+    "nisan",
+    "mayıs",
+    "mayis",
+    "haziran",
+    "temmuz",
+    "ağustos",
+    "agustos",
+    "eylül",
+    "eylul",
+    "ekim",
+    "ekİm",
+    "kasım",
+    "kasim",
+    "aralık",
+    "aralik",
+    // Hebrew, with the attached `ב` prefix
+    "ינואר",
+    "פברואר",
+    "מרץ",
+    "אפריל",
+    "מאי",
+    "יוני",
+    "יולי",
+    "אוגוסט",
+    "ספטמבר",
+    "אוקטובר",
+    "נובמבר",
+    "דצמבר",
+    "בינואר",
+    "בפברואר",
+    "במרץ",
+    "באפריל",
+    "במאי",
+    "ביוני",
+    "ביולי",
+    "באוגוסט",
+    "בספטמבר",
+    "באוקטובר",
+    "בנובמבר",
+    "בדצמבר",
+    // Hindi
+    "जनवरी",
+    "फरवरी",
+    "मार्च",
+    "अप्रैल",
+    "मई",
+    "जून",
+    "जुलाई",
+    "अगस्त",
+    "सितंबर",
+    "सितम्बर",
+    "अक्टूबर",
+    "अक्तूबर",
+    "नवंबर",
+    "नवम्बर",
+    "दिसंबर",
+    "दिसम्बर",
 ];
 
 /// Whitespace other than a line break.
@@ -255,8 +640,11 @@ fn month_alternation() -> String {
 }
 
 static RE_NUMERIC: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"[0-9]{1,2}[./\-][0-9]{1,2}[./\-][0-9]{2,4}|[0-9]{4}[./\-][0-9]{1,2}[./\-][0-9]{1,2}")
-        .expect("numeric date regex compiles")
+    Regex::new(&format!(
+        r"[0-9]{{1,2}}[./\-][0-9]{{1,2}}[./\-][0-9]{{2,4}}|[0-9]{{4}}[./\-][0-9]{{1,2}}[./\-][0-9]{{1,2}}|[0-9]{{1,2}}\.{ws}?[0-9]{{1,2}}\.{ws}?[0-9]{{4}}|[0-9]{{4}}\.{ws}?[0-9]{{1,2}}\.{ws}?[0-9]{{1,2}}",
+        ws = WS,
+    ))
+    .expect("numeric date regex compiles")
 });
 
 static RE_CJK: Lazy<Regex> = Lazy::new(|| {
@@ -265,7 +653,7 @@ static RE_CJK: Lazy<Regex> = Lazy::new(|| {
 
 static RE_DAY_FIRST: Lazy<Regex> = Lazy::new(|| {
     Regex::new(&format!(
-        r"(?i)[0-9]{{1,2}}(?:st|nd|rd|th|er|º|\.)?(?:{ws}|-)+(?:de{ws}+|of{ws}+)?(?:{months})\.?,?{ws}+(?:de{ws}+)?[0-9]{{4}}",
+        r"(?i)[0-9]{{1,2}}(?:st|nd|rd|th|er|º|\.)?(?:{ws}|-)+(?:de{ws}+|of{ws}+|ta['’]{ws}+)?(?:{months})\.?,?{ws}+(?:de{ws}+)?[0-9]{{4}}",
         ws = WS,
         months = month_alternation(),
     ))
@@ -281,11 +669,23 @@ static RE_MONTH_FIRST: Lazy<Regex> = Lazy::new(|| {
     .expect("month-first written date regex compiles")
 });
 
+/// Year first, as written in Hungarian (`1980. március 12.`), Lithuanian
+/// (`1980 m. kovo 12 d.`) and Latvian (`1980. gada 12. martā`).
+static RE_YEAR_FIRST: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(&format!(
+        r"(?i)[0-9]{{4}}\.?{ws}*(?:(?:m\.|gada){ws}*)?(?:(?:{months})\.?{ws}*[0-9]{{1,2}}\.?(?:{ws}*d\.)?|[0-9]{{1,2}}\.?{ws}*(?:{months}))",
+        ws = WS,
+        months = month_alternation(),
+    ))
+    .expect("year-first written date regex compiles")
+});
+
 #[derive(Clone, Copy)]
 enum Shape {
     Numeric,
     Cjk,
     Written,
+    YearFirst,
 }
 
 pub(super) fn visit_matches<'s, E>(
@@ -304,11 +704,12 @@ pub(super) fn visit_matches<'s, E>(
         })
         .map(|(_, re)| re)
         .collect();
-    let shapes: [(&Regex, Shape); 4] = [
+    let shapes: [(&Regex, Shape); 5] = [
         (&RE_NUMERIC, Shape::Numeric),
         (&RE_CJK, Shape::Cjk),
         (&RE_DAY_FIRST, Shape::Written),
         (&RE_MONTH_FIRST, Shape::Written),
+        (&RE_YEAR_FIRST, Shape::YearFirst),
     ];
     for (regex, shape) in shapes {
         for m in regex.find_iter(text) {
@@ -375,6 +776,7 @@ fn plausible(span: &str, shape: Shape) -> bool {
         }
         (Shape::Cjk, [y, m, d]) => year_ok(y) && (1..=12).contains(&number(m)) && (1..=31).contains(&number(d)),
         (Shape::Written, [d, y]) => year_ok(y) && (1..=31).contains(&number(d)),
+        (Shape::YearFirst, [y, d]) => year_ok(y) && (1..=31).contains(&number(d)),
         _ => false,
     }
 }
@@ -411,90 +813,5 @@ fn keyword_before(text: &str, start: usize, active: &[&Regex]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::text::redaction::patterns::{default_pattern_categories, scan_text, scan_text_in};
-    use crate::types::redaction::PiiCategory;
-
-    fn dobs(text: &str, countries: &[&str]) -> Vec<(usize, usize, String)> {
-        let countries: Vec<String> = countries.iter().map(|c| (*c).to_string()).collect();
-        scan_text_in(text, &[PiiCategory::DateOfBirth], &countries)
-            .expect("supported countries")
-            .into_iter()
-            .map(|m| {
-                assert_eq!(m.category, PiiCategory::DateOfBirth);
-                (m.start, m.end, m.text)
-            })
-            .collect()
-    }
-
-    fn one(start: usize, end: usize, text: &str) -> Vec<(usize, usize, String)> {
-        vec![(start, end, text.to_string())]
-    }
-
-    #[test]
-    fn numeric_dates_after_a_keyword_in_each_language() {
-        assert_eq!(dobs("geboren am 12.03.1980", &[]), one(11, 21, "12.03.1980"));
-        assert_eq!(dobs("né le 12/03/1980", &[]), one(7, 17, "12/03/1980"));
-        assert_eq!(dobs("nato il 12-03-1980", &[]), one(8, 18, "12-03-1980"));
-        assert_eq!(dobs("Date of birth: 1980-03-12", &[]), one(15, 25, "1980-03-12"));
-        assert_eq!(dobs("Geboortedatum: 12-03-1980", &[]), one(15, 25, "12-03-1980"));
-    }
-
-    #[test]
-    fn written_dates_after_a_keyword() {
-        assert_eq!(dobs("Date of birth: 12 March 1980", &[]), one(15, 28, "12 March 1980"));
-        assert_eq!(dobs("born March 12, 1980", &[]), one(5, 19, "March 12, 1980"));
-        assert_eq!(
-            dobs("nacido el 12 de marzo de 1980", &[]),
-            one(10, 29, "12 de marzo de 1980")
-        );
-        assert_eq!(dobs("дата рождения: 12 марта 1980", &[]), one(27, 45, "12 марта 1980"));
-    }
-
-    #[test]
-    fn cjk_dates_after_a_keyword() {
-        assert_eq!(dobs("生年月日：1990年1月2日", &[]), one(15, 30, "1990年1月2日"));
-    }
-
-    #[test]
-    fn a_date_without_a_keyword_is_not_reported() {
-        assert_eq!(dobs("Invoice dated 12.03.1980", &[]), vec![]);
-        assert_eq!(dobs("Meeting on 12 March 1980", &[]), vec![]);
-        assert_eq!(dobs("2020-03-12", &[]), vec![]);
-    }
-
-    #[test]
-    fn a_keyword_does_not_reach_across_a_line_a_digit_or_a_sentence() {
-        assert_eq!(dobs("born\n12.03.1980", &[]), vec![]);
-        assert_eq!(dobs("born in 1950 and moved 12.03.1980", &[]), vec![]);
-        assert_eq!(dobs("He was born. The invoice is dated 12.03.1980", &[]), vec![]);
-        assert_eq!(dobs("unborn 12.03.1980", &[]), vec![]);
-        assert_eq!(
-            dobs("John was born in Boston, MA and signed on 12.03.1980", &[]),
-            vec![]
-        );
-        assert_eq!(dobs("John was born in Boston and signed on 12.03.1980", &[]), vec![]);
-    }
-
-    #[test]
-    fn impossible_dates_are_not_reported() {
-        assert_eq!(dobs("born 32.13.1980", &[]), vec![]);
-        assert_eq!(dobs("born 12.03.1850", &[]), vec![]);
-        assert_eq!(dobs("born 1980-13-12", &[]), vec![]);
-    }
-
-    #[test]
-    fn countries_narrow_the_keyword_languages_but_english_stays() {
-        assert_eq!(dobs("geboren 12.03.1980", &["NL"]), one(8, 18, "12.03.1980"));
-        assert_eq!(dobs("geboren 12.03.1980", &["FR"]), vec![]);
-        assert_eq!(dobs("né le 12/03/1980", &["DE"]), vec![]);
-        assert_eq!(dobs("born 12.03.1980", &["FR"]), one(5, 15, "12.03.1980"));
-    }
-
-    #[test]
-    fn date_of_birth_is_not_a_default_category() {
-        assert!(!default_pattern_categories().contains(&PiiCategory::DateOfBirth));
-        let found = scan_text("born 12.03.1980", &[]);
-        assert!(found.iter().all(|m| m.category != PiiCategory::DateOfBirth));
-    }
-}
+#[path = "date_of_birth_tests.rs"]
+mod tests;
