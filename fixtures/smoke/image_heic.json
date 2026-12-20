@@ -33,14 +33,14 @@
 			"value": "image/png"
 		},
 		{
-			"type": "contains",
-			"field": "results[0].images[0].data",
-			"value": "iVBORw0KGgoAAAANSUhEUgAABnQAAAb/"
+			"type": "equals",
+			"field": "results[0].images[0].width",
+			"value": 1652
 		},
 		{
-			"type": "min_length",
-			"field": "results[0].images[0].data",
-			"value": 1000000
+			"type": "equals",
+			"field": "results[0].images[0].height",
+			"value": 1791
 		}
 	],
 	"call": "extract",

@@ -14,7 +14,7 @@ final class PdfPageLimitTest extends TestCase
     {
         $input = ExtractInput::fromUri(__DIR__ . '/../../../fixtures/repros/blank-page-coverage/empty-middle.pdf');
         $options = [new ExtractInputWithOptions($input, null, 2), new ExtractInputWithOptions($input)];
-        $config = ExtractionConfig::from_json('{"disable_ocr":true,"use_cache":false}');
+        $config = ExtractionConfig::from_json('{"ocr_mode":{"mode":"disabled"},"use_cache":false}');
         $result = XbergApi::extractBatchWithInputOptions($options, $config);
 
         self::assertSame([], $result->getErrors());
