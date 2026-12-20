@@ -5,6 +5,11 @@
 //! the second sum's result by 2. The second weights the same digits 1 up to 9, modulo 11, minus that
 //! adjustment, wrapped into 0..=10 with 10 giving 0. The algorithm is the one circulated for
 //! validating the number; no specimen from DENATRAN is available to confirm it.
+//!
+//! Source for the length: CONTRAN Resolution 511/2014, art. 2, I (revoked by 598/2016; the same
+//! structure appeared in 192/2006) defines the Registro Nacional as 9 characters plus 2 check
+//! digits, <https://www.legisweb.com.br/legislacao/?id=286555>. The check-digit algorithm is not
+//! in that text.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -94,6 +99,12 @@ mod tests {
         assert!(!validate("00000812391"));
         // Unadjusted case with a second sum of 0.
         assert!(validate("00001012340"));
+    }
+
+    #[test]
+    fn rejects_a_number_longer_than_eleven_digits_even_with_valid_check_digits() {
+        assert!(!validate("026503064610"));
+        assert!(!validate("0265030646100"));
     }
 
     #[test]

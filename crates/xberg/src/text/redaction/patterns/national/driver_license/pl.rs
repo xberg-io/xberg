@@ -1,5 +1,10 @@
-//! Poland: the numer blankietu prawa jazdy, `NNNNN/YY/NNNN`: a serial, the two-digit year of issue
+//! Poland: the numer prawa jazdy, `NNNNN/YY/NNNN`: a serial, the two-digit year of issue
 //! and the code of the issuing authority. No check digit is published.
+//!
+//! Source: the Minister of Infrastructure regulation of 5 August 2025 (Dz. U. poz. 1073),
+//! <https://eli.gov.pl/api/acts/DU/2025/1073/text.pdf>, defines the number as 9, 11 or 14
+//! characters: a 2, 4 or 7 character territorial code and a 7 character driver-card number. The
+//! slash-separated printed layout and its order are not described there and are unverified.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -43,6 +48,10 @@ mod tests {
         assert!(!validate("01234/18/0000"));
         assert!(!validate("01234/18"));
         assert!(!validate("0123/18/1425"));
+        assert!(!validate("012345/18/1425"));
+        assert!(!validate("01234/181/1425"));
+        assert!(!validate("01234/18/14255"));
+        assert!(!validate("01234/18/1425/1"));
     }
 
     #[test]

@@ -1,4 +1,10 @@
 //! France: the numéro de permis de conduire, twelve digits with no published check digit.
+//!
+//! Source: ANTS states that a licence of the pre-card format issued after 1 June 1975 carries a
+//! 12-digit number beside the photo, the NEPH file number:
+//! <https://permisdeconduire.ants.gouv.fr/home/all-about-the-driving-licence/the-file-number-on-an-old-licence>.
+//! The same page gives the card-format number as 1 to 15 alphanumeric characters, so this detector
+//! covers only the twelve-digit form and is gated on a keyword.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -31,6 +37,7 @@ mod tests {
         assert!(!validate("111111111111"));
         assert!(!validate("12345678901"));
         assert!(!validate("1234567890123"));
+        assert!(!validate("12345678901234"));
     }
 
     #[test]

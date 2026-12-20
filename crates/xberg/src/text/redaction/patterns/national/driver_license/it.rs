@@ -1,5 +1,11 @@
 //! Italy: the numero di patente, a letter, a letter or digit, seven digits and a closing letter.
 //!
+//! Source: the Ministero delle Infrastrutture circular prot. 30039 of 24 October 2011
+//! <https://www.mit.gov.it/normativa/circolare-protocollo-30039-del-24102011> describes the
+//! duplicate-licence form `U1` + seven digits + an alphabetic check character. The general
+//! two-character prefix layout matched here is NOT covered by an official source found, so the
+//! detector is gated on a keyword.
+//!
 //! The closing letter is a check character whose algorithm is not published, so it is not
 //! verified and the number is only reported after a keyword.
 
@@ -32,6 +38,19 @@ mod tests {
         assert!(!validate("RM1111111A"));
         assert!(!validate("RM123456AA"));
         assert!(!validate("1M1234567A"));
+    }
+
+    #[test]
+    fn rejects_a_number_longer_than_ten_characters() {
+        assert!(!validate("RM1234567AB"));
+        assert!(!validate("RM1234567AXY"));
+    }
+
+    #[test]
+    fn requires_a_letter_as_the_closing_character() {
+        assert!(!validate("RM12345678"));
+        assert!(!validate("RM1234567a"));
+        assert!(!validate("RM1234567-"));
     }
 
     #[test]

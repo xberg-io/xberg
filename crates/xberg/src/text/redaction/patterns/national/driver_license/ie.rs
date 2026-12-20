@@ -1,4 +1,11 @@
-//! Ireland: the driver number printed on the licence, nine digits. Its structure is not published
+//! Ireland: the driver number printed on the licence, nine digits.
+//!
+//! Sources: the driver number is item 4d of the card licence and learner permit (item 5 of the
+//! paper licence), S.I. No. 508/2020 <https://www.irishstatutebook.ie/eli/2020/si/508/made/en/print>
+//! and the NDLS FAQ <https://www.ndls.ie/help/faq.html>. The nine-digit length is stated in the RSA
+//! and NDLS portal guidance as found by search; the pages were not opened to quote the sentence.
+//!
+//! Its structure is not published
 //! by the National Driver Licence Service and no check digit is known, so only the length is
 //! verified and the number is reported after a keyword.
 
@@ -27,6 +34,8 @@ mod tests {
         assert!(validate("123456789"));
         assert!(!validate("999999999"));
         assert!(!validate("12345678"));
+        assert!(!validate("1234567890"));
+        assert!(!validate("12345678901"));
     }
 
     #[test]

@@ -1,4 +1,8 @@
 //! Netherlands: the rijbewijsnummer, ten digits with no published check digit.
+//!
+//! The ten-digit length is reported by a search summary of the "Regeling centrale database
+//! taxivervoer" (<https://wetten.overheid.nl/BWBR0051129>); the page could not be opened to quote
+//! it, so the length is unverified against an authoritative text and the detector is keyword-gated.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -29,6 +33,8 @@ mod tests {
         assert!(validate("5123456789"));
         assert!(!validate("5555555555"));
         assert!(!validate("512345678"));
+        assert!(!validate("51234567890"));
+        assert!(!validate("512345678901"));
     }
 
     #[test]

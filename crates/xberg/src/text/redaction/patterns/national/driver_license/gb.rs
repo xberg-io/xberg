@@ -83,6 +83,29 @@ mod tests {
     }
 
     #[test]
+    fn accepts_the_boundary_months_and_rejects_the_ones_beside_them() {
+        // Layout: five surname characters, decade, month (two digits), day, year digit.
+        assert!(validate("MORGA601054SM9IJ"));
+        assert!(validate("MORGA612054SM9IJ"));
+        assert!(!validate("MORGA600054SM9IJ"));
+        assert!(!validate("MORGA613054SM9IJ"));
+        assert!(validate("MORGA651054SM9IJ"));
+        assert!(validate("MORGA662054SM9IJ"));
+        assert!(!validate("MORGA650054SM9IJ"));
+        assert!(!validate("MORGA663054SM9IJ"));
+        assert!(!validate("MORGA664054SM9IJ"));
+    }
+
+    #[test]
+    fn rejects_a_wrong_length_or_a_day_one_past_the_month() {
+        assert!(!validate("MORGA657054SM9I"));
+        assert!(!validate("MORGA657054SM9IJX"));
+        assert!(validate("MORGA601314SM9IJ"));
+        assert!(!validate("MORGA604314SM9IJ"));
+        assert!(validate("MORGA604304SM9IJ"));
+    }
+
+    #[test]
     fn rejects_a_29_february_in_a_non_leap_year_and_accepts_it_in_a_leap_year() {
         assert!(!validate("SMITH702299AB9XY"));
         assert!(validate("SMITH702292AB9XY"));
