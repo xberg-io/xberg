@@ -1,0 +1,412 @@
+//! Reading order for a page whose text the backend read upright in a raster turned half a turn
+//! from the page's own.
+//!
+//! Its boxes are mapped back into the page raster, where the text stands upside down. Paragraph
+//! assembly and the document-wide structure pass order and group text by position, so there the
+//! pieces of each row came out right to left and the lines of each block bottom to top. Both run
+//! where the text reads upright; the geometry they produce is turned back afterwards.
+//!
+//! A half turn is its own inverse and maps an axis-aligned box onto one of the same size, the same
+//! way in a top-left and a bottom-left frame, so no frame convention or quarter-turn advance
+//! direction (see `pdf::structure::pipeline::DetachedMarkerFrame`) is involved. Quarter turns
+//! keep their current handling.
+
+use crate::pdf::structure::types::PdfParagraph;
+use crate::types::internal::{InternalDocument, InternalElement};
+
+/// Whether the backend read the page's text in a raster turned half a turn from the page raster:
+/// the page route's own upright correction (a PDF `/Rotate`) plus the backend's own detected one.
+pub(super) fn reads_turned(upright_correction_degrees: u32, backend_correction_degrees: Option<u16>) -> bool {
+    (upright_correction_degrees + u32::from(backend_correction_degrees.unwrap_or(0))) % 360 == 180
+}
+
+/// Turn element boxes half a turn about the centre of the box whose corner coordinates sum to
+/// `(sum_x, sum_y)`: a frame's own size, or the extent of the content.
+fn turn_element_boxes<'a>(elements: impl Iterator<Item = &'a mut InternalElement>, (sum_x, sum_y): (f64, f64)) {
+    for bbox in elements.filter_map(|element| element.bbox.as_mut()) {
+        (bbox.x0, bbox.y0, bbox.x1, bbox.y1) = (sum_x - bbox.x1, sum_y - bbox.y1, sum_x - bbox.x0, sum_y - bbox.y0);
+    }
+}
+
+/// [`turn_element_boxes`] for paragraph geometry. A segment keeps its baseline's height above the
+/// bottom of its box: OCR segments put the baseline on the bottom edge of the line box.
+fn turn_paragraphs(paragraphs: &mut [PdfParagraph], (sum_x, sum_y): (f32, f32)) {
+    for paragraph in paragraphs {
+        if let Some((left, bottom, right, top)) = paragraph.block_bbox {
+            paragraph.block_bbox = Some((sum_x - right, sum_y - top, sum_x - left, sum_y - bottom));
+        }
+        for line in &mut paragraph.lines {
+            for segment in &mut line.segments {
+                let baseline_above_bottom = segment.baseline_y - segment.y;
+                segment.x = sum_x - segment.x - segment.width;
+                segment.y = sum_y - segment.y - segment.height;
+                segment.baseline_y = segment.y + baseline_above_bottom;
+                segment.ink_extent = None;
+            }
+            line.baseline_y = line.baseline_y.map(|baseline| {
+                line.segments
+                    .first()
+                    .map_or(sum_y - baseline, |segment| segment.baseline_y)
+            });
+        }
+    }
+}
+
+/// `build`'s paragraphs for `doc`, a page read turned half a turn within its `(width, height)`
+/// pixel frame, assembled where its text reads upright and returned in that frame. With no frame
+/// the page was read in its own orientation and `build` sees `doc` as it is.
+#[cfg_attr(
+    all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+    allow(dead_code)
+)]
+pub(super) fn paragraphs_read_upright(
+    doc: &InternalDocument,
+    turned_frame: Option<(u32, u32)>,
+    build: impl FnOnce(&InternalDocument) -> Vec<PdfParagraph>,
+) -> Vec<PdfParagraph> {
+    let Some((width, height)) = turned_frame else {
+        return build(doc);
+    };
+    let mut upright = doc.clone();
+    turn_element_boxes(upright.elements.iter_mut(), (f64::from(width), f64::from(height)));
+    let mut paragraphs = build(&upright);
+    turn_paragraphs(&mut paragraphs, (width as f32, height as f32));
+    paragraphs
+}
+
+/// Per page, the corner coordinate sums a turned page's content is turned upright by, or `None` for
+/// a page left as read.
+type PageSums = Vec<Option<(f32, f32)>>;
+
+/// The corner coordinate sums of the box around a page's paragraphs, or `None` when a paragraph
+/// has no box to place it by.
+fn content_sums(paragraphs: &[PdfParagraph]) -> Option<(f32, f32)> {
+    let mut extent: Option<(f32, f32, f32, f32)> = None;
+    for paragraph in paragraphs {
+        let (left, bottom, right, top) = paragraph.block_bbox?;
+        let segments = paragraph.lines.iter().flat_map(|line| &line.segments);
+        for (x0, y0, x1, y1) in std::iter::once((left, bottom, right, top)).chain(segments.map(|segment| {
+            (
+                segment.x,
+                segment.y,
+                segment.x + segment.width,
+                segment.y + segment.height,
+            )
+        })) {
+            extent = Some(extent.map_or((x0, y0, x1, y1), |(a, b, c, d)| {
+                (a.min(x0), b.min(y0), c.max(x1), d.max(y1))
+            }));
+        }
+    }
+    let (left, bottom, right, top) = extent?;
+    [left, bottom, right, top]
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some((left + right, bottom + top))
+}
+
+/// `restructure`'s document for `pages`, run with every page in `turned` read where its text is
+/// upright (see [`upright_pages`]) and its boxes returned to the page frame.
+pub(super) fn restructured_upright(
+    pages: &[Vec<PdfParagraph>],
+    turned: &[bool],
+    tables: &[crate::types::Table],
+    page_heights: &[f32],
+    restructure: impl FnOnce(&[Vec<PdfParagraph>]) -> Option<InternalDocument>,
+) -> Option<InternalDocument> {
+    let Some((upright, sums)) = upright_pages(pages, turned, tables, page_heights) else {
+        return restructure(pages);
+    };
+    let mut doc = restructure(&upright)?;
+    restore_document(&mut doc, &sums);
+    Some(doc)
+}
+
+/// Pages in which every turned page is turned upright, for the document-wide structure pass, with
+/// the sums [`restore_document`] turns its output back by. `None` when no page is turned. A page
+/// turns about its height from `page_heights`, the frame the structure pass places its header and
+/// footer bands in: turned about its content's own extent, text near the content's top would land
+/// in the bottom band and read as a footer. Across, and with no height, it turns within its
+/// content's extent. A run with tables keeps every frame: a table's box is not necessarily in its
+/// paragraphs' frame, and its page number counts from the document's first page rather than the
+/// run's. ~keep
+fn upright_pages(
+    pages: &[Vec<PdfParagraph>],
+    turned: &[bool],
+    tables: &[crate::types::Table],
+    page_heights: &[f32],
+) -> Option<(Vec<Vec<PdfParagraph>>, PageSums)> {
+    if !tables.is_empty() {
+        return None;
+    }
+    let sums: Vec<Option<(f32, f32)>> = pages
+        .iter()
+        .enumerate()
+        .map(|(index, paragraphs)| {
+            turned
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+                .then(|| content_sums(paragraphs))
+                .flatten()
+                .map(|(sum_x, sum_y)| {
+                    let height = page_heights.get(index).copied().filter(|h| h.is_finite() && *h > 0.0);
+                    (sum_x, height.unwrap_or(sum_y))
+                })
+        })
+        .collect();
+    if sums.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut upright = pages.to_vec();
+    for (paragraphs, page_sums) in upright.iter_mut().zip(&sums) {
+        if let Some(page_sums) = page_sums {
+            turn_paragraphs(paragraphs, *page_sums);
+        }
+    }
+    Some((upright, sums))
+}
+
+/// Turn the boxes of the structure pass's output for the pages [`upright_pages`] turned back into
+/// their page frame.
+fn restore_document(doc: &mut InternalDocument, sums: &[Option<(f32, f32)>]) {
+    for (index, page_sums) in sums.iter().enumerate() {
+        let (Some((sum_x, sum_y)), Ok(page_number)) = (page_sums, u32::try_from(index + 1)) else {
+            continue;
+        };
+        turn_element_boxes(
+            doc.elements
+                .iter_mut()
+                .filter(|element| element.page == Some(page_number)),
+            (f64::from(*sum_x), f64::from(*sum_y)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdf::hierarchy::SegmentData;
+    use crate::pdf::structure::types::PdfLine;
+
+    fn segment(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
+        SegmentData {
+            text: text.into(),
+            x,
+            y,
+            width,
+            height,
+            font_size: 10.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: false,
+            baseline_y: y,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+        }
+    }
+
+    fn paragraph(segments: Vec<SegmentData>, block_bbox: Option<(f32, f32, f32, f32)>) -> PdfParagraph {
+        let text = segments
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = segments
+            .into_iter()
+            .map(|segment| PdfLine {
+                baseline_y: Some(segment.baseline_y),
+                segments: vec![segment],
+                native_scripts: Vec::new(),
+                dominant_font_size: 10.0,
+                is_bold: false,
+                is_monospace: false,
+            })
+            .collect();
+        PdfParagraph {
+            word_count: 0,
+            text,
+            lines,
+            dominant_font_size: 10.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox,
+        }
+    }
+
+    type SegmentBox = (f32, f32, f32, f32, f32);
+    type Geometry = (Option<(f32, f32, f32, f32)>, Vec<SegmentBox>);
+
+    fn geometry(paragraph: &PdfParagraph) -> Geometry {
+        (
+            paragraph.block_bbox,
+            paragraph
+                .lines
+                .iter()
+                .flat_map(|line| &line.segments)
+                .map(|segment| (segment.x, segment.y, segment.width, segment.height, segment.baseline_y))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn only_a_net_half_turn_counts_as_turned() {
+        assert!(reads_turned(0, Some(180)));
+        assert!(reads_turned(180, None));
+        assert!(reads_turned(90, Some(90)));
+        assert!(!reads_turned(180, Some(180)));
+        assert!(!reads_turned(0, Some(90)));
+        assert!(!reads_turned(270, None));
+        assert!(!reads_turned(0, None));
+    }
+
+    #[test]
+    fn a_half_turn_maps_boxes_onto_boxes_and_undoes_itself() {
+        let original = paragraph(
+            vec![
+                segment("first", 10.0, 70.0, 30.0, 10.0),
+                segment("second", 10.0, 60.0, 50.0, 10.0),
+            ],
+            Some((10.0, 60.0, 60.0, 80.0)),
+        );
+        let mut turned = vec![original.clone()];
+        turn_paragraphs(&mut turned, (100.0, 200.0));
+
+        assert_eq!(
+            geometry(&turned[0]),
+            (
+                Some((40.0, 120.0, 90.0, 140.0)),
+                vec![(60.0, 120.0, 30.0, 10.0, 120.0), (40.0, 130.0, 50.0, 10.0, 130.0)]
+            )
+        );
+        assert_eq!(turned[0].lines[0].baseline_y, Some(120.0));
+        turn_paragraphs(&mut turned, (100.0, 200.0));
+        assert_eq!(geometry(&turned[0]), geometry(&original));
+        assert_eq!(turned[0].lines[1].baseline_y, Some(60.0));
+    }
+
+    /// The two pieces of one upside-down row: in the page raster the row's first piece is the
+    /// right one. Turned upright within the content's own extent it is the left one.
+    #[test]
+    fn a_turned_page_is_upright_for_the_structure_pass_and_restored_after() {
+        let first = paragraph(
+            vec![segment("Landlord:", 300.0, 50.0, 60.0, 10.0)],
+            Some((300.0, 50.0, 360.0, 60.0)),
+        );
+        let second = paragraph(
+            vec![segment("Brazos Industrial", 200.0, 50.0, 90.0, 10.0)],
+            Some((200.0, 50.0, 290.0, 60.0)),
+        );
+        let pages = vec![vec![first, second]];
+
+        let (upright, sums) = upright_pages(&pages, &[true], &[], &[]).expect("a turned page");
+        assert_eq!(sums, vec![Some((560.0, 110.0))]);
+        let lefts: Vec<f32> = upright[0]
+            .iter()
+            .map(|paragraph| paragraph.lines[0].segments[0].x)
+            .collect();
+        assert_eq!(lefts, vec![200.0, 270.0]);
+
+        let mut doc = InternalDocument::new("pdf");
+        let mut element = InternalElement::text(crate::types::internal::ElementKind::Paragraph, "Landlord:", 0);
+        element.page = Some(1);
+        element.bbox = Some(crate::types::BoundingBox {
+            x0: 200.0,
+            y0: 50.0,
+            x1: 260.0,
+            y1: 60.0,
+        });
+        doc.push_element(element);
+        restore_document(&mut doc, &sums);
+        assert_eq!(
+            doc.elements[0].bbox,
+            Some(crate::types::BoundingBox {
+                x0: 300.0,
+                y0: 50.0,
+                x1: 360.0,
+                y1: 60.0,
+            })
+        );
+    }
+
+    /// With its height known, a page turns about it: a body line near the content's top stays as
+    /// far from the page's bottom edge as it sat from the top, out of the footer band.
+    #[test]
+    fn a_turned_page_with_a_height_turns_about_the_page_not_its_content() {
+        let line = paragraph(
+            vec![segment("repeated", 100.0, 580.0, 200.0, 20.0)],
+            Some((100.0, 580.0, 300.0, 600.0)),
+        );
+        let prose = paragraph(
+            vec![segment("prose", 100.0, 50.0, 300.0, 350.0)],
+            Some((100.0, 50.0, 400.0, 400.0)),
+        );
+        let pages = vec![vec![line, prose]];
+
+        let (upright, sums) = upright_pages(&pages, &[true], &[], &[1000.0]).expect("a turned page");
+        assert_eq!(sums, vec![Some((500.0, 1000.0))]);
+        assert_eq!(upright[0][0].block_bbox, Some((200.0, 400.0, 400.0, 420.0)));
+    }
+
+    #[test]
+    fn upright_pages_leave_unturned_pages_and_runs_with_tables_alone() {
+        let page = vec![paragraph(
+            vec![segment("text", 0.0, 0.0, 10.0, 10.0)],
+            Some((0.0, 0.0, 10.0, 10.0)),
+        )];
+        assert!(upright_pages(std::slice::from_ref(&page), &[false], &[], &[]).is_none());
+        let table = crate::types::Table {
+            page_number: 1,
+            ..Default::default()
+        };
+        assert!(upright_pages(std::slice::from_ref(&page), &[true], &[table], &[]).is_none());
+        let boxless = vec![paragraph(vec![segment("text", 0.0, 0.0, 10.0, 10.0)], None)];
+        assert!(upright_pages(&[boxless], &[true], &[], &[]).is_none());
+    }
+
+    #[test]
+    fn a_read_turned_in_its_frame_is_assembled_upright_and_returned_in_the_frame() {
+        let mut doc = InternalDocument::new("pdf");
+        let mut element = InternalElement::text(crate::types::internal::ElementKind::Paragraph, "row", 0);
+        element.bbox = Some(crate::types::BoundingBox {
+            x0: 10.0,
+            y0: 20.0,
+            x1: 40.0,
+            y1: 30.0,
+        });
+        doc.push_element(element);
+
+        let paragraphs = paragraphs_read_upright(&doc, Some((100, 200)), |upright| {
+            let bbox = upright.elements[0].bbox.expect("a box");
+            assert_eq!((bbox.x0, bbox.y0, bbox.x1, bbox.y1), (60.0, 170.0, 90.0, 180.0));
+            let (left, bottom, right, top) = (
+                bbox.x0 as f32,
+                200.0 - bbox.y1 as f32,
+                bbox.x1 as f32,
+                200.0 - bbox.y0 as f32,
+            );
+            vec![paragraph(
+                vec![segment("row", left, bottom, right - left, top - bottom)],
+                Some((left, bottom, right, top)),
+            )]
+        });
+
+        assert_eq!(paragraphs[0].block_bbox, Some((10.0, 170.0, 40.0, 180.0)));
+        assert_eq!(
+            doc.elements[0].bbox.map(|bbox| bbox.x0),
+            Some(10.0),
+            "the read itself is untouched"
+        );
+    }
+}
