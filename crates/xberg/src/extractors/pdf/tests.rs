@@ -6849,6 +6849,7 @@ fn plain_pdf_output(doc: crate::types::internal::InternalDocument) -> (String, V
 /// the same rendered output and page-limit warning as an uncapped run.
 #[tokio::test]
 #[cfg(feature = "pdf")]
+#[serial_test::serial]
 async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_view() {
     let extractor = PdfExtractor::new();
     let content = build_two_page_text_pdf();
@@ -6885,6 +6886,7 @@ async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_v
 /// `max_pages` keeps the configured passwords and their error for the one preopened document.
 #[tokio::test]
 #[cfg(feature = "pdf")]
+#[serial_test::serial]
 async fn max_pages_shares_the_counted_document_without_changing_the_password_view() {
     use base64::Engine as _;
 
