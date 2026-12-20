@@ -782,6 +782,146 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
     );
 }
 
+/// #4429 — the images-driven route never opens `lazy_pdf_render_state`, but it still publishes
+/// the assembled OCR document, so its node boxes must leave the OCR raster in page points using
+/// the page geometry read from `content`. A 1275x1650 raster of a 612x792pt Letter page scales
+/// both axes by 0.48; the pre-fix code left the element at its raster-pixel coordinates.
+#[cfg(feature = "pdf")]
+#[test]
+#[serial_test::serial]
+fn pre_rendered_page_images_scale_assembled_ocr_boxes_to_page_points() {
+    crate::extractors::pdf::ocr::run_on_ocr_test_stack(8 * 1024 * 1024, check_pre_rendered_page_images_scale);
+}
+
+#[cfg(feature = "pdf")]
+async fn check_pre_rendered_page_images_scale() {
+    use crate::core::config::{OcrConfig, OutputFormat};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+    use crate::types::ocr_elements::OcrElementLevel;
+    use crate::types::{BoundingBox, ExtractedDocument};
+
+    const BACKEND_NAME: &str = "pre-rendered-box-scale-mock";
+    const LETTER_WIDTH_PT: f32 = 612.0;
+    const LETTER_HEIGHT_PT: f32 = 792.0;
+    const RASTER_WIDTH_PX: u32 = 1275;
+    const RASTER_HEIGHT_PX: u32 = 1650;
+    const PIXEL_BBOX: BoundingBox = BoundingBox {
+        x0: 100.0,
+        y0: 200.0,
+        x1: 300.0,
+        y1: 260.0,
+    };
+
+    struct BoxReturningBackend;
+
+    #[async_trait::async_trait]
+    impl OcrBackend for BoxReturningBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let mut doc = InternalDocument::new("pdf");
+            let mut element = InternalElement::text(
+                ElementKind::OcrText {
+                    level: OcrElementLevel::Block,
+                },
+                "Hello world",
+                0,
+            );
+            element.bbox = Some(PIXEL_BBOX);
+            doc.push_element(element);
+            Ok(ExtractedDocument {
+                content: "Hello world".to_string(),
+                ocr_internal_document: Some(doc),
+                ..Default::default()
+            })
+        }
+    }
+
+    impl Plugin for BoxReturningBackend {
+        fn name(&self) -> &str {
+            BACKEND_NAME
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    crate::plugins::register_ocr_backend(std::sync::Arc::new(BoxReturningBackend)).unwrap();
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = crate::plugins::unregister_ocr_backend(BACKEND_NAME);
+        }
+    }
+    let _guard = Guard;
+
+    let content = crate::pdf::render::build_minimal_pdf_with_mediabox(LETTER_WIDTH_PT, LETTER_HEIGHT_PT);
+    let images = vec![image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        RASTER_WIDTH_PX,
+        RASTER_HEIGHT_PX,
+        image::Rgb([255; 3]),
+    ))];
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let (_, _, _, _, document, ..) = extract_with_ocr(
+        Some(&bytes::Bytes::copy_from_slice(&content)),
+        Some(&images),
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config,
+        None,
+    )
+    .await
+    .expect("pre-rendered OCR must succeed");
+
+    let document = document.expect("the OCR read must publish a structured document");
+    let bbox = document
+        .elements
+        .iter()
+        .find(|element| element.text.contains("Hello world"))
+        .and_then(|element| element.bbox)
+        .expect("the OCR paragraph must carry a bbox");
+
+    let scale_x = f64::from(LETTER_WIDTH_PT) / f64::from(RASTER_WIDTH_PX);
+    let scale_y = f64::from(LETTER_HEIGHT_PT) / f64::from(RASTER_HEIGHT_PX);
+    let raster_height = f64::from(RASTER_HEIGHT_PX);
+    let expected = BoundingBox {
+        x0: PIXEL_BBOX.x0 * scale_x,
+        y0: (raster_height - PIXEL_BBOX.y1) * scale_y,
+        x1: PIXEL_BBOX.x1 * scale_x,
+        y1: (raster_height - PIXEL_BBOX.y0) * scale_y,
+    };
+    for (name, actual, expected) in [
+        ("x0", bbox.x0, expected.x0),
+        ("y0", bbox.y0, expected.y0),
+        ("x1", bbox.x1, expected.x1),
+        ("y1", bbox.y1, expected.y1),
+    ] {
+        assert!(
+            (actual - expected).abs() <= 1e-3,
+            "{name}: expected {expected} (page points), got {actual} in {bbox:?}"
+        );
+    }
+}
+
 /// The guard on the #1753 derivation: a pre-rendered raster is only trusted to report its
 /// own DPI when both axes agree, so a display-oriented render of a rotated page (axes
 /// swapped relative to the MediaBox) stays hint-free instead of claiming a wrong DPI.

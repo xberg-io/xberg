@@ -479,6 +479,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
         page_rotation_applied,
         provenance,
         ligature_glyph,
+        inferred_space_offsets: _,
         sheared,
         ink_extent: _,
     } = span;

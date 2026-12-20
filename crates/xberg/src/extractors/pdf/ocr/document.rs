@@ -3126,15 +3126,16 @@ pub(super) fn scale_assembled_ocr_bboxes(
 
 /// Points per raster pixel, per axis, for `page` of a whole-document OCR run (#4347); `None` when
 /// the page's boxes need no scaling. That is a page whose structured OCR document is already in
-/// points (`in_points`), a page outside the run, one with no recorded raster or one with an empty
-/// raster. `page_size_pt` returns the width and height in points of the zero-based page index.
+/// points (`in_points`), a page outside the run, one with no recorded raster, one with an empty
+/// raster or one whose page size in points is unknown. `page_size_pt` returns the width and
+/// height in points of the zero-based page index, or `None` when no page frame is available.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn assembled_page_scale(
     page: u32,
     in_points: bool,
     page_index_offset: usize,
     rasters: &[Option<(u32, u32)>],
-    page_size_pt: impl FnOnce(usize) -> (f32, f32),
+    page_size_pt: impl FnOnce(usize) -> Option<(f32, f32)>,
 ) -> Option<(f64, f64)> {
     if in_points {
         return None;
@@ -3144,7 +3145,10 @@ pub(super) fn assembled_page_scale(
     if width_px == 0 || height_px == 0 {
         return None;
     }
-    let (width_pt, height_pt) = page_size_pt(index);
+    let (width_pt, height_pt) = page_size_pt(index)?;
+    if !(width_pt.is_finite() && height_pt.is_finite() && width_pt > 0.0 && height_pt > 0.0) {
+        return None;
+    }
     Some((
         f64::from(width_pt) / f64::from(width_px),
         f64::from(height_pt) / f64::from(height_px),
@@ -3292,6 +3296,12 @@ pub(super) fn undo_auto_rotate_document_bboxes(
 /// [`assemble_mixed_ocr_page_document`] built it from -- see that function's doc
 /// comment.
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
+              them into a struct is the better shape but would touch all call sites, so it is \
+              deliberately left as follow-up rather than bundled into a lint fix"
+)]
 pub(super) fn build_mixed_ocr_page_document(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
@@ -3317,12 +3327,6 @@ pub(super) fn build_mixed_ocr_page_document(
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
-              them into a struct is the better shape but would touch all seven call sites, so it is \
-              deliberately left as follow-up rather than bundled into a lint fix"
-)]
 pub(super) fn build_mixed_ocr_page_document_in_page_box(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
@@ -4450,6 +4454,12 @@ pub(super) fn scale_detection_to_dimensions(
         region.bbox.y1 *= scale_y;
         region.bbox.x2 *= scale_x;
         region.bbox.y2 *= scale_y;
+        if let Some(quad) = region.quad.as_mut() {
+            for point in quad {
+                point.x *= scale_x;
+                point.y *= scale_y;
+            }
+        }
     }
     scaled
 }
@@ -4493,28 +4503,32 @@ pub(super) fn rotate_detection(
 ) -> crate::layout::DetectionResult {
     let source_width = detection.page_width as f32;
     let source_height = detection.page_height as f32;
-    for region in &mut detection.detections {
-        let (x1, y1, x2, y2) = (region.bbox.x1, region.bbox.y1, region.bbox.x2, region.bbox.y2);
+    let rotate = |x: f32, y: f32| -> (f32, f32) {
         match correction_degrees {
-            90 => {
-                region.bbox.x1 = source_height - y2;
-                region.bbox.y1 = x1;
-                region.bbox.x2 = source_height - y1;
-                region.bbox.y2 = x2;
+            90 => (source_height - y, x),
+            180 => (source_width - x, source_height - y),
+            270 => (y, source_width - x),
+            _ => (x, y),
+        }
+    };
+    for region in &mut detection.detections {
+        let corners = [
+            (region.bbox.x1, region.bbox.y1),
+            (region.bbox.x2, region.bbox.y1),
+            (region.bbox.x2, region.bbox.y2),
+            (region.bbox.x1, region.bbox.y2),
+        ];
+        let rotated: Vec<(f32, f32)> = corners.into_iter().map(|(x, y)| rotate(x, y)).collect();
+        region.bbox.x1 = rotated.iter().map(|(x, _)| *x).fold(f32::INFINITY, f32::min);
+        region.bbox.y1 = rotated.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
+        region.bbox.x2 = rotated.iter().map(|(x, _)| *x).fold(f32::NEG_INFINITY, f32::max);
+        region.bbox.y2 = rotated.iter().map(|(_, y)| *y).fold(f32::NEG_INFINITY, f32::max);
+        if let Some(quad) = region.quad.as_mut() {
+            for point in quad {
+                let (x, y) = rotate(point.x, point.y);
+                point.x = x;
+                point.y = y;
             }
-            180 => {
-                region.bbox.x1 = source_width - x2;
-                region.bbox.y1 = source_height - y2;
-                region.bbox.x2 = source_width - x1;
-                region.bbox.y2 = source_height - y1;
-            }
-            270 => {
-                region.bbox.x1 = y1;
-                region.bbox.y1 = source_width - x2;
-                region.bbox.x2 = y2;
-                region.bbox.y2 = source_width - x1;
-            }
-            _ => {}
         }
     }
     if matches!(correction_degrees, 90 | 270) {
@@ -6140,6 +6154,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         };
         let line = crate::pdf::structure::types::PdfLine {
             native_scripts: Vec::new(),

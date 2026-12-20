@@ -235,19 +235,31 @@ impl PageRenderer {
             // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
             self.knockout_resources.release_plane();
         }
+        let omit_allowed = self.soft_mask_depth == 0;
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
                 .saturating_add(pixmap.data().len() as u64)
                 .max(self.knockout_resources.retained_bytes());
             // A colour-key /Mask and an in-data soft mask index the full-size samples. ~keep
-            if matches!(mask_obj, Some(Object::Array(_))) || pdf_image.soft_mask_in_data().is_some() {
-                blit = budget.admit_jpeg_at(&pdf_image, canvas, placement)?;
+            let admission = if matches!(mask_obj, Some(Object::Array(_))) || pdf_image.soft_mask_in_data().is_some() {
+                budget.admit_jpeg_at(&pdf_image, canvas, placement).map(|admitted| {
+                    blit = admitted;
+                })
             } else {
                 let unmasked = mask_obj.is_none() && smask_obj.is_none();
-                let admitted = budget.admit_jpeg_decode(&pdf_image, canvas, placement, unmasked)?;
-                decode = admitted.decode;
-                blit = admitted.blit;
+                budget
+                    .admit_jpeg_decode(&pdf_image, canvas, placement, unmasked)
+                    .map(|admitted| {
+                        decode = admitted.decode;
+                        blit = admitted.blit;
+                    })
+            };
+            if let Err(error) = admission {
+                if omit_allowed && budget.omit_refused() {
+                    return Ok(());
+                }
+                return Err(error);
             }
         }
         // Masks read the full-size RGBA raster and a direct draw resamples it, so only an unmasked

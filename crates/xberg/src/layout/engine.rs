@@ -46,6 +46,8 @@ use crate::layout::model_manager::LayoutModelManager;
 use crate::layout::models::LayoutModel;
 #[cfg(feature = "layout-detection")]
 use crate::layout::models::pp_doclayout_v3::PpDocLayoutV3Model;
+#[cfg(feature = "layout-detection")]
+use crate::layout::models::pp_doclayout_v4::PpDocLayoutV4Model;
 use crate::layout::models::rtdetr::RtDetrModel;
 #[cfg(feature = "layout-detection")]
 use crate::layout::models::yolo::{YoloModel, YoloModelConfig, YoloVariant};
@@ -61,6 +63,8 @@ pub enum ModelBackend {
     RtDetr,
     /// PP-DocLayout-V3 (25 classes, 800×800 input, PaddleDetection DETR).
     PpDocLayoutV3,
+    /// PP-DocLayout-V4 (25 classes, 800×800 input, quads, reading order, page deformation).
+    PpDocLayoutV4,
     /// Custom model from a local file path.
     Custom {
         /// Filesystem path to the ONNX model file.
@@ -77,6 +81,8 @@ pub enum CustomModelVariant {
     RtDetr,
     /// PP-DocLayout-V3 model format.
     PpDocLayoutV3,
+    /// PP-DocLayout-V4 model format.
+    PpDocLayoutV4,
     /// YOLO trained on DocLayNet (11 classes).
     YoloDocLayNet,
     /// DocLayout-YOLO trained on DocStructBench (10 classes).
@@ -150,8 +156,12 @@ pub struct LayoutEngine {
 impl LayoutEngine {
     #[cfg(feature = "layout-detection")]
     #[allow(dead_code)]
+    /// Whether this engine was built for `config`. The thread budget is compared only when its
+    /// sessions own their threads; on the shared ONNX Runtime pool an engine is reusable at any budget.
     pub(crate) fn matches_config(&self, config: &LayoutEngineConfig, thread_budget: usize) -> bool {
-        self.config == *config && self.thread_budget == thread_budget.max(1)
+        self.config == *config
+            && crate::ort_discovery::session_threads_key(self.thread_budget)
+                == crate::ort_discovery::session_threads_key(thread_budget)
     }
 
     /// Display name of the loaded detection model, for diagnostics and tests.
@@ -163,9 +173,9 @@ impl LayoutEngine {
     /// Create a layout engine from a full config.
     ///
     /// `ModelBackend::RtDetr` and `CustomModelVariant::RtDetr` work on either engine
-    /// (ORT-backed `layout-detection` or pure-Rust `layout-tract`). `PpDocLayoutV3` and
-    /// every YOLO-based `CustomModelVariant` require the ORT-backed `layout-detection`
-    /// feature; under `layout-tract` alone they return a
+    /// (ORT-backed `layout-detection` or pure-Rust `layout-tract`). `PpDocLayoutV3`,
+    /// `PpDocLayoutV4` and every YOLO-based `CustomModelVariant` require the ORT-backed
+    /// `layout-detection` feature; under `layout-tract` alone they return a
     /// [`LayoutError::ModelDownload`] explaining why, rather than failing to compile
     /// or panicking.
     ///
@@ -228,6 +238,19 @@ impl LayoutEngine {
             ModelBackend::PpDocLayoutV3 => {
                 return Err(LayoutError::ModelDownload(
                     "PP-DocLayout-V3 requires the ORT-backed `layout-detection` feature \
+                     (unsupported under the pure-Rust `layout-tract` engine — see \
+                     docs-site/src/content/docs/concepts/tract-inference.md)"
+                        .into(),
+                ));
+            }
+            #[cfg(feature = "layout-detection")]
+            ModelBackend::PpDocLayoutV4 => {
+                load_pp_doclayout_v4_model(config.cache_dir.clone(), config.acceleration.as_ref(), thread_budget)?
+            }
+            #[cfg(not(feature = "layout-detection"))]
+            ModelBackend::PpDocLayoutV4 => {
+                return Err(LayoutError::ModelDownload(
+                    "PP-DocLayout-V4 requires the ORT-backed `layout-detection` feature \
                      (unsupported under the pure-Rust `layout-tract` engine — see \
                      docs-site/src/content/docs/concepts/tract-inference.md)"
                         .into(),
@@ -321,11 +344,13 @@ impl LayoutEngine {
     /// Use this when you need per-step profiling (preprocess / onnx / postprocess).
     pub(crate) fn detect_timed(&mut self, img: &RgbImage) -> Result<(DetectionResult, DetectTimings), LayoutError> {
         let model_start = Instant::now();
-        let mut detections = if let Some(threshold) = self.config.confidence_threshold {
-            self.model.detect_with_threshold(img, threshold)?
+        let output = if let Some(threshold) = self.config.confidence_threshold {
+            self.model.detect_page_with_threshold(img, threshold)?
         } else {
-            self.model.detect(img)?
+            self.model.detect_page(img)?
         };
+        let mut detections = output.detections;
+        let deformation = output.deformation;
         let model_total_ms = model_start.elapsed().as_secs_f64() * 1000.0;
 
         let (preprocess_ms, onnx_ms) = crate::layout::inference_timings::take();
@@ -355,7 +380,10 @@ impl LayoutEngine {
             postprocess_ms,
         };
 
-        Ok((DetectionResult::new(page_width, page_height, detections), timings))
+        Ok((
+            DetectionResult::with_deformation(page_width, page_height, detections, deformation),
+            timings,
+        ))
     }
 
     /// Run layout detection on a batch of images in a single model call.
@@ -376,7 +404,9 @@ impl LayoutEngine {
         }
 
         let model_start = Instant::now();
-        let per_image_detections = self.model.detect_batch(images, self.config.confidence_threshold)?;
+        let per_image_outputs = self
+            .model
+            .detect_pages_batch(images, self.config.confidence_threshold)?;
         let model_total_ms = model_start.elapsed().as_secs_f64() * 1000.0;
 
         let (preprocess_ms, onnx_ms) = crate::layout::inference_timings::take();
@@ -384,16 +414,17 @@ impl LayoutEngine {
         let postprocess_start = Instant::now();
         let mut results = Vec::with_capacity(images.len());
 
-        for (img, mut detections) in images.iter().zip(per_image_detections) {
+        for (img, output) in images.iter().zip(per_image_outputs) {
             let page_width = img.width();
             let page_height = img.height();
+            let mut detections = output.detections;
 
             if self.config.apply_heuristics {
                 detections = heuristics::apply_heuristics(detections, page_width as f32, page_height as f32);
             }
 
             results.push((
-                DetectionResult::new(page_width, page_height, detections),
+                DetectionResult::with_deformation(page_width, page_height, detections, output.deformation),
                 DetectTimings {
                     preprocess_ms,
                     onnx_ms,
@@ -453,6 +484,22 @@ fn validate_layout_peak(
     validate_layout_batch_peak(&[image], security_limits)
 }
 
+#[cfg(feature = "layout-detection")]
+fn load_pp_doclayout_v4_model(
+    cache_dir: Option<PathBuf>,
+    acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    thread_budget: usize,
+) -> Result<Box<dyn LayoutModel>, LayoutError> {
+    let manager = LayoutModelManager::new(cache_dir);
+    let model_path = manager.ensure_pp_doclayout_v4_model()?;
+    let path_str = model_path.to_string_lossy();
+    Ok(Box::new(PpDocLayoutV4Model::from_file_with_thread_budget(
+        &path_str,
+        acceleration,
+        thread_budget,
+    )?))
+}
+
 /// Builds the [`LayoutModel`] for a [`ModelBackend::Custom`] path, dispatching on
 /// [`CustomModelVariant`]. Split out of [`LayoutEngine::from_config_with_thread_budget`]
 /// so that method stays a single per-backend match.
@@ -473,6 +520,12 @@ fn model_from_custom_variant(
         CustomModelVariant::RtDetr => Box::new(RtDetrModel::from_file(&path_str, accel, thread_budget)?),
         #[cfg(feature = "layout-detection")]
         CustomModelVariant::PpDocLayoutV3 => Box::new(PpDocLayoutV3Model::from_file_with_thread_budget(
+            &path_str,
+            accel,
+            thread_budget,
+        )?),
+        #[cfg(feature = "layout-detection")]
+        CustomModelVariant::PpDocLayoutV4 => Box::new(PpDocLayoutV4Model::from_file_with_thread_budget(
             &path_str,
             accel,
             thread_budget,
@@ -513,6 +566,7 @@ fn model_from_custom_variant(
         )?),
         #[cfg(not(feature = "layout-detection"))]
         CustomModelVariant::PpDocLayoutV3
+        | CustomModelVariant::PpDocLayoutV4
         | CustomModelVariant::YoloDocLayNet
         | CustomModelVariant::YoloDocStructBench
         | CustomModelVariant::Yolox { .. } => {
@@ -700,6 +754,10 @@ mod layout_peak_tests {
             usize::MAX
         );
         assert_eq!(
+            cap(ModelBackend::PpDocLayoutV4, accel(ExecutionProviderType::Cpu)),
+            usize::MAX
+        );
+        assert_eq!(
             cap(
                 custom(CustomModelVariant::YoloDocLayNet),
                 accel(ExecutionProviderType::Cpu)
@@ -737,6 +795,7 @@ mod layout_peak_tests {
         for (backend, input_side) in [
             ("RT-DETR", crate::layout::models::rtdetr::INPUT_SIZE),
             ("PP-DocLayout-V3", crate::layout::models::pp_doclayout_v3::INPUT_SIZE),
+            ("PP-DocLayout-V4", crate::layout::models::pp_doclayout_v4::INPUT_SIZE),
             ("YOLO DocLayNet", YOLO_DOC_LAY_NET_INPUT_SIDE),
             ("DocLayout-YOLO DocStructBench", YOLO_DOC_STRUCT_BENCH_INPUT_SIDE),
         ] {
@@ -825,9 +884,16 @@ mod cache_key_tests {
             ..LayoutDetectionConfig::default()
         });
 
+        let v4_config = crate::layout::config_from_extraction(&LayoutDetectionConfig {
+            model: LayoutDetectionModel::PpDocLayoutV4,
+            ..LayoutDetectionConfig::default()
+        });
+
         assert_eq!(v3_config.backend, ModelBackend::PpDocLayoutV3);
+        assert_eq!(v4_config.backend, ModelBackend::PpDocLayoutV4);
         assert!(engine.matches_config(&rtdetr_config, 1));
         assert!(!engine.matches_config(&v3_config, 1));
+        assert!(!engine.matches_config(&v4_config, 1));
     }
 
     #[test]

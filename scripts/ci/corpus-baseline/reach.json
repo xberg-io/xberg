@@ -64,6 +64,7 @@
     "crates/xberg/src/extractors/html": "own",
     "crates/xberg/src/extractors/hwp": "own",
     "crates/xberg/src/extractors/hwpx": "own",
+    "crates/xberg/src/extractors/iges": "own",
     "crates/xberg/src/extractors/ifc": "own",
     "crates/xberg/src/extractors/image": "own",
     "crates/xberg/src/extractors/iwork": "own",

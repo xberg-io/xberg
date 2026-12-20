@@ -421,6 +421,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             pdf_region_ocr_calls: None,
             archive_budget: None,
             vlm_escalation_budget: None,
+            render_admission_hook: None,
             source_name: None,
         })
     }

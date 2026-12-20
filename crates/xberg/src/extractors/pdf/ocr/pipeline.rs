@@ -104,9 +104,9 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PageBoxPt, PreRenderedPageGeometry,
-    XObjectRecoveryOutcome, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
-    recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
+    XObjectRecoveryOutcome, admit_render_pages, fallback_render_document, open_pdf_for_full_ocr_limited,
+    open_pdf_for_page_ocr_limited, page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry,
+    pre_rendered_page_source_dpi, recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
     render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
     share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
     whole_page_raster_for_ocr_page,
@@ -114,8 +114,8 @@ use super::rendering::{
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::scoring::{
     NativeTextStats, OcrPageNoiseVerdict, accept_or_reject_ocr_page, compute_quality_score, mean_text_conf_of,
-    ocr_content_is_repairable_prose, page_ocr_confidence, pipeline_stage_score, repair_ocr_list_markers,
-    repair_ocr_numeric_tokens, word_count_of,
+    ocr_content_is_repairable_prose, page_ocr_confidence, pipeline_stage_score, repair_ocr_decimal_comma_tokens,
+    repair_ocr_list_markers, repair_ocr_numeric_tokens, word_count_of,
 };
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -2658,10 +2658,18 @@ impl MixedOcrContext<'_> {
                 }
                 (page_images, render_failures, super::rendering::PageRasterDpis::new())
             } else {
+                let admitted_pages = admit_render_pages(
+                    &self.render_doc,
+                    render_pages,
+                    &security_limits,
+                    |idx| self.images_for_page(idx),
+                    self.preprocessing_render_dpi,
+                    self.config.render_admission_hook.as_ref(),
+                );
                 render_selected_pages_with_image_config(
                     &self.render_doc,
                     &self.page_rotations,
-                    render_pages,
+                    &admitted_pages,
                     &security_limits,
                     |idx| self.images_for_page(idx),
                     self.preprocessing_render_dpi,
@@ -2669,14 +2677,24 @@ impl MixedOcrContext<'_> {
             }
         };
         #[cfg(not(feature = "layout-detection"))]
-        let (page_images, render_failures, batch_raster_dpis) = render_selected_pages_with_image_config(
-            &self.render_doc,
-            &self.page_rotations,
-            render_pages,
-            &security_limits,
-            |idx| self.images_for_page(idx),
-            self.preprocessing_render_dpi,
-        );
+        let (page_images, render_failures, batch_raster_dpis) = {
+            let admitted_pages = admit_render_pages(
+                &self.render_doc,
+                render_pages,
+                &security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+                self.config.render_admission_hook.as_ref(),
+            );
+            render_selected_pages_with_image_config(
+                &self.render_doc,
+                &self.page_rotations,
+                &admitted_pages,
+                &security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+            )
+        };
         self.raster_dpis.extend(batch_raster_dpis);
         let mut budget_refused: Vec<(usize, crate::XbergError)> = Vec::new();
         for (page_idx, error) in render_failures {
@@ -3158,6 +3176,7 @@ impl MixedOcrContext<'_> {
                             limits: security_limits.clone(),
                             images_config: self.images_for_page(idx).cloned(),
                             preprocessing_dpi: preprocessing_render_dpi,
+                            admission_hook: self.config.render_admission_hook.clone(),
                         },
                     );
                     continue;
@@ -4915,6 +4934,11 @@ impl MixedOcrContext<'_> {
 
     fn repair_page_texts(&mut self) {
         for text in self.ocr_results.values_mut() {
+            // The decimal-comma shape (`2.685.95`) is invalid in every locale, so this narrow
+            // repair runs even when the opt-in `numeric_repair` rules are off. ~keep
+            if let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(text) {
+                *text = repaired;
+            }
             if let std::borrow::Cow::Owned(repaired) = repair_ocr_list_markers(text) {
                 *text = repaired;
             }
@@ -10828,6 +10852,7 @@ mod mixed_fallback_furniture_tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         };
         PdfParagraph {
             text: String::new(),

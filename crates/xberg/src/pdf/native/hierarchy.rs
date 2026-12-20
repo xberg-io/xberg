@@ -1017,6 +1017,9 @@ fn emit_base_with_scripts(
         // normalizing the script first would discard its original font/rise evidence. ~keep
         if script.separate_numeric_note {
             normalized.text.insert(0, ' ');
+            for offset in &mut normalized.inferred_space_offsets {
+                *offset += 1;
+            }
             normalized.char_x_offsets.clear();
             normalized.char_widths.clear();
         }
@@ -1039,7 +1042,11 @@ fn emit_base_with_scripts(
 }
 
 fn append_span_text(target: &mut xberg_native_pdf::layout::TextSpan, suffix: &xberg_native_pdf::layout::TextSpan) {
+    let offset = target.text.len();
     target.text.push_str(&suffix.text);
+    for &inferred in &suffix.inferred_space_offsets {
+        target.mark_inferred_space(offset + inferred);
+    }
     let target_right = target.bbox.x + target.bbox.width;
     let suffix_right = suffix.bbox.x + suffix.bbox.width;
     target.bbox.width = target_right.max(suffix_right) - target.bbox.x;
@@ -1060,8 +1067,16 @@ fn split_span(
         return Some(span.clone());
     }
     let origins = character_origins(span)?;
+    let start_byte: usize = chars[..start].iter().map(|c| c.len_utf8()).sum();
+    let end_byte = start_byte + chars[start..end].iter().map(|c| c.len_utf8()).sum::<usize>();
     let mut fragment = span.clone();
     fragment.text = chars[start..end].iter().collect();
+    fragment.inferred_space_offsets = span
+        .inferred_space_offsets
+        .iter()
+        .filter(|&&offset| (start_byte..end_byte).contains(&offset))
+        .map(|offset| offset - start_byte)
+        .collect();
     fragment.bbox.x = origins[start];
     let end_x = origins.get(end).copied().unwrap_or(span.bbox.x + span.bbox.width);
     fragment.bbox.width = (end_x - fragment.bbox.x).max(0.0);
@@ -1633,6 +1648,7 @@ fn project_final_span(
 
     let mut segment = SegmentData {
         text: span.text,
+        inferred_space_offsets: span.inferred_space_offsets,
         x: bbox.x,
         y: pdf_baseline_y,
         width: bbox.width,
@@ -3453,6 +3469,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 

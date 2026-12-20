@@ -722,8 +722,8 @@ mod tests {
             match update_started_receiver.recv_timeout(Duration::from_millis(10)) {
                 Ok(()) => break,
                 Err(_) if update_thread.is_finished() => {
-                    let outcome = update_thread.join().expect("the update thread must not panic");
-                    panic!("the registry update was refused until the retry limit and never started: {outcome:?}");
+                    update_thread.join().expect("the update thread must not panic");
+                    panic!("the registry update was refused until the retry limit and never started");
                 }
                 Err(_) => assert!(
                     web_time::Instant::now() < update_started_deadline,

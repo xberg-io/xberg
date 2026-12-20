@@ -57,7 +57,7 @@ async fn should_extract_graphviz_dot_as_source() {
 async fn should_extract_named_graphviz_dot_bytes_as_source() {
     let input = ExtractInput {
         kind: ExtractInputKind::Bytes,
-        bytes: Some(GRAPHVIZ.as_bytes().to_vec().into()),
+        bytes: Some(GRAPHVIZ.as_bytes().to_vec()),
         filename: Some("example.DOT".to_string()),
         ..Default::default()
     };

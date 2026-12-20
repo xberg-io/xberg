@@ -248,11 +248,11 @@ pub struct ExtractionOverrides {
     )]
     pub layout_strategy: Option<String>,
 
-    /// Layout detection model: rt_detr (default) or pp_doc_layout_v3 (experimental, ORT-only, bbox-only).
+    /// Layout detection model: rt_detr (default), pp_doc_layout_v3 or pp_doc_layout_v4 (experimental, ORT-only).
     #[cfg(feature = "layout-detection")]
     #[arg(
         long,
-        help = "Layout detection model: rt_detr (default) or pp_doc_layout_v3 (experimental, ORT-only, bbox-only, ~131MB download)"
+        help = "Layout detection model: rt_detr (default), pp_doc_layout_v3 (~131MB) or pp_doc_layout_v4 (~137MB, quads/reading order/rectification)"
     )]
     pub layout_model: Option<String>,
 

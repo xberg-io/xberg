@@ -1626,6 +1626,7 @@ pub(crate) fn ocr_dpi_config(
 ) -> crate::types::ImageDpiConfig {
     crate::types::ImageDpiConfig {
         target_dpi: preprocessing.target_dpi,
+        skip_upscale: preprocessing.skip_upscale,
         ..images_config.map(Into::into).unwrap_or_default()
     }
 }
@@ -7801,6 +7802,7 @@ mod tests {
             binarization_method: "otsu".to_string(),
             invert_colors: false,
             normalize_shaded_rows: false,
+            skip_upscale: false,
         }
     }
 
@@ -9485,6 +9487,37 @@ mod tests {
 
         assert!(prepared.apply_pix_preprocessing);
         assert_eq!(prepared.preprocessing.unwrap().target_dpi, 72);
+    }
+
+    /// #3791: with `skip_upscale`, a 96 DPI raster stays 100x100 and the Tesseract source
+    /// resolution reports 96 instead of the 300 target; the default still upscales.
+    #[test]
+    fn skip_upscale_keeps_native_raster_and_reports_its_source_dpi() {
+        let rgb_data = vec![255u8; 100 * 100 * RGB_CHANNEL_COUNT as usize];
+        let skip = crate::types::ImagePreprocessingConfig {
+            target_dpi: 300,
+            skip_upscale: true,
+            ..Default::default()
+        };
+
+        let prepared = prepare_ocr_image(rgb_data.clone(), 100, 100, Some(&skip), None, false, Some(96.0), false);
+
+        assert_eq!((prepared.width, prepared.height), (100, 100));
+        assert_eq!(prepared.source_dpi, 96, "Tesseract must be told the raster's real DPI");
+        let metadata = prepared.image_preprocessing.expect("skip metadata");
+        assert!(metadata.skipped_resize);
+        assert_eq!(metadata.target_dpi, 300);
+        assert_eq!(metadata.final_dpi, 96);
+        assert!((metadata.scale_factor - 1.0).abs() < 1e-9);
+
+        let default = crate::types::ImagePreprocessingConfig {
+            target_dpi: 300,
+            ..Default::default()
+        };
+        let upscaled = prepare_ocr_image(rgb_data, 100, 100, Some(&default), None, false, Some(96.0), false);
+        assert_eq!((upscaled.width, upscaled.height), (313, 313));
+        assert_eq!(upscaled.source_dpi, 300);
+        assert!(!upscaled.image_preprocessing.expect("upscale metadata").skipped_resize);
     }
 
     /// #209: when a caller supplies `ImageExtractionConfig`, its `max_image_dimension`

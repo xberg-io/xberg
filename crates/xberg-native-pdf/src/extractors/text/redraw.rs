@@ -102,8 +102,26 @@ impl TjBuffer {
         }
         let dropped = gone.iter().filter(|g| **g).count();
         if dropped > 0 {
-            let mut keep = gone.iter().map(|g| !g);
-            self.unicode = chars.iter().filter(|_| keep.next().unwrap_or(true)).collect();
+            let old_byte_offsets: Vec<usize> = self.unicode.char_indices().map(|(offset, _)| offset).collect();
+            let mut new_byte_offsets = Vec::with_capacity(chars.len());
+            let mut new_text = String::with_capacity(self.unicode.len());
+            for (character, dropped) in chars.iter().zip(&gone) {
+                if *dropped {
+                    new_byte_offsets.push(None);
+                } else {
+                    new_byte_offsets.push(Some(new_text.len()));
+                    new_text.push(*character);
+                }
+            }
+            self.unicode = new_text;
+            self.inferred_space_offsets = self
+                .inferred_space_offsets
+                .iter()
+                .filter_map(|&offset| {
+                    let index = old_byte_offsets.binary_search(&offset).ok()?;
+                    new_byte_offsets[index]
+                })
+                .collect();
             let mut keep = gone.iter().map(|g| !g);
             self.char_widths.retain(|_| keep.next().unwrap_or(true));
         }

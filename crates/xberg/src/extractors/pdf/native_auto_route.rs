@@ -721,7 +721,16 @@ fn adopt_whole_read(
     for warning in layout_glyph_drop_warnings {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
-    let preserve_native_after_discard = discarded_visible_native_page
+    // A blank OCR read replaces nothing: keeping the native page text matches the mixed
+    // route's blank-page rejection and the forced route's restore of discarded reads. ~keep
+    let ocr_read_is_blank = !ocr_pts.is_empty()
+        && ocr_pts.iter().all(|text| text.trim().is_empty())
+        && ocr_tbls.is_empty()
+        && ocr_elems.is_empty()
+        && formulas.is_empty()
+        && ocr_rstrs.is_none();
+    let preserve_native_after_discard = (discarded_visible_native_page || ocr_read_is_blank)
+        && !super::native_text_holds_no_content(&native_text)
         && pdf_metadata
             .pdf_specific
             .fabricated_text_pages
@@ -1176,6 +1185,7 @@ mod held_inputs_tests {
                 detections: &mut detections,
                 acceleration_override: &mut acceleration,
                 rendered_pages: &mut rendered_pages,
+                degraded_pages: &[],
                 native_only: &mut native_only,
             },
         };

@@ -584,10 +584,10 @@ fn get_or_init_engine(
             embed_err,
         )?;
         let tokenizer = crate::onnx::load_tokenizer(&files, max_sequence_length, embed_err)?;
-        let session = crate::onnx::build_session(&files.model, accel.as_ref(), embed_err)?;
+        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), embed_err)?;
 
         let dynamic_quantized = is_dynamic_quantized(repo_name, model_file);
-        Ok(EmbeddingEngine::new(tokenizer, session, pooling, dynamic_quantized))
+        Ok(EmbeddingEngine::pooled(tokenizer, sessions, pooling, dynamic_quantized))
     })
 }
 

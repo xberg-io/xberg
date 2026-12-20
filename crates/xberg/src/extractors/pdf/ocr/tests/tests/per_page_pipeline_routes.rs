@@ -262,6 +262,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
                 page_width: image.width(),
                 page_height: image.height(),
                 detections: Vec::new(),
+                deformation: None,
             })
             .collect();
         let layout_document = super::super::super::super::run_ocr_with_layout(

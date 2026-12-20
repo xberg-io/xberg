@@ -63,7 +63,7 @@
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (150 file extensions)
+//! - Comprehensive MIME type detection (152 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
@@ -200,7 +200,9 @@ pub(crate) mod onnx;
 // exposes them without having a session to apply them to.
 mod ort_options;
 
-pub use ort_options::{OrtSessionOptions, ort_session_options, set_ort_session_options};
+pub use ort_options::{
+    OrtSessionOptions, ort_session_options, ort_sessions_per_model, set_ort_session_options, set_ort_sessions_per_model,
+};
 
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
 #[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
@@ -405,9 +407,10 @@ pub use core::config::{
     ImageClassificationConfig, ImageExtractionConfig, JupyterCellRendering, LanguageDetectionConfig, LlmBudgetConfig,
     LlmCacheConfig, LlmConfig, LlmProviderConfig, LlmRateLimitConfig, MergeMode, MimeDetectionPolicy, NerBackendKind,
     NerConfig, OcrConfig, OutputFormat, PageClassificationConfig, PageConfig, PostProcessorConfig, RedactionConfig,
-    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RerankerConfig, RerankerHead, RerankerModelType,
-    SpreadsheetConfig, StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataModel,
-    TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
+    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RenderAdmissionDecision, RenderAdmissionHook,
+    RenderAdmissionRequest, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
+    StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataModel, TokenReductionOptions,
+    TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,
@@ -492,7 +495,7 @@ pub use cache::CacheStats;
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
 #[cfg(feature = "layout-types")]
-pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
 #[cfg(feature = "layout-types")]
 pub use layout::types::RecognizedTable;
@@ -553,7 +556,7 @@ pub fn detect_mime_type(path: String, check_exists: bool) -> crate::Result<Strin
 }
 
 #[cfg(feature = "pdf")]
-pub use pdf::render::{pdf_page_count, render_pdf_page_to_png};
+pub use pdf::render::{pdf_page_count, pdf_page_proven_source_dpi, render_pdf_page_to_png};
 
 pub use doctor::{DoctorCheck, DoctorReport, ProbeStatus, doctor};
 

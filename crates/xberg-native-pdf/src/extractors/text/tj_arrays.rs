@@ -74,12 +74,14 @@ impl<'doc> TextExtractor<'doc> {
         // rationale (unchanged, just split out for file size). ~keep
         let ligature_glyph = buffer.is_lone_ligature();
         let text = std::mem::take(&mut buffer.unicode);
+        let mut inferred_space_offsets = std::mem::take(&mut buffer.inferred_space_offsets);
         let (text, reordered) = Self::correct_tj_buffer_rtl_order(text, &buffer);
         // The widths are in stream order; once the text is reversed they no
         // longer describe its characters, and an empty list is the shape every
         // consumer already tolerates. ~keep
         if reordered {
             buffer.char_widths.clear();
+            inferred_space_offsets.clear();
         }
 
         let mut span = TextSpan {
@@ -127,6 +129,7 @@ impl<'doc> TextExtractor<'doc> {
             text_rise: buffer.text_rise,
             rtl_draw_logical: false,
             ligature_glyph,
+            inferred_space_offsets,
             sheared: buffer.sheared,
             mirrored: buffer.mirrored,
             page_rotation_applied: 0,
@@ -488,7 +491,15 @@ impl<'doc> TextExtractor<'doc> {
 
         let widths = buffer.char_widths.split_off(widths_start);
         buffer.unicode.truncate(unicode_start);
-        append_tracking_boundaries(&mut buffer.unicode, &mut buffer.char_widths, text, widths, tracking);
+        buffer.inferred_space_offsets.retain(|&offset| offset < unicode_start);
+        append_tracking_boundaries(
+            &mut buffer.unicode,
+            &mut buffer.char_widths,
+            &mut buffer.inferred_space_offsets,
+            text,
+            widths,
+            tracking,
+        );
         Ok(())
     }
 
@@ -824,6 +835,7 @@ impl<'doc> TextExtractor<'doc> {
 fn append_tracking_boundaries(
     unicode: &mut String,
     char_widths: &mut Vec<f32>,
+    inferred_space_offsets: &mut Vec<usize>,
     text: &[u8],
     widths: impl IntoIterator<Item = f32>,
     tracking: f32,
@@ -837,7 +849,11 @@ fn append_tracking_boundaries(
             && byte.is_ascii_alphanumeric()
             && text.get(index + 1).is_some_and(u8::is_ascii_alphanumeric)
         {
+            let offset = unicode.len();
             unicode.push(' ');
+            if let Err(position) = inferred_space_offsets.binary_search(&offset) {
+                inferred_space_offsets.insert(position, offset);
+            }
             char_widths.extend([width - tracking, tracking]);
         } else {
             char_widths.push(width);
@@ -855,9 +871,17 @@ mod tracking_boundary_tests {
         let text = vec![b'A'; GLYPHS];
         let mut unicode = String::from("prefix:");
         let mut widths = vec![2.0; unicode.len()];
+        let mut inferred_space_offsets = Vec::new();
         let mut visits = 0;
         let input_widths = std::iter::repeat_n(30.0, GLYPHS).inspect(|_| visits += 1);
-        append_tracking_boundaries(&mut unicode, &mut widths, &text, input_widths, 25.0);
+        append_tracking_boundaries(
+            &mut unicode,
+            &mut widths,
+            &mut inferred_space_offsets,
+            &text,
+            input_widths,
+            25.0,
+        );
 
         assert_eq!(visits, GLYPHS);
         assert_eq!(unicode, format!("prefix:{}A", "A ".repeat(GLYPHS - 1)));

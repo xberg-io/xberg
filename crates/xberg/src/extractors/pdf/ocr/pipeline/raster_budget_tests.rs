@@ -75,6 +75,7 @@ fn fixture() -> (Vec<u8>, PreparedLayoutInputs, Arc<crate::pdf::render::OcrRaste
         page_width: 250,
         page_height: 250,
         detections: Vec::new(),
+        deformation: None,
     }];
     (
         pdf,
