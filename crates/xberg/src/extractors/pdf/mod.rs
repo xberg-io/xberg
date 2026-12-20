@@ -342,7 +342,7 @@ fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Opti
 
 /// The passwords `pdf_options.passwords` configures, in order.
 #[cfg(feature = "pdf")]
-fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
     config
         .pdf_options
         .as_ref()
