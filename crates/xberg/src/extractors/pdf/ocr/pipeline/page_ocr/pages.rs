@@ -93,10 +93,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             mut preprocessing_render_dpi,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -398,15 +394,6 @@ impl PageOcrContext<'_> {
         }
 
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        if force_khmer_retry
-            && let Some(serde_json::Value::String(text)) = ocr_result
-                .metadata
-                .additional
-                .remove(crate::ocr::processor::script_retry::KHMER_SUPPLEMENT_KEY)
-        {
-            forced_khmer_supplements.insert(page_idx, text);
-        }
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         if can_retry_orientation && reads.upright_correction[offset].0 == 0 {
             let coverage_layer = page_ocr_hints
                 .as_ref()
@@ -477,7 +464,6 @@ impl PageOcrContext<'_> {
         if reads.upright_correction[offset].0 == 0
             && !tall_source_used
             && !pages_with_recovered_xobject_payload[page_idx]
-            && !forced_khmer_supplements.contains_key(&page_idx)
             && !has_layout_detections
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
             && let Some(pdf) = detached_page
@@ -522,7 +508,6 @@ impl PageOcrContext<'_> {
                     .pdf_options
                     .as_ref()
                     .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
-                && !forced_khmer_supplements.contains_key(&page_idx)
                 && super::layer_token_recovery::is_english_read(&ocr_result)
             {
                 super::layer_token_recovery::plan_minority_khmer(pdf, document_page_idx, &ocr_result, &limits)
@@ -775,7 +760,6 @@ impl PageOcrContext<'_> {
             || !reads.paint_frames[offset]
             || tall_source_used
             || pages_with_recovered_xobject_payload[page_idx]
-            || forced_khmer_supplements.contains_key(&page_idx)
         {
             background_noise.remove(&page_idx);
         }
@@ -784,7 +768,6 @@ impl PageOcrContext<'_> {
         if reads.paint_frames[offset]
             && !tall_source_used
             && !pages_with_recovered_xobject_payload[page_idx]
-            && !forced_khmer_supplements.contains_key(&page_idx)
             && ocr_result.tables.is_empty()
             && let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref()
             && let Some(planned) = paint_work.probe_page(|work| {
@@ -1557,10 +1540,6 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 tall_ordered_primary,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                forced_khmer_supplements,
                 preprocessing_render_dpi,
                 capture_rasters,
                 #[cfg(feature = "pdf")]
@@ -1896,10 +1875,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            forced_khmer_supplements,
             preprocessing_render_dpi,
             capture_rasters,
             #[cfg(feature = "pdf")]

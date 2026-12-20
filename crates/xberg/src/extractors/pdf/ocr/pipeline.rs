@@ -6860,65 +6860,6 @@ impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
     }
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-fn forced_khmer_retry_allowed(config: &ExtractionConfig, ocr: &crate::core::config::OcrConfig) -> bool {
-    #[cfg(feature = "layout-types")]
-    if config.layout.is_some() {
-        return false;
-    }
-    config.ocr_mode.forces_all()
-        && config
-            .ocr
-            .as_ref()
-            .is_some_and(|ocr| ocr.enabled && uses_default_ocr_pipeline(ocr))
-        && uses_default_ocr_pipeline(ocr)
-        && ocr.effective_tesseract_language().as_slice() == ["eng"]
-        && ocr.auto_rotate != Some(true)
-        && ocr.element_config.is_none()
-        && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
-}
-
-#[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-fn append_forced_script_paragraphs(
-    document: &mut crate::types::internal::InternalDocument,
-    supplements: &ahash::AHashMap<usize, String>,
-    page_index_offset: usize,
-) {
-    use crate::types::internal::{ElementKind, InternalElement};
-
-    let mut insertions = std::collections::BTreeMap::<usize, Vec<InternalElement>>::new();
-    for (&index, text) in supplements {
-        let page = (page_index_offset + index + 1) as u32;
-        let slot = document
-            .elements
-            .iter()
-            .position(|element| element.page.is_some_and(|next| next > page))
-            .unwrap_or(document.elements.len());
-        let slot = if slot > 0 && matches!(document.elements[slot - 1].kind, ElementKind::PageBreak) {
-            slot - 1
-        } else {
-            slot
-        };
-        insertions
-            .entry(slot)
-            .or_default()
-            .push(InternalElement::text(ElementKind::Paragraph, text.clone(), 0).with_page(page));
-    }
-    for elements in insertions.values_mut() {
-        elements.sort_by_key(|element| element.page);
-    }
-    let original = std::mem::take(&mut document.elements);
-    let mut remap = Vec::with_capacity(original.len());
-    for (index, element) in original.into_iter().enumerate() {
-        if let Some(paragraphs) = insertions.remove(&index) {
-            document.elements.extend(paragraphs);
-        }
-        remap.push(Some(document.push_element(element)));
-    }
-    document.elements.extend(insertions.into_values().flatten());
-    super::document::remap_relationships(&mut document.relationships, &remap, &document.elements);
-}
-
 /// Same as [`extract_with_ocr`], but `page_rotation_override` -- when non-zero -- is used as
 /// the known `/Rotate` value for every image in `images` instead of this function's own
 /// content-based per-page lookup (`lazy_pdf_render_state` / `external_image_page_rotations`).
