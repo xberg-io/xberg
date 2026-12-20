@@ -429,7 +429,12 @@ fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
         line
     };
     let segments = vec![
-        list_line("A full opening line of the paragraph runs to the right edge.", 0, 300.0, None),
+        list_line(
+            "A full opening line of the paragraph runs to the right edge.",
+            0,
+            300.0,
+            None,
+        ),
         list_line("Alpha one.", 1, 50.0, Some((25.0, 3.0))),
         list_line("Bravo two.", 2, 50.0, Some((30.0, 3.0))),
         list_line("Charlie three.", 3, 70.0, Some((35.0, 3.0))),
@@ -457,5 +462,8 @@ fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
         .filter(|element| matches!(element.kind, ElementKind::Paragraph))
         .map(|element| element.text.as_str())
         .collect();
-    assert_eq!(texts, [&format!("{opening} Alpha one.")[..], "Bravo two.", "Charlie three."]);
+    assert_eq!(
+        texts,
+        [&format!("{opening} Alpha one.")[..], "Bravo two.", "Charlie three."]
+    );
 }

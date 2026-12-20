@@ -8406,7 +8406,10 @@ mod hard_end_join_tests {
         );
         let boxes = bounding_boxes(&document);
         assert_eq!(boxes.len(), 3);
-        let boxes: Vec<BoundingBox> = boxes.into_iter().map(|bbox| bbox.expect("each part has a box")).collect();
+        let boxes: Vec<BoundingBox> = boxes
+            .into_iter()
+            .map(|bbox| bbox.expect("each part has a box"))
+            .collect();
         assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
         assert!(boxes[1].y0 > boxes[2].y1, "{boxes:?}");
         assert!(boxes[0].y1 - boxes[0].y0 < 20.0, "{boxes:?}");
@@ -8480,7 +8483,10 @@ mod hard_end_join_tests {
 
     #[test]
     fn split_paragraph_reads_no_inline_math_in_text_that_holds_a_dollar_sign() {
-        let document = assemble(paragraph(&[("cost $5 so a = b + c", true), ("= d + e holds.", false)]), true);
+        let document = assemble(
+            paragraph(&[("cost $5 so a = b + c", true), ("= d + e holds.", false)]),
+            true,
+        );
         assert_eq!(texts(&document).len(), 2);
     }
 

@@ -3598,7 +3598,8 @@ mod tests {
     #[test]
     fn projected_segment_carries_the_leading_word_advance_of_its_span() {
         let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
-        let segment = super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
+        let segment =
+            super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
         assert_eq!(segment.leading_word_advance(), Some((10.0, 7.0)));
     }
 
