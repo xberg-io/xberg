@@ -319,6 +319,32 @@ mod tests {
         assert_eq!(path(&build_foreign_heading_map(md), 2), ["Beta", "Gamma"]);
     }
 
+    /// A page that starts exactly at the end of a heading line did not start inside that
+    /// line, so a chunk starting inside it still sees the heading (#4359).
+    #[test]
+    fn should_keep_a_heading_when_the_next_page_starts_at_its_line_end() {
+        let md = "# Alpha\n\nbody";
+        let map = build_heading_map(md);
+        let line_end = map.ends[0];
+        let inside = md.find("Alpha").expect("heading text");
+        let pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: line_end,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: line_end,
+                byte_end: md.len(),
+                page_number: 2,
+            },
+        ];
+
+        let context = resolve(inside, &map, Some(&pages)).expect("heading context");
+        let path: Vec<String> = context.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(path, ["Alpha"]);
+    }
+
     /// With a heading source apart from the chunked text, its heading offsets and ends belong to
     /// another rendering, so a heading from a previous page stays out of a later page (#1289)
     /// even when its end in that rendering lies past the page start.

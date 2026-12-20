@@ -118,4 +118,46 @@ mod tests {
         assert_eq!(composite_size((8192, 8192), (1, 1)), Some((8192, 8192)));
         assert_eq!(composite_size((8193, 1), (1, 8192)), None);
     }
+
+    /// A `/SMask` that does not reference an image XObject is ignored, not treated as a mask.
+    #[test]
+    fn non_image_soft_mask_object_is_ignored() {
+        let objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".as_slice(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".as_slice(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 4 4] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>".as_slice(),
+            b"<< /Length 27 >>\nstream\nq 4 0 0 4 0 0 cm /Im0 Do Q\nendstream".as_slice(),
+            b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R /Length 3 >>\nstream\n\x01\x02\x03\nendstream".as_slice(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream".as_slice(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+            pdf.extend_from_slice(object);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+        for offset in &offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                offsets.len() + 1
+            )
+            .as_bytes(),
+        );
+
+        let doc = crate::PdfDocument::from_bytes(pdf).expect("open synthetic PDF");
+        let handles = doc.page_image_handles(0).expect("enumerate page handles");
+        assert_eq!(handles.len(), 1, "a non-image SMask is not listed");
+        let image = handles[0].decode().expect("decode base image");
+        assert!(
+            matches!(handles[0].apply_soft_mask(&image), Ok(None)),
+            "a non-image SMask must be ignored"
+        );
+    }
 }

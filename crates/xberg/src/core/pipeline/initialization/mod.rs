@@ -578,14 +578,29 @@ pub(super) use registry_state::{ProcessorRegistryState, processor_snapshot_from_
 mod tests {
     use super::*;
 
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
     const GLOBAL_CACHE_CHILD_ROOT: &str = "XBERG_PIPELINE_INITIALIZATION_CHILD";
 
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
     fn run_initialization_child(child: &str) {
         let module = module_path!().split_once("::").expect("crate module prefix").1;
         let qualified = format!("{module}::{child}");
         crate::utils::test_support::run_child_test(&qualified, GLOBAL_CACHE_CHILD_ROOT, child, |_| {});
     }
 
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
     fn in_initialization_child() -> bool {
         crate::utils::test_support::child_test_root(GLOBAL_CACHE_CHILD_ROOT).is_some()
     }

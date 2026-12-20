@@ -24,8 +24,9 @@ const ROW_REACH_MAX_SIZE_RATIO: f32 = 1.5;
 /// row reach: words of one title sit a space apart, headings of two columns a gutter apart. ~keep
 const TITLE_WORD_GAP_EM: f32 = 1.0;
 
-/// Widest gap between two words of one run, in ems of the row's median size. A wider gap is a
-/// gutter or a table column, and the text on either side is leveled on its own. ~keep
+/// Widest gap between two words of one run, in ems of the smaller of the two words on either
+/// side. A wider gap is a gutter or a table column, and the text on either side is leveled on
+/// its own. ~keep
 const RUN_MAX_WORD_GAP_EM: f32 = 3.0;
 
 /// Fewest words in a run whose size spread counts as a measurement of the layer's size noise.
@@ -175,10 +176,10 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 }
 
 /// Group `members` into rows anchored (not chained) on their topmost baseline, then cut each row,
-/// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`. No size above
-/// [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens the reach between a word and a smaller
-/// one; two title-sized words keep their own reach only within [`TITLE_WORD_GAP_EM`] of a word of
-/// the row.
+/// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM` times the smaller word on either
+/// side of it. No size above [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens the reach
+/// between a word and a smaller one; two title-sized words keep their own reach only within
+/// [`TITLE_WORD_GAP_EM`] of a word of the row.
 fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec<Vec<usize>> {
     let reach_size_cap = page_size * ROW_REACH_MAX_SIZE_RATIO;
     members.sort_by(|&a, &b| {
@@ -208,18 +209,20 @@ fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec
     }
     let mut runs = Vec::new();
     for mut row in rows {
-        row.sort_by(|&a, &b| spans[a].bbox.x.total_cmp(&spans[b].bbox.x));
-        let Some(row_size) = median(word_sizes(spans, &row)) else {
+        if !row.iter().any(|&index| is_word(&spans[index])) {
             continue;
-        };
-        let max_gap = RUN_MAX_WORD_GAP_EM * row_size;
+        }
+        row.sort_by(|&a, &b| spans[a].bbox.x.total_cmp(&spans[b].bbox.x));
         let mut run: Vec<usize> = Vec::new();
         let mut right = f32::NEG_INFINITY;
         for index in row {
             let bbox = &spans[index].bbox;
-            if !run.is_empty() && bbox.x - right > max_gap {
-                runs.push(std::mem::take(&mut run));
-                right = f32::NEG_INFINITY;
+            if let Some(&previous) = run.last() {
+                let gap_size = spans[index].font_size.min(spans[previous].font_size);
+                if bbox.x - right > RUN_MAX_WORD_GAP_EM * gap_size {
+                    runs.push(std::mem::take(&mut run));
+                    right = f32::NEG_INFINITY;
+                }
             }
             right = right.max(bbox.x + bbox.width);
             run.push(index);
