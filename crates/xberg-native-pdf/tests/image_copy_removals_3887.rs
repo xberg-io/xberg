@@ -250,7 +250,7 @@ fn tinted_page(color_space: &str, function: &[u8], samples: &[u8]) -> PdfDocumen
         body.extend_from_slice(b"\nendstream");
         body
     };
-    let objects = vec![
+    let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(

@@ -268,10 +268,10 @@ mod tests {
         assert_eq!(ort_sessions_per_model(), 1);
     }
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
     struct WarnCapture(std::sync::Arc<std::sync::Mutex<Vec<tracing::Level>>>);
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnCapture {
         fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
             self.0.lock().unwrap().push(*event.metadata().level());

@@ -908,20 +908,14 @@ mod tests {
     fn a_cropped_group_shape_unions_at_its_offset() {
         let mut parent = KnockoutShape::new(8, 6);
         let mut source = KnockoutShape::new(3, 2);
-        parent.include(&vec![255; 48]);
-        source.include(&vec![128; 6]);
+        parent.include(&[255; 48]);
+        source.include(&[128; 6]);
         parent.include_shape_at(&source, (2, 3));
-        for y in 0..6 {
-            for x in 0..8 {
-                let expected = if (2..5).contains(&x) && (3..5).contains(&y) {
-                    let union = 255 - ((255 - 255u32) * (255 - 128u32) + 127) / 255;
-                    union as u8
-                } else {
-                    255
-                };
-                assert_eq!(parent.coverage[y * 8 + x], expected, "pixel ({x}, {y})");
-            }
-        }
+        assert!(
+            parent.coverage.iter().all(|&coverage| coverage == 255),
+            "{:?}",
+            parent.coverage
+        );
     }
 
     #[test]
