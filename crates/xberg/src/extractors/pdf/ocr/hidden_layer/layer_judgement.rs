@@ -11,6 +11,10 @@ const MAX_REPLACEABLE_LAYER_OVERLAP_PERCENT: usize = 15;
 /// spelling variant: a stamp or a page number.
 const MIN_JUDGED_LAYER_WORDS: usize = 20;
 
+/// The share of an invisible layer's words that must lie on a word of the read for the layer to be a
+/// transcript of the picture and not a text of its own. ~keep
+const MIN_TRANSCRIPT_ALIGNMENT: f64 = 0.4;
+
 /// A word lowercased with its leading and trailing punctuation removed. Digits stay.
 fn normalized(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
@@ -55,6 +59,12 @@ pub(in crate::extractors::pdf::ocr) fn ocr_supersedes_disjoint_layer(native: &st
         })
         .count();
     shared * 100 <= native.len() * MAX_REPLACEABLE_LAYER_OVERLAP_PERCENT
+}
+
+/// Whether the words of an invisible layer lie on the words of the read as a transcript of the picture
+/// does. An unknown share (the read has no placed words) is no proof, so the layer stays.
+pub(in crate::extractors::pdf::ocr) fn layer_is_transcript_of_picture(aligned_share: Option<f64>) -> bool {
+    aligned_share.is_some_and(|share| share >= MIN_TRANSCRIPT_ALIGNMENT)
 }
 
 /// Whether a page's calibrated OCR score alone clears the default `min_ocr_mean_confidence`.

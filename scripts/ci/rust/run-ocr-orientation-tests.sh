@@ -59,4 +59,15 @@ for target_case in \
   run_exact "$direct_features" "$test_target" "$case_name"
 done
 run_exact "$paddle_features" ocr_mixed_tables_2497 detached_mixed_tables_keep_source_words_structure_and_frames
-test "$executed" -eq 9
+
+# The cached model is ready and the hub gets no request. The unit test reads the model from XBERG_ORIENTATION_TEST_MODEL.
+control=extractors::pdf::ocr::orientation_retry::tests::first_use::a_cached_model_is_ready_with_no_hub_request
+cargo test --locked -p xberg --lib --no-default-features --features "$direct_features" \
+  -- --exact "$control" --color never 2>&1 | tee "$log"
+if ! grep -qF "test $control ... ok" "$log" ||
+  ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
+  echo "Expected the cached-model control test to execute" >&2
+  exit 1
+fi
+executed=$((executed + 1))
+test "$executed" -eq 10

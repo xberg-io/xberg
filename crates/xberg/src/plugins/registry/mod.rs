@@ -127,6 +127,25 @@ pub(crate) fn inherit_test_ocr_backend<F: std::future::Future>(
     }
 }
 
+/// Runs `work` with an OCR registry that holds no backend, in this thread only.
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn without_test_ocr_backends<R>(work: impl FnOnce() -> R) -> R {
+    TEST_OCR_BACKEND_REGISTRY.sync_scope(Arc::new(RwLock::new(OcrBackendRegistry::new_empty())), work)
+}
+
+/// Carries the test registry of the calling task into `work`, which runs on another thread.
+#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
+pub(crate) fn carry_test_ocr_backend<R, W>(work: W) -> impl FnOnce() -> R + Send + 'static
+where
+    W: FnOnce() -> R + Send + 'static,
+{
+    let registry = TEST_OCR_BACKEND_REGISTRY.try_with(Arc::clone).ok();
+    move || match registry {
+        Some(registry) => TEST_OCR_BACKEND_REGISTRY.sync_scope(registry, work),
+        None => work(),
+    }
+}
+
 /// Get the global OCR backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_ocr_backend_registry() -> Arc<RwLock<OcrBackendRegistry>> {
