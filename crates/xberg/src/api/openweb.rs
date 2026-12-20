@@ -4,15 +4,31 @@
 //!
 //! - `PUT /process` — "External" engine: raw binary body, returns `{page_content, metadata}`
 //! - `POST /v1/convert/file` — "Docling" engine: multipart form-data, returns `{document: {md_content}, status}`
+//! - `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}`
+//!   — Docling Serve async convert flow used by Open WebUI v0.13.5+
 
-use axum::{Json, body::Bytes, extract::State, http::HeaderMap};
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
 use tower::Service;
 
 use crate::service::ExtractionRequest;
 
 use super::{
     error::{ApiError, MultipartApi},
-    types::{ApiState, DoclingCompatDocument, DoclingCompatResponse, OpenWebDocumentMetadata, OpenWebDocumentResponse},
+    handlers::{
+        JobAbortGuard, JobCapacity, queued_bytes_error, resolve_job_timeout_secs, settle_job, too_many_jobs_error,
+    },
+    types::{
+        ApiState, DoclingCompatDocument, DoclingCompatError, DoclingCompatResponse, DoclingTaskStatusResponse,
+        ErrorResponse, JobState, OpenWebDocumentMetadata, OpenWebDocumentResponse,
+    },
 };
 
 fn openweb_config(
@@ -138,6 +154,60 @@ pub(crate) async fn openweb_external_handler(
     }))
 }
 
+/// Parsed Docling convert request ready for extraction.
+struct PreparedDoclingRequest {
+    data: Bytes,
+    mime_type: String,
+    config: crate::core::config::ExtractionConfig,
+}
+
+/// Parse a Docling multipart request, resolve the file MIME type and merge its config.
+async fn prepare_docling_request(
+    state: &ApiState,
+    multipart: axum::extract::Multipart,
+) -> Result<PreparedDoclingRequest, ApiError> {
+    let DoclingFormParts { file_data, config_json } =
+        collect_docling_form_parts(multipart, &state.default_config).await?;
+
+    let (data, mime_type, filename) = file_data.ok_or_else(|| {
+        ApiError::validation(crate::error::XbergError::validation(
+            "No file provided. Upload a file with field name 'files'.",
+        ))
+    })?;
+
+    // Honor the server's user config as the base, then merge the per-request config —
+    // same capability as `/extract`.
+    let mut config = openweb_config(&state.default_config, config_json.as_deref())?;
+    if config.output_format == crate::core::config::OutputFormat::Plain {
+        config.output_format = crate::core::config::OutputFormat::Markdown;
+    }
+
+    let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
+    Ok(PreparedDoclingRequest {
+        data,
+        mime_type,
+        config,
+    })
+}
+
+fn docling_success(content: String) -> DoclingCompatResponse {
+    DoclingCompatResponse {
+        document: DoclingCompatDocument { md_content: content },
+        status: "success".to_string(),
+        errors: Vec::new(),
+    }
+}
+
+fn docling_failure(message: String) -> DoclingCompatResponse {
+    DoclingCompatResponse {
+        document: DoclingCompatDocument {
+            md_content: String::new(),
+        },
+        status: "failure".to_string(),
+        errors: vec![DoclingCompatError { error_message: message }],
+    }
+}
+
 /// OpenWebUI "Docling" engine handler (docling-serve compatible).
 ///
 /// POST /v1/convert/file
@@ -170,25 +240,10 @@ pub(crate) async fn openweb_docling_handler(
     permit: Option<axum::Extension<super::admission::AdmissionPermit>>,
     MultipartApi(multipart): MultipartApi,
 ) -> Result<Json<DoclingCompatResponse>, ApiError> {
-    let DoclingFormParts { file_data, config_json } =
-        collect_docling_form_parts(multipart, &state.default_config).await?;
-
-    let (data, mime_type, filename) = file_data.ok_or_else(|| {
-        ApiError::validation(crate::error::XbergError::validation(
-            "No file provided. Upload a file with field name 'files'.",
-        ))
-    })?;
-
-    // Honor the server's user config as the base, then merge the per-request config —
-    // same capability as `/extract`.
-    let mut config = openweb_config(&state.default_config, config_json.as_deref())?;
-    if config.output_format == crate::core::config::OutputFormat::Plain {
-        config.output_format = crate::core::config::OutputFormat::Markdown;
-    }
-
-    let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
+    let prepared = prepare_docling_request(&state, multipart).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-    let request = ExtractionRequest::bytes(data, mime_type, config).with_cancel(cancel_on_drop.token());
+    let request = ExtractionRequest::bytes(prepared.data, prepared.mime_type, prepared.config)
+        .with_cancel(cancel_on_drop.token());
     let mut svc = state
         .extraction_service
         .lock()
@@ -200,12 +255,227 @@ pub(crate) async fn openweb_docling_handler(
     .await??;
     cancel_on_drop.disarm();
 
-    Ok(Json(DoclingCompatResponse {
-        document: DoclingCompatDocument {
-            md_content: result.content,
-        },
-        status: "success".to_string(),
+    Ok(Json(docling_success(result.content)))
+}
+
+/// Docling-compatible async conversion handler.
+///
+/// POST /v1/convert/file/async
+///
+/// Accepts the same multipart form as `/v1/convert/file`, queues a conversion job and returns
+/// the Docling task id/status response immediately. Poll `GET /v1/status/poll/{task_id}` and
+/// fetch `GET /v1/result/{task_id}` when it succeeds.
+#[utoipa::path(
+    post,
+    path = "/v1/convert/file/async",
+    tag = "openweb",
+    request_body(content_type = "multipart/form-data"),
+    responses(
+        (status = 200, description = "Conversion task accepted", body = DoclingTaskStatusResponse),
+        (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
+        (status = 422, description = "Unprocessable entity - the document was refused by a security limit", body = crate::api::types::ErrorResponse),
+        (status = 429, description = "Too many active jobs or queued inputs at the byte limit", body = crate::api::types::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+    )
+)]
+#[cfg_attr(
+    feature = "otel",
+    tracing::instrument(name = "api.openweb_docling_async", skip(state, _capacity, multipart))
+)]
+pub(crate) async fn openweb_docling_async_handler(
+    State(state): State<ApiState>,
+    _capacity: JobCapacity,
+    MultipartApi(multipart): MultipartApi,
+) -> Result<Json<DoclingTaskStatusResponse>, ApiError> {
+    let prepared = prepare_docling_request(&state, multipart).await?;
+    let input_bytes = prepared.data.len();
+    let Some(reservation) = state.job_store.reserve_bytes(input_bytes) else {
+        return Err(queued_bytes_error());
+    };
+    // Created after the last fallible step: a rejected submission must not hold a slot.
+    let Some(job_id) = state.job_store.create_job() else {
+        return Err(too_many_jobs_error());
+    };
+    let cancel_token = state.job_store.cancellation_token(&job_id);
+    let guard = JobAbortGuard {
+        store: Arc::clone(&state.job_store),
+        job_id: job_id.clone(),
+        _input_bytes: reservation,
+    };
+    let extraction_service = Arc::clone(&state.extraction_service);
+    let job_timeout_secs = state.job_timeout_secs;
+    tokio::spawn(run_docling_extraction_job(
+        guard,
+        prepared,
+        cancel_token,
+        job_timeout_secs,
+        extraction_service,
+    ));
+
+    Ok(Json(DoclingTaskStatusResponse {
+        task_id: job_id,
+        task_type: "convert".to_string(),
+        task_status: "pending".to_string(),
+        task_position: None,
+        error_message: None,
     }))
+}
+
+/// Run one Docling async conversion job to its terminal state.
+async fn run_docling_extraction_job(
+    guard: JobAbortGuard,
+    prepared: PreparedDoclingRequest,
+    cancel_token: Option<crate::cancellation::CancellationToken>,
+    job_timeout_secs: u64,
+    extraction_service: Arc<
+        std::sync::Mutex<
+            tower::util::BoxCloneService<ExtractionRequest, crate::types::ExtractedDocument, crate::error::XbergError>,
+        >,
+    >,
+) {
+    let store = Arc::clone(&guard.store);
+    let job_id = guard.job_id.clone();
+    let Some(_slot) = store.acquire_execution_slot(&job_id).await else {
+        return;
+    };
+    store.set_running(&job_id, super::jobs::now_rfc3339());
+
+    let timeout_secs = resolve_job_timeout_secs(prepared.config.extraction_timeout_secs, job_timeout_secs);
+    let timeout_dur = Duration::from_secs(timeout_secs);
+    let mut request = ExtractionRequest::bytes(prepared.data, prepared.mime_type, prepared.config);
+    if let Some(token) = cancel_token.clone() {
+        request = request.with_cancel(token);
+    }
+    let mut svc = extraction_service
+        .lock()
+        .expect("extraction service lock poisoned")
+        .clone();
+    let extraction_fut = async move {
+        match svc.call(request).await {
+            Ok(document) => serde_json::to_value(docling_success(document.content))
+                .map_err(|error| format!("failed to serialize result: {error}")),
+            Err(error) => Err(ApiError::from(error).body.message),
+        }
+    };
+    settle_job(&store, &job_id, timeout_dur, cancel_token, extraction_fut).await;
+}
+
+fn task_not_found(task_id: &str) -> ApiError {
+    ApiError {
+        status: StatusCode::NOT_FOUND,
+        body: ErrorResponse {
+            error_type: "NotFoundError".to_string(),
+            message: format!("Task '{task_id}' not found or expired"),
+            traceback: None,
+            status_code: StatusCode::NOT_FOUND.as_u16(),
+        },
+    }
+}
+
+/// Docling-compatible task status polling handler.
+///
+/// GET /v1/status/poll/{task_id}
+#[utoipa::path(
+    get,
+    path = "/v1/status/poll/{task_id}",
+    tag = "openweb",
+    params(
+        ("task_id" = String, Path, description = "Task ID returned by POST /v1/convert/file/async"),
+    ),
+    responses(
+        (status = 200, description = "Conversion task status", body = DoclingTaskStatusResponse),
+        (status = 404, description = "Task not found or expired", body = crate::api::types::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+    )
+)]
+pub(crate) async fn openweb_docling_status_handler(
+    State(state): State<ApiState>,
+    Path(task_id): Path<String>,
+) -> Result<Json<DoclingTaskStatusResponse>, ApiError> {
+    let Some(snapshot) = state.job_store.get(&task_id) else {
+        return Err(task_not_found(&task_id));
+    };
+    let (task_status, error_message) = match snapshot.state {
+        JobState::Pending => ("pending", None),
+        JobState::Running => ("started", None),
+        JobState::Completed => ("success", None),
+        JobState::Failed => ("failure", snapshot.error.clone()),
+        JobState::Cancelled => (
+            "failure",
+            Some(
+                snapshot
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "conversion was cancelled".to_string()),
+            ),
+        ),
+    };
+    Ok(Json(DoclingTaskStatusResponse {
+        task_id: snapshot.job_id.clone(),
+        task_type: "convert".to_string(),
+        task_status: task_status.to_string(),
+        task_position: None,
+        error_message,
+    }))
+}
+
+/// Docling-compatible task result handler.
+///
+/// GET /v1/result/{task_id}
+#[utoipa::path(
+    get,
+    path = "/v1/result/{task_id}",
+    tag = "openweb",
+    params(
+        ("task_id" = String, Path, description = "Task ID returned by POST /v1/convert/file/async"),
+    ),
+    responses(
+        (status = 200, description = "Converted document result, with errors reported when status is failure", body = DoclingCompatResponse),
+        (status = 404, description = "Task not found, or its result is not ready", body = crate::api::types::ErrorResponse),
+        (status = 500, description = "Internal server error - a completed task has no stored result", body = crate::api::types::ErrorResponse),
+    )
+)]
+pub(crate) async fn openweb_docling_result_handler(
+    State(state): State<ApiState>,
+    Path(task_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let Some(snapshot) = state.job_store.get(&task_id) else {
+        return Err(task_not_found(&task_id));
+    };
+    match snapshot.state {
+        JobState::Pending | JobState::Running => Err(ApiError {
+            status: StatusCode::NOT_FOUND,
+            body: ErrorResponse {
+                error_type: "NotFoundError".to_string(),
+                message: "Task result not found. Please wait for a completion status.".to_string(),
+                traceback: None,
+                status_code: StatusCode::NOT_FOUND.as_u16(),
+            },
+        }),
+        JobState::Completed => {
+            let Some(result) = snapshot.result_json() else {
+                return Err(ApiError {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    body: ErrorResponse {
+                        error_type: "SerializationError".to_string(),
+                        message: "completed task has no stored result".to_string(),
+                        traceback: None,
+                        status_code: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                    },
+                });
+            };
+            Ok(([(header::CONTENT_TYPE, "application/json")], result.to_string()).into_response())
+        }
+        JobState::Failed | JobState::Cancelled => {
+            let fallback = if snapshot.state == JobState::Cancelled {
+                "conversion was cancelled"
+            } else {
+                "conversion failed"
+            };
+            let message = snapshot.error.clone().unwrap_or_else(|| fallback.to_string());
+            Ok((StatusCode::OK, Json(docling_failure(message))).into_response())
+        }
+    }
 }
 
 /// The two pieces a Docling-compatible multipart request can carry: the uploaded file

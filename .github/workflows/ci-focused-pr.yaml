@@ -160,7 +160,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages, pdf-regression-pages-ocr]
+        suite:
+          [
+            pdf-ocr,
+            office-pages,
+            api-jobs,
+            nli,
+            pdf-table-paint,
+            pdf-direct-rgb-budget,
+            pdf-regression-pages,
+            pdf-regression-pages-ocr,
+          ]
         # ~keep The public test documents a suite reads. A suite that names some gets the test_documents
         # submodule, because the fetch action reads test_documents/corpus.lock.json from it.
         include:
@@ -228,13 +238,13 @@ jobs:
           verify-linux-archive: "true"
 
       - name: Setup ONNX Runtime for PDF table paint tests
-        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-regression-pages-ocr'
+        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
         uses: ./.github/actions/setup-onnx-runtime
         with:
           verify-linux-archive: "true"
 
-      - name: Stage the layout models for the OCR regression pages
-        if: matrix.suite == 'pdf-regression-pages-ocr'
+      - name: Stage the layout models for the layout test suites
+        if: matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
         uses: ./.github/actions/setup-layout-models
 
       - name: Check that a partial or corrupt layout model cache fails the suite
@@ -242,7 +252,7 @@ jobs:
         run: bash scripts/ci/rust/test-verify-layout-models.sh
 
       - name: Install OCR build dependencies and pinned English data
-        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-regression-pages-ocr'
+        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
         shell: bash
         run: |
           sudo apt-get update

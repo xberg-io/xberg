@@ -1018,6 +1018,43 @@ mod tests {
         assert_eq!(images[0].data, png, "the returned image keeps its alpha");
     }
 
+    /// Issue #4716: a transparent picture whose colour channels carry content must reach the
+    /// backend as stored, not composited onto a new background.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn transparent_picture_with_content_reaches_ocr_as_stored() {
+        crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
+            .expect("register pixels OCR backend");
+        let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
+        let mut picture = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+        picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: test_support::PIXELS_BACKEND_NAME.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let images = vec![ExtractedImage {
+            data: Bytes::from(png.clone()),
+            format: Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let images = process_images_with_ocr(images, &config, &Default::default(), &mut Vec::new(), None)
+            .await
+            .expect("embedded-image OCR must succeed");
+
+        let read = images[0].ocr_result.as_ref().expect("OCR result");
+        assert_eq!(read.content, "[10, 20, 30, 40, 50, 60]");
+        assert_eq!(images[0].data, png, "the returned image is unchanged");
+    }
+
     /// Issue #3260: a PDF paints one image XObject on every page, and extraction yields one
     /// `ExtractedImage` per occurrence. Identical bytes must share one backend read, and every
     /// occurrence must still carry the result.

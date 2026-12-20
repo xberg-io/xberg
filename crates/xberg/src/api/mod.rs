@@ -17,6 +17,9 @@
 //! - `DELETE /cache/clear` - Clear all cached files
 //! - `PUT /process` - OpenWebUI "External" engine compatibility
 //! - `POST /v1/convert/file` - OpenWebUI "Docling" engine compatibility (docling-serve drop-in)
+//! - `POST /v1/convert/file/async` - Docling-compatible asynchronous conversion task submission
+//! - `GET /v1/status/poll/{task_id}` - Poll a Docling conversion task's status
+//! - `GET /v1/result/{task_id}` - Fetch a Docling conversion task's result
 //! - `GET /metrics` - Prometheus text-format extraction metrics (requires the `prometheus` feature)
 //!
 //! # Examples
@@ -110,6 +113,6 @@ pub use router::{create_router, create_router_with_auth, create_router_with_limi
 pub use startup::{serve, serve_default, serve_with_config, serve_with_config_and_limits, serve_with_server_config};
 pub use types::{
     ApiSizeLimits, ApiState, CacheClearResponse, CacheStatsResponse, DetectResponse, DoclingCompatDocument,
-    DoclingCompatResponse, ErrorResponse, HealthResponse, InfoResponse, ManifestEntryResponse, ManifestResponse,
-    OpenWebDocumentMetadata, OpenWebDocumentResponse, VersionResponse, WarmRequest, WarmResponse,
+    DoclingCompatError, DoclingCompatResponse, ErrorResponse, HealthResponse, InfoResponse, ManifestEntryResponse,
+    ManifestResponse, OpenWebDocumentMetadata, OpenWebDocumentResponse, VersionResponse, WarmRequest, WarmResponse,
 };

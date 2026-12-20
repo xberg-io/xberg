@@ -160,11 +160,15 @@ def _build_batch_convert_options(ocr_enabled: bool, ocr_language: str | None) ->
         "do_ocr": ocr_enabled,
         "abort_on_error": False,
     }
-    easyocr_langs = _tesseract_to_easyocr_langs(ocr_language) if ocr_enabled else []
-    if easyocr_langs:
-        # jobkit's ConvertDocumentsOptions forwards ocr_lang to the same EasyOCR engine
-        # as the single-file path; only set it when the fixture pins a language.
-        option_kwargs["ocr_lang"] = easyocr_langs
+    if ocr_enabled:
+        # jobkit defaults to the auto OCR preset, whose host-dependent engine selection is what
+        # returned empty content on OCR cohorts; pin EasyOCR like the single-file converter. ~keep
+        option_kwargs["ocr_preset"] = "easyocr"
+        easyocr_langs = _tesseract_to_easyocr_langs(ocr_language)
+        if easyocr_langs:
+            # jobkit's ConvertDocumentsOptions forwards ocr_lang to the same EasyOCR engine
+            # as the single-file path; only set it when the fixture pins a language.
+            option_kwargs["ocr_lang"] = easyocr_langs
     return ConvertDocumentsOptions(**option_kwargs)
 
 
