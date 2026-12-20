@@ -177,8 +177,17 @@ async fn a_single_outlined_caption_leaves_native_text_untouched() {
     assert!(!document.metadata.ocr_used);
 }
 
+/// The page paints the prose and the page number. The text layer holds a heading that the read lacks.
+/// The page keeps every prose line the read found and gains the heading once.
+fn assert_keeps_read_and_heading(document: &xberg::ExtractedDocument) {
+    assert!(PROSE.iter().all(|line| document.content.contains(line)));
+    assert!(document.content.contains("Page 7"));
+    assert_eq!(document.content.matches(HEADER).count(), 1);
+    assert!(document.metadata.ocr_used);
+}
+
 #[tokio::test]
-async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
+async fn an_ocr_read_that_loses_the_native_heading_keeps_the_read_and_gains_the_heading() {
     let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
     let page = pdf.get_pages()[&1];
     let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).expect("one content stream");
@@ -207,13 +216,14 @@ async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
     assert!(!forced.content.contains(HEADER));
     assert!(PROSE.iter().all(|line| forced.content.contains(line)));
 
+    // The page paints the five prose lines (the forced read above holds them), and only the text layer holds
+    // the heading. The read keeps the page and the heading follows it, so neither is lost. ~keep
     let automatic = read_with(&bytes, false, None, keep_white_text()).await;
-    assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
-    assert!(!automatic.metadata.ocr_used);
+    assert_keeps_read_and_heading(&automatic);
 }
 
 #[tokio::test]
-async fn a_hidden_heading_beside_white_margin_text_the_read_drops_keeps_the_native_page() {
+async fn a_hidden_heading_beside_white_margin_text_the_read_drops_gains_the_heading() {
     // The heading is drawn in render mode 3. A white copy of it sits in the same margin over no painted
     // content, so the read drops it. ~keep
     let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
@@ -241,8 +251,7 @@ async fn a_hidden_heading_beside_white_margin_text_the_read_drops_keeps_the_nati
     assert!(!forced.content.contains(HEADER));
 
     let automatic = read_with(&bytes, false, None, pdf_options).await;
-    assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
-    assert!(!automatic.metadata.ocr_used);
+    assert_keeps_read_and_heading(&automatic);
 }
 
 /// The five outlined rows painted `copies` times, cycling through three heights, between the same native stubs.
