@@ -22,6 +22,7 @@ const NO_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| false,
     tatr: |_, _| None,
     slanet: |_, _, _| None,
+    classifier: |_, _| None,
 };
 
 /// The preflight finds the model, but every later load fails.
@@ -29,6 +30,76 @@ const NO_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
 const LOADS_FAIL_AFTER_PREFLIGHT: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| true,
     ..NO_TABLE_MODELS
+};
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+static AUTO_CLASSIFIER_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+static AUTO_WIRELESS_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_wired_slanet(
+    variant: &str,
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::SlanetLease> {
+    (variant == "slanet_wired").then(crate::layout::test_slanet_lease)
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_loaded_slanet(
+    variant: &str,
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::SlanetLease> {
+    if variant == "slanet_wireless" {
+        AUTO_WIRELESS_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    (variant == "slanet_wired" || variant == "slanet_wireless").then(crate::layout::test_slanet_lease)
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_classifier(
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::TableClassifierLease> {
+    Some(crate::layout::test_table_classifier_lease())
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_counted_classifier(
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::TableClassifierLease> {
+    AUTO_CLASSIFIER_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(crate::layout::test_table_classifier_lease())
+}
+
+/// The wired model loads, but the classifier does not.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_MISSING_CLASSIFIER: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_wired_slanet,
+    classifier: |_, _| None,
+};
+
+/// The wired model and classifier load, but the wireless model does not.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_MISSING_WIRELESS: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_wired_slanet,
+    classifier: load_classifier,
+};
+
+/// Both the classifier and the wireless model load.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_LOADED: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_loaded_slanet,
+    classifier: load_counted_classifier,
 };
 
 #[cfg(feature = "layout-detection")]
@@ -165,6 +236,77 @@ async fn tables_read_without_their_model_are_not_cached() {
     assert!(!publishable(TableModel::Tatr, NO_TABLE_MODELS, false).await);
     assert!(!publishable(TableModel::Tatr, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
     assert!(!publishable(TableModel::SlanetWired, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
+}
+
+/// Runs the auto SLANeXT table pass and reports its `pdf_tables` warnings, table count and
+/// whether the outer result may be cached.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+async fn auto_table_run(loaders: TableModelLoaders) -> (Vec<String>, usize, bool) {
+    use crate::core::config::layout::TableModel;
+    use crate::core::extractor::cacheability;
+
+    cacheability::scope(async {
+        let (warnings, table_count) = tokio::task::spawn_blocking(cacheability::blocking(move || {
+            let document = table_hint_document_with(TableModel::SlanetAuto, LayoutHintClass::Table, loaders, true);
+            let warnings = table_warnings(&document).into_iter().map(str::to_owned).collect();
+            (warnings, document.tables.len())
+        }))
+        .await
+        .expect("the structure pass does not panic");
+        (warnings, table_count, cacheability::can_publish_outer_result())
+    })
+    .await
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_missing_classifier_warns_once_and_is_not_cached() {
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_CLASSIFIER).await;
+
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("table classifier"), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(
+        !cacheable,
+        "a missing table classifier must keep the result out of the cache"
+    );
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_missing_wireless_model_warns_once_and_is_not_cached() {
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_WIRELESS).await;
+
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("SLANeXT wireless"), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(
+        !cacheable,
+        "a missing wireless model must keep the result out of the cache"
+    );
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_with_both_models_loaded_warns_nothing_and_is_cached() {
+    use std::sync::atomic::Ordering;
+
+    AUTO_CLASSIFIER_LOADS.store(0, Ordering::SeqCst);
+    AUTO_WIRELESS_LOADS.store(0, Ordering::SeqCst);
+
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_LOADED).await;
+
+    assert!(warnings.is_empty(), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(cacheable, "loaded auto models must allow caching");
+    assert!(
+        AUTO_CLASSIFIER_LOADS.load(Ordering::SeqCst) >= 1,
+        "the classifier must load through TableModelLoaders"
+    );
+    assert!(
+        AUTO_WIRELESS_LOADS.load(Ordering::SeqCst) >= 1,
+        "the wireless model must load through TableModelLoaders"
+    );
 }
 
 /// Counts availability probes made by [`COUNTING_TABLE_MODELS`]; only `table_model_is_not_probed_without_table_pages`
