@@ -1967,6 +1967,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Point2D> dco_decode_list_point_2_d(dynamic raw);
 
   @protected
+  List<PolygonAnnotationPlacement> dco_decode_list_polygon_annotation_placement(
+    dynamic raw,
+  );
+
+  @protected
   List<PresentationHyperlink> dco_decode_list_presentation_hyperlink(
     dynamic raw,
   );
@@ -2869,6 +2874,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PolygonAnnotationInput dco_decode_polygon_annotation_input(dynamic raw);
+
+  @protected
+  PolygonAnnotationPlacement dco_decode_polygon_annotation_placement(
+    dynamic raw,
+  );
 
   @protected
   PostProcessorConfig dco_decode_post_processor_config(dynamic raw);
@@ -5329,6 +5339,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Point2D> sse_decode_list_point_2_d(SseDeserializer deserializer);
 
   @protected
+  List<PolygonAnnotationPlacement> sse_decode_list_polygon_annotation_placement(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PresentationHyperlink> sse_decode_list_presentation_hyperlink(
     SseDeserializer deserializer,
   );
@@ -6509,6 +6524,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PolygonAnnotationInput sse_decode_polygon_annotation_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PolygonAnnotationPlacement sse_decode_polygon_annotation_placement(
     SseDeserializer deserializer,
   );
 
@@ -9773,6 +9793,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_point_2_d(List<Point2D> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_polygon_annotation_placement(
+    List<PolygonAnnotationPlacement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_presentation_hyperlink(
     List<PresentationHyperlink> self,
     SseSerializer serializer,
@@ -11230,6 +11256,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_polygon_annotation_input(
     PolygonAnnotationInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_polygon_annotation_placement(
+    PolygonAnnotationPlacement self,
     SseSerializer serializer,
   );
 

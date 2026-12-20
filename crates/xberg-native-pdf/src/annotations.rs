@@ -16,6 +16,8 @@ use crate::annotation_types::{AnnotationFlags, AnnotationSubtype, WidgetFieldTyp
 use crate::document::PdfDocument;
 use crate::error::Result;
 use crate::object::{Object, decode_pdf_text_string};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
@@ -124,9 +126,13 @@ pub struct Annotation {
     ///
     /// This contains the complete original PDF dictionary, enabling faithful
     /// preservation of properties that aren't explicitly parsed (appearance streams,
-    /// popup references, vendor-specific extensions, etc.).
-    pub raw_dict: Option<std::collections::HashMap<String, crate::object::Object>>,
+    /// popup references, vendor-specific extensions, etc.). The dictionary is shared
+    /// between every read of the same page's annotations rather than deep-copied.
+    pub raw_dict: Option<Arc<HashMap<String, crate::object::Object>>>,
 }
+
+mod summary;
+pub(crate) use summary::{CachedAnnotation, PageAnnotationSummary};
 
 /// Link destination within a PDF document.
 ///
@@ -223,47 +229,21 @@ impl PdfDocument {
             annotations = tracing::field::Empty
         );
         let _entered = span.enter();
-        let page_ref = self.get_page_ref(page_index)?;
-        let page_obj = self.load_object_shared(page_ref)?;
+        let summary = self.page_annotation_summary(page_index)?;
+        let mut result = Vec::with_capacity(summary.entries().len());
 
-        let annots_holder;
-        let annots: &[Object] = match page_obj.as_dict().and_then(|dict| dict.get("Annots")) {
-            Some(Object::Array(arr)) => arr,
-            Some(Object::Reference(annot_ref)) => {
-                annots_holder = self.load_object_shared(*annot_ref)?;
-                match annots_holder.as_array() {
-                    Some(arr) => arr,
-                    None => return Ok(Vec::new()),
-                }
-            }
-            _ => return Ok(Vec::new()),
-        };
-
-        let mut result = Vec::new();
-
-        for annot_obj in annots {
-            let annot_ref = match annot_obj {
-                Object::Reference(r) => *r,
-                _ => continue,
-            };
-
-            if let Ok(annotation) = self.parse_annotation(annot_ref) {
-                result.push(annotation);
-            }
+        for entry in summary.entries() {
+            let annotation = entry.parsed().get_or_init(|| self.parse_annotation_dict(entry));
+            result.push(annotation.clone());
         }
 
         span.record("annotations", result.len());
         Ok(result)
     }
 
-    /// Parse a single annotation object.
-    fn parse_annotation(&self, annot_ref: crate::object::ObjectRef) -> Result<Annotation> {
-        let annot_obj = self.load_object_shared(annot_ref)?;
-
-        let dict = annot_obj
-            .as_dict()
-            .ok_or_else(|| crate::error::Error::InvalidPdf("Annotation is not a dictionary".to_string()))?;
-
+    /// Parse one cached annotation dictionary into the public shape.
+    fn parse_annotation_dict(&self, entry: &CachedAnnotation) -> Annotation {
+        let dict = entry.dict();
         let f = Self::parse_flat_annotation_fields(dict);
         let quad_points = if f.subtype_enum.is_text_markup() {
             Self::parse_quad_points(dict.get("QuadPoints"))
@@ -292,7 +272,7 @@ impl PdfDocument {
         };
         let measure = Self::parse_measure_dictionary(dict.get("Measure"));
 
-        Ok(Annotation {
+        Annotation {
             annotation_type: f.annotation_type,
             subtype: f.subtype,
             subtype_enum: f.subtype_enum,
@@ -320,8 +300,8 @@ impl PdfDocument {
             vertices,
             ink_list,
             measure,
-            raw_dict: Some(dict.clone()),
-        })
+            raw_dict: Some(entry.raw_dict()),
+        }
     }
 
     fn parse_link_destination_and_action(
