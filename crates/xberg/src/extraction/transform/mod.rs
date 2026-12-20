@@ -686,7 +686,6 @@ mod tests {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
 
         let mut page = page_content_for_test(1, "Some text", None);

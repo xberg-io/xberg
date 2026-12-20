@@ -1003,10 +1003,6 @@ async fn run_pipeline_impl(
         apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
     }
 
-    if let Some(ref image_cfg) = config.images {
-        apply_data_base64_pass(&mut result, image_cfg);
-    }
-
     if let Some(snapshot) = &processor_stages {
         execute_processor_stages(
             &mut result,
@@ -1361,10 +1357,6 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
         apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
     }
 
-    if let Some(ref image_cfg) = config.images {
-        apply_data_base64_pass(&mut result, image_cfg);
-    }
-
     execute_language_detection(&mut result, config)?;
     execute_token_reduction(&mut result, config)?;
 
@@ -1566,21 +1558,6 @@ fn apply_output_format_pass_with_security_limits(
                 });
             }
         }
-    }
-}
-
-/// Populate `ExtractedImage::data_base64` when the caller opts in via
-/// `ImageExtractionConfig::include_data_base64`.
-fn apply_data_base64_pass(
-    result: &mut ExtractedDocument,
-    config: &crate::core::config::extraction::ImageExtractionConfig,
-) {
-    if !config.include_data_base64 {
-        return;
-    }
-    use base64::Engine as _;
-    for image in result.images.iter_mut().flatten() {
-        image.data_base64 = Some(base64::engine::general_purpose::STANDARD.encode(&image.data));
     }
 }
 

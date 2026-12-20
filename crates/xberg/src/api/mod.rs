@@ -67,9 +67,9 @@
 //!      -F 'config={"ocr":{"language":"eng"}}' \
 //!      http://localhost:8000/extract
 //!
-//! # Return only Base64 image data, omitting raw byte arrays
+//! # Omit Base64 image data and return metadata only
 //! curl -F "files=@document.pdf" -F 'include_image_data=false' \
-//!      -F 'config={"images":{"extract_images":true,"include_data_base64":true}}' \
+//!      -F 'config={"images":{"extract_images":true}}' \
 //!      http://localhost:8000/extract
 //!
 //! # Health check

@@ -531,8 +531,7 @@ impl UrlExtractionConfig {
 }
 
 /// Image extraction configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ImageExtractionConfig {
     /// Extract images from documents
     #[serde(default = "default_true")]
@@ -637,15 +636,6 @@ pub struct ImageExtractionConfig {
     #[cfg(feature = "svg")]
     #[serde(default)]
     pub svg: SvgOptions,
-
-    /// When `true`, populate `ExtractedImage::data_base64` with a Base64-encoded
-    /// copy of the raw image bytes.
-    ///
-    /// Useful for JSON-only clients that cannot efficiently parse the default
-    /// integer-array serialization of `data`. Defaults to `false`; enabling it
-    /// doubles the in-memory image representation for the duration of the response.
-    #[serde(default)]
-    pub include_data_base64: bool,
 }
 
 /// Token reduction configuration.
@@ -697,7 +687,6 @@ impl Default for ImageExtractionConfig {
             output_format: ImageOutputFormat::Native,
             #[cfg(feature = "svg")]
             svg: SvgOptions::default(),
-            include_data_base64: false,
         }
     }
 }
@@ -880,6 +869,17 @@ mod tests {
     fn test_image_extraction_config_empty_json_gives_native_output_format() {
         let cfg: ImageExtractionConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(cfg.output_format, ImageOutputFormat::Native);
+    }
+
+    #[test]
+    fn test_image_extraction_config_ignores_removed_include_data_base64_key() {
+        let cfg: ImageExtractionConfig =
+            serde_json::from_str(r#"{"extract_images":true,"include_data_base64":true,"run_ocr_on_images":false}"#)
+                .unwrap();
+        assert!(cfg.extract_images);
+        assert!(!cfg.run_ocr_on_images);
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("include_data_base64").is_none(), "{json}");
     }
 
     #[test]

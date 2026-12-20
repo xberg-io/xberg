@@ -325,7 +325,6 @@ fn test_push_image() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     };
     b.push_image(Some("A photo"), image, Some(1), None);
     let doc = b.build();
@@ -705,7 +704,6 @@ fn stub_image(index: u32) -> ExtractedImage {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     }
 }
 

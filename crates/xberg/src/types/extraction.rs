@@ -850,7 +850,11 @@ pub enum ImageKind {
 pub struct ExtractedImage {
     /// Raw image data (PNG, JPEG, WebP, etc. bytes).
     /// Uses `bytes::Bytes` for cheap cloning of large buffers.
-    #[cfg_attr(feature = "api", schema(value_type = Vec<u8>, format = "binary", required = false))]
+    ///
+    /// In JSON this is a standard padded Base64 string. Deserialization also accepts
+    /// the 1.x integer-array shape.
+    #[serde(with = "super::serde_helpers::base64_bytes")]
+    #[cfg_attr(feature = "api", schema(value_type = String, format = "byte", required = false))]
     pub data: Bytes,
 
     /// Image format (e.g., "jpeg", "png", "webp")
@@ -941,11 +945,6 @@ pub struct ExtractedImage {
     /// `Some(vec![])` when detection ran but found nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qr_codes: Option<Vec<super::qr::QrCode>>,
-
-    /// Base64-encoded copy of `data`; populated when `ImageExtractionConfig::include_data_base64`
-    /// is `true`. Omitted from JSON by default; use instead of `data` in JSON-only clients.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data_base64: Option<String>,
 }
 
 /// Result-shape selection for extraction results.

@@ -1480,7 +1480,6 @@ impl SyncExtractor for HtmlExtractor {
                     cluster_id: None,
                     caption: None,
                     qr_codes: None,
-                    data_base64: None,
                 };
                 let description = extracted.description.clone();
                 let image_index = doc.push_image(extracted);

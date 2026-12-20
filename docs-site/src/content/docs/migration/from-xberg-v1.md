@@ -18,6 +18,7 @@ you use.
 | [ODT and ODP images](#odt-and-odp-image-bytes) | Code that reads image bytes from ODT or ODP files | `data` is empty unless image data was requested |
 | [Structured formats](#structured-formats-no-longer-repeat-the-document) | Code that reads `flattened_fields` or per-path keys | The metadata keys are gone |
 | [Keyword limits](#keyword-extraction-limits) | Keyword extraction from more than 4 MiB of text | Keywords are scored from a sample |
+| [Image bytes in JSON](#image-bytes-in-json) | JSON clients that read `images[].data` as an integer array or use `data_base64` | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed |
 | [Table header rows](#tables) | PDF tables with ruled lines and no header row | Markdown has an empty header row |
 
 ### Removed OCR keys are ignored in some bindings
@@ -58,7 +59,7 @@ or made optional moved the arguments after them:
 | --- | --- |
 | `ExtractionConfig` | `forceOcr`, `ocrStrategy`, `disableOcr` (positions 4 to 6) became one `ocrMode` (position 4), and the later `forceOcrPages` is gone |
 | `FileExtractionConfig` (WebAssembly only) | The four OCR arguments became one `ocrMode` (position 4) |
-| `ImageExtractionConfig` | `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi` and `maxDpi` moved behind `includeDataBase64`, in front of `maxImagesPerPage` |
+| `ImageExtractionConfig` | `includeDataBase64` is removed, so `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi`, `maxDpi` and `maxImagesPerPage` move one position earlier |
 | `PdfConfig` | `annotationsInContent` was added after `keepWhiteText`, so `passwords` and everything after it move by one |
 | `Table` | `hasHeader` and `cellAnnotations` were added after `cellStyles`, so `boundingBox`, `tableId` and `columns` move by two |
 | `OcrConfig`, `OcrPipelineStage` (PHP) | `paddleOcrConfig` is gone, so the optional arguments after it move by one |
@@ -306,6 +307,27 @@ links name the path inside the package (`Pictures/<file>`).
 ```json
 { "images": { "extract_images": true } }
 ```
+
+## Image bytes in JSON
+
+`ExtractedImage.data` serializes as a standard padded Base64 string in JSON, and the deserializer still accepts
+the 1.x integer-array shape for `data`. `ExtractedImage.data_base64` is removed, as is
+`ImageExtractionConfig.include_data_base64`: every extracted image carries its bytes in `data`, serialized as Base64
+when the result is JSON. Rust code and the bindings keep `data` as bytes.
+
+**Before:**
+
+```json
+{ "data": [251, 255], "data_base64": "+/8=", "format": "png" }
+```
+
+**After:**
+
+```json
+{ "data": "+/8=", "format": "png" }
+```
+
+A 1.x config file that still sets `images.include_data_base64` is read with the key ignored.
 
 ## Structured formats no longer repeat the document
 

@@ -814,8 +814,8 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
 /// Multipart form data accepts:
 /// - `files`: One or more files to extract
 /// - `config` (optional): JSON extraction configuration (overrides server defaults)
-/// - `include_image_data` (optional): Include raw image bytes (default `true`). Set to `false`
-///   to omit `images[].data`; `config.images.include_data_base64` independently controls Base64.
+/// - `include_image_data` (optional): Include image bytes as Base64 in `images[].data` (default `true`).
+///   Set to `false` to omit `images[].data`.
 /// - `format` (optional): Wire format for the response (`json` or `toon`, default: `json`).
 ///   Alternatively, set the `Accept: application/toon` header.
 ///
@@ -1443,8 +1443,8 @@ pub(crate) struct DisallowLocalUriInputs;
 /// Multipart form data accepts:
 /// - `files`: One or more files to extract
 /// - `config` (optional): JSON extraction configuration
-/// - `include_image_data` (optional): Include raw image bytes (default `true`); omission
-///   applies to the completed job result and retains metadata and optional `data_base64`.
+/// - `include_image_data` (optional): Include image bytes as Base64 in `images[].data` (default `true`);
+///   omission applies to the completed job result and retains metadata.
 ///
 /// Returns immediately with a job ID. Poll `GET /jobs/{job_id}` for status.
 ///

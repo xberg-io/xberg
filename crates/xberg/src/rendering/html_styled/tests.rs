@@ -285,7 +285,6 @@ fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocumen
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     });
     doc.push_element(crate::types::internal::InternalElement::text(
         crate::types::internal::ElementKind::Image { image_index: idx },
