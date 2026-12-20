@@ -66,6 +66,30 @@ fn config() -> ExtractionConfig {
     }
 }
 
+/// The backend as the one stage of an OCR pipeline, as the default macOS build reads a page.
+fn pipeline_config() -> ExtractionConfig {
+    use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
+    let mut config = config();
+    if let Some(ocr) = config.ocr.as_mut() {
+        ocr.pipeline = Some(OcrPipelineConfig {
+            stages: vec![OcrPipelineStage {
+                backend: BAND.to_owned(),
+                priority: 100,
+                language: None,
+                tesseract_config: None,
+                paddle_ocr_settings: None,
+                vlm_config: None,
+                backend_options: None,
+            }],
+            quality_thresholds: crate::core::config::OcrQualityThresholds {
+                pipeline_min_quality: 0.0,
+                ..Default::default()
+            },
+        });
+    }
+    config
+}
+
 fn words_of(text: &str, word: &str) -> usize {
     text.to_lowercase().matches(word).count()
 }
@@ -80,15 +104,17 @@ async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
 
 /// The selected-page route of a page whose native text is `native` and whose OCR read starts with `rows`.
 async fn selected_page_read(native: &str, rows: &'static str, band_kept: &[u32]) -> String {
-    selected_page_with(Arc::new(BandBackend(rows)), &PAGE_BYTES, native, band_kept).await
+    selected_page_with(Arc::new(BandBackend(rows)), &PAGE_BYTES, native, band_kept, &config()).await
 }
 
-/// The selected-page route of page 1 of `page`, read by `backend`, whose native text is `native`.
+/// The selected-page route of page 1 of `page`, read by `backend` under `config`, whose native text is
+/// `native`.
 async fn selected_page_with(
     backend: Arc<dyn OcrBackend>,
     page: &bytes::Bytes,
     native: &str,
     band_kept: &[u32],
+    config: &ExtractionConfig,
 ) -> String {
     register_ocr_backend(backend).unwrap();
     let _guard = BackendGuard;
@@ -115,7 +141,7 @@ async fn selected_page_with(
             raster_dpis: None,
         },
         page,
-        &config(),
+        config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
         MixedLayoutInputs::Resolve(None),
@@ -429,7 +455,24 @@ fn the_macos_header_line_of_the_scan_is_a_redrawn_row_and_its_body_line_is_not()
 #[tokio::test]
 #[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_page_route() {
-    let text = selected_page_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, &[1]).await;
+    let text = selected_page_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, &[1], &config()).await;
+    assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
+    assert_eq!(words_of(&text, "sample page"), 1, "the OCR row left: {text:?}");
+    assert!(text.contains("committee reviewed"), "{text:?}");
+}
+
+/// The default macOS build reads each page through an OCR pipeline, whose page reads take their own hints.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_reads_the_selected_page() {
+    let text = selected_page_with(
+        Arc::new(MacosBackend),
+        &SCAN_BYTES,
+        SCAN_HEADER,
+        &[1],
+        &pipeline_config(),
+    )
+    .await;
     assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
     assert_eq!(words_of(&text, "sample page"), 1, "the OCR row left: {text:?}");
     assert!(text.contains("committee reviewed"), "{text:?}");

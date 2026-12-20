@@ -1924,6 +1924,7 @@ impl<'a> MixedOcrContext<'a> {
                 .single_native_type0_page
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
+            band_kept: self.pages.band_kept.to_vec(),
             ..Default::default()
         }
     }
@@ -3274,6 +3275,7 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
+                band_kept: self.pages.band_kept.to_vec(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -6721,7 +6723,8 @@ pub(crate) struct PageOcrHints {
     /// has chosen its output, a page whose OCR text is judged recognition noise gets its layer
     /// first.
     pub(crate) native_page_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
-    /// The margin-only pages of a whole-document run: the OCR read of each keeps its native band lines.
+    /// The margin-only pages: the OCR read of each keeps its native band lines, and a page read records
+    /// which of its rows redraw the text layer.
     pub(crate) band_kept: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
