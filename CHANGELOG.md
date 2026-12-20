@@ -284,6 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a scanned PDF page's default fast-model read is followed by a second read with no binarization and a contrast stretch, and the words only that read finds are added to the default read by word box and reading order. The best model, an explicit preprocessing policy and non-scan pages are unchanged (#4043).
 - **ocr:** a PDF whose whole-document OCR read returns no text on every page keeps its native text instead of returning empty content, so the #3697 regression page reads `beta alpha` on the OCR and layout route as on the native route (#4487).
 - **pdf:** embedded files of a user-password PDF are extracted when `pdf_options.passwords` holds its password. The attachment scan loads the document through lopdf with the configured passwords tried in order after the empty password, instead of reading the encrypted attachment streams as empty (#4551).
 - **pdf:** a turned heading whose words are the digits of a cell's printed value inside the table box (such as `242 St` beside `2:42`) is kept, because printed words compare the marks between two digits; a duplicate of the cell's own printed word still drops (#4552).

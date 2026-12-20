@@ -2738,6 +2738,12 @@ mod image_split_line_retry;
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
+#[path = "image_unbinarized_retry.rs"]
+mod image_unbinarized_retry;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
 #[path = "image_value_column_retry.rs"]
 mod image_value_column_retry;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
@@ -2901,11 +2907,25 @@ async fn process_whole_image_ocr(
     if !whole_page_raster && !rtl_retry {
         // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
         let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
-            image_value_column_retry::retry(backend, image_bytes, effective_config.as_ref(), cancel_token, primary)
-                .await?
+            image_value_column_retry::retry(
+                backend,
+                std::sync::Arc::clone(&image_bytes),
+                effective_config.as_ref(),
+                cancel_token,
+                primary,
+            )
+            .await?
         } else {
             primary
         };
+        let primary = Box::pin(image_unbinarized_retry::retry(
+            backend,
+            crate::plugins::shared_image_bytes(&image_bytes),
+            effective_config.as_ref(),
+            cancel_token,
+            primary,
+        ))
+        .await?;
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
 
@@ -2913,11 +2933,19 @@ async fn process_whole_image_ocr(
     if !rtl_retry && !standard_retry {
         let primary = retry_split_sparse_lines(
             backend,
-            image_bytes,
+            std::sync::Arc::clone(&image_bytes),
             (original_config, effective_config.as_ref()),
             cancel_token,
             primary,
         )
+        .await?;
+        let primary = Box::pin(image_unbinarized_retry::retry(
+            backend,
+            crate::plugins::shared_image_bytes(&image_bytes),
+            effective_config.as_ref(),
+            cancel_token,
+            primary,
+        ))
         .await?;
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
@@ -2940,6 +2968,14 @@ async fn process_whole_image_ocr(
                 return Err(crate::XbergError::Cancelled);
             }
             tracing::debug!("sparse whole-image OCR fallback skipped: its JPEG cannot be prepared within the limits");
+            let primary = Box::pin(image_unbinarized_retry::retry(
+                backend,
+                crate::plugins::shared_image_bytes(&image_bytes),
+                effective_config.as_ref(),
+                cancel_token,
+                primary,
+            ))
+            .await?;
             return Ok(apply_rtl_capture_public_policy(original_config, primary));
         }
         Some(tesseract) => {
@@ -2957,25 +2993,58 @@ async fn process_whole_image_ocr(
         Err(error @ crate::XbergError::Cancelled) => return Err(error),
         Err(error) => {
             tracing::warn!(%error, "sparse whole-image OCR fallback failed");
+            let primary = Box::pin(image_unbinarized_retry::retry(
+                backend,
+                crate::plugins::shared_image_bytes(&image_bytes),
+                effective_config.as_ref(),
+                cancel_token,
+                primary,
+            ))
+            .await?;
             return Ok(apply_rtl_capture_public_policy(original_config, primary));
         }
     };
     if rtl_retry {
-        return select_rtl_retry_result(
+        let selected = select_rtl_retry_result(
             backend,
-            image_bytes,
+            std::sync::Arc::clone(&image_bytes),
             (original_config, &fallback_config),
             primary,
             fallback,
             cancel_token,
         )
-        .await;
+        .await?;
+        let selected = Box::pin(image_unbinarized_retry::retry(
+            backend,
+            crate::plugins::shared_image_bytes(&image_bytes),
+            effective_config.as_ref(),
+            cancel_token,
+            selected,
+        ))
+        .await?;
+        return Ok(apply_rtl_capture_public_policy(original_config, selected));
     }
     if !should_select_sparse_fallback(&primary, &fallback) {
+        let primary = Box::pin(image_unbinarized_retry::retry(
+            backend,
+            crate::plugins::shared_image_bytes(&image_bytes),
+            effective_config.as_ref(),
+            cancel_token,
+            primary,
+        ))
+        .await?;
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
     let mut selected = fallback;
     merge_primary_warnings_into_selected(&primary, &mut selected);
+    let selected = Box::pin(image_unbinarized_retry::retry(
+        backend,
+        crate::plugins::shared_image_bytes(&image_bytes),
+        effective_config.as_ref(),
+        cancel_token,
+        selected,
+    ))
+    .await?;
     Ok(apply_rtl_capture_public_policy(original_config, selected))
 }
 
