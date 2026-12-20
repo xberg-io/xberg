@@ -2171,6 +2171,14 @@ class StepOutcomeTests(Base):
         assert "only 1 of 2 shards wrote findings" in body, body
         assert "did not build" not in body, body
 
+    def test_should_say_the_tests_of_the_word_check_failed_and_link_the_run(self) -> None:
+        outcomes = ("--build-outcome", "success", "--read-outcome", "skipped", "--test-outcome", "failure")
+        self.ok(extra=("--expect", "2", *outcomes))
+        body = self.run_issue_body()
+        assert f"the tests of the word check failed, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+        assert "documents were not read" not in body, body
+
     def test_should_file_a_lost_word_when_the_build_passed_and_the_read_failed(self) -> None:
         self.ok(part(docs(3)), extra=("--build-outcome", "success", "--read-outcome", "failure"))
         assert self.by_title(RUN_TITLE) == []

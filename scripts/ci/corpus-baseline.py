@@ -5,7 +5,7 @@
                          [--ledger F] [--jobs N] [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
   corpus-baseline.py merge --out DIR --commit SHA PART...
   corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N]
-                            [--build-outcome O] [--read-outcome O] DIR...
+                            [--build-outcome O] [--read-outcome O] [--test-outcome O] DIR...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
 characters, no case folding. `run` reads the documents and writes their word lists to `--out`: `manifest.tsv`
@@ -1653,9 +1653,11 @@ def cmd_report(a: argparse.Namespace) -> int:
     failures = [f["text"] for d in data for f in d["run"]]
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
-        # The workflow reports how the build step and the read step ended. A job that stopped before it read one
-        # document wrote no findings, and the count of shards would hide the step that failed. ~keep
-        if a.build_outcome == "failure":
+        # The workflow reports how the test job, the build step and the read step ended. A run that stopped before
+        # it read one document wrote no findings, and the count of shards would hide the step that failed. ~keep
+        if a.test_outcome == "failure":
+            failures.append(f"the tests of the word check failed, see {a.run_url}")
+        elif a.build_outcome == "failure":
             failures.append(f"the CLI did not build, see {a.run_url}")
         elif a.read_outcome in ("skipped", "cancelled") and not data:
             failures.append(f"the documents were not read, see {a.run_url}")
@@ -1707,6 +1709,7 @@ def parser() -> argparse.ArgumentParser:
     outcomes = "success, failure, skipped or cancelled"
     r.add_argument("--build-outcome", default="", help=f"how the step that builds the CLI ended: {outcomes}")
     r.add_argument("--read-outcome", default="", help=f"how the step that reads the documents ended: {outcomes}")
+    r.add_argument("--test-outcome", default="", help=f"how the job that tests the word check ended: {outcomes}")
     r.add_argument("parts", nargs="*", type=Path, help="the folders that hold findings.json")
     return ap
 

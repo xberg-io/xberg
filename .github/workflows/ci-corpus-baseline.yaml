@@ -258,9 +258,9 @@ jobs:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
-      (needs.check.result == 'success' || needs.check.result == 'failure' ||
+      (needs.check.result == 'success' || needs.check.result == 'failure' || needs.test.result == 'failure' ||
       needs.build-cli.outputs.build == 'failure') }}
-    needs: [build-cli, check]
+    needs: [test, build-cli, check]
     name: File the word regressions
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -291,8 +291,10 @@ jobs:
           REBASELINE: ${{ inputs.rebaseline }}
           BUILD_OUTCOME: ${{ needs.build-cli.outputs.build }}
           READ_OUTCOME: ${{ needs.check.result }}
+          TEST_OUTCOME: ${{ needs.test.result }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --expect 2 parts/*
+            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --test-outcome "$TEST_OUTCOME" \
+            --expect 2 parts/*

@@ -79,6 +79,7 @@ def report_job_violations(
     gate: str | None = None,
     manual: str | None = None,
     extra_needs: tuple[str, ...] = (),
+    tested: bool = False,
 ) -> list[str]:
     """Keep the report job to its permissions, its one trigger on main, its queue and the token of the workflow.
 
@@ -116,6 +117,12 @@ def report_job_violations(
         violations.append(f"{name}: the report receives how the build step and the read step ended")
     elif not all(runs[0].get("env", {}).get(key) for key in ("BUILD_OUTCOME", "READ_OUTCOME")):
         violations.append(f"{name}: the report takes both outcomes from the jobs that ran the steps")
+    elif tested and (
+        '--test-outcome "$TEST_OUTCOME"' not in runs[0]["run"] or not runs[0].get("env", {}).get("TEST_OUTCOME")
+    ):
+        violations.append(f"{name}: the report receives how the test job of the word check ended")
+    if tested and "needs.test.result == 'failure'" not in condition:
+        violations.append(f"{name}: the report must run after a failed test job, which skips the check")
     if gate and gate not in condition:
         violations.append(f"{name}: the report runs only when the word check selected documents")
     downloads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
@@ -363,6 +370,19 @@ def drop_the_outcome_flags(job: str) -> Callable[[dict], None]:
     return edit_step(job, "--expect", strip)
 
 
+def report_without_the_test_outcome(workflow: dict) -> None:
+    job = workflow["jobs"][NIGHTLY_REPORT_JOB]
+    job["if"] = job["if"].replace("needs.test.result == 'failure' ||", "")
+    job["needs"].remove("test")
+
+
+def drop_the_test_outcome_flag(workflow: dict) -> None:
+    def strip(step: dict) -> None:
+        step["run"] = step["run"].replace(' --test-outcome "$TEST_OUTCOME"', "")
+
+    edit_step("report", "--expect", strip)(workflow)
+
+
 def report_without_the_selection_gate(workflow: dict) -> None:
     job = workflow["jobs"]["corpus-report"]
     job["if"] = job["if"].replace(" && needs.corpus-words.outputs.run == 'true'", "")
@@ -442,7 +462,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
             event="schedule",
             shards=shards,
             manual=COMPLETE_MANUAL_RUN,
-            extra_needs=("build-cli",),
+            extra_needs=("test", "build-cli"),
+            tested=True,
         )
     )
     build = workflow["jobs"].get("build-cli") or {}
@@ -853,6 +874,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             require_a_reference,
             lambda workflow: workflow["jobs"]["build-cli"].pop("outputs"),
             drop_the_outcome_flags("report"),
+            report_without_the_test_outcome,
+            drop_the_test_outcome_flag,
         ]:
             with self.subTest(change=change.__name__):
                 assert corpus_baseline_violations(mutated(change))

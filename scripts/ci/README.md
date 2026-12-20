@@ -138,7 +138,7 @@ reporter. The tests in `test_corpus_report_flow.py` check it.
 
 #### A run that wrote no findings
 
-The workflow passes `--build-outcome` and `--read-outcome` to `report`. If the build step failed, the run issue says "the CLI did not build" and links the run. If the read step did not start, it says the documents were not read. Otherwise a missing findings file is a lost shard, and the issue counts the shards. A lost word still fails the read step and still reaches the report.
+The workflow passes `--build-outcome` and `--read-outcome` to `report`. The nightly workflow also passes `--test-outcome`. If the test job of the nightly run failed, the check never starts, and the run issue says "the tests of the word check failed" and links the run. If the build step failed, the run issue says "the CLI did not build" and links the run. If the read step did not start, it says the documents were not read. Otherwise a missing findings file is a lost shard, and the issue counts the shards. A lost word still fails the read step and still reaches the report.
 
 #### Issue body
 
