@@ -1126,7 +1126,8 @@ def rejected_contract(message: str) -> Iterator[None]:
     try:
         yield
     except AssertionError as error:
-        if str(error) != message:
+        # pytest's assertion rewriting appends the failed expression after the message; the plain runner does not.
+        if str(error).split("\n", 1)[0] != message:
             raise
     else:
         raise AssertionError(f"expected rejection: {message}")
