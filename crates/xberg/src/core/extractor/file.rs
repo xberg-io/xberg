@@ -398,7 +398,6 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
         .is_some_and(crate::cancellation::CancellationToken::result_is_partial);
     if super::cacheability::can_publish_outer_result()
         && !stopped_early
-        && !has_tokenizer_failure_warning(&result)
         && lifecycle_generations_before == lifecycle_generations_after
         && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
         && super::cacheability::can_publish_outer_result()
@@ -431,28 +430,6 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
     }
 
     Ok(result)
-}
-
-/// A result chunked while a tokenizer backend failed is degraded, and so is one whose archive
-/// entries or attachments were; a healed backend must re-extract it. ~keep
-pub(crate) fn has_tokenizer_failure_warning(result: &ExtractedDocument) -> bool {
-    #[cfg(feature = "chunking")]
-    {
-        result
-            .processing_warnings
-            .iter()
-            .any(crate::chunking::is_tokenizer_failure_warning)
-            || result
-                .children
-                .iter()
-                .flatten()
-                .any(|child| has_tokenizer_failure_warning(&child.result))
-    }
-    #[cfg(not(feature = "chunking"))]
-    {
-        let _ = result;
-        false
-    }
 }
 
 fn publish_file_cache_when_validated(write: impl FnOnce() + Send + 'static) {
@@ -2471,45 +2448,5 @@ mod issue_217_fallback_tests {
         async fn a_token_reused_after_a_partial_bytes_result_starts_unstopped() {
             assert_reused_token_starts_unstopped(Route::Bytes).await;
         }
-    }
-}
-
-#[cfg(all(test, feature = "chunking-tokenizers"))]
-mod tokenizer_failure_warning_tests {
-    use super::has_tokenizer_failure_warning;
-    use crate::types::{ArchiveEntry, ExtractedDocument, ProcessingWarning};
-    use std::borrow::Cow;
-
-    fn failed() -> ExtractedDocument {
-        ExtractedDocument {
-            processing_warnings: vec![ProcessingWarning {
-                source: Cow::Borrowed("chunking"),
-                message: Cow::Borrowed("tokenizer backend 'b' reported zero tokens for non-empty text"),
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn entry(result: ExtractedDocument) -> ArchiveEntry {
-        ArchiveEntry {
-            path: "entry.txt".to_string(),
-            mime_type: "text/plain".to_string(),
-            result: Box::new(result),
-        }
-    }
-
-    #[test]
-    fn a_failure_inside_a_nested_entry_marks_the_parent_degraded() {
-        let middle = ExtractedDocument {
-            children: Some(vec![entry(failed())]),
-            ..Default::default()
-        };
-        let parent = ExtractedDocument {
-            children: Some(vec![entry(ExtractedDocument::default()), entry(middle)]),
-            ..Default::default()
-        };
-
-        assert!(has_tokenizer_failure_warning(&parent));
-        assert!(!has_tokenizer_failure_warning(&ExtractedDocument::default()));
     }
 }
