@@ -1796,7 +1796,7 @@ fn build_comrak_ast_with_table_mode<'a>(
             }
 
             ElementKind::Paragraph => {
-                if elem_text.is_empty() && elem_annotations.is_empty() {
+                if elem_text.is_empty() && !super::common::has_inline_markup(elem_annotations) {
                     tracing::trace!(index = orig_idx, "skipping empty paragraph");
                     continue;
                 }
@@ -1814,7 +1814,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 // clean-up: a dropped control character can uncover whitespace that would indent a row out of its
                 // table. Each line is still escaped as text. ~keep
                 if table_mode == TableRenderMode::Markdown
-                    && elem_annotations.is_empty()
+                    && !super::common::has_inline_markup(elem_annotations)
                     && elem_attributes.is_some_and(|attrs| attrs.contains_key(MARKDOWN_LINE_BREAKS_ATTRIBUTE))
                 {
                     let mut para = None;

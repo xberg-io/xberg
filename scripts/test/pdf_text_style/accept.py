@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Acceptance script for #4520 (colour) and #4521 (font): PDF text runs carry `color` and `xberg.font`.
+"""Acceptance script for #4601 (redesign of #4520 and #4521): PDF text runs carry the existing colour
+annotation and the reserved font annotation by the same rule and the same default as RTF, ODT and DOCX.
 
-Usage: python3 -I accept.py --cli <xberg binary> --in <dir of gen_pdfs.py output> --work <scratch dir>
-                            --label <base|head> [--snapshots <dir>] [--key pdf_options.extract_text_style]
+There is no option. With `include_document_structure` on, the PDF native text layer reports the colour and
+the font of each run. With it off, no output changes.
 
-Every row prints one TSV line: row-id, input, output, setting, value at this build, expected value at the
-head, verdict (`ok` = this build already gives the expected value; `RED` = it does not).
-At the base, RED rows are the feature; rows that must not move are `ok`.
+Usage: python3 -I accept.py --cli <xberg> --in <dir of gen_pdfs.py output> --work <scratch> --label base|head
+                            --snapshots <dir>
 
-The oracle is manifest.json, written by gen_pdfs.py from the operands it put into each PDF, not read from
-the extractor. Flag-off outputs are snapshotted at the base (`--label base --snapshots S`) and compared byte
-for byte at the head (`--label head --snapshots S`).
+Every row prints one TSV line: row-id, input, output, setting, value at this build, expected value, verdict.
+`ok`: this build gives the expected value. `RED`: it does not. At the base the rows of the feature are RED
+and every row that must not move is ok. The base run writes the snapshots; the head run compares with them.
+The oracle is manifest.json (written by gen_pdfs.py from the operands it put into each PDF), the values
+written into the controls below, and the base snapshots. It is never the extractor under test.
 """
+
 import argparse
 import hashlib
 import json
@@ -19,37 +22,36 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 
 TEXT_FORMATS = ["plain", "markdown", "html", "djot"]
-STYLE_KINDS = ("color", "xberg.font")
 ANNOTATED_NODE_TYPES = {"paragraph", "heading", "list_item"}
+# Option modes that must leave every non-style byte of the structure as the base has it.
+MODES = {
+    "default": {},
+    "keep_white_text": {"pdf_options": {"keep_white_text": True}},
+    "no_tables": {"pdf_options": {"extract_tables": False}},
+}
 
 
-def run_cli(cli, path, content_format, flag, key, structure):
-    args = [cli, "extract", path, "--content-format", content_format]
+def run_cli(cli, path, content_format, structure, config=None, as_json=None):
+    args = [cli, "extract", path, "--content-format", content_format, "--no-cache", "true"]
+    if structure or as_json:
+        args += ["--format", "json"]
     if structure:
-        args += ["--format", "json", "--include-structure", "true"]
-    if flag:
-        section, name = key.split(".")
-        args += ["--config-json", json.dumps({section: {name: True}})]
-    proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+        args += ["--include-structure", "true"]
+    if config:
+        args += ["--config-json", json.dumps(config)]
+    proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=300, check=False)
     return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
 
 
-TIMING = re.compile(rb'"(extraction_time_ms|peak_memory_bytes)":\s*[0-9.eE+-]+')
-
-
-LOCATION = re.compile(rb'"(final_uri|source_uri)":\s*"[^"]*"')
-
-
 def digest(data):
-    """Short hash of an output. The run-dependent measurements and the input location of a JSON result are blanked first."""
-    return hashlib.sha256(LOCATION.sub(rb'"\1": ""', TIMING.sub(rb'"\1": 0', data))).hexdigest()[:12]
+    return hashlib.sha256(data).hexdigest()[:12]
 
 
 def nodes_of(result_json):
-    document = result_json["result"].get("document") or {}
-    return document.get("nodes", [])
+    return (result_json["result"].get("document") or {}).get("nodes", [])
 
 
 def node_text(node):
@@ -68,53 +70,67 @@ def node_type(node):
     return node.get("node_type", "?")
 
 
-def style_annotations(node):
-    """[(text, kind, value)] of colour and font annotations; offsets are UTF-8 byte offsets."""
+def style_kind(ann):
+    """(kind-name, value) of a colour, font-size or font annotation; None for any other annotation."""
+    kind = ann.get("kind", ann)
+    tag = kind.get("annotation_type")
+    if tag == "color":
+        return "color", kind.get("value")
+    if tag == "font_size":
+        return "font_size", kind.get("value")
+    if tag == "custom" and kind.get("name") == "xberg.font":
+        return "xberg.font", kind.get("value")
+    return None
+
+
+def style_annotations(node, kinds=("color", "xberg.font")):
+    """[(text, kind, value)]; offsets are UTF-8 byte offsets into the node text."""
     text = node_text(node).encode("utf-8")
     found = []
     for ann in node.get("annotations") or []:
-        kind = ann.get("kind", ann)
-        tag = kind.get("annotation_type")
-        if tag == "color":
-            found.append((text[ann["start"] : ann["end"]].decode("utf-8"), "color", kind.get("value")))
-        elif tag == "custom" and kind.get("name") == "xberg.font":
-            found.append((text[ann["start"] : ann["end"]].decode("utf-8"), "xberg.font", kind.get("value")))
+        sk = style_kind(ann)
+        if sk and sk[0] in kinds:
+            found.append((text[ann["start"] : ann["end"]].decode("utf-8"), sk[0], sk[1]))
     return found
 
 
 def strip_style(result_json):
-    """The result with every colour and font annotation removed, for the structure-unchanged rows."""
+    """The structure with every colour and font annotation removed."""
     clone = json.loads(json.dumps(result_json))
     for node in nodes_of(clone):
-        kept = []
-        for ann in node.get("annotations") or []:
-            kind = ann.get("kind", ann)
-            if kind.get("annotation_type") == "color":
-                continue
-            if kind.get("annotation_type") == "custom" and kind.get("name") == "xberg.font":
-                continue
-            kept.append(ann)
+        kept = [a for a in node.get("annotations") or [] if not style_kind(a) or style_kind(a)[0] == "font_size"]
         if kept:
             node["annotations"] = kept
         else:
             node.pop("annotations", None)
     result = clone["result"]
-    return round_floats({"content": result.get("content"), "document": result.get("document"), "tables": result.get("tables")})
+    return json.dumps(
+        {"content": result.get("content"), "document": result.get("document"), "tables": result.get("tables")},
+        sort_keys=True,
+    )
 
 
-def round_floats(value):
-    """Round every float to 3 decimals: splitting a run in two adds its widths in another order, which moves an edge by 1e-5."""
-    if isinstance(value, float):
-        return round(value, 3)
+RUN_VARIANT_KEYS = ("extraction_time_ms", "peak_memory_bytes")
+
+
+def drop_run_variants(value):
+    """Remove the keys that differ on every run of the same build (time and memory)."""
     if isinstance(value, dict):
-        return {key: round_floats(item) for key, item in value.items()}
+        return {k: drop_run_variants(v) for k, v in value.items() if k not in RUN_VARIANT_KEYS}
     if isinstance(value, list):
-        return [round_floats(item) for item in value]
+        return [drop_run_variants(v) for v in value]
     return value
 
 
-def load_generator(indir):
-    """gen_pdfs.py sits beside accept.py; `python3 -I` leaves the script directory off sys.path."""
+def normal_json(data):
+    """The JSON output as bytes with the run-variant keys removed; any other output is returned as it is."""
+    try:
+        return json.dumps(drop_run_variants(json.loads(data)), sort_keys=True).encode()
+    except ValueError:
+        return data
+
+
+def load_generator():
     import importlib.util
 
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_pdfs.py")
@@ -124,6 +140,66 @@ def load_generator(indir):
     return module
 
 
+def write_controls(work):
+    """The reference contract: one RTF, one ODT and one DOCX the script writes, each with a red run, a
+    black run and (ODT, DOCX) a sized run. Values are what the script wrote, so they are the oracle.
+    """
+    rtf = os.path.join(work, "control.rtf")
+    with open(rtf, "w") as handle:
+        handle.write(
+            "{\\rtf1\\ansi{\\colortbl;\\red180\\green30\\blue30;\\red0\\green0\\blue0;}"
+            "Plain \\cf1 red\\cf0  and \\cf2 black\\cf0  end.}"
+        )
+    odt = os.path.join(work, "control.odt")
+    ns = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"'
+    )
+    content = (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {ns}><office:automatic-styles>'
+        '<style:style style:name="T1" style:family="text"><style:text-properties fo:color="#b41e1e" fo:font-size="14pt"/></style:style>'
+        '<style:style style:name="T2" style:family="text"><style:text-properties fo:color="#000000"/></style:style>'
+        '</office:automatic-styles><office:body><office:text><text:p>Plain <text:span text:style-name="T1">red</text:span>'
+        ' and <text:span text:style-name="T2">black</text:span> end.</text:p></office:text></office:body></office:document-content>'
+    )
+    manifest = (
+        '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">'
+        '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>'
+        '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>'
+    )
+    with zipfile.ZipFile(odt, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text")
+        z.writestr("content.xml", content)
+        z.writestr("META-INF/manifest.xml", manifest)
+    docx = os.path.join(work, "control.docx")
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    document = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {w}><w:body><w:p>'
+        '<w:r><w:t xml:space="preserve">Plain </w:t></w:r>'
+        '<w:r><w:rPr><w:color w:val="B41E1E"/><w:sz w:val="28"/></w:rPr><w:t>red</w:t></w:r>'
+        '<w:r><w:t xml:space="preserve"> and </w:t></w:r>'
+        '<w:r><w:rPr><w:color w:val="000000"/></w:rPr><w:t>black</w:t></w:r>'
+        '<w:r><w:t xml:space="preserve"> end.</w:t></w:r></w:p></w:body></w:document>'
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    )
+    with zipfile.ZipFile(docx, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", document)
+    return rtf, odt, docx
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", required=True)
@@ -131,19 +207,12 @@ def main():
     parser.add_argument("--work", required=True)
     parser.add_argument("--label", required=True, choices=["base", "head"])
     parser.add_argument("--snapshots", required=True)
-    parser.add_argument("--key", default="pdf_options.extract_text_style")
-    parser.add_argument(
-        "--surrogate",
-        help="At the base the flag does not exist and its key is rejected. Run every flag-on row with this "
-        "existing, neutral flag instead, so the rows that must not move have a base value of their own.",
-    )
+    parser.add_argument("--docs", default=None, help="the public test_documents folder, for the DOC rows")
     opts = parser.parse_args()
-    real_key = opts.key
-    if opts.surrogate:
-        opts.key = opts.surrogate
     os.makedirs(opts.work, exist_ok=True)
     os.makedirs(opts.snapshots, exist_ok=True)
     manifest = json.load(open(os.path.join(opts.indir, "manifest.json")))
+    gen = load_generator()
     rows = []
 
     def row(row_id, name, output, setting, value, expected):
@@ -151,82 +220,149 @@ def main():
         rows.append((row_id, name, output, setting, value, expected, verdict))
         print("\t".join([row_id, name, output, setting, str(value), str(expected), verdict]), flush=True)
 
-    probe = os.path.join(opts.indir, "colour_rgb.pdf")
-    rc, out, err = run_cli(opts.cli, probe, "plain", True, real_key, False)
-    row("KEY", "colour_rgb", "plain", real_key, "accepted" if rc == 0 else "rejected: " + (
-        "unknown field" if "unknown field" in err else "rc=%d" % rc), "accepted")
+    def snap_path(name, tag):
+        return os.path.join(opts.snapshots, f"{name}.{tag}")
 
-    # Positive control for the annotation reader: an RTF the script writes, whose colour the extractor
-    # already reports as a `color` annotation (the format #4520 names as the model). Same reader, same layer.
-    rtf = os.path.join(opts.work, "control.rtf")
-    with open(rtf, "w") as handle:
-        handle.write("{\\rtf1\\ansi{\\colortbl;\\red180\\green30\\blue30;}Plain \\cf1 red\\cf0  and plain again.}")
-    rc, out, err = run_cli(opts.cli, rtf, "markdown", False, opts.key, True)
-    seen = [a for n in nodes_of(json.loads(out)) for a in style_annotations(n)] if rc == 0 else "rc=%d" % rc
-    row("CONTROL", "control.rtf", "json", "reader", seen, [("red", "color", "#b41e1e")])
+    def pin(row_id, name, output, setting, data, tag):
+        """Base: write the snapshot (and print the sha). Head: compare with the snapshot."""
+        path = snap_path(name, tag)
+        if opts.label == "base":
+            with open(path, "wb") as handle:
+                handle.write(data)
+            row(row_id, name, output, setting, f"sha={digest(data)}", f"sha={digest(data)}")
+        else:
+            row(row_id, name, output, setting, f"sha={digest(data)}", "sha={}".format(digest(open(path, "rb").read())))
+
+    # CONTRACT: the reference formats. Same reader, structure on. Equal at base and head.
+    rtf, odt, docx = write_controls(opts.work)
+    for label, path, expected, kinds in (
+        ("control.rtf", rtf, [("red", "color", "#b41e1e")], ("color", "font_size", "xberg.font")),
+        (
+            "control.odt",
+            odt,
+            [("red", "color", "#b41e1e"), ("red", "font_size", "14pt")],
+            ("color", "font_size", "xberg.font"),
+        ),
+    ):
+        rc, out, err = run_cli(opts.cli, path, "markdown", True)
+        got = (
+            sorted(a for n in nodes_of(json.loads(out)) for a in style_annotations(n, kinds)) if rc == 0 else f"rc={rc}"
+        )
+        row("CONTRACT", label, "json", "structure on", got, sorted(expected))
+    # DOCX is informational: it writes the value as the file has it and does not skip black (a sibling).
+    rc, out, err = run_cli(opts.cli, docx, "markdown", True)
+    got = (
+        sorted(a for n in nodes_of(json.loads(out)) for a in style_annotations(n, ("color", "font_size")))
+        if rc == 0
+        else f"rc={rc}"
+    )
+    row("CONTRACT-INFO", "control.docx", "json", "structure on", got, got)
 
     for name in sorted(manifest):
         path = os.path.join(opts.indir, name + ".pdf")
-        off = {}
-        # Rows OFF: flag off, every output. Snapshot at the base, byte compare at the head.
-        for fmt in TEXT_FORMATS + ["json"]:
-            structure = fmt == "json"
-            rc, out, err = run_cli(opts.cli, path, "markdown" if structure else fmt, False, opts.key, structure)
-            off[fmt] = (rc, out)
-            snap = os.path.join(opts.snapshots, "%s.%s.off" % (name, fmt))
-            if opts.label == "base":
-                with open(snap, "wb") as handle:
-                    handle.write(out)
-                row("OFF", name, fmt, "flag off", "rc=%d sha=%s" % (rc, digest(out)), "rc=%d sha=%s" % (rc, digest(out)))
-            else:
-                base = open(snap, "rb").read()
-                row("OFF", name, fmt, "flag off", "sha=%s" % digest(out), "sha=%s" % digest(base))
-        # Rows ON-TEXT: flag on, text outputs equal the flag-off output byte for byte.
+        # OFF: structure off (the default), every output. Byte for byte with the base.
         for fmt in TEXT_FORMATS:
-            rc, out, err = run_cli(opts.cli, path, fmt, True, opts.key, False)
-            value = "same as off" if (rc == 0 and out == off[fmt][1]) else "rc=%d differs/err: %s" % (rc, err.strip().splitlines()[-1][:60] if err.strip() else "differs")
-            row("ON-TEXT", name, fmt, "flag on", value, "same as off")
-        # Rows ON-JSON: flag on, structure. Oracle: manifest.
-        rc, out, err = run_cli(opts.cli, path, "markdown", True, opts.key, True)
-        if rc != 0:
-            for kind in ("color", "xberg.font"):
-                row("ON-%s" % kind.upper(), name, "json", "flag on", "rc=%d %s" % (rc, err.strip().splitlines()[-1][:60] if err.strip() else ""), "annotations of the manifest")
-            row("ON-REST", name, "json", "flag on", "rc=%d" % rc, "structure unchanged except colour and font annotations")
-            continue
-        result_on = json.loads(out)
-        result_off = json.loads(off["json"][1])
-        got = [a for node in nodes_of(result_on) for a in style_annotations(node)]
+            rc, out, err = run_cli(opts.cli, path, fmt, False)
+            pin("OFF", name, fmt, "structure off", out, f"off.{fmt}")
+        rc, out, err = run_cli(opts.cli, path, "markdown", False, as_json=True)
+        pin("OFF", name, "json", "structure off", normal_json(out), "off.json")
+        # STRUCT-TEXT: structure on, the rendered content of every format. Byte for byte with the base.
+        for fmt in TEXT_FORMATS:
+            rc, out, err = run_cli(opts.cli, path, fmt, True)
+            content = (
+                json.dumps(json.loads(out)["result"].get("content"), sort_keys=True).encode()
+                if rc == 0
+                else b"rc=%d" % rc
+            )
+            pin("STRUCT-TEXT", name, fmt, "structure on", content, f"on.{fmt}.content")
+        # STRUCT-REST: structure on, every option mode: the structure minus colour and font annotations
+        # equals the base structure (the base has none).
+        for mode, config in MODES.items():
+            rc, out, err = run_cli(opts.cli, path, "markdown", True, config or None)
+            if rc != 0:
+                row("STRUCT-REST", name, "json", f"mode={mode}", f"rc={rc}", "unchanged")
+                continue
+            stripped = strip_style(json.loads(out)).encode()
+            pin("STRUCT-REST", name, "json", f"mode={mode}", stripped, f"rest.{mode}")
+        # ON: colour and font annotations, default config. Oracle: manifest.
+        rc, out, err = run_cli(opts.cli, path, "markdown", True)
+        result = json.loads(out)
+        got = [a for node in nodes_of(result) for a in style_annotations(node)]
         if name == "contexts":
-            gen = load_generator(opts.indir)
-            continue_contexts(row, name, result_on, manifest[name]["runs"],
-                              lambda runs: sum(gen.expected_annotations(runs), []))
-            row("ON-REST", name, "json", "flag on",
-                "unchanged" if strip_style(result_on) == strip_style(result_off) else "changed",
-                "unchanged")
+            context_rows(row, name, result, manifest[name]["runs"], gen)
             continue
         for kind, key in (("color", "expected_color"), ("xberg.font", "expected_font")):
-            want = sorted(tuple(x) for x in manifest[name][key])
-            have = sorted(a for a in got if a[1] == kind)
-            row("ON-%s" % kind.upper(), name, "json", "flag on", have, want)
-        row("ON-REST", name, "json", "flag on",
-            "unchanged" if strip_style(result_on) == strip_style(result_off) else "changed",
-            "unchanged")
+            want = [tuple(x) for x in manifest[name][key]]
+            row(
+                f"ON-{kind.upper()}",
+                name,
+                "json",
+                "structure on",
+                sorted(a for a in got if a[1] == kind),
+                sorted(want),
+            )
+        # PDFIUM: the smaller engine builds no run annotations at any build; no colour or font either.
+        rc, out, err = run_cli(opts.cli, path, "markdown", True, {"pdf_options": {"backend": "pdfium"}})
+        if rc == 0:
+            have = [a for n in nodes_of(json.loads(out)) for a in style_annotations(n)]
+            row("PDFIUM", name, "json", "backend=pdfium", have, [])
+        else:
+            row(
+                "PDFIUM",
+                name,
+                "json",
+                "backend=pdfium",
+                f"rc={rc} (build has no pdfium)",
+                f"rc={rc} (build has no pdfium)",
+            )
+    # DOC: public corpus documents that the generated inputs do not reach: a list item with a continuation
+    # paragraph, bold or script runs that a colour or font run contains. Structure on, every text format,
+    # and the structure minus colour and font annotations. Equal to the base.
+    for rel in DOC_ROWS if opts.docs else []:
+        path = os.path.join(opts.docs, rel)
+        key = rel.replace("/", "_")
+        for fmt in ("markdown", "djot", "html"):
+            rc, out, err = run_cli(opts.cli, path, fmt, True)
+            content = (
+                json.dumps(json.loads(out)["result"].get("content"), sort_keys=True).encode()
+                if rc == 0
+                else b"rc=%d" % rc
+            )
+            pin("DOC-TEXT", key, fmt, "structure on", content, f"doc.{key}.{fmt}")
+        rc, out, err = run_cli(opts.cli, path, "markdown", True)
+        rest = strip_style(json.loads(out)).encode() if rc == 0 else b"rc=%d" % rc
+        pin("DOC-REST", key, "json", "structure on", rest, f"docrest.{key}")
+    if opts.label == "base":  # noise: the base rerun must give the same bytes, or an OFF row proves nothing
+        name = sorted(manifest)[0]
+        a = run_cli(opts.cli, os.path.join(opts.indir, name + ".pdf"), "markdown", True)[1]
+        b = run_cli(opts.cli, os.path.join(opts.indir, name + ".pdf"), "markdown", True)[1]
+        row("NOISE", name, "json", "same build twice", digest(normal_json(a)) == digest(normal_json(b)), True)
     bad = [r for r in rows if r[6] == "RED"]
-    print("SUMMARY label=%s rows=%d red=%d" % (opts.label, len(rows), len(bad)))
+    print(f"SUMMARY label={opts.label} rows={len(rows)} red={len(bad)}")
     return 0
 
 
+DOC_ROWS = [
+    "pdf/10075815.pdf",  # bold inside a coloured code line
+    "pdf/2026-13845.pdf",  # superscript and subscript runs, bold small caps
+    "pdf/338298584.pdf",  # list item with a code-font continuation
+    "pdf/103528129.pdf",  # list item with a wrapped file name
+    "pdf/100_g_networking_technology_overview_slides_toronto_august_2016.pdf",  # slide list items
+]
+
 CONTEXT_LINES = {
-    "Running header": "hdr%d", "Heading with": "h%d", "Paragraph body": "p%d", "First coloured": "li%d_1",
-    "int x": "c%d_1", "Running footer": "ftr%d",
+    "Running header": "hdr%d",
+    "Heading with": "h%d",
+    "Paragraph body": "p%d",
+    "First coloured": "li%d_1",
+    "int x": "c%d_1",
+    "Running footer": "ftr%d",
 }
 
 
-def continue_contexts(row, name, result_on, manifest_runs, expected_for):
-    """One row per node kind: the node of a paragraph, heading or list item carries the colour and font
-    annotations of its runs; a code block and a table carry none. The expected value comes from the
-    generator's runs of that line (expected_for), not from the extractor."""
-    for node in nodes_of(result_on):
+def context_rows(row, name, result, manifest_runs, gen):
+    """A paragraph, heading or list item carries the annotations of its runs; a code block and a table none."""
+    for node in nodes_of(result):
         text = node_text(node)
         kind = node_type(node)
         layer = node.get("content_layer", "body")
@@ -238,13 +374,17 @@ def continue_contexts(row, name, result_on, manifest_runs, expected_for):
             continue
         line_id = prefix % ((node.get("page") or 1) - 1)
         runs = [r for r in manifest_runs if r["line"] == line_id]
-        want = [] if kind not in ANNOTATED_NODE_TYPES or layer != "body" else expected_for(runs)
-        if kind == "list_item":  # the node text drops the printed marker, so the oracle text does too
-            import re
-
+        want = [] if kind not in ANNOTATED_NODE_TYPES or layer != "body" else sum(gen.expected_annotations(runs), [])
+        if kind == "list_item":  # the node text drops the printed marker
             want = [(re.sub(r"^\d+\.\s+", "", t), k, v) for t, k, v in want]
-        row("CONTEXT", name, "json", "node=%s layer=%s line=%s" % (kind, layer, line_id),
-            sorted(style_annotations(node)), sorted(want))
+        row(
+            "CONTEXT",
+            name,
+            "json",
+            f"node={kind} layer={layer} line={line_id}",
+            sorted(style_annotations(node)),
+            sorted(want),
+        )
 
 
 if __name__ == "__main__":

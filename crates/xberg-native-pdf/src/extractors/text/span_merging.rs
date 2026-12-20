@@ -298,12 +298,6 @@ impl<'doc> TextExtractor<'doc> {
             // are kept separate. ~keep
             let same_mcid = current.mcid == span.mcid;
 
-            // Spans of different fill colour or font stay apart when the caller reads style runs
-            // (`style` is `Some`). A whitespace-only span is no run of its own and joins either side. ~keep
-            let style_break = current.style != span.style
-                && !current.text.trim().is_empty()
-                && !span.text.trim().is_empty();
-
             // Cross-font word glue: same-baseline spans in different
             // fonts/weights, tight gap (<0.25em), both sides alphabetic,
             // and one side is a single character. Targets the drop-cap /
@@ -352,7 +346,6 @@ impl<'doc> TextExtractor<'doc> {
             // ~0.24em gaps — formerly inflated above 0.25em by the advance
             // undershoot — dropped under the ceiling and began gluing.) ~keep
             let cross_font_word_glue = !is_same_font
-                && !style_break
                 && same_line
                 && gap > -1.0
                 && gap < font_size_ref * 0.12
@@ -379,7 +372,6 @@ impl<'doc> TextExtractor<'doc> {
             // may change between Tj operators; nothing in §9.4
             // makes such a change a word boundary. ~keep
             let small_caps_glue = !is_same_font
-                && !style_break
                 && current.font_name == span.font_name
                 && current.font_weight == span.font_weight
                 && current.is_italic == span.is_italic
@@ -411,8 +403,7 @@ impl<'doc> TextExtractor<'doc> {
             // snapped onto its base line) still occupies the gap between the two base-line runs
             // around it, as the `2` between `H` and `SO` of `H₂SO₄`. Folding those runs into one
             // span closes the gap, so the script can never rejoin its base downstream. ~keep
-            let should_merge = !style_break
-                && ((same_line
+            let should_merge = (same_line
                 && is_same_font
                 && same_mcid
                 && (self.merging_config.severe_overlap_threshold_pt..merge_threshold_pt).contains(&gap)
@@ -420,7 +411,7 @@ impl<'doc> TextExtractor<'doc> {
                 && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
                 || (same_line && has_split_boundary && same_mcid)
                 || (cross_font_word_glue && same_mcid)
-                || (small_caps_glue && same_mcid));
+                || (small_caps_glue && same_mcid);
 
             // DECIMAL VALUE MERGE: Some forms place integer and decimal parts
             // of dollar amounts in separate fixed-width boxes.
@@ -463,7 +454,6 @@ impl<'doc> TextExtractor<'doc> {
             let max_decimal_gap = current.font_size * 1.3;
             let decimal_merge = same_line
                 && same_mcid
-                && !style_break
                 && decimal_sizes_match
                 && gap > min_decimal_gap
                 && gap < max_decimal_gap
@@ -480,7 +470,6 @@ impl<'doc> TextExtractor<'doc> {
             // position its chars occupy. (Captured before any branch mutates
             // `current.text` / `current.bbox`.) ~keep
             let current_chars_before = current.text.chars().count();
-            let current_was_blank = current.text.trim().is_empty();
             let span_char_count = span.text.chars().count();
 
             if decimal_merge {
@@ -667,10 +656,6 @@ impl<'doc> TextExtractor<'doc> {
             }
 
             if decimal_merge || should_merge || cross_font_word_glue {
-                // A run that starts with white space takes the style of the first drawn text. ~keep
-                if current_was_blank && !span.text.trim().is_empty() {
-                    current.style = span.style.clone();
-                }
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;
@@ -749,6 +734,20 @@ impl<'doc> TextExtractor<'doc> {
                     merged_char_count,
                     "char_widths must stay in lockstep with merged text"
                 );
+                // The style runs ride along in the same lockstep and decide nothing. ~keep
+                if let Some(runs) = current.style.as_mut() {
+                    let carried = span.style.as_ref().is_some_and(|other| {
+                        runs.append(
+                            current_chars_before,
+                            merged_char_count.saturating_sub(span_char_count),
+                            span_char_count,
+                            other,
+                        )
+                    });
+                    if !carried {
+                        current.style = None;
+                    }
+                }
 
                 // Preserve the merged-in glyph's TRUE origin for scrambled-RTL
                 // producers (e.g. /ReversedChars + per-glyph /ActualText Arabic,

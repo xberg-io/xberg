@@ -313,16 +313,12 @@ impl<'doc> TextExtractor<'doc> {
                         // Per PDF Spec ISO 32000-1:2008, Section 9.4.4 NOTE 6:
                         // "text strings are as long as possible" ~keep
 
-                        // A run keeps one fill colour when the caller reads style runs: text drawn in
-                        // another colour starts a span of its own, and the pen carries on from the
-                        // end of the span before it. ~keep
-                        if self.split_on_style
-                            && self
-                                .tj_span_buffer
-                                .as_ref()
-                                .is_some_and(|buffer| buffer.fill_color_rgb != self.state_stack.current().fill_color_rgb)
+                        // Text drawn in another fill colour joins the buffer and starts a style run:
+                        // the span stays whole, so reading styles changes no span. ~keep
+                        if self.read_styles
+                            && let Some(buffer) = self.tj_span_buffer.as_mut()
                         {
-                            self.flush_tj_span_buffer()?;
+                            buffer.note_fill(self.state_stack.current());
                         }
                         if self.tj_span_buffer.is_none() {
                             self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(

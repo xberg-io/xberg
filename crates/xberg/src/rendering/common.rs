@@ -140,9 +140,27 @@ pub(crate) fn valid_math_annotation(text: &str, annotation: &TextAnnotation) -> 
         .is_some()
 }
 
+/// Whether `annotation` writes markup in running text. A colour, a font size and a custom annotation
+/// that is not math describe the text and write nothing, so a renderer skips them: a skipped
+/// annotation cannot swallow a bold, italic or script run that it overlaps or contains.
+pub(crate) fn writes_inline_markup(annotation: &TextAnnotation) -> bool {
+    annotation.kind.math_display().is_some()
+        || !matches!(
+            annotation.kind,
+            AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. }
+        )
+}
+
+/// Whether any of `annotations` writes markup. A list that holds only colour, font size or custom
+/// annotations renders as if it were empty, in every branch that asks whether a text has annotations.
+pub(crate) fn has_inline_markup(annotations: &[TextAnnotation]) -> bool {
+    annotations.iter().any(writes_inline_markup)
+}
+
 pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAnnotation]) -> Vec<&'a TextAnnotation> {
     let mut sorted: Vec<_> = annotations
         .iter()
+        .filter(|annotation| writes_inline_markup(annotation))
         .filter(|annotation| annotation.kind.math_display().is_none() || valid_math_annotation(text, annotation))
         .collect();
     sorted.sort_by_key(|annotation| {
@@ -333,7 +351,7 @@ pub(crate) fn render_annotated_text_with_plain(
         return plain(text);
     }
 
-    let mut sorted: Vec<&TextAnnotation> = annotations.iter().collect();
+    let mut sorted: Vec<&TextAnnotation> = annotations.iter().filter(|a| writes_inline_markup(a)).collect();
     sorted.sort_by_key(|a| (a.start, a.end));
 
     let bytes = text.as_bytes();
@@ -911,7 +929,8 @@ pub(crate) fn marked_row_lines<'a>(
     annotations: &[crate::types::document_structure::TextAnnotation],
     attributes: Option<&ahash::AHashMap<String, String>>,
 ) -> Option<impl Iterator<Item = &'a str>> {
-    if !annotations.is_empty() || !attributes?.contains_key(crate::types::internal::MARKDOWN_ROW_LINES_ATTRIBUTE) {
+    if has_inline_markup(annotations) || !attributes?.contains_key(crate::types::internal::MARKDOWN_ROW_LINES_ATTRIBUTE)
+    {
         return None;
     }
     Some(text.lines().map(str::trim).filter(|line| !line.is_empty()))

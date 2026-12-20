@@ -1,12 +1,15 @@
-//! `pdf_options.extract_text_style` writes the fill colour and the font of a PDF text run as a
-//! `color` annotation and an `xberg.font` custom annotation, and changes nothing else.
+//! With `include_document_structure`, a PDF text run carries its fill colour as a `color` annotation
+//! and its font as an `xberg.font` custom annotation, by the rule RTF, ODT and DOCX follow. No option
+//! turns it on, and the text of every output stays the same.
+//!
+//! The tests whose names hold `black_by_hex`, `emit_black`, `subset_tag`, `alias_font`, `no_merge`,
+//! `leak_styles` and `opaque_renderer` each pin one design decision. Each fails when its decision is undone.
 
 #![cfg(all(feature = "pdf", feature = "tokio-runtime"))]
 
 mod helpers;
 
 use helpers::extract_bytes_document_blocking;
-use xberg::core::config::PdfConfig;
 use xberg::types::document_structure::{AnnotationKind, NodeContent};
 use xberg::{ExtractedDocument, ExtractionConfig};
 
@@ -19,6 +22,7 @@ const FONT_NAMES: [(&str, &str); 4] = [
 const SUBSET_BASE_FONT: &str = "ABCDEF+LiberationSerif-Bold";
 const RED: Fill = Fill::Rgb(0.705_882, 0.117_647, 0.117_647);
 const BLUE: Fill = Fill::Rgb(0.121_569, 0.305_882, 0.474_510);
+const TEXT_FORMATS: [&str; 4] = ["plain", "markdown", "html", "djot"];
 
 #[derive(Clone, Copy)]
 enum Fill {
@@ -91,7 +95,13 @@ fn pdf(contents: &[String]) -> Vec<u8> {
     );
     fonts.push(("F5", add(subset.into_bytes(), &mut objects)));
     let letters = " abcdeilnorstu";
-    let glyph_name = |letter: char| if letter == ' ' { "space".to_string() } else { letter.to_string() };
+    let glyph_name = |letter: char| {
+        if letter == ' ' {
+            "space".to_string()
+        } else {
+            letter.to_string()
+        }
+    };
     let mut procs = Vec::new();
     for letter in letters.chars() {
         let body: &[u8] = if letter == ' ' {
@@ -121,7 +131,10 @@ fn pdf(contents: &[String]) -> Vec<u8> {
         differences.join(" ")
     );
     fonts.push(("F6", add(type3.into_bytes(), &mut objects)));
-    let font_dictionary: Vec<String> = fonts.iter().map(|(name, object)| format!("/{name} {object} 0 R")).collect();
+    let font_dictionary: Vec<String> = fonts
+        .iter()
+        .map(|(name, object)| format!("/{name} {object} 0 R"))
+        .collect();
     let mut kids = Vec::new();
     for content in contents {
         let content_object = add(stream(content.as_bytes()), &mut objects);
@@ -134,7 +147,12 @@ fn pdf(contents: &[String]) -> Vec<u8> {
     }
     objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
     let kid_refs: Vec<String> = kids.iter().map(|kid| format!("{kid} 0 R")).collect();
-    objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kid_refs.join(" "), kids.len()).into_bytes();
+    objects[1] = format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kid_refs.join(" "),
+        kids.len()
+    )
+    .into_bytes();
 
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -159,21 +177,26 @@ fn pdf(contents: &[String]) -> Vec<u8> {
     out
 }
 
-fn config(pdf_options: &str) -> ExtractionConfig {
+fn config(include_document_structure: bool, output_format: &str) -> ExtractionConfig {
     let json = format!(
-        r#"{{"use_cache": false, "disable_ocr": true, "include_document_structure": true,
-            "pdf_options": {{"backend": "native"{pdf_options}}}}}"#
+        r#"{{"use_cache": false, "disable_ocr": true, "include_document_structure": {include_document_structure},
+            "output_format": "{output_format}", "pdf_options": {{"backend": "native"}}}}"#
     );
     serde_json::from_str(&json).expect("the extraction config parses")
 }
 
-fn extract(bytes: &[u8], extract_text_style: bool) -> ExtractedDocument {
-    let options = if extract_text_style {
-        r#", "extract_text_style": true"#
-    } else {
-        ""
-    };
-    extract_bytes_document_blocking(bytes, "application/pdf", &config(options)).expect("native PDF extraction")
+fn extract_as(bytes: &[u8], include_document_structure: bool, output_format: &str) -> ExtractedDocument {
+    extract_bytes_document_blocking(
+        bytes,
+        "application/pdf",
+        &config(include_document_structure, output_format),
+    )
+    .expect("native PDF extraction")
+}
+
+/// The extraction the rule applies to: document structure on, Markdown content.
+fn extract(bytes: &[u8]) -> ExtractedDocument {
+    extract_as(bytes, true, "markdown")
 }
 
 /// What a node's annotations say about its text: the annotated slice, `color` or `xberg.font`, the value.
@@ -206,7 +229,9 @@ fn styled_nodes(document: &ExtractedDocument) -> Vec<(&'static str, Vec<Styled>)
                 .annotations
                 .iter()
                 .filter_map(|annotation| {
-                    let slice = text.get(annotation.start as usize..annotation.end as usize)?.to_string();
+                    let slice = text
+                        .get(annotation.start as usize..annotation.end as usize)?
+                        .to_string();
                     match &annotation.kind {
                         AnnotationKind::Color { value } => Some((slice, "color", value.clone())),
                         AnnotationKind::Custom { name, value } if name == "xberg.font" => {
@@ -234,16 +259,26 @@ fn pair(text: &str, value: &str) -> (String, String) {
     (text.to_string(), value.to_string())
 }
 
-fn rgb_page() -> Vec<u8> {
+/// The text of every node, in order.
+fn node_texts(document: &ExtractedDocument) -> Vec<Option<String>> {
+    let structure = document.document.as_ref().expect("document structure");
+    structure
+        .nodes
+        .iter()
+        .map(|node| node.content.text().map(str::to_string))
+        .collect()
+}
+
+fn rgb_page_with(red: Fill, blue: Fill) -> Vec<u8> {
     pdf(&[line(
         72.0,
         700.0,
         12.0,
         &[
             ("The warning is shown in ", "F1", Fill::Black),
-            ("red", "F1", RED),
+            ("red", "F1", red),
             (" and the note in ", "F1", Fill::Black),
-            ("blue", "F1", BLUE),
+            ("blue", "F1", blue),
             (", then ", "F1", Fill::Black),
             ("plain", "F1", Fill::Rgb(0.0, 0.0, 0.0)),
             (" black.", "F1", Fill::Black),
@@ -251,17 +286,27 @@ fn rgb_page() -> Vec<u8> {
     )])
 }
 
-fn contexts_pdf() -> Vec<u8> {
+fn rgb_page() -> Vec<u8> {
+    rgb_page_with(RED, BLUE)
+}
+
+/// A page of every kind of node the rule names: a header and footer line, a heading, a paragraph that
+/// wraps, two list items, two code lines and a ruled table, each with one run in `red`.
+fn contexts_with(red: Fill) -> Vec<u8> {
     let pages: Vec<String> = (0..2)
         .map(|_| {
             let mut page = String::new();
-            page.push_str(&line(72.0, 740.0, 9.0, &[("Running header text", "F1", RED)]));
-            page.push_str(&line(72.0, 40.0, 9.0, &[("Running footer text", "F1", RED)]));
+            page.push_str(&line(72.0, 740.0, 9.0, &[("Running header text", "F1", red)]));
+            page.push_str(&line(72.0, 40.0, 9.0, &[("Running footer text", "F1", red)]));
             page.push_str(&line(
                 72.0,
                 690.0,
                 22.0,
-                &[("Heading with ", "F2", Fill::Black), ("coloured", "F2", RED), (" words", "F2", Fill::Black)],
+                &[
+                    ("Heading with ", "F2", Fill::Black),
+                    ("coloured", "F2", red),
+                    (" words", "F2", Fill::Black),
+                ],
             ));
             page.push_str(&line(
                 72.0,
@@ -269,7 +314,7 @@ fn contexts_pdf() -> Vec<u8> {
                 11.0,
                 &[
                     ("Paragraph body with a ", "F1", Fill::Black),
-                    ("coloured", "F1", RED),
+                    ("coloured", "F1", red),
                     (" word inside the sentence.", "F1", Fill::Black),
                 ],
             ));
@@ -277,24 +322,41 @@ fn contexts_pdf() -> Vec<u8> {
                 72.0,
                 634.0,
                 11.0,
-                &[("A second line of the paragraph continues here for the wrap.", "F1", Fill::Black)],
+                &[(
+                    "A second line of the paragraph continues here for the wrap.",
+                    "F1",
+                    Fill::Black,
+                )],
             ));
             page.push_str(&line(
                 72.0,
                 600.0,
                 11.0,
-                &[("1. First ", "F1", Fill::Black), ("coloured", "F1", RED), (" item", "F1", Fill::Black)],
+                &[
+                    ("1. First ", "F1", Fill::Black),
+                    ("coloured", "F1", red),
+                    (" item", "F1", Fill::Black),
+                ],
             ));
             page.push_str(&line(72.0, 584.0, 11.0, &[("2. Second plain item", "F1", Fill::Black)]));
             page.push_str(&line(
                 72.0,
                 540.0,
                 10.0,
-                &[("int x = 1; // ", "F4", Fill::Black), ("coloured", "F4", RED), (" code", "F4", Fill::Black)],
+                &[
+                    ("int x = 1; // ", "F4", Fill::Black),
+                    ("coloured", "F4", red),
+                    (" code", "F4", Fill::Black),
+                ],
             ));
             page.push_str(&line(72.0, 528.0, 10.0, &[("int y = 2;", "F4", Fill::Black)]));
             page.push_str("72 440 200 40 re S 172 440 m 172 480 l S 72 460 m 272 460 l S\n");
-            page.push_str(&line(80.0, 466.0, 10.0, &[("cell ", "F1", Fill::Black), ("coloured", "F1", RED)]));
+            page.push_str(&line(
+                80.0,
+                466.0,
+                10.0,
+                &[("cell ", "F1", Fill::Black), ("coloured", "F1", red)],
+            ));
             page.push_str(&line(180.0, 466.0, 10.0, &[("cell two", "F1", Fill::Black)]));
             page.push_str(&line(80.0, 446.0, 10.0, &[("cell three", "F1", Fill::Black)]));
             page.push_str(&line(180.0, 446.0, 10.0, &[("cell four", "F1", Fill::Black)]));
@@ -304,52 +366,68 @@ fn contexts_pdf() -> Vec<u8> {
     pdf(&pages)
 }
 
-#[test]
-fn pdf_text_style_flag_defaults_off_and_reads_its_key() {
-    let default = serde_json::to_value(PdfConfig::default()).expect("the default config serialises");
-    assert_eq!(
-        default.get("extract_text_style"),
-        Some(&serde_json::Value::Bool(false)),
-        "the style annotations are an opt-in output"
-    );
+fn contexts_pdf() -> Vec<u8> {
+    contexts_with(RED)
+}
 
-    let with_key: PdfConfig =
-        serde_json::from_str(r#"{"extract_text_style": true}"#).expect("a config with the key parses");
-    let round_trip = serde_json::to_value(&with_key).expect("the config serialises");
-    assert_eq!(round_trip.get("extract_text_style"), Some(&serde_json::Value::Bool(true)));
+/// Two sentences in one colour, with a bold word inside the first.
+fn bold_inside_colour_with(colour: Fill) -> Vec<u8> {
+    pdf(&[format!(
+        "{}{}",
+        line(
+            72.0,
+            700.0,
+            11.0,
+            &[
+                ("A coloured sentence with a ", "F1", colour),
+                ("bold", "F2", colour),
+                (" word inside it.", "F1", colour),
+            ]
+        ),
+        line(
+            72.0,
+            680.0,
+            11.0,
+            &[("A second coloured sentence follows here.", "F1", colour)]
+        ),
+    )])
+}
 
-    let without_key: PdfConfig =
-        serde_json::from_str(r#"{"extract_tables": true}"#).expect("a config without the key parses");
-    let round_trip = serde_json::to_value(&without_key).expect("the config serialises");
-    assert_eq!(round_trip.get("extract_text_style"), Some(&serde_json::Value::Bool(false)));
+/// Every fixture of this file, once with its colour and once with plain black runs in the same fonts.
+fn twins() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+    vec![
+        ("rgb", rgb_page_with(RED, BLUE), rgb_page_with(Fill::Black, Fill::Black)),
+        ("contexts", contexts_with(RED), contexts_with(Fill::Black)),
+        (
+            "bold inside colour",
+            bold_inside_colour_with(RED),
+            bold_inside_colour_with(Fill::Black),
+        ),
+    ]
 }
 
 #[test]
-fn pdf_text_style_off_output_equals_base() {
-    for bytes in [rgb_page(), contexts_pdf()] {
-        let off = extract(&bytes, false);
-        let on = extract(&bytes, true);
-        assert!(
-            styled_nodes(&off).iter().all(|(_, found)| found.is_empty()),
-            "a flag-off extraction carries no colour or font annotation"
-        );
-        assert_eq!(off.content, on.content, "the flag does not change the text");
-        let texts = |document: &ExtractedDocument| -> Vec<Option<String>> {
-            let structure = document.document.as_ref().expect("document structure");
-            structure
-                .nodes
-                .iter()
-                .map(|node| node.content.text().map(str::to_string))
-                .collect()
-        };
-        assert_eq!(texts(&off), texts(&on), "the flag does not change the text of any node");
+fn pdf_text_style_structure_off_reads_no_style_and_keeps_the_text() {
+    for (name, coloured, black) in twins() {
+        for format in TEXT_FORMATS {
+            let off = extract_as(&coloured, false, format);
+            assert!(off.document.is_none(), "{name}: structure off builds no structure");
+            assert_eq!(
+                off.content,
+                extract_as(&black, false, format).content,
+                "{name}: with structure off the colour of a run changes no {format} text"
+            );
+        }
     }
 }
 
 #[test]
 fn pdf_text_style_rgb_and_gray_runs_get_their_colour_and_black_gets_none() {
-    let document = extract(&rgb_page(), true);
-    assert_eq!(styled(&document, "color"), vec![pair("red", "#b41e1e"), pair("blue", "#1f4e79")]);
+    let document = extract(&rgb_page());
+    assert_eq!(
+        styled(&document, "color"),
+        vec![pair("red", "#b41e1e"), pair("blue", "#1f4e79")]
+    );
 
     let gray = pdf(&[format!(
         "0 g 60 600 300 40 re f\n{}{}",
@@ -369,15 +447,69 @@ fn pdf_text_style_rgb_and_gray_runs_get_their_colour_and_black_gets_none() {
         ),
         line(72.0, 615.0, 12.0, &[("White on a dark box", "F1", Fill::Gray(1.0))]),
     )]);
-    let document = extract(&gray, true);
+    let document = extract(&gray);
     assert_eq!(
         styled(&document, "color"),
-        vec![pair("dark", "#333333"), pair("mid", "#666666"), pair("White on a dark box", "#ffffff")]
+        vec![
+            pair("dark", "#333333"),
+            pair("mid", "#666666"),
+            pair("White on a dark box", "#ffffff")
+        ]
     );
 }
 
 #[test]
-fn pdf_text_style_cmyk_black_gets_no_color() {
+fn pdf_text_style_emit_black_the_default_black_of_each_colour_space_gets_no_colour() {
+    let bytes = pdf(&[line(
+        72.0,
+        700.0,
+        12.0,
+        &[
+            ("Black in three spaces: ", "F1", Fill::Black),
+            ("gray", "F1", Fill::Gray(0.0)),
+            (" and ", "F1", Fill::Black),
+            ("rgb", "F1", Fill::Rgb(0.0, 0.0, 0.0)),
+            (" and ", "F1", Fill::Black),
+            ("process", "F1", Fill::Cmyk(0.0, 0.0, 0.0, 1.0)),
+            (" and ", "F1", Fill::Black),
+            ("cyan", "F1", Fill::Cmyk(1.0, 0.0, 0.0, 0.0)),
+            (" and ", "F1", Fill::Black),
+            ("red", "F1", RED),
+            (" end.", "F1", Fill::Black),
+        ],
+    )]);
+    assert_eq!(
+        styled(&extract(&bytes), "color"),
+        vec![pair("cyan", "#00adef"), pair("red", "#b41e1e")],
+        "gray 0, RGB 0 0 0 and CMYK 0 0 0 1 are the default text colour and carry no annotation"
+    );
+}
+
+#[test]
+fn pdf_text_style_black_by_hex_near_black_fill_keeps_its_colour() {
+    let bytes = pdf(&[line(
+        72.0,
+        700.0,
+        12.0,
+        &[
+            ("Near black fills: ", "F1", Fill::Black),
+            ("rgbink", "F1", Fill::Rgb(0.137_255, 0.121_569, 0.125_490)),
+            (" and ", "F1", Fill::Black),
+            ("nearblack", "F1", Fill::Gray(0.01)),
+            (" and ", "F1", Fill::Black),
+            ("process", "F1", Fill::Cmyk(0.0, 0.0, 0.0, 1.0)),
+            (" end.", "F1", Fill::Black),
+        ],
+    )]);
+    assert_eq!(
+        styled(&extract(&bytes), "color"),
+        vec![pair("rgbink", "#231f20"), pair("nearblack", "#030303")],
+        "the verdict reads the source colour: CMYK black converts to #231f20 and an RGB ink of the same value is not black"
+    );
+}
+
+#[test]
+fn pdf_text_style_cmyk_inks_get_their_process_colour() {
     let bytes = pdf(&[line(
         72.0,
         700.0,
@@ -389,16 +521,16 @@ fn pdf_text_style_cmyk_black_gets_no_color() {
             ("magenta", "F1", Fill::Cmyk(0.0, 1.0, 0.0, 0.0)),
             (" and ", "F1", Fill::Black),
             ("yellow", "F1", Fill::Cmyk(0.0, 0.0, 1.0, 0.0)),
-            (" and ", "F1", Fill::Black),
-            ("black", "F1", Fill::Cmyk(0.0, 0.0, 0.0, 1.0)),
             (" end.", "F1", Fill::Black),
         ],
     )]);
-    let document = extract(&bytes, true);
     assert_eq!(
-        styled(&document, "color"),
-        vec![pair("cyan", "#00adef"), pair("magenta", "#ec008c"), pair("yellow", "#fff200")],
-        "the K ink of CMYK black is the producer's black and carries no colour"
+        styled(&extract(&bytes), "color"),
+        vec![
+            pair("cyan", "#00adef"),
+            pair("magenta", "#ec008c"),
+            pair("yellow", "#fff200")
+        ]
     );
 }
 
@@ -428,9 +560,7 @@ fn pdf_text_style_colour_split_mid_word_keeps_text() {
             ]
         ),
     )]);
-    let off = extract(&bytes, false);
-    let on = extract(&bytes, true);
-    assert_eq!(off.content, on.content, "a colour change inside a word does not change the text");
+    let on = extract(&bytes);
     assert!(on.content.contains("Colour"), "{:?}", on.content);
     assert_eq!(
         styled(&on, "color"),
@@ -458,17 +588,24 @@ fn pdf_text_style_font_runs_split_at_the_change_and_colour_runs_ignore_it() {
             72.0,
             680.0,
             12.0,
-            &[("Bold", "F2", Fill::Black), ("ness", "F1", Fill::Black), (" splits a word between fonts.", "F1", Fill::Black)]
+            &[
+                ("Bold", "F2", Fill::Black),
+                ("ness", "F1", Fill::Black),
+                (" splits a word between fonts.", "F1", Fill::Black)
+            ]
         ),
         line(
             72.0,
             660.0,
             12.0,
-            &[("Same colour ", "F1", RED), ("across fonts", "F3", RED), (" stays one colour run.", "F1", Fill::Black)]
+            &[
+                ("Same colour ", "F1", RED),
+                ("across fonts", "F3", RED),
+                (" stays one colour run.", "F1", Fill::Black)
+            ]
         ),
     )]);
-    let on = extract(&bytes, true);
-    assert_eq!(extract(&bytes, false).content, on.content);
+    let on = extract(&bytes);
     let fonts: Vec<String> = styled(&on, "xberg.font").into_iter().map(|(_, value)| value).collect();
     for name in ["Times-Roman", "Helvetica", "Helvetica-Bold", "Courier"] {
         assert!(fonts.iter().any(|font| font == name), "{name} in {fonts:?}");
@@ -486,6 +623,27 @@ fn pdf_text_style_font_runs_split_at_the_change_and_colour_runs_ignore_it() {
 }
 
 #[test]
+fn pdf_text_style_no_merge_equal_runs_share_one_annotation() {
+    let bytes = pdf(&[line(
+        72.0,
+        700.0,
+        12.0,
+        &[
+            ("Plain words then ", "F1", Fill::Black),
+            ("red", "F1", RED),
+            (" and plain again", "F1", Fill::Black),
+        ],
+    )]);
+    let on = extract(&bytes);
+    assert_eq!(
+        styled(&on, "xberg.font"),
+        vec![pair("Plain words then red and plain again", "Helvetica")],
+        "the colour change splits the run, and the two halves of one font join again"
+    );
+    assert_eq!(styled(&on, "color"), vec![pair("red", "#b41e1e")]);
+}
+
+#[test]
 fn pdf_text_style_subset_tag_is_removed() {
     let bytes = pdf(&[line(
         72.0,
@@ -497,8 +655,11 @@ fn pdf_text_style_subset_tag_is_removed() {
             (" and Helvetica again.", "F1", Fill::Black),
         ],
     )]);
-    let fonts = styled(&extract(&bytes, true), "xberg.font");
-    assert!(fonts.contains(&pair("subset serif bold words", "LiberationSerif-Bold")), "{fonts:?}");
+    let fonts = styled(&extract(&bytes), "xberg.font");
+    assert!(
+        fonts.contains(&pair("subset serif bold words", "LiberationSerif-Bold")),
+        "{fonts:?}"
+    );
     assert!(
         fonts.iter().all(|(_, value)| !value.contains('+')),
         "no font name keeps its subset tag: {fonts:?}"
@@ -506,7 +667,7 @@ fn pdf_text_style_subset_tag_is_removed() {
 }
 
 #[test]
-fn pdf_text_style_type3_gets_no_font() {
+fn pdf_text_style_alias_font_type3_gets_no_font() {
     let bytes = pdf(&[line(
         72.0,
         700.0,
@@ -517,7 +678,7 @@ fn pdf_text_style_type3_gets_no_font() {
             (" and Helvetica again.", "F1", Fill::Black),
         ],
     )]);
-    let fonts = styled(&extract(&bytes, true), "xberg.font");
+    let fonts = styled(&extract(&bytes), "xberg.font");
     assert!(!fonts.is_empty(), "the Helvetica runs keep their font");
     assert!(
         fonts.iter().all(|(_, value)| value == "Helvetica"),
@@ -531,13 +692,16 @@ fn pdf_text_style_type3_gets_no_font() {
 
 #[test]
 fn pdf_text_style_heading_paragraph_and_list_item_carry_the_annotations() {
-    let nodes = styled_nodes(&extract(&contexts_pdf(), true));
+    let nodes = styled_nodes(&extract(&contexts_pdf()));
     for kind in ["heading", "paragraph", "list_item"] {
         let carried = nodes
             .iter()
-            .filter(|(node, found)| *node == kind && found.iter().any(|(slice, annotation, value)| {
-                *annotation == "color" && slice == "coloured" && value == "#b41e1e"
-            }))
+            .filter(|(node, found)| {
+                *node == kind
+                    && found.iter().any(|(slice, annotation, value)| {
+                        *annotation == "color" && slice == "coloured" && value == "#b41e1e"
+                    })
+            })
             .count();
         assert!(carried > 0, "a {kind} node carries the colour of its run: {nodes:?}");
     }
@@ -545,7 +709,7 @@ fn pdf_text_style_heading_paragraph_and_list_item_carry_the_annotations() {
 
 #[test]
 fn pdf_text_style_code_and_table_carry_none() {
-    let nodes = styled_nodes(&extract(&contexts_pdf(), true));
+    let nodes = styled_nodes(&extract(&contexts_pdf()));
     for kind in ["code", "table"] {
         assert!(
             nodes.iter().any(|(node, _)| *node == kind),
@@ -560,4 +724,45 @@ fn pdf_text_style_code_and_table_carry_none() {
             .all(|(_, found)| found.is_empty()),
         "{nodes:?}"
     );
+}
+
+#[test]
+fn pdf_text_style_leak_styles_keep_the_text_of_every_output_and_node() {
+    for (name, coloured, black) in twins() {
+        let on = extract(&coloured);
+        assert!(
+            !styled(&on, "color").is_empty() && !styled(&on, "xberg.font").is_empty(),
+            "{name}: the coloured page carries style annotations"
+        );
+        assert_eq!(
+            node_texts(&on),
+            node_texts(&extract(&black)),
+            "{name}: the colour of a run changes no node text"
+        );
+        for format in TEXT_FORMATS {
+            assert_eq!(
+                extract_as(&coloured, true, format).content,
+                extract_as(&black, true, format).content,
+                "{name}: the colour of a run changes no {format} text"
+            );
+        }
+    }
+}
+
+#[test]
+fn pdf_text_style_opaque_renderer_bold_inside_a_colour_run_keeps_its_markup() {
+    let coloured = bold_inside_colour_with(RED);
+    let on = extract(&coloured);
+    assert!(
+        styled(&on, "color").iter().any(|(slice, _)| slice.contains("bold")),
+        "the colour run holds the bold word: {:?}",
+        styled(&on, "color")
+    );
+    assert!(on.content.contains("**bold**"), "{:?}", on.content);
+    assert!(
+        extract_as(&coloured, true, "html")
+            .content
+            .contains("<strong>bold</strong>")
+    );
+    assert!(extract_as(&coloured, true, "djot").content.contains("*bold*"));
 }

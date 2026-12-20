@@ -19,6 +19,8 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;
+#[cfg(test)]
+mod style_annotation_tests;
 
 /// Assemble an `InternalDocument` from classified paragraphs with tables interleaved.
 ///
@@ -336,7 +338,8 @@ fn assemble_page_elements(
                 || text.contains("_{")
                 || annotations.iter().any(|a| a.kind.math_display().is_some());
             if !has_math && annotations.is_empty() && !para.is_bold {
-                let (text, annotations) = trim_continuation(text, annotations);
+                let styles = text_style_annotations(para, hyphen_witnesses, &text);
+                let (text, annotations) = trim_continuation(text, styles);
                 builder.append_continuation(index, &text, &annotations);
                 paragraph_elem_map.push(ParagraphElementPosition {
                     paragraph_index: para_idx,
@@ -1479,7 +1482,8 @@ fn assemble_page_elements_with_tables(
                 || text.contains("_{")
                 || annotations.iter().any(|a| a.kind.math_display().is_some());
             if !has_math && annotations.is_empty() && !para.is_bold {
-                let (text, annotations) = trim_continuation(text, annotations);
+                let styles = text_style_annotations(para, hyphen_witnesses, &text);
+                let (text, annotations) = trim_continuation(text, styles);
                 builder.append_continuation(index, &text, &annotations);
                 paragraph_elem_map.push(ParagraphElementPosition {
                     paragraph_index: para_idx,
@@ -1932,7 +1936,7 @@ fn push_paragraph_element_by_kind(
         } else {
             (unscripted_text(para), None)
         };
-        let styled = text_style_annotations(para, hyphen_witnesses, &text, annotations.as_deref().unwrap_or(&[]));
+        let styled = text_style_annotations(para, hyphen_witnesses, &text);
         let annotations = if styled.is_empty() {
             annotations
         } else {
@@ -2006,7 +2010,7 @@ fn push_paragraph_element_by_kind(
             (text, annotations)
         };
         let mut annotations = annotations;
-        let styled = text_style_annotations(para, hyphen_witnesses, &text, &annotations);
+        let styled = text_style_annotations(para, hyphen_witnesses, &text);
         annotations.extend(styled);
         let (normalized, removed_prefix_len) = normalize_list_text(&text);
         let annotations = shift_annotations_after_prefix_removal(annotations, removed_prefix_len, normalized.len());
@@ -2060,11 +2064,13 @@ fn push_paragraph_element_by_kind(
             kind: AnnotationKind::Bold,
         });
         let mut annotations: Vec<TextAnnotation> = annotations.into_iter().collect();
-        let styled = text_style_annotations(para, hyphen_witnesses, text, &annotations);
+        let styled = text_style_annotations(para, hyphen_witnesses, text);
         annotations.extend(styled);
         push_paragraph_text(builder, para, text, annotations, page, bbox)
     } else {
-        let (text, annotations) = get_annotated_text(para);
+        let (text, mut annotations) = get_annotated_text(para);
+        let styled = text_style_annotations(para, hyphen_witnesses, &text);
+        annotations.extend(styled);
         push_paragraph_text(builder, para, &text, annotations, page, bbox)
     }
 }
@@ -2732,49 +2738,55 @@ fn finish_script_span(annotations: &mut Vec<TextAnnotation>, open: &mut Option<(
 /// The reserved `Custom` annotation name that carries a run's font.
 const FONT_ANNOTATION: &str = "xberg.font";
 
-/// The style of each segment for the run walk. A segment with no drawn text takes the style of the
-/// segment before it, or of the first drawn one when it opens the paragraph, so white space never
-/// splits a run.
-fn run_styles<'a>(segments: &[&'a crate::pdf::hierarchy::SegmentData]) -> Vec<Option<&'a xberg_native_pdf::layout::TextStyle>> {
-    let first_drawn = segments
-        .iter()
-        .find(|segment| !segment.text.trim().is_empty())
-        .and_then(|segment| segment.text_style.as_ref());
-    let mut current = first_drawn;
-    segments
-        .iter()
-        .map(|segment| {
-            if !segment.text.trim().is_empty() {
-                current = segment.text_style.as_ref();
-            }
-            current
-        })
-        .collect()
-}
-
-/// Whether `kind` is the colour or the font of a style run.
-fn is_style_kind(kind: &AnnotationKind) -> bool {
-    match kind {
-        AnnotationKind::Color { .. } => true,
-        AnnotationKind::Custom { name, .. } => name == FONT_ANNOTATION,
-        _ => false,
+/// The colour and font annotations of one word of `segment`, written at `word_start` of the paragraph
+/// text. The word is a slice of the segment text; each style run that covers part of it gives one
+/// annotation per kind, so a run that ends inside a word ends inside its annotation. The segment's
+/// runs are ignored when they cover another character count than its text. ~keep
+fn push_word_styles(
+    out: &mut Vec<TextAnnotation>,
+    word: &str,
+    word_start: usize,
+    segment: &crate::pdf::hierarchy::SegmentData,
+) {
+    let Some(styles) = segment
+        .text_style
+        .as_ref()
+        .filter(|styles| styles.len() == segment.text.chars().count())
+    else {
+        return;
+    };
+    let offset = word.as_ptr() as usize - segment.text.as_ptr() as usize;
+    let first = segment.text[..offset].chars().count();
+    let count = word.chars().count();
+    let byte_of = |chars: usize| word.char_indices().nth(chars).map_or(word.len(), |(byte, _)| byte);
+    for (range, style) in styles.runs() {
+        let (from, to) = (range.start.max(first), range.end.min(first + count));
+        if from >= to {
+            continue;
+        }
+        for kind in style_annotation_kinds(style) {
+            out.push(TextAnnotation {
+                start: (word_start + byte_of(from - first)) as u32,
+                end: (word_start + byte_of(to - first)) as u32,
+                kind,
+            });
+        }
     }
 }
 
 /// Join colour annotations of equal value, and font annotations of equal value, that touch or have
 /// only white space between them. A run splits where the colour or the font changes, so a font
 /// that spans a colour change, and a colour that spans a font change, come out in several runs;
-/// each one is a single annotation.
+/// each one is a single annotation. `annotations` holds style annotations only.
 fn merge_adjacent_styles(text: &str, annotations: &mut Vec<TextAnnotation>) {
-    let (mut styles, mut rest): (Vec<_>, Vec<_>) = std::mem::take(annotations)
-        .into_iter()
-        .partition(|annotation| is_style_kind(&annotation.kind));
+    let mut styles = std::mem::take(annotations);
     styles.sort_by_key(|annotation| annotation.start);
     let mut merged: Vec<TextAnnotation> = Vec::with_capacity(styles.len());
     for annotation in styles {
-        let joined = merged.iter_mut().rev().find(|open| {
-            std::mem::discriminant(&open.kind) == std::mem::discriminant(&annotation.kind)
-        });
+        let joined = merged
+            .iter_mut()
+            .rev()
+            .find(|open| std::mem::discriminant(&open.kind) == std::mem::discriminant(&annotation.kind));
         match joined {
             Some(open)
                 if open.kind == annotation.kind
@@ -2787,8 +2799,7 @@ fn merge_adjacent_styles(text: &str, annotations: &mut Vec<TextAnnotation>) {
             _ => merged.push(annotation),
         }
     }
-    rest.extend(merged);
-    *annotations = rest;
+    *annotations = merged;
 }
 
 /// The `Color` and font annotations of one style. Black has no colour annotation and a font with
@@ -2811,28 +2822,27 @@ fn style_annotation_kinds(style: &xberg_native_pdf::layout::TextStyle) -> Vec<An
 
 /// The colour and font annotations of a paragraph whose segments carry a style, for the text `text`.
 /// Empty when no segment carries one, and when the run walk would write other text than `text`:
-/// the annotations then do not fit it.
+/// the annotations then do not fit it. Style annotations come from this call only: the walk that
+/// every other decision reads (`extract_text_and_annotations`) never holds them, so a style cannot
+/// change a branch that tests for annotations.
 fn text_style_annotations(
     para: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     text: &str,
-    existing: &[TextAnnotation],
 ) -> Vec<TextAnnotation> {
-    let is_style = |annotation: &TextAnnotation| is_style_kind(&annotation.kind);
-    if existing.iter().any(is_style) {
+    if !para
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .any(|segment| segment.text_style.is_some())
+    {
         return Vec::new();
     }
-    if !para.lines.iter().flat_map(|line| &line.segments).any(|segment| segment.text_style.is_some()) {
+    let walk = walk_paragraph(para, hyphen_witnesses, None);
+    if walk.text != text {
         return Vec::new();
     }
-    let (walked, annotations) = extract_text_and_annotations(para, hyphen_witnesses);
-    if walked != text {
-        return Vec::new();
-    }
-    annotations
-        .into_iter()
-        .filter(is_style)
-        .collect()
+    walk.styles
 }
 
 fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
@@ -2856,11 +2866,35 @@ pub(super) fn extract_text_with_glyph_offset(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     glyph_segment: Option<usize>,
 ) -> ((String, Vec<TextAnnotation>), Option<usize>) {
+    let walk = walk_paragraph(para, hyphen_witnesses, glyph_segment);
+    ((walk.text, walk.annotations), walk.glyph_offset)
+}
+
+/// The text of one paragraph, its formatting annotations and, apart from them, its style annotations.
+struct ParagraphWalk {
+    text: String,
+    annotations: Vec<TextAnnotation>,
+    /// Colour and font annotations. Kept out of `annotations` so that no caller that tests
+    /// `annotations` for emptiness, or rewrites text by them, sees a style.
+    styles: Vec<TextAnnotation>,
+    glyph_offset: Option<usize>,
+}
+
+fn walk_paragraph(
+    para: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    glyph_segment: Option<usize>,
+) -> ParagraphWalk {
     let mut glyph_offset = None;
     let all_segments: Vec<&crate::pdf::hierarchy::SegmentData> = para.lines.iter().flat_map(|l| &l.segments).collect();
 
     if all_segments.is_empty() {
-        return ((String::new(), Vec::new()), None);
+        return ParagraphWalk {
+            text: String::new(),
+            annotations: Vec::new(),
+            styles: Vec::new(),
+            glyph_offset: None,
+        };
     }
 
     let native_scripts: Vec<_> = para.lines.iter().flat_map(|line| line.valid_native_scripts()).collect();
@@ -2879,24 +2913,19 @@ pub(super) fn extract_text_with_glyph_offset(
         }
         segment_script(&all_segments, index)
     };
-    let styles = run_styles(&all_segments);
     let mut text = String::new();
     let mut annotations = Vec::new();
+    let mut style_annotations = Vec::new();
     let mut i = 0;
 
     while i < all_segments.len() {
         let bold = all_segments[i].is_bold;
         let italic = all_segments[i].is_italic;
-        let style = styles[i];
         let script = script_at(i).map(|script| script.kind);
 
         let run_start = i;
         let mut run_words = Vec::new();
-        while i < all_segments.len()
-            && all_segments[i].is_bold == bold
-            && all_segments[i].is_italic == italic
-            && styles[i] == style
-        {
+        while i < all_segments.len() && all_segments[i].is_bold == bold && all_segments[i].is_italic == italic {
             let script_at_segment = script_at(i);
             if script_at_segment.as_ref().map(|script| &script.kind) != script.as_ref() {
                 break;
@@ -2919,6 +2948,7 @@ pub(super) fn extract_text_with_glyph_offset(
                     text.pop();
                     // The previous run's annotations closed over the hyphen just removed.
                     clamp_annotations_to(&mut annotations, text.len());
+                    clamp_annotations_to(&mut style_annotations, text.len());
                 }
                 WrapHyphen::KeepHyphen => {}
                 WrapHyphen::NotApplicable => {
@@ -2952,6 +2982,7 @@ pub(super) fn extract_text_with_glyph_offset(
                 ) {
                     WrapHyphen::Weld => {
                         text.pop();
+                        clamp_annotations_to(&mut style_annotations, text.len());
                         previous_end = text.len();
                     }
                     WrapHyphen::KeepHyphen => {}
@@ -2982,6 +3013,12 @@ pub(super) fn extract_text_with_glyph_offset(
                 glyph_offset = Some(text.len());
             }
             text.push_str(word);
+            push_word_styles(
+                &mut style_annotations,
+                word,
+                text.len() - word.len(),
+                all_segments[seg_idx],
+            );
         }
 
         let span_end = text.len();
@@ -3002,20 +3039,18 @@ pub(super) fn extract_text_with_glyph_offset(
                     kind: AnnotationKind::Italic,
                 });
             }
-            for kind in style.into_iter().flat_map(style_annotation_kinds) {
-                annotations.push(TextAnnotation {
-                    start: span_start as u32,
-                    end: span_end as u32,
-                    kind,
-                });
-            }
         }
     }
 
     let glyph_offset = glyph_offset.filter(|&offset| text.as_bytes().get(offset) == Some(&b'V'));
     merge_adjacent_scripts(&text, &mut annotations);
-    merge_adjacent_styles(&text, &mut annotations);
-    ((text, annotations), glyph_offset)
+    merge_adjacent_styles(&text, &mut style_annotations);
+    ParagraphWalk {
+        text,
+        annotations,
+        styles: style_annotations,
+        glyph_offset,
+    }
 }
 
 /// Join the runs of one script that Word sets as separate text runs.

@@ -81,6 +81,10 @@ impl<'doc> TextExtractor<'doc> {
         if reordered {
             buffer.char_widths.clear();
         }
+        let style = self
+            .read_styles
+            .then(|| buffer.text_styles(&text, !reordered))
+            .flatten();
 
         let mut span = TextSpan {
             provenance: None,
@@ -131,7 +135,7 @@ impl<'doc> TextExtractor<'doc> {
             mirrored: buffer.mirrored,
             page_rotation_applied: 0,
             ink_extent: None,
-            style: None,
+            style,
         };
         span.set_ink_x_range(buffer.user_ink_range());
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());

@@ -195,16 +195,21 @@ impl<'doc> TextExtractor<'doc> {
         std::mem::take(&mut self.spans)
     }
 
-    /// Record each span's fill colour and `/BaseFont` as its style when `split_on_style` is set.
+    /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
     /// Runs while the spans still carry the raw resource alias, which keys `self.fonts`, so a font
     /// that does not resolve, or has no `/BaseFont`, reports no font and never its alias.
     fn stamp_span_styles(&mut self) {
-        if !self.split_on_style {
+        if !self.read_styles {
             return;
         }
         for span in &mut self.spans {
-            let base_font = self.fonts.get(span.font_name.as_str()).map_or("", |f| f.base_font.as_str());
-            span.style = Some(crate::layout::TextStyle::new(span.color, base_font));
+            let base_font = self
+                .fonts
+                .get(span.font_name.as_str())
+                .map_or("", |f| f.base_font.as_str());
+            if let Some(style) = span.style.as_mut() {
+                style.set_font(base_font);
+            }
         }
     }
 

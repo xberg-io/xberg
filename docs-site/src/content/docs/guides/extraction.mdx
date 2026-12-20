@@ -931,26 +931,19 @@ logged and leaves the rest of the extraction intact.
 
 ## PDF Text Style
 
-A PDF draws each run of text in one fill colour and one font. Set
-`ExtractionConfig.pdf_options.extract_text_style = true` (`PdfConfig::extract_text_style` in Rust)
-and `include_document_structure = true` to read both from the document structure. The option is off by default.
+A PDF draws each run of text in one fill colour and one font. With `include_document_structure = true`, the native
+backend reads both into the document structure. No option turns it on.
 
-```toml title="xberg.toml"
-include_document_structure = true
+A paragraph, heading or list item carries two kinds of annotation on its text runs:
 
-[pdf_options]
-extract_text_style = true
-```
-
-A paragraph, heading or list item then carries two kinds of annotation on its text runs:
-
-- A `color` annotation. Its value is the fill colour as `#rrggbb` in lower case. Black has no `color` annotation.
+- A `color` annotation. Its value is the fill colour as `#rrggbb` in lower case. The default black of the colour space
+  of the run (gray 0, RGB 0 0 0, CMYK 0 0 0 1) has no `color` annotation.
 - A `custom` annotation named `xberg.font`. Its value is the `/BaseFont` of the font without its subset tag, so
   `ABCDEF+LiberationSerif-Bold` becomes `LiberationSerif-Bold`. A font with no `/BaseFont` has no `xberg.font` annotation.
 
-Text that changes colour or font starts a new run, in the middle of a word as well. The text of every output stays the
-same. Code blocks, display formulas, table cells and page furniture carry no style annotation. Stroke colour is ignored.
-The native backend reads the style. The pdfium backend adds a warning and reports none.
+The text of every output stays the same, and annotated text keeps its bold and script markup. Code blocks, display
+formulas, table cells and page furniture carry no style annotation. Stroke colour is ignored. The pdfium backend
+reports no style.
 
 ## Next Steps
 

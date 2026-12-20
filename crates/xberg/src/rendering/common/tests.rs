@@ -613,3 +613,116 @@ fn should_reject_issue_2123_unmatched_trailing_dollars() {
     );
     assert_eq!(annotated_math(r"$x\\$$", &AnnotationKind::math(false)), None);
 }
+
+fn style_annotation(kind: AnnotationKind, end: u32) -> TextAnnotation {
+    TextAnnotation { start: 0, end, kind }
+}
+
+fn font_annotation(end: u32) -> TextAnnotation {
+    style_annotation(
+        AnnotationKind::Custom {
+            name: "xberg.font".to_string(),
+            value: Some("Helvetica".to_string()),
+        },
+        end,
+    )
+}
+
+fn colour_annotation(end: u32) -> TextAnnotation {
+    style_annotation(
+        AnnotationKind::Color {
+            value: "#b41e1e".to_string(),
+        },
+        end,
+    )
+}
+
+#[test]
+fn opaque_renderer_colour_and_font_annotations_write_no_inline_markup() {
+    assert!(!has_inline_markup(&[]));
+    assert!(!has_inline_markup(&[colour_annotation(4), font_annotation(4)]));
+    assert!(has_inline_markup(&[
+        colour_annotation(4),
+        font_annotation(4),
+        style_annotation(AnnotationKind::Bold, 4)
+    ]));
+}
+
+#[test]
+fn opaque_renderer_a_bold_run_inside_a_colour_run_keeps_its_markup() {
+    let text = "a red bold word";
+    let annotations = [
+        colour_annotation(text.len() as u32),
+        TextAnnotation {
+            start: 6,
+            end: 10,
+            kind: AnnotationKind::Bold,
+        },
+        font_annotation(text.len() as u32),
+    ];
+    let rendered = render_annotated_text(text, &annotations, |slice, kind| match kind {
+        AnnotationKind::Bold => format!("**{slice}**"),
+        _ => slice.to_string(),
+    });
+    assert_eq!(rendered, "a red **bold** word");
+}
+
+/// A paragraph that holds only colour and font annotations renders as one that holds none, in every
+/// renderer that asks whether a text has annotations.
+#[test]
+fn opaque_renderer_style_annotations_alone_change_no_output() {
+    use crate::rendering::{djot::render_djot, html::render_html, markdown::render_markdown};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let render = |text: &str, annotations: Vec<TextAnnotation>| {
+        let mut document = InternalDocument::new("pdf");
+        let mut paragraph = InternalElement::text(ElementKind::Paragraph, text, 0);
+        paragraph.annotations = annotations;
+        document.push_element(paragraph);
+        (
+            render_markdown(&document),
+            render_html(&document),
+            render_djot(&document),
+        )
+    };
+    for text in ["", "plain words"] {
+        let end = text.len() as u32;
+        assert_eq!(
+            render(text, vec![colour_annotation(end), font_annotation(end)]),
+            render(text, Vec::new()),
+            "{text:?}"
+        );
+    }
+}
+
+/// A paragraph marked for its row lines or its line breaks lays out the same with colour and font
+/// annotations as with none, in every renderer that reads the mark.
+#[test]
+fn opaque_renderer_marked_paragraphs_keep_their_layout_under_style_annotations() {
+    use crate::rendering::{djot::render_djot, html::render_html, markdown::render_markdown};
+    use crate::types::internal::{
+        ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, MARKDOWN_ROW_LINES_ATTRIBUTE,
+    };
+
+    let text = "Water .... 36\nStreet .... 17";
+    let render = |mark: &str, annotations: Vec<TextAnnotation>| {
+        let mut document = InternalDocument::new("pdf");
+        let mut paragraph = InternalElement::text(ElementKind::Paragraph, text, 0);
+        paragraph.annotations = annotations;
+        paragraph.attributes = Some(ahash::AHashMap::from([(mark.to_string(), "true".to_string())]));
+        document.push_element(paragraph);
+        (
+            render_markdown(&document),
+            render_html(&document),
+            render_djot(&document),
+        )
+    };
+    let end = text.len() as u32;
+    for mark in [MARKDOWN_ROW_LINES_ATTRIBUTE, MARKDOWN_LINE_BREAKS_ATTRIBUTE] {
+        assert_eq!(
+            render(mark, vec![colour_annotation(end), font_annotation(end)]),
+            render(mark, Vec::new()),
+            "{mark}"
+        );
+    }
+}
