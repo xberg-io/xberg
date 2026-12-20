@@ -9250,8 +9250,8 @@ new variant goes after the last one, never between existing ones.
 | `health_insurance_id` | Health insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `identity_document` | Identity card or other identity document number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `passport_number` | Passport number. Opt-in. — \*\*Since:\*\* `v1.6` |
-| `driver_license` | Driving licence number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
-| `vat_id` | VAT identification number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
+| `driver_license` | Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR. — \*\*Since:\*\* `v1.6` |
+| `vat_id` | VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with the country prefix. — \*\*Since:\*\* `v1.6` |
 
 ---
 

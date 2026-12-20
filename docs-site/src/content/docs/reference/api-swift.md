@@ -8990,8 +8990,8 @@ new variant goes after the last one, never between existing ones.
 | `healthInsuranceId` | Health insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `identityDocument` | Identity card or other identity document number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `passportNumber` | Passport number. Opt-in. — \*\*Since:\*\* `v1.6` |
-| `driverLicense` | Driving licence number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
-| `vatId` | VAT identification number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
+| `driverLicense` | Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR. — \*\*Since:\*\* `v1.6` |
+| `vatId` | VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with the country prefix. — \*\*Since:\*\* `v1.6` |
 
 ---
 

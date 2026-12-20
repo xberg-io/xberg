@@ -6584,8 +6584,8 @@ new variant goes after the last one, never between existing ones.
 | `HealthInsuranceId` | `health_insurance_id` | Health insurance number. Opt-in. |
 | `IdentityDocument` | `identity_document` | Identity card or other identity document number. Opt-in. |
 | `PassportNumber` | `passport_number` | Passport number. Opt-in. |
-| `DriverLicense` | `driver_license` | Driving licence number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. |
-| `VatId` | `vat_id` | VAT identification number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. |
+| `DriverLicense` | `driver_license` | Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR. |
+| `VatId` | `vat_id` | VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with the country prefix. |
 
 ---
 

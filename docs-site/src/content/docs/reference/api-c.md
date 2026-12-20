@@ -9603,8 +9603,8 @@ new variant goes after the last one, never between existing ones.
 | `XBERG_HEALTH_INSURANCE_ID` | Health insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `XBERG_IDENTITY_DOCUMENT` | Identity card or other identity document number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `XBERG_PASSPORT_NUMBER` | Passport number. Opt-in. — \*\*Since:\*\* `v1.6` |
-| `XBERG_DRIVER_LICENSE` | Driving licence number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
-| `XBERG_VAT_ID` | VAT identification number. Opt-in. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
+| `XBERG_DRIVER_LICENSE` | Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR. — \*\*Since:\*\* `v1.6` |
+| `XBERG_VAT_ID` | VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with the country prefix. — \*\*Since:\*\* `v1.6` |
 
 ---
 
