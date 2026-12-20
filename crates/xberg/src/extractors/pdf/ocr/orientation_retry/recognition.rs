@@ -353,9 +353,10 @@ pub(super) fn within_certificate_limits(result: &ExtractedDocument) -> bool {
 }
 
 /// Accepts a read of the half-turned raster once Tesseract's own layout analysis reported every text
-/// block rotated 180 degrees. On an inverted page the primary's confident words are upside-down
-/// readings, and the words a merged second read added are garble from the same misoriented raster, so
-/// neither can be required in the replacement. Instead the replacement must be a complete table whose
+/// block rotated 180 degrees. The words a merged second read added are garble from the misoriented
+/// raster and are never required in the replacement. A prose replacement, or any replacement for a
+/// primary that already holds tables, must still hold every token of the primary's confident words
+/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement must be a complete table whose
 /// every iterator word sits in exactly one cell, or prose text that holds no table (`upright_prose_text`),
 /// and the recognition-orientation read of the unrotated pixels (same engine, same pixels) must agree with
 /// most of its tokens. Geometry is mirrored back into the caller's frame. ~keep
@@ -456,8 +457,8 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
 
 /// The text of an upright read that holds no table: its content is its evidence words in order, at least
 /// half of those words carry a letter, and the median word box is at least a three-hundredth of the page.
-/// A page proven upside down owes nothing to the first read, so the first read's words are not compared;
-/// the witness read and the confidence decision of the caller guard against noise. ~keep
+/// The first read's words are not compared here; the caller checks the confident ones with
+/// `keeps_confident_first_read`, and the witness read and its confidence decision guard against noise. ~keep
 fn upright_prose_text(candidate: &ExtractedDocument) -> Option<String> {
     let words = checked_words(candidate)?;
     let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
@@ -497,8 +498,9 @@ fn half_turned_text(
         None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
         None => return None,
     };
-    // A plain primary meeting a table keeps the earlier rule that an inverted page owes nothing to its
-    // first read. Prose, and a primary that holds tables, still owe its confident words. ~keep
+    // A table replacing a plain primary keeps the earlier rule that it owes nothing to the first read, so
+    // a caption outside the table may go. Prose, and any replacement of a primary that holds tables, still
+    // owe the confident words. ~keep
     if (candidate.tables.is_empty() || !original.tables.is_empty())
         && !keeps_confident_first_read(original, &text, thresholds)
     {
