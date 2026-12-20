@@ -891,8 +891,8 @@ mod tests {
                         seen.lock().unwrap().push(line);
                         if let Some(dir) = held {
                             let _ = std::fs::write(dir.join("requested"), b"");
-                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                            while !dir.join("release").exists() && std::time::Instant::now() < deadline {
+                            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30);
+                            while !dir.join("release").exists() && web_time::Instant::now() < deadline {
                                 std::thread::sleep(std::time::Duration::from_millis(5));
                             }
                         }
@@ -1133,8 +1133,8 @@ mod tests {
                 .block_on(async move {
                     let explicit = std::thread::spawn(|| tesseract_detector().prepare_fetching());
                     let release = root.join("release");
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-                    while !root.join("requested").exists() && std::time::Instant::now() < deadline {
+                    let deadline = web_time::Instant::now() + std::time::Duration::from_secs(20);
+                    while !root.join("requested").exists() && web_time::Instant::now() < deadline {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     }
                     if !root.join("requested").exists() {
