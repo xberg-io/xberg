@@ -10,13 +10,7 @@ pub(super) fn serialize_results(
             clear_response_image_bytes(document);
         }
     }
-    let mut value = serde_json::to_value(results)?;
-    if !include_image_data && let Some(documents) = value.get_mut("results").and_then(serde_json::Value::as_array_mut) {
-        for document in documents {
-            omit_image_data_fields(document);
-        }
-    }
-    Ok(value)
+    serde_json::to_value(results)
 }
 
 fn clear_response_image_bytes(document: &mut ExtractedDocument) {
@@ -33,26 +27,6 @@ fn clear_response_image_bytes(document: &mut ExtractedDocument) {
     if let Some(children) = document.children.as_mut() {
         for child in children {
             clear_response_image_bytes(&mut child.result);
-        }
-    }
-}
-
-fn omit_image_data_fields(document: &mut serde_json::Value) {
-    if let Some(images) = document.get_mut("images").and_then(serde_json::Value::as_array_mut) {
-        for image in images {
-            if let Some(image) = image.as_object_mut() {
-                image.remove("data");
-                if let Some(ocr) = image.get_mut("ocr_result") {
-                    omit_image_data_fields(ocr);
-                }
-            }
-        }
-    }
-    if let Some(children) = document.get_mut("children").and_then(serde_json::Value::as_array_mut) {
-        for child in children {
-            if let Some(result) = child.get_mut("result") {
-                omit_image_data_fields(result);
-            }
         }
     }
 }

@@ -875,7 +875,14 @@ pub struct ExtractedImage {
     ///
     /// In JSON this is a standard padded Base64 string. Deserialization also accepts
     /// the 1.x integer-array shape.
-    #[serde(with = "super::serde_helpers::base64_bytes")]
+    ///
+    /// Empty data is omitted when serialising (API responses clear it to drop image payloads
+    /// without a second pass over the output) and defaults to empty when absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Bytes::is_empty",
+        with = "super::serde_helpers::base64_bytes"
+    )]
     #[cfg_attr(feature = "api", schema(value_type = String, format = "byte", required = false))]
     pub data: Bytes,
 
