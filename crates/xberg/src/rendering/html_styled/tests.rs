@@ -63,6 +63,22 @@ fn heading_writes_its_source_label_before_the_text() {
 }
 
 #[test]
+fn heading_escapes_its_source_label_before_the_text() {
+    let mut element = InternalElement::text(ElementKind::Heading { level: 2 }, "Prices", 0);
+    element.set_list_item_source_label("<script>%1</script> & x");
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        out.contains(r#"<span class="kb-list-marker">&lt;script&gt;%1&lt;&#x2f;script&gt; &amp; x</span> Prices</h2>"#),
+        "escaped label missing: {out}"
+    );
+    assert!(!out.contains("<script>"), "raw label leaked into HTML: {out}");
+}
+
+#[test]
 fn wrapper_always_present() {
     let doc = InternalDocument::new("text/plain");
     let out = render(HtmlOutputConfig::default(), &doc);

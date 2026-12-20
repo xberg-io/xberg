@@ -1308,6 +1308,44 @@ mod tests {
         assert_eq!(opening.metadata.heading_path, ["Organisation"], "{chunks:#?}");
     }
 
+    /// Only a DOCX keeps headings across pages; a non-DOCX result with format metadata still
+    /// scopes headings to each page (#4396).
+    #[test]
+    fn non_docx_format_metadata_keeps_page_heading_scope() {
+        let page_one = "General part\n\nThe supplier sends a weekly report.";
+        let page_two = "Organisation\n\nMeetings are held on Mondays.";
+        let mut result = ExtractedDocument {
+            content: format!("{page_one}\n\n{page_two}"),
+            formatted_content: Some(
+                "# General part\n\nThe supplier sends a weekly report.\n\n## Organisation\n\nMeetings are held on Mondays."
+                    .to_string(),
+            ),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())]),
+            ..Default::default()
+        };
+        result.metadata.format = Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata::default()));
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 50,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let opening = chunks
+            .iter()
+            .find(|chunk| chunk.content.starts_with("## Organisation"))
+            .unwrap_or_else(|| panic!("a chunk must open at the second heading: {chunks:#?}"));
+        assert_eq!(opening.metadata.heading_path, ["Organisation"], "{chunks:#?}");
+    }
+
     #[test]
     fn normalize_page_content_borrows_when_already_normal_and_matches_reference() {
         let reference = |raw: &str| -> String {
@@ -1429,6 +1467,151 @@ mod tests {
         let last = boundaries.last().unwrap();
         assert_eq!(last.page_number, far);
         assert_ne!(&content[last.byte_start..last.byte_end], target);
+    }
+
+    /// The page search window is twice the unplaced plus current page length plus the slack:
+    /// a first line lying in the slack past the expected end is still anchored (#4408).
+    #[test]
+    fn locate_page_boundaries_searches_the_slack_past_the_window_end() {
+        let anchor = "Slack anchor line";
+        let page = format!("{anchor}\n\nbody that rendering changed");
+        let normalized_len = normalize_page_content(&page).len();
+        let window_end = normalized_len * 2;
+        let at = window_end + PAGE_SEARCH_SLACK / 2;
+        let content = format!("{}{anchor}", "x".repeat(at));
+
+        let located = locate_page_boundaries(&content, &[make_page(1, page)]);
+
+        assert_eq!(
+            located[0].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "a page in the slack must be anchored at its first line"
+        );
+    }
+
+    /// The current page's length enters the window doubled (#4408).
+    #[test]
+    fn locate_page_boundaries_doubles_the_page_length_in_the_search_window() {
+        let anchor = "Factor anchor";
+        let body = "b".repeat(2048);
+        let page = format!("{anchor}\n{body}");
+        let normalized_len = normalize_page_content(&page).len();
+        let at = normalized_len + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{}{anchor}", "x".repeat(at));
+
+        let located = locate_page_boundaries(&content, &[make_page(1, page)]);
+
+        assert_eq!(
+            located[0].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "a page between one and two lengths past the slack must be anchored"
+        );
+    }
+
+    /// The window is relative to the search cursor, not the start of the content (#4408).
+    #[test]
+    fn locate_page_boundaries_starts_the_window_at_the_search_offset() {
+        let anchor = "Offset anchor";
+        let page2 = format!("{anchor}\n{}", "b".repeat(2048));
+        let page2_len = normalize_page_content(&page2).len();
+        let at = page2_len * 2 + PAGE_SEARCH_SLACK + 1024;
+        let page1 = "p".repeat(4096);
+        let content = format!("{page1}{}{anchor}", "x".repeat(at - page1.len()));
+        let pages = vec![make_page(1, page1), make_page(2, page2)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[0].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert_eq!(
+            located[1].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "the window must start at the previous page's end"
+        );
+    }
+
+    /// A first-line anchor advances the cursor by one line, so the rest of the anchored page
+    /// stays unplaced and widens the next page's window (#4408).
+    #[test]
+    fn locate_page_boundaries_keeps_the_unplaced_rest_of_a_first_line_anchor() {
+        let first = "PageOneAnchor";
+        let page1 = format!("{first}\n{}", "b".repeat(4096));
+        let second = "PageTwoAnchor";
+        let page2 = format!("{second}\nz");
+        let page2_len = normalize_page_content(&page2).len();
+        let unplaced_zero_window_end = first.len() + page2_len * 2;
+        let at = unplaced_zero_window_end + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{first}{}{second}", "x".repeat(at - first.len()));
+        let pages = vec![make_page(1, page1), make_page(2, page2)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[0].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert_eq!(
+            located[1].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "the anchored page's unplaced remainder must widen the next window"
+        );
+    }
+
+    /// A whole-text retry runs only when the window was truncated; when the window already
+    /// covers the content it must not spend the retry budget (#4408).
+    #[test]
+    fn locate_page_boundaries_skips_retry_when_the_window_covers_the_content() {
+        let content_len = 96 * 1024;
+        let absent_len = 16 * 1024;
+        let mut pages: Vec<PageContent> = (0..4)
+            .map(|index| {
+                let filler = char::from(b'a' + index as u8).to_string();
+                make_page(index + 1, filler.repeat(absent_len))
+            })
+            .collect();
+        let present_len = 256;
+        let present = "Present page ".to_string() + &"p".repeat(present_len - "Present page ".len());
+        let far = "Far page ".to_string() + &"f".repeat(present_len - "Far page ".len());
+        let filler_len = content_len - present_len - far.len();
+        let content = format!("{present}{}{far}", "x".repeat(filler_len));
+        let far_start = content.len() - far.len();
+        pages.push(make_page(5, present));
+        pages.push(make_page(6, far));
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located.len(), 6);
+        assert!(located[..4].iter().all(Option::is_none), "{located:?}");
+        assert_eq!(
+            located[4].as_ref().map(|boundary| boundary.byte_start),
+            Some(0),
+            "the exact page resets the cursor"
+        );
+        assert_eq!(
+            located[5].as_ref().map(|boundary| boundary.byte_start),
+            Some(far_start),
+            "the retry budget must survive pages whose window already covered the content"
+        );
+    }
+
+    /// The search window covers a first-line repeat only while the preceding pages are
+    /// unplaced; an exact match resets that unplaced length to zero (#4408).
+    #[test]
+    fn locate_page_boundaries_resets_unplaced_after_an_exact_match() {
+        let page1 = "q".repeat(5000);
+        let present_len = 256;
+        let present = "Present page ".to_string() + &"p".repeat(present_len - "Present page ".len());
+        let anchor = "PageThreeAnchor";
+        let page3 = format!("{anchor}\n{}", "b".repeat(64));
+        let page3_len = normalize_page_content(&page3).len();
+        let correct_window_end = present.len() + page3_len * 2;
+        let at = correct_window_end + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{present}{}{anchor}", "x".repeat(at - present.len()));
+        let pages = vec![make_page(1, page1), make_page(2, present), make_page(3, page3)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[1].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert!(
+            located[2].is_none(),
+            "the exact match must reset the unplaced length before the next window: {located:?}"
+        );
     }
 
     /// The window end can fall inside a multi-byte character.
