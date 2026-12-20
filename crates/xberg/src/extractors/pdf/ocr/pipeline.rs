@@ -3364,6 +3364,10 @@ impl MixedOcrContext<'_> {
             self.native_placed_words_pages
                 .insert(page_number, read_evidence.native_placed_words);
         }
+        #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+        if let Some(share) = read_evidence.hidden_layer_alignment {
+            self.hidden_layer_alignment.insert(page_number, share);
+        }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = read_evidence;
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -4278,8 +4282,27 @@ impl MixedOcrContext<'_> {
         Ok(())
     }
 
-    /// Records how much of a probed page's hidden layer lies on the words of the page's read. A read in
-    /// the page's own orientation has its word boxes in the frame of the page.
+    /// Whether the read of the page replaces its hidden layer: the layer is a transcript of the picture, and
+    /// a confident read supersedes it. The one rule by which both the probe and the band rule replace a layer.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn read_replaces_layer(&self, page: u32, native: &str, read: &str) -> bool {
+        super::hidden_layer::layer_is_transcript_of_picture(self.hidden_layer_alignment.get(&page).copied())
+            && super::hidden_layer::confident_read_replaces_layer(
+                self.low_confidence_pages.contains(&page),
+                self.dictionary_noise_pages.contains(&page),
+                self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
+                native,
+                read,
+            )
+    }
+
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    fn read_replaces_layer(&self, _page: u32, _native: &str, _read: &str) -> bool {
+        false
+    }
+
+    /// Records how much of a hidden layer lies on the words of the page's read. A read in the page's own
+    /// orientation has its word boxes in the frame of the page.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     fn capture_hidden_layer_alignment(
         &mut self,
@@ -4288,14 +4311,14 @@ impl MixedOcrContext<'_> {
         extraction_result: &crate::types::ExtractedDocument,
     ) {
         let page_number = (page_idx + 1) as u32;
-        if !self.probing_hidden_layer || correction_degrees != 0 || self.alternative_raster_pages.contains(&page_number)
-        {
+        if correction_degrees != 0 || self.alternative_raster_pages.contains(&page_number) {
             return;
         }
-        if let Some(share) = super::native_word_coverage::layer_words_on_read_words(
+        if let Some(share) = super::native_word_coverage::judged_layer_alignment(
             self.render_doc.as_ref(),
             page_idx,
             extraction_result,
+            self.probing_hidden_layer,
         ) {
             self.hidden_layer_alignment.insert(page_number, share);
         }
@@ -5039,21 +5062,10 @@ impl MixedOcrContext<'_> {
                     // The layer is a transcript of the picture, not a text of its own, when its words lie on the
                     // words of the read. A label laid over a picture replaces nothing. ~keep
                     && !(self.probing_hidden_layer
-                        && super::hidden_layer::layer_is_transcript_of_picture(
-                            self.hidden_layer_alignment.get(&page).copied(),
-                        )
                         && self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
-                            .is_some_and(|native| {
-                                super::hidden_layer::confident_read_replaces_layer(
-                                    self.low_confidence_pages.contains(&page),
-                                    self.dictionary_noise_pages.contains(&page),
-                                    self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
-                                    native,
-                                    text,
-                                )
-                            }))
+                            .is_some_and(|native| self.read_replaces_layer(page, native, text)))
                 {
                     accepted_replacements.remove(&page);
                 }
@@ -5291,6 +5303,9 @@ impl MixedOcrContext<'_> {
                 // decided it, so no native row is put first. ~keep
                 if !self.pages.native_script.contains(page_number)
                     && let Some(layer) = layers.get(page_number)
+                    // A margin-only page whose hidden layer the read replaces keeps no layer row: the rows that
+                    // the read lacks are misreads of the picture, not text of their own. ~keep
+                    && !(self.pages.band_kept.contains(page_number) && self.read_replaces_layer(*page_number, layer, text))
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
@@ -6799,6 +6814,10 @@ pub(super) struct OcrReadEvidence {
     /// The read words shown at a native word's own place (see `read_words_at_native_place`).
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    /// The share of the page's hidden layer words that lie on a word of this read (see
+    /// `judged_layer_alignment`).
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
 }
 
 #[cfg(all(

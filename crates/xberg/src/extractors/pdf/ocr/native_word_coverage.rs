@@ -271,6 +271,21 @@ pub(super) fn layer_words_on_read_words(pdf: &PdfDocument, page_index: usize, re
     Some(on_read as f64 / layer_boxes.len() as f64)
 }
 
+/// The share of `layer_words_on_read_words` for a page whose text layer the read judges: every page of a
+/// probe, and any other page whose text paints nothing. A page whose text paints has no layer to judge. ~keep
+pub(super) fn judged_layer_alignment(
+    pdf: &PdfDocument,
+    page_index: usize,
+    read: &ExtractedDocument,
+    probing: bool,
+) -> Option<f64> {
+    if probing || super::hidden_layer::VisibleRasterProof::paints_no_text(pdf, page_index) {
+        layer_words_on_read_words(pdf, page_index, read)
+    } else {
+        None
+    }
+}
+
 fn single_placement_word(text: &str) -> Option<String> {
     let mut words = super::document::whole_words(text);
     let word = words.next()?;

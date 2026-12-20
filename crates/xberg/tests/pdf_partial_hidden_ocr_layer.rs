@@ -835,3 +835,48 @@ async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_p
         assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
     }
 }
+
+fn default_config() -> ExtractionConfig {
+    ExtractionConfig {
+        use_cache: false,
+        pages: Some(xberg::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// A hidden layer that transcribes the picture is replaced by the read of the picture under a default
+/// config as under an `ocr` block: the layer words lie on the words of the read, so the page holds the
+/// picture words once and no layer word.
+#[tokio::test]
+async fn a_default_config_replaces_a_hidden_layer_that_transcribes_the_picture() {
+    let raster = make_raster();
+    let pdf = junk_layer_scan(&raster, PARTIAL, 3);
+
+    let automatic = extract(&pdf, &default_config()).await;
+
+    assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+/// A short label laid over a picture is no transcript of it: under a default config the page holds the
+/// label words beside the picture words.
+#[tokio::test]
+async fn a_default_config_keeps_a_hidden_layer_that_lies_off_the_words_of_the_picture() {
+    let raster = make_raster();
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
+    add_text(&mut operators, PARTIAL, 1.0, 8.0, 3, None);
+    for &index in PARTIAL {
+        let text = LINES[index].1;
+        operators = operators.replace(&format!("({text})"), &format!("({})", rot(text)));
+    }
+    let pdf = page_pdf(operators, Some(raster));
+
+    let automatic = extract(&pdf, &default_config()).await;
+
+    let kept = words(&automatic);
+    for word in junk_words(PARTIAL) {
+        assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
+    }
+}
