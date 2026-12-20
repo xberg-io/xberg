@@ -109,3 +109,22 @@ fn raster_rotation_is_refused_when_the_turned_copy_does_not_fit() {
     .expect_err("the raster and its turned copy exceed the limit");
     assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
 }
+
+/// The backend-side turn of a full letter page at 300 DPI is admitted at the default limit: it
+/// allocates only the turned copy beside the held pixels, so it may not be charged like the PNG
+/// route's decode and re-encode (13 bytes a pixel), which refused this page.
+#[test]
+fn raster_rotation_of_a_default_dpi_letter_page_fits_the_default_limit() {
+    let original = PageSource::from_rgb8(vec![255; 2550 * 3300 * 3], 2550, 3300).unwrap();
+    let (rotated, width, height, applied) = upright_raster_for_backend(
+        &original,
+        2550,
+        3300,
+        90,
+        PageOrientationHandling::RequiresUpright,
+        None,
+    )
+    .expect("a page the render planner admitted must turn under the default limit");
+    assert_eq!((width, height, applied), (3300, 2550, 90));
+    assert!(matches!(rotated, PageSource::Raster(_)));
+}

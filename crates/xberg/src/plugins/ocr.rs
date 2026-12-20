@@ -15,10 +15,7 @@ use std::sync::Arc;
 use crate::XbergError;
 
 /// Share a rendered raster with an [`OcrBackend::process_image_owned`] call without copying it.
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
     struct Shared(Arc<Vec<u8>>);
     impl AsRef<[u8]> for Shared {
@@ -55,8 +52,10 @@ impl OcrRaster {
     ///
     /// `XbergError::Validation` when the buffer length does not match the dimensions.
     pub fn from_rgb8(rgb: Vec<u8>, width: u32, height: u32) -> Result<Self> {
-        let expected = u64::from(width) * u64::from(height) * 3;
-        if width == 0 || height == 0 || rgb.len() as u64 != expected {
+        let expected = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3));
+        if width == 0 || height == 0 || expected != Some(rgb.len() as u64) {
             return Err(crate::XbergError::validation(format!(
                 "RGB8 raster of {} bytes does not match {width}x{height} pixels",
                 rgb.len()

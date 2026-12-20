@@ -901,3 +901,13 @@ fn should_read_a_legacy_per_capability_hook_through_the_default_capabilities() {
         }
     );
 }
+
+#[test]
+fn raster_dimensions_whose_byte_count_overflows_are_a_validation_error_not_a_panic() {
+    for (width, height) in [(u32::MAX, u32::MAX), (u32::MAX, 2), (1 << 31, 1 << 31)] {
+        let error = OcrRaster::from_rgb8(Vec::new(), width, height).expect_err("overflowing dimensions");
+        assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
+    }
+    assert_eq!(OcrRaster::from_rgb8(vec![0; 3], 1, 1).expect("1x1").rgb().len(), 3);
+    assert!(OcrRaster::from_rgb8(vec![0; 3], 1, 2).is_err());
+}

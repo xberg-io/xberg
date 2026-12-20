@@ -302,7 +302,12 @@ impl<'a> PageOcrContext<'a> {
         // phases both index this one-entry set, never the render the substitution replaced. ~keep
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let encoded = if let Some(scan) = stored_scan {
-            vec![(0, PageSource::Png(Arc::clone(&scan.data)), scan.render.0, scan.render.1)]
+            vec![(
+                0,
+                rendering::PageSource::Png(std::sync::Arc::clone(&scan.data)),
+                scan.render.0,
+                scan.render.1,
+            )]
         } else {
             encoded
         };

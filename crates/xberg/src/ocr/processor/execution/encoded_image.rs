@@ -23,8 +23,11 @@ struct Preparation<'a> {
     bytes: &'a [u8],
     /// The raw RGB source, when the page never was encoded.
     raw: Option<RgbPixels<'a>>,
-    /// Bytes the source keeps alive for the whole preparation: the encoded length, or the raw
-    /// pixel buffer, which the caller retains (never less than the encoded route charges).
+    /// Bytes the source is charged for during the whole preparation: the encoded length. A raw
+    /// raster is the page the caller keeps for the batch and the working copy taken from it is
+    /// charged on its own, so it adds nothing here, as the PNG it replaces added only its few
+    /// encoded bytes. Charging the uncompressed page too refused every 300 DPI letter page at
+    /// the default limit and downscaled it. ~keep
     retained: usize,
     limits: &'a SecurityLimits,
     config: &'a TesseractConfig,
@@ -88,7 +91,7 @@ pub(super) fn prepare_source(
     let preparation = Preparation {
         bytes,
         raw,
-        retained: raw.map_or(bytes.len(), |raw| raw.pixels.len()),
+        retained: if raw.is_some() { 0 } else { bytes.len() },
         limits,
         config,
         images,
@@ -154,12 +157,12 @@ impl Preparation<'_> {
         if pixels > assessment.maximum_pixels {
             return Err(self.native_error("OCR raw image workspace", false));
         }
-        // The same live-bytes admission the encoded decode applies: the source plus its working copy.
+        // The admission the encoded decode applies to the pixels it makes: the working copy. ~keep
         crate::extraction::image_decode::validate_image_live_bytes(
             raw.width,
             raw.height,
-            (raw.pixels.len() as u64).saturating_mul(2),
             0,
+            raw.pixels.len() as u64,
             self.limits,
         )?;
         let image = image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec())
@@ -618,9 +621,9 @@ impl Preparation<'_> {
         let Some(preprocessing) = preprocessing else {
             return Ok(dpi);
         };
+        // The retained source (the encoded bytes, or a raw raster's pixels) is live beside the working copy. ~keep
         let retained = self
-            .bytes
-            .len()
+            .retained
             .checked_mul(2)
             .and_then(|encoded| encoded.checked_add(decoded.image.as_raw().capacity()));
         let available = retained
@@ -1229,10 +1232,10 @@ mod tests {
         }
     }
 
-    /// The raw route retains the pixel buffer, which is at least as large as the PNG it replaces, so
-    /// it may never admit a page the encoded route refuses, and both agree when the budget is ample.
+    /// The raw route may never refuse a page the PNG it replaces admits (that is what lost words on
+    /// real scans), and it still refuses a page whose working copy cannot fit the budget.
     #[test]
-    fn raw_rgb_never_admits_more_than_its_png_under_a_tight_budget() {
+    fn raw_rgb_never_refuses_a_page_its_png_admits_under_a_tight_budget() {
         let image = textured_raster(200, 100);
         let config = TesseractConfig {
             source_dpi: Some(100.0),
@@ -1244,23 +1247,66 @@ mod tests {
             ..Default::default()
         };
         let pixels = image.as_raw().len();
-        let mut raw_admitted = 0;
+        let mut png_admitted = 0;
         for budget in (1..=40).map(|step| step * pixels / 2) {
             let raw = prepare_raw(&image, &config, Some(&images), budget);
             let png = prepare_png(&image, &config, Some(&images), budget);
-            if raw.is_ok() {
-                raw_admitted += 1;
-                assert!(png.is_ok(), "budget {budget}: raw admitted a page its PNG refuses");
+            if png.is_ok() {
+                png_admitted += 1;
+                assert!(raw.is_ok(), "budget {budget}: raw refused a page its PNG admits");
             }
         }
-        assert!(raw_admitted > 0, "the sweep never admitted the raw page");
+        assert!(png_admitted > 0, "the sweep never admitted the PNG page");
         let ample = SecurityLimits::default().max_content_size;
         assert!(prepare_raw(&image, &config, Some(&images), ample).is_ok());
         assert!(prepare_png(&image, &config, Some(&images), ample).is_ok());
         let error = prepare_raw(&image, &config, Some(&images), pixels - 1)
             .err()
-            .expect("a budget below the pixel buffer must refuse the raw page");
+            .expect("a budget below the working copy must refuse the raw page");
         assert!(matches!(error, crate::XbergError::Validation { .. }), "{error}");
+    }
+
+    /// A full letter page at 300 DPI is the page the PDF route hands over, and the default limit is
+    /// the one every caller starts with: the raw page must be read at least at the resolution of the
+    /// PNG it replaces. Charging the caller's whole pixel buffer as retained source beside the working
+    /// copy pushed this page over the limit and downscaled it to a fraction of its resolution, which
+    /// lost words on every 300 DPI scan.
+    #[test]
+    fn raw_rgb_letter_page_at_300_dpi_is_read_at_native_size_under_the_default_limit() {
+        let image = textured_raster(2550, 3300);
+        let budget = SecurityLimits::default().max_content_size;
+        let policies = [
+            None,
+            Some(contrast_policy()),
+            Some(ImagePreprocessingConfig {
+                target_dpi: 300,
+                ..Default::default()
+            }),
+        ];
+        for (index, preprocessing) in policies.into_iter().enumerate() {
+            let config = TesseractConfig {
+                source_dpi: Some(300.0),
+                preprocessing,
+                ..Default::default()
+            };
+            let png = prepare_png(&image, &config, None, budget).expect("the PNG route prepares the page");
+            let raw = prepare_raw(&image, &config, None, budget).expect("the raw route prepares the page");
+            if index == 0 {
+                assert_eq!(
+                    (raw.width, raw.height),
+                    (2550, 3300),
+                    "the page is read at its native size"
+                );
+            }
+            assert!(
+                raw.width >= png.width && raw.height >= png.height,
+                "policy {index}: the raw page may not be read below its PNG's resolution: {}x{} against {}x{}",
+                raw.width,
+                raw.height,
+                png.width,
+                png.height
+            );
+        }
     }
 
     #[test]

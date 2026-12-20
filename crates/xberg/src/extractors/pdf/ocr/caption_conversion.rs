@@ -110,12 +110,18 @@ pub(super) async fn verify_paint(
     cancel: Option<crate::cancellation::CancellationToken>,
 ) -> Option<CaptionRewrite> {
     let (rewrite, proof) = candidate?;
-    let retained = retained.checked_add(raster.held_bytes())?;
     match tokio::task::spawn_blocking(move || {
-        !cancel.is_some_and(|token| token.is_cancelled())
-            && raster
-                .encoded()
-                .is_ok_and(|encoded| proof.certify(&encoded, rewrite.frame, retained, &limits))
+        if cancel.is_some_and(|token| token.is_cancelled()) {
+            return false;
+        }
+        let Ok(encoded) = raster.encoded() else {
+            return false;
+        };
+        // Encoding caches a PNG inside a raster page and that PNG stays retained with the page, so
+        // the page's bytes are read only after the encode, never before. ~keep
+        retained
+            .checked_add(raster.held_bytes())
+            .is_some_and(|retained| proof.certify(&encoded, rewrite.frame, retained, &limits))
     })
     .await
     {
@@ -388,6 +394,60 @@ mod tests {
         let mut untrusted = result.clone();
         untrusted.metadata.additional.insert("psm".into(), "3".into());
         assert!(capture(&untrusted, frame, &mut SecurityLimits::default(), inventory).is_none());
+    }
+
+    async fn paint_verified(
+        (result, inventory, frame): &(ExtractedDocument, WordInventory, (u32, u32)),
+        rgb: &[u8],
+        png: Option<std::sync::Arc<Vec<u8>>>,
+        max_content_size: usize,
+    ) -> bool {
+        let raster = match png {
+            Some(png) => crate::plugins::OcrRaster::from_rgb8_with_png(rgb.to_vec(), frame.0, frame.1, png),
+            None => crate::plugins::OcrRaster::from_rgb8(rgb.to_vec(), frame.0, frame.1),
+        }
+        .unwrap();
+        let candidate = capture(result, *frame, &mut SecurityLimits::default(), *inventory);
+        let limits = SecurityLimits {
+            max_content_size,
+            ..SecurityLimits::default()
+        };
+        verify_paint(candidate, std::sync::Arc::new(raster).into(), 0, limits, None)
+            .await
+            .is_some()
+    }
+
+    /// Verifying a raster page encodes it, and the PNG that encode caches stays retained with the page.
+    /// The retained bytes are therefore read after the encode: the smallest budget that verifies a page
+    /// whose PNG is not yet made equals the one for the same page with its PNG already cached.
+    #[tokio::test]
+    async fn counts_the_png_an_uncached_raster_caches_while_it_is_verified() {
+        let captured = captured_result();
+        let frame = captured.2;
+        let rgb = vec![255u8; frame.0 as usize * frame.1 as usize * 3];
+        let png = crate::plugins::OcrRaster::from_rgb8(rgb.clone(), frame.0, frame.1)
+            .unwrap()
+            .encoded_png()
+            .unwrap();
+        let generous = rgb.len() * 8;
+        assert!(
+            paint_verified(&captured, &rgb, Some(png.clone()), generous).await,
+            "a blank raster under a generous budget must verify"
+        );
+        let smallest = async |cached: bool| {
+            let (mut refused, mut admitted) = (0, generous);
+            while admitted - refused > 1 {
+                let middle = refused + (admitted - refused) / 2;
+                if paint_verified(&captured, &rgb, cached.then(|| png.clone()), middle).await {
+                    admitted = middle;
+                } else {
+                    refused = middle;
+                }
+            }
+            admitted
+        };
+        let cached = smallest(true).await;
+        assert_eq!(smallest(false).await, cached);
     }
 
     #[test]
