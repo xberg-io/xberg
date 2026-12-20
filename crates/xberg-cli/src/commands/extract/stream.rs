@@ -14,7 +14,7 @@ use crate::{WireFormat, output::write_processing_warnings, style};
 use super::batch::{refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors};
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
-use super::runtime::block_on_extract_batch_streaming;
+use super::runtime::{BatchStream, block_on_extract_batch_streaming};
 
 /// One JSONL line of `--stream --format json` output.
 #[derive(Serialize)]
@@ -271,6 +271,175 @@ impl InputOrder {
         let mut rest: Vec<_> = std::mem::take(&mut self.held).into_values().collect();
         rest.append(&mut self.unkeyed);
         rest
+    }
+}
+
+/// `xberg batch --format json` without `--stream`: the same single pretty-printed envelope as
+/// ever, but written while the batch runs. Results are released in input order and serialised
+/// one by one, so peak memory is the inputs in flight plus the out-of-order backlog, not the
+/// whole batch. The trailing `total_ms`, `per_file_ms` and `errors` fields follow the array.
+pub(super) fn write_json_envelope<W: Write>(
+    out: W,
+    uris: &[String],
+    inputs: Vec<ExtractInputWithOptions>,
+    config: &ExtractionConfig,
+    content_output_dir: Option<&Path>,
+) -> Result<()> {
+    let total_t0 = Instant::now();
+    let live = LiveEnvelope {
+        uris,
+        config,
+        content_output_dir,
+        total_t0,
+        state: std::cell::RefCell::new(LiveState {
+            order: InputOrder::new(inputs.len()),
+            timings: Some(TimingRecorder::new(inputs.len())),
+            stream: Some(BatchStream::start(inputs, config)),
+            released: std::collections::VecDeque::new(),
+            documents: std::collections::VecDeque::new(),
+            errors: Vec::new(),
+            destinations: std::collections::HashSet::new(),
+            failure: None,
+            order_finished: false,
+        }),
+    };
+    let mut out = std::io::BufWriter::new(out);
+    let written = serde_json::to_writer_pretty(&mut out, &live);
+    let LiveState {
+        stream,
+        errors,
+        failure,
+        ..
+    } = live.state.into_inner();
+    // A failure inside the stream outranks the serializer error it provoked.
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    written.context("Failed to serialize batch extraction results to JSON")?;
+    writeln!(out).context("Failed to write batch extraction results to stdout")?;
+    out.flush()
+        .context("Failed to write batch extraction results to stdout")?;
+    if let Some(stream) = stream {
+        stream.finish()?;
+    }
+    // Dropped before the diagnostics so a closed stdout cannot hide the extraction errors.
+    drop(out);
+    let mut diagnostics = std::io::stderr().lock();
+    write_batch_errors(&errors, &mut diagnostics).context("Failed to write batch errors")?;
+    super::batch::fail_batch_errors(&errors)
+}
+
+struct LiveState {
+    order: InputOrder,
+    timings: Option<TimingRecorder>,
+    stream: Option<BatchStream>,
+    /// Items released by `order` that are not yet unpacked.
+    released: std::collections::VecDeque<ExtractionResult>,
+    /// Documents of the current item, not yet serialised.
+    documents: std::collections::VecDeque<ExtractedDocument>,
+    errors: Vec<ExtractionErrorItem>,
+    destinations: std::collections::HashSet<PathBuf>,
+    failure: Option<anyhow::Error>,
+    order_finished: bool,
+}
+
+struct LiveEnvelope<'a> {
+    uris: &'a [String],
+    config: &'a ExtractionConfig,
+    content_output_dir: Option<&'a Path>,
+    total_t0: Instant,
+    state: std::cell::RefCell<LiveState>,
+}
+
+impl LiveEnvelope<'_> {
+    fn take_item(&self, state: &mut LiveState) -> Option<ExtractionResult> {
+        loop {
+            if let Some(item) = state.released.pop_front() {
+                return Some(item);
+            }
+            if state.order_finished {
+                return None;
+            }
+            match state.stream.as_ref().and_then(BatchStream::next_item) {
+                Some(item) => state.released.extend(state.order.push(item)),
+                None => {
+                    state.order_finished = true;
+                    let order = std::mem::replace(&mut state.order, InputOrder::new(0));
+                    state.released.extend(order.finish());
+                }
+            }
+        }
+    }
+
+    fn accept(&self, state: &mut LiveState, item: ExtractionResult) -> Result<()> {
+        if let Some(timings) = state.timings.as_mut() {
+            timings.record(&item)?;
+        }
+        if let Some(dir) = self.content_output_dir {
+            let LiveState { destinations, .. } = state;
+            write_batch_documents_tracked(self.uris, &item.results, self.config, dir, destinations)?;
+        }
+        state.errors.extend(item.errors);
+        state.documents.extend(item.results);
+        Ok(())
+    }
+
+    fn next_document(&self) -> Option<ExtractedDocument> {
+        let mut state = self.state.borrow_mut();
+        loop {
+            if state.failure.is_some() {
+                return None;
+            }
+            if let Some(document) = state.documents.pop_front() {
+                return Some(document);
+            }
+            let item = self.take_item(&mut state)?;
+            if let Err(error) = self.accept(&mut state, item) {
+                state.failure = Some(error);
+                return None;
+            }
+        }
+    }
+}
+
+struct LiveResults<'a, 'b>(&'a LiveEnvelope<'b>);
+
+impl Serialize for LiveResults<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(None)?;
+        while let Some(document) = self.0.next_document() {
+            seq.serialize_element(&document)?;
+        }
+        seq.end()
+    }
+}
+
+impl Serialize for LiveEnvelope<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{Error, SerializeStruct};
+        let mut envelope = serializer.serialize_struct("BatchEnvelope", 4)?;
+        envelope.serialize_field("results", &LiveResults(self))?;
+        let mut state = self.state.borrow_mut();
+        if state.failure.is_some() {
+            return Err(S::Error::custom("batch extraction failed"));
+        }
+        envelope.serialize_field("total_ms", &(self.total_t0.elapsed().as_secs_f64() * 1000.0))?;
+        let per_file_ms = match state.timings.take().map(TimingRecorder::finish) {
+            Some(Ok(timings)) => timings,
+            Some(Err(error)) => {
+                state.failure = Some(error);
+                return Err(S::Error::custom("batch extraction failed"));
+            }
+            None => Vec::new(),
+        };
+        envelope.serialize_field("per_file_ms", &per_file_ms)?;
+        if state.errors.is_empty() {
+            envelope.skip_field("errors")?;
+        } else {
+            envelope.serialize_field("errors", &state.errors)?;
+        }
+        envelope.end()
     }
 }
 
