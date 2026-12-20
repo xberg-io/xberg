@@ -6,11 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
-use crate::{
-    WireFormat,
-    output::{BatchEnvelope, write_processing_warnings},
-    style,
-};
+use crate::{WireFormat, output::BatchEnvelope};
 
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
@@ -38,24 +34,16 @@ pub fn batch_command(
     }
     match format {
         WireFormat::Json => {
-            let total_t0 = Instant::now();
-
             let inputs = build_batch_inputs(&uris, file_configs_map.as_ref())?;
-            let (output, per_file_ms) = run_json_batch_sync(inputs, &config)?;
-            let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
-            if let Some(dir) = &content_output_dir {
-                write_batch_documents(&uris, &output.results, &config, dir)?;
-            }
-            let envelope = BatchEnvelope {
-                results: output.results,
-                total_ms,
-                per_file_ms,
-                errors: output.errors,
-            };
-            write_batch_envelope(std::io::stdout().lock(), &envelope)?;
-            let mut diagnostics = std::io::stderr().lock();
-            write_batch_errors(&envelope.errors, &mut diagnostics).context("Failed to write batch errors")?;
-            fail_batch_errors(&envelope.errors)?;
+            let input_count = inputs.len();
+            super::stream::write_json_envelope(
+                std::io::stdout(),
+                &uris,
+                inputs,
+                &config,
+                content_output_dir.as_deref(),
+            )
+            .with_context(|| format!("Failed to batch extract {input_count} inputs"))?;
         }
         WireFormat::Text => batch_text_output(
             &uris,
@@ -76,20 +64,6 @@ pub fn batch_command(
     Ok(())
 }
 
-/// Stdout is line-buffered, so pretty-printed JSON is buffered here to avoid one write per line.
-fn write_batch_envelope<W: Write>(out: W, envelope: &BatchEnvelope) -> Result<()> {
-    let mut out = std::io::BufWriter::new(out);
-    serde_json::to_writer_pretty(&mut out, envelope).context("Failed to serialize batch extraction results to JSON")?;
-    writeln!(out).context("Failed to write batch extraction results to stdout")?;
-    out.flush()
-        .context("Failed to write batch extraction results to stdout")?;
-    Ok(())
-}
-
-#[expect(
-    clippy::print_stdout,
-    reason = "batch extraction results are the command's stdout result output"
-)]
 fn batch_text_output(
     uris: &[String],
     file_configs_map: Option<&std::collections::HashMap<String, serde_json::Value>>,
@@ -402,47 +376,60 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    #[derive(Default)]
-    struct CountingWriter {
-        bytes: Vec<u8>,
-        writes: usize,
-    }
-
-    impl Write for CountingWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.writes += 1;
-            self.bytes.extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
-    fn batch_envelope_is_buffered_and_byte_identical_to_unbuffered_output() {
+    fn streamed_json_envelope_is_byte_identical_to_the_buffered_envelope() {
+        let dir = tempdir().unwrap();
+        let mut uris: Vec<String> = (0..12)
+            .map(|index| {
+                let path = dir.path().join(format!("doc{index:02}.txt"));
+                std::fs::write(&path, format!("document {index}")).unwrap();
+                path.display().to_string()
+            })
+            .collect();
+        uris.push(dir.path().join("missing.txt").display().to_string());
+        let config = ExtractionConfig::default();
+
+        let (output, per_file_ms) = run_json_batch_sync(build_batch_inputs(&uris, None).unwrap(), &config).unwrap();
         let envelope = BatchEnvelope {
-            results: vec![ExtractedDocument::default(), ExtractedDocument::default()],
-            total_ms: 12.5,
-            per_file_ms: vec![Some(1.0), None],
-            errors: Vec::new(),
+            results: output.results,
+            total_ms: 0.0,
+            per_file_ms,
+            errors: output.errors,
         };
-        let mut expected = serde_json::to_vec_pretty(&envelope).unwrap();
-        expected.push(b'\n');
+        let mut expected: serde_json::Value = serde_json::to_value(&envelope).unwrap();
 
-        let mut sink = CountingWriter::default();
-        write_batch_envelope(&mut sink, &envelope).unwrap();
-
-        assert_eq!(sink.bytes, expected);
-        assert!(
-            expected.iter().filter(|&&b| b == b'\n').count() > 20,
-            "fixture must span many lines"
+        let mut streamed = Vec::new();
+        let outcome = super::super::stream::write_json_envelope(
+            &mut streamed,
+            &uris,
+            build_batch_inputs(&uris, None).unwrap(),
+            &config,
+            None,
         );
-        assert!(
-            sink.writes <= expected.len() / 8192 + 2,
-            "output must not be written line by line, got {}",
-            sink.writes
+        assert!(outcome.is_err(), "the missing input must still fail the command");
+        let text = String::from_utf8(streamed).unwrap();
+        assert!(text.ends_with("}\n"));
+        let mut actual: serde_json::Value = serde_json::from_str(&text).unwrap();
+
+        // Wall-clock fields differ run to run; everything else must match exactly.
+        for value in [&mut expected, &mut actual] {
+            value["total_ms"] = 0.into();
+            for result in value["results"].as_array_mut().unwrap() {
+                result["metadata"]["extraction_duration_ms"] = 0.into();
+            }
+            value["per_file_ms"] = serde_json::Value::Null;
+        }
+        assert_eq!(actual, expected);
+        let keys: Vec<_> = actual.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["results", "total_ms", "per_file_ms", "errors"]);
+        let order: Vec<_> = text
+            .lines()
+            .filter(|line| line.starts_with("  \"") && line.ends_with('['))
+            .collect();
+        assert_eq!(
+            order,
+            ["  \"results\": [", "  \"per_file_ms\": [", "  \"errors\": ["],
+            "top-level arrays must keep the buffered order"
         );
     }
 
