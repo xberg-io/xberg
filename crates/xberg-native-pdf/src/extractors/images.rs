@@ -549,63 +549,78 @@ impl PdfImage {
         // byte-identical either way. ~keep
         let encoder = PngEncoder::new_with_quality(&mut buffer, CompressionType::Default, FilterType::Adaptive);
 
-        match &self.data {
+        let (pixels, color_type) = match &self.data {
             ImageData::Raw { pixels, format } => {
                 let expected_gray = (self.width * self.height) as usize;
                 let expected_rgb = expected_gray * 3;
 
-                // Gray ICCBased, Separation and DeviceN stay on the widening
-                // path: encoding them as L8 would change their PNG bytes, so
-                // exact encoded output is preserved instead. ~keep
+                // Gray rasters with no per-sample transform — DeviceGray, CalGray,
+                // Gray ICCBased (the profile is not applied here), and untinted
+                // Separation/DeviceN — are already the gray samples an L8 PNG
+                // stores; encode them directly instead of widening to RGB8. ~keep
                 let tinted = self.paints_through_tints();
-                if !tinted
-                    && *format == PixelFormat::Grayscale
-                    && matches!(self.color_space, ColorSpace::DeviceGray | ColorSpace::CalGray)
-                    && pixels.len() == expected_gray
-                {
+                let gray_like = matches!(
+                    self.color_space,
+                    ColorSpace::DeviceGray
+                        | ColorSpace::CalGray
+                        | ColorSpace::ICCBased(1)
+                        | ColorSpace::Separation
+                        | ColorSpace::DeviceN
+                );
+                if !tinted && *format == PixelFormat::Grayscale && gray_like && pixels.len() == expected_gray {
                     // image 0.25 changed `write_image` to take
                     // `ExtendedColorType` — `ColorType::*` now converts
                     // through `Into`. API-only change, same semantics. ~keep
-                    encoder
-                        .write_image(pixels, self.width, self.height, image::ColorType::L8.into())
-                        .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
+                    (Cow::Borrowed(pixels.as_slice()), image::ColorType::L8)
                 } else if !tinted && *format == PixelFormat::RGB && pixels.len() == expected_rgb {
-                    encoder
-                        .write_image(pixels, self.width, self.height, image::ColorType::Rgb8.into())
-                        .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
+                    (Cow::Borrowed(pixels.as_slice()), image::ColorType::Rgb8)
                 } else {
                     let dynamic_image = self.to_dynamic_image()?;
-                    let rgb = dynamic_image.into_rgb8();
-                    // `ImageBuffer::from_raw` accepts a buffer at least as long
-                    // as the image needs, so a mis-declared depth can leave the
-                    // RGB buffer larger than width×height×3. Reject that here
-                    // with a recoverable error instead of handing the encoder a
-                    // mismatched buffer, which it asserts on (panicking through
-                    // the FFI boundary where callers cannot catch it). ~keep
-                    if rgb.as_raw().len() != expected_rgb {
-                        return Err(Error::Encode(format!(
-                            "image buffer length {} does not match {}x{} RGB image ({} expected)",
-                            rgb.as_raw().len(),
-                            self.width,
-                            self.height,
-                            expected_rgb
-                        )));
-                    }
-                    encoder
-                        .write_image(rgb.as_raw(), self.width, self.height, image::ColorType::Rgb8.into())
-                        .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
+                    let (bytes, color_type) = self.dynamic_png_payload(dynamic_image)?;
+                    (Cow::Owned(bytes), color_type)
                 }
             }
             ImageData::Jpeg(_) => {
                 let dynamic_image = self.to_dynamic_image()?;
-                let rgb = dynamic_image.into_rgb8();
-                encoder
-                    .write_image(rgb.as_raw(), self.width, self.height, image::ColorType::Rgb8.into())
-                    .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
+                let (bytes, color_type) = self.dynamic_png_payload(dynamic_image)?;
+                (Cow::Owned(bytes), color_type)
             }
-        }
+        };
+        encoder
+            .write_image(&pixels, self.width, self.height, color_type.into())
+            .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
 
         Ok(buffer.into_inner())
+    }
+
+    /// The bytes and colour type an already-decoded image encodes to. Keeps an L8 or Rgb8 raster in
+    /// its own format instead of widening a gray raster to RGB first. Rejects a buffer whose length
+    /// does not match the image dimensions instead of handing the encoder a mismatched buffer,
+    /// which it asserts on (panicking through the FFI boundary where callers cannot catch it).
+    fn dynamic_png_payload(&self, dynamic_image: image::DynamicImage) -> Result<(Vec<u8>, image::ColorType)> {
+        let expected_gray = (self.width * self.height) as usize;
+        let expected_rgb = expected_gray * 3;
+        let (bytes, color_type, expected, kind) = match dynamic_image {
+            image::DynamicImage::ImageLuma8(gray) => (gray.into_raw(), image::ColorType::L8, expected_gray, "L8"),
+            image::DynamicImage::ImageRgb8(rgb) => (rgb.into_raw(), image::ColorType::Rgb8, expected_rgb, "RGB"),
+            other => (
+                other.into_rgb8().into_raw(),
+                image::ColorType::Rgb8,
+                expected_rgb,
+                "RGB",
+            ),
+        };
+        if bytes.len() != expected {
+            return Err(Error::Encode(format!(
+                "image buffer length {} does not match {}x{} {} image ({} expected)",
+                bytes.len(),
+                self.width,
+                self.height,
+                kind,
+                expected
+            )));
+        }
+        Ok((bytes, color_type))
     }
 
     /// Convert image to a base64 data URI for embedding in HTML.
@@ -706,11 +721,16 @@ impl PdfImage {
                     .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
                     .map(image::DynamicImage::ImageRgb8)
             }
-            (PixelFormat::Grayscale, ColorSpace::DeviceGray) => {
-                image::ImageBuffer::<image::Luma<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.into_owned())
-                    .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
-                    .map(image::DynamicImage::ImageLuma8)
-            }
+            (
+                PixelFormat::Grayscale,
+                ColorSpace::DeviceGray
+                | ColorSpace::CalGray
+                | ColorSpace::ICCBased(1)
+                | ColorSpace::Separation
+                | ColorSpace::DeviceN,
+            ) => image::ImageBuffer::<image::Luma<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.into_owned())
+                .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
+                .map(image::DynamicImage::ImageLuma8),
             _ => {
                 let rgb_pixels = match (*format, pixels) {
                     (PixelFormat::Grayscale, pixels) => gray_to_rgb(&pixels),
@@ -6452,6 +6472,17 @@ mod into_dynamic_image_tests {
     }
 
     #[test]
+    fn into_dynamic_image_moves_gray_iccbased_without_widening() {
+        let pixels = vec![10u8, 200, 30, 250];
+        let ptr = pixels.as_ptr();
+        let img = raw(2, 2, ColorSpace::ICCBased(1), 8, pixels, PixelFormat::Grayscale);
+        let out = img.into_dynamic_image().expect("decode");
+        assert!(matches!(out, image::DynamicImage::ImageLuma8(_)));
+        assert_eq!(out.as_bytes().as_ptr(), ptr, "gray raster moved, not widened");
+        assert_eq!(out.as_bytes(), &[10, 200, 30, 250]);
+    }
+
+    #[test]
     fn into_dynamic_image_compacts_cmyk_in_place() {
         let pixels = vec![10u8, 20, 30, 40, 50, 60, 70, 80];
         let expected = raw(2, 1, ColorSpace::DeviceCMYK, 8, pixels.clone(), PixelFormat::CMYK)
@@ -6484,7 +6515,7 @@ mod into_dynamic_image_tests {
 }
 
 #[cfg(test)]
-mod preserved_gray_png_encoding_tests {
+mod gray_png_encoding_tests {
     use super::*;
 
     /// PNG IHDR colour type: 0 is grayscale, 2 is truecolor RGB.
@@ -6493,7 +6524,7 @@ mod preserved_gray_png_encoding_tests {
         png[25]
     }
 
-    fn assert_keeps_rgb8_png(color_space: ColorSpace, label: &str) {
+    fn assert_encodes_gray_as_l8(color_space: ColorSpace, label: &str) {
         let pixels = vec![0u8, 64, 128, 255];
         let img = PdfImage::new(
             2,
@@ -6506,45 +6537,170 @@ mod preserved_gray_png_encoding_tests {
             },
         );
         let png = img.to_png_bytes().expect("encode PNG");
-        assert_eq!(
-            png_color_type(&png),
-            2,
-            "{label} keeps its RGB8 PNG output instead of switching to L8"
-        );
-        let decoded = image::load_from_memory(&png).expect("valid PNG").to_rgb8();
+        assert_eq!(png_color_type(&png), 0, "{label} encodes gray samples directly as L8");
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+        assert_eq!(decoded.as_raw(), &pixels, "{label} gray samples unchanged");
+        let rgb = image::load_from_memory(&png).expect("valid PNG").to_rgb8();
         let expected: Vec<u8> = pixels.iter().flat_map(|&g| [g, g, g]).collect();
-        assert_eq!(decoded.as_raw(), &expected, "{label} pixel values unchanged");
+        assert_eq!(
+            rgb.as_raw(),
+            &expected,
+            "{label} decoded RGB is byte-identical to the previous RGB8 PNG"
+        );
     }
 
     #[test]
-    fn gray_iccbased_keeps_rgb8_png_output() {
-        assert_keeps_rgb8_png(ColorSpace::ICCBased(1), "Gray ICCBased");
+    fn gray_iccbased_encodes_as_l8() {
+        assert_encodes_gray_as_l8(ColorSpace::ICCBased(1), "Gray ICCBased");
     }
 
     #[test]
-    fn separation_keeps_rgb8_png_output() {
-        assert_keeps_rgb8_png(ColorSpace::Separation, "Separation");
+    fn untinted_separation_encodes_as_l8() {
+        assert_encodes_gray_as_l8(ColorSpace::Separation, "Separation");
     }
 
     #[test]
-    fn devicen_keeps_rgb8_png_output() {
-        assert_keeps_rgb8_png(ColorSpace::DeviceN, "DeviceN");
+    fn untinted_devicen_encodes_as_l8() {
+        assert_encodes_gray_as_l8(ColorSpace::DeviceN, "DeviceN");
     }
 
     #[test]
     fn device_gray_still_encodes_as_l8() {
-        let img = PdfImage::new(
-            2,
-            2,
-            ColorSpace::DeviceGray,
-            8,
-            ImageData::Raw {
-                pixels: vec![0, 64, 128, 255],
-                format: PixelFormat::Grayscale,
-            },
+        assert_encodes_gray_as_l8(ColorSpace::DeviceGray, "DeviceGray");
+    }
+
+    /// An 8 x 8 image whose dictionary /ColorSpace is `color_space`, painted through `function`
+    /// (object 6), extracted as a `PdfImage`.
+    fn tinted_image(color_space: &str, function: &[u8], samples: &[u8]) -> PdfImage {
+        let stream = |dict: &str, data: &[u8]| {
+            let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+            body.extend_from_slice(data);
+            body.extend_from_slice(b"\nendstream");
+            body
+        };
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Contents 4 0 R \
+              /Resources << /XObject << /Im0 5 0 R >> >> >>"
+                .to_vec(),
+            stream("", b"q 8 0 0 8 0 0 cm /Im0 Do Q"),
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+                     /ColorSpace {color_space}"
+                ),
+                samples,
+            ),
+            function.to_vec(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+            pdf.extend_from_slice(body);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
         );
+        let doc = crate::document::PdfDocument::from_bytes(pdf).expect("open synthetic PDF");
+        let mut images = doc.extract_images(0).expect("extract images");
+        assert_eq!(images.len(), 1, "one extracted image");
+        images.remove(0)
+    }
+
+    fn sample_row() -> Vec<u8> {
+        let mut row = Vec::with_capacity(64);
+        for _ in 0..8 {
+            row.extend_from_slice(&[0u8, 64, 128, 192, 255, 16, 240, 100]);
+        }
+        row
+    }
+
+    const GRAY_INVERT: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+    const GRAY_INVERT_TYPE4: &[u8] =
+        b"<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 16 >>\nstream\n{ 1 exch sub }\nendstream";
+    const WHITE_TO_BLUE: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 1] /N 1 >>";
+
+    #[test]
+    fn neutral_separation_encodes_l8_with_transformed_tints() {
+        let image = tinted_image("[/Separation /Black /DeviceGray 6 0 R]", GRAY_INVERT, &sample_row());
+        assert!(image.paints_through_tints());
+        let dynamic = image.to_dynamic_image().expect("decode");
+        assert!(
+            matches!(dynamic, image::DynamicImage::ImageLuma8(_)),
+            "neutral tint transform keeps one gray channel"
+        );
+        let expected: Vec<u8> = sample_row().iter().map(|&sample| 255 - sample).collect();
+        assert_eq!(dynamic.to_luma8().as_raw().as_slice(), expected.as_slice());
+        let png = image.to_png_bytes().expect("encode PNG");
+        assert_eq!(png_color_type(&png), 0, "neutral Separation PNG is L8");
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+        assert_eq!(decoded.as_raw().as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn non_neutral_separation_stays_rgb8_with_tint_colours() {
+        let image = tinted_image("[/Separation /Blue /DeviceRGB 6 0 R]", WHITE_TO_BLUE, &sample_row());
+        let dynamic = image.to_dynamic_image().expect("decode");
+        assert!(
+            matches!(dynamic, image::DynamicImage::ImageRgb8(_)),
+            "non-neutral tint transform keeps RGB"
+        );
+        let expected: Vec<u8> = sample_row()
+            .iter()
+            .flat_map(|&sample| [255 - sample, 255 - sample, 255])
+            .collect();
+        assert_eq!(dynamic.into_rgb8().as_raw().as_slice(), expected.as_slice());
+        let png = image.to_png_bytes().expect("encode PNG");
+        assert_eq!(png_color_type(&png), 2, "non-neutral Separation PNG stays RGB8");
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_rgb8();
+        assert_eq!(
+            decoded.as_raw().as_slice(),
+            expected.as_slice(),
+            "blue tint channel preserved"
+        );
+    }
+
+    #[test]
+    fn neutral_devicen_encodes_l8_with_transformed_tints() {
+        let image = tinted_image("[/DeviceN [/Spot] /DeviceGray 6 0 R]", GRAY_INVERT_TYPE4, &sample_row());
+        assert!(image.paints_through_tints());
+        let dynamic = image.to_dynamic_image().expect("decode");
+        assert!(matches!(dynamic, image::DynamicImage::ImageLuma8(_)));
+        let expected: Vec<u8> = sample_row().iter().map(|&sample| 255 - sample).collect();
+        let png = image.to_png_bytes().expect("encode PNG");
+        assert_eq!(png_color_type(&png), 0, "neutral DeviceN PNG is L8");
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+        assert_eq!(decoded.as_raw().as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn grayscale_jpeg_encodes_as_l8() {
+        let pixels: Vec<u8> = (0..64u32).map(|i| ((i * 4) % 256) as u8).collect();
+        let gray = image::GrayImage::from_raw(8, 8, pixels).expect("gray raster");
+        let mut jpeg = Vec::new();
+        gray.write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encode JPEG");
+        let img = PdfImage::new(8, 8, ColorSpace::DeviceGray, 8, ImageData::Jpeg(jpeg));
+        let dynamic = img.to_dynamic_image().expect("decode");
+        assert!(matches!(dynamic, image::DynamicImage::ImageLuma8(_)));
+        let expected = dynamic.to_luma8();
         let png = img.to_png_bytes().expect("encode PNG");
-        assert_eq!(png_color_type(&png), 0);
+        assert_eq!(png_color_type(&png), 0, "grayscale JPEG PNG is L8");
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+        assert_eq!(decoded.as_raw(), expected.as_raw());
     }
 }
 
