@@ -498,7 +498,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
 /// found there. A text without ASCII punctuation holds no markup and is not read. ~keep
 fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, depth: usize) -> Result<()> {
     let pages = doc.pages.as_deref().unwrap_or_default();
-    let tables = doc.tables.iter().chain(
+    let tables = doc.tables.iter().map(std::sync::Arc::as_ref).chain(
         pages
             .iter()
             .flat_map(|page| page.tables.iter().map(std::sync::Arc::as_ref)),
@@ -1199,7 +1199,7 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite the document-level table cells and their rendered markdown.
     fn redact_tables(&mut self, doc: &mut ExtractedDocument) {
         for table in doc.tables.iter_mut() {
-            self.redact_table(table);
+            self.redact_table(std::sync::Arc::make_mut(table));
         }
     }
 
