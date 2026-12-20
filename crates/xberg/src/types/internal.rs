@@ -711,8 +711,9 @@ impl InternalElement {
         feature = "ocr",
         feature = "xml",
         feature = "archives",
-        // The only bare-`ocr-pipeline` caller lives in `extractors::pdf::ocr`, so gate on
-        // pdf+ocr-pipeline. `ocr-wasm` enables ocr-pipeline without pdf and has no caller. ~keep
+        // Native OCR backends enable `ocr-pipeline` without `ocr` or `pdf`; their
+        // image unbinarized retry calls `with_index`. `ocr-wasm` on wasm32 has no caller. ~keep
+        all(not(target_arch = "wasm32"), feature = "ocr-pipeline"),
         all(feature = "pdf", feature = "ocr-pipeline"),
         feature = "liter-llm",
         feature = "candle-trocr",
