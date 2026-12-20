@@ -1193,6 +1193,9 @@ public func ocrElementFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 public func ocrElementConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrElementConfig {
     try { let val = __swift_bridge__$ocr_element_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrElementConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func ocrPageCoordinateFrameFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrPageCoordinateFrame {
+    try { let val = __swift_bridge__$ocr_page_coordinate_frame_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrPageCoordinateFrame(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func ocrPageFailureFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrPageFailure {
     try { let val = __swift_bridge__$ocr_page_failure_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrPageFailure(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1276,6 +1279,9 @@ public func pdfConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: Gen
 }
 public func pdfFormFieldFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PdfFormField {
     try { let val = __swift_bridge__$pdf_form_field_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PdfFormField(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func pdfPageCoordinateFrameFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PdfPageCoordinateFrame {
+    try { let val = __swift_bridge__$pdf_page_coordinate_frame_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PdfPageCoordinateFrame(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func pixelDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PixelDimensions {
     try { let val = __swift_bridge__$pixel_dimensions_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PixelDimensions(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -1690,6 +1696,12 @@ public func contentFilterKindFromJson<GenericIntoRustString: IntoRustString>(_ j
 }
 public func contentLayerFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ContentLayer {
     try { let val = __swift_bridge__$content_layer_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ContentLayer(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func coordinateOriginFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CoordinateOrigin {
+    try { let val = __swift_bridge__$coordinate_origin_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CoordinateOrigin(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func coordinateUnitFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CoordinateUnit {
+    try { let val = __swift_bridge__$coordinate_unit_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CoordinateUnit(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func crawlStrategyKindFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CrawlStrategyKind {
     try { let val = __swift_bridge__$crawl_strategy_kind_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CrawlStrategyKind(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -2267,6 +2279,9 @@ public func __alef_phantom_vec_ocr_extraction_result() -> RustVec<OcrExtractionR
 public func __alef_phantom_vec_ocr_metadata() -> RustVec<OcrMetadata> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_metadata())
 }
+public func __alef_phantom_vec_ocr_page_coordinate_frame() -> RustVec<OcrPageCoordinateFrame> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_page_coordinate_frame())
+}
 public func __alef_phantom_vec_ocr_page_failure() -> RustVec<OcrPageFailure> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_page_failure())
 }
@@ -2350,6 +2365,9 @@ public func __alef_phantom_vec_pdf_annotation() -> RustVec<PdfAnnotation> {
 }
 public func __alef_phantom_vec_pdf_form_field() -> RustVec<PdfFormField> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pdf_form_field())
+}
+public func __alef_phantom_vec_pdf_page_coordinate_frame() -> RustVec<PdfPageCoordinateFrame> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pdf_page_coordinate_frame())
 }
 public func __alef_phantom_vec_pixel_dimensions() -> RustVec<PixelDimensions> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pixel_dimensions())
@@ -2566,6 +2584,12 @@ public func __alef_phantom_vec_content_filter_kind() -> RustVec<ContentFilterKin
 }
 public func __alef_phantom_vec_content_layer() -> RustVec<ContentLayer> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_content_layer())
+}
+public func __alef_phantom_vec_coordinate_origin() -> RustVec<CoordinateOrigin> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_coordinate_origin())
+}
+public func __alef_phantom_vec_coordinate_unit() -> RustVec<CoordinateUnit> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_coordinate_unit())
 }
 public func __alef_phantom_vec_crawl_strategy_kind() -> RustVec<CrawlStrategyKind> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_crawl_strategy_kind())
@@ -11448,6 +11472,14 @@ extension ExtractedDocumentRef {
         RustString(ptr: __swift_bridge__$ExtractedDocument$pages(ptr))
     }
 
+    public func pdfPageCoordinateFrames() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractedDocument$pdf_page_coordinate_frames(ptr))
+    }
+
+    public func ocrPageCoordinateFrames() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractedDocument$ocr_page_coordinate_frames(ptr))
+    }
+
     public func elements() -> RustString {
         RustString(ptr: __swift_bridge__$ExtractedDocument$elements(ptr))
     }
@@ -19492,6 +19524,102 @@ extension OcrMetadata: Vectorizable {
 }
 
 
+public class OcrPageCoordinateFrame: OcrPageCoordinateFrameRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$OcrPageCoordinateFrame$_free(ptr)
+        }
+    }
+}
+public class OcrPageCoordinateFrameRefMut: OcrPageCoordinateFrameRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class OcrPageCoordinateFrameRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension OcrPageCoordinateFrameRef {
+    public func pageNumber() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$page_number(ptr)
+    }
+
+    public func width() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$width(ptr)
+    }
+
+    public func height() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$height(ptr)
+    }
+
+    public func unit() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrPageCoordinateFrame$unit(ptr))
+    }
+
+    public func origin() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrPageCoordinateFrame$origin(ptr))
+    }
+}
+extension OcrPageCoordinateFrame: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: OcrPageCoordinateFrame) {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (OcrPageCoordinateFrame(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrPageCoordinateFrameRef> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrPageCoordinateFrameRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrPageCoordinateFrameRefMut> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrPageCoordinateFrameRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<OcrPageCoordinateFrameRef> {
+        UnsafePointer<OcrPageCoordinateFrameRef>(OpaquePointer(__swift_bridge__$Vec_OcrPageCoordinateFrame$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$len(vecPtr)
+    }
+}
+
+
 public class OcrPageFailure: OcrPageFailureRefMut {
     public var isOwned: Bool = true
 
@@ -22965,6 +23093,114 @@ extension PdfMetadata: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_PdfMetadata$len(vecPtr)
+    }
+}
+
+
+public class PdfPageCoordinateFrame: PdfPageCoordinateFrameRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$PdfPageCoordinateFrame$_free(ptr)
+        }
+    }
+}
+public class PdfPageCoordinateFrameRefMut: PdfPageCoordinateFrameRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class PdfPageCoordinateFrameRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension PdfPageCoordinateFrameRef {
+    public func pageNumber() -> UInt32 {
+        __swift_bridge__$PdfPageCoordinateFrame$page_number(ptr)
+    }
+
+    public func originX() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$origin_x(ptr)
+    }
+
+    public func originY() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$origin_y(ptr)
+    }
+
+    public func width() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$width(ptr)
+    }
+
+    public func height() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$height(ptr)
+    }
+
+    public func unit() -> RustString {
+        RustString(ptr: __swift_bridge__$PdfPageCoordinateFrame$unit(ptr))
+    }
+
+    public func origin() -> RustString {
+        RustString(ptr: __swift_bridge__$PdfPageCoordinateFrame$origin(ptr))
+    }
+
+    public func clockwiseRotation() -> Int32 {
+        __swift_bridge__$PdfPageCoordinateFrame$clockwise_rotation(ptr)
+    }
+}
+extension PdfPageCoordinateFrame: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: PdfPageCoordinateFrame) {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (PdfPageCoordinateFrame(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PdfPageCoordinateFrameRef> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PdfPageCoordinateFrameRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PdfPageCoordinateFrameRefMut> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PdfPageCoordinateFrameRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<PdfPageCoordinateFrameRef> {
+        UnsafePointer<PdfPageCoordinateFrameRef>(OpaquePointer(__swift_bridge__$Vec_PdfPageCoordinateFrame$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$len(vecPtr)
     }
 }
 
@@ -32476,6 +32712,166 @@ extension ContentLayer: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_ContentLayer$len(vecPtr)
+    }
+}
+
+
+public class CoordinateOrigin: CoordinateOriginRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$CoordinateOrigin$_free(ptr)
+        }
+    }
+}
+public class CoordinateOriginRefMut: CoordinateOriginRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class CoordinateOriginRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension CoordinateOriginRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$CoordinateOrigin$to_string(ptr))
+    }
+}
+extension CoordinateOrigin: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_CoordinateOrigin$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_CoordinateOrigin$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: CoordinateOrigin) {
+        __swift_bridge__$Vec_CoordinateOrigin$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (CoordinateOrigin(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateOriginRef> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateOriginRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateOriginRefMut> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateOriginRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<CoordinateOriginRef> {
+        UnsafePointer<CoordinateOriginRef>(OpaquePointer(__swift_bridge__$Vec_CoordinateOrigin$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_CoordinateOrigin$len(vecPtr)
+    }
+}
+
+
+public class CoordinateUnit: CoordinateUnitRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$CoordinateUnit$_free(ptr)
+        }
+    }
+}
+public class CoordinateUnitRefMut: CoordinateUnitRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class CoordinateUnitRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension CoordinateUnitRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$CoordinateUnit$to_string(ptr))
+    }
+}
+extension CoordinateUnit: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_CoordinateUnit$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_CoordinateUnit$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: CoordinateUnit) {
+        __swift_bridge__$Vec_CoordinateUnit$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (CoordinateUnit(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateUnitRef> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateUnitRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateUnitRefMut> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateUnitRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<CoordinateUnitRef> {
+        UnsafePointer<CoordinateUnitRef>(OpaquePointer(__swift_bridge__$Vec_CoordinateUnit$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_CoordinateUnit$len(vecPtr)
     }
 }
 

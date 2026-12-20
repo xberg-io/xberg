@@ -114,7 +114,14 @@ impl PdfPageCoordinateFrame {
     /// degenerate box produces a zero or negative extent. Publishing that as an authoritative
     /// frame is worse than publishing nothing, so the page is omitted instead, matching the
     /// fail-closed convention `OcrPageCoordinateFrame` uses for invalid raster dimensions. ~keep
-    pub fn new(page_number: u32, llx: f32, lly: f32, urx: f32, ury: f32, clockwise_rotation: i32) -> Option<Self> {
+    pub fn from_media_box(
+        page_number: u32,
+        llx: f32,
+        lly: f32,
+        urx: f32,
+        ury: f32,
+        clockwise_rotation: i32,
+    ) -> Option<Self> {
         let width = urx - llx;
         let height = ury - lly;
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
@@ -133,6 +140,7 @@ impl PdfPageCoordinateFrame {
     }
 
     /// The raw `(llx, lly, urx, ury)` MediaBox corners this frame describes.
+    #[cfg_attr(alef, alef(skip))]
     pub fn media_box(&self) -> (f32, f32, f32, f32) {
         (
             self.origin_x,
@@ -212,7 +220,7 @@ mod tests {
 
     #[test]
     fn pdf_frame_serializes_its_legacy_record_shape() {
-        let frame = PdfPageCoordinateFrame::new(1, 10.0, -100.0, 622.0, 692.0, 90).expect("valid frame");
+        let frame = PdfPageCoordinateFrame::from_media_box(1, 10.0, -100.0, 622.0, 692.0, 90).expect("valid frame");
         let json = serde_json::to_value(frame).expect("PDF frame serializes");
         assert_eq!(
             json,
@@ -236,7 +244,7 @@ mod tests {
     fn legacy_additional_keys_backfill_the_typed_fields_and_stay_written() {
         let mut doc = crate::types::internal::InternalDocument::new("pdf");
         let ocr = OcrPageCoordinateFrame::new(1, 1700, 2200);
-        let pdf = PdfPageCoordinateFrame::new(1, 10.0, -100.0, 622.0, 692.0, 0).expect("valid frame");
+        let pdf = PdfPageCoordinateFrame::from_media_box(1, 10.0, -100.0, 622.0, 692.0, 0).expect("valid frame");
         doc.metadata.additional.insert(
             std::borrow::Cow::Borrowed(OCR_PAGE_COORDINATE_FRAMES_METADATA_KEY),
             serde_json::json!([ocr]),
@@ -263,7 +271,7 @@ mod tests {
     #[test]
     fn typed_frames_are_dual_written_to_the_additional_keys() {
         let ocr = OcrPageCoordinateFrame::new(2, 1240, 1754);
-        let pdf = PdfPageCoordinateFrame::new(2, 0.0, 0.0, 612.0, 792.0, 90).expect("valid frame");
+        let pdf = PdfPageCoordinateFrame::from_media_box(2, 0.0, 0.0, 612.0, 792.0, 90).expect("valid frame");
         let mut metadata = crate::types::Metadata::default();
         dual_write_coordinate_frames(&mut metadata, &[ocr], &[pdf]);
         assert_eq!(
@@ -306,14 +314,14 @@ mod tests {
         let internal = crate::types::internal::InternalDocument::from(document);
         assert_eq!(
             internal.pdf_page_coordinate_frames,
-            vec![PdfPageCoordinateFrame::new(1, 10.0, -100.0, 622.0, 692.0, 0).expect("valid frame")]
+            vec![PdfPageCoordinateFrame::from_media_box(1, 10.0, -100.0, 622.0, 692.0, 0).expect("valid frame")]
         );
     }
 
     #[test]
     fn pdf_frame_rejects_degenerate_media_boxes() {
-        assert!(PdfPageCoordinateFrame::new(1, 10.0, 10.0, 10.0, 100.0, 0).is_none());
-        assert!(PdfPageCoordinateFrame::new(1, 10.0, 10.0, 100.0, 10.0, 0).is_none());
-        assert!(PdfPageCoordinateFrame::new(1, 0.0, 0.0, f32::NAN, 100.0, 0).is_none());
+        assert!(PdfPageCoordinateFrame::from_media_box(1, 10.0, 10.0, 10.0, 100.0, 0).is_none());
+        assert!(PdfPageCoordinateFrame::from_media_box(1, 10.0, 10.0, 100.0, 10.0, 0).is_none());
+        assert!(PdfPageCoordinateFrame::from_media_box(1, 0.0, 0.0, f32::NAN, 100.0, 0).is_none());
     }
 }

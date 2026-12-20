@@ -316,10 +316,10 @@ impl Default for ExtractInput {
 
 impl ExtractInput {
     /// Build a bytes input with a MIME type and optional filename hint.
-    pub fn from_bytes(bytes: impl Into<Bytes>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
         Self {
             kind: ExtractInputKind::Bytes,
-            bytes: Some(bytes.into().to_vec()),
+            bytes: Some(bytes.into()),
             mime_type: Some(mime_type.into()),
             filename,
             ..Default::default()
@@ -331,7 +331,7 @@ impl ExtractInput {
     /// # Errors
     ///
     /// Returns an error if the metadata is invalid or includes an inline byte payload.
-    pub fn from_json_with_bytes(bytes: impl Into<Bytes>, metadata_json: String) -> crate::Result<Self> {
+    pub fn from_json_with_bytes(bytes: impl Into<Vec<u8>>, metadata_json: String) -> crate::Result<Self> {
         #[derive(Deserialize)]
         struct Metadata {
             #[serde(default = "bytes_kind")]
@@ -363,7 +363,7 @@ impl ExtractInput {
         }
         Ok(Self {
             kind: ExtractInputKind::Bytes,
-            bytes: Some(bytes.into().to_vec()),
+            bytes: Some(bytes.into()),
             uri: None,
             mime_type: metadata.mime_type,
             filename: metadata.filename,

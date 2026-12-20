@@ -1273,6 +1273,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConversionOptions dco_decode_conversion_options(dynamic raw);
 
   @protected
+  CoordinateOrigin dco_decode_coordinate_origin(dynamic raw);
+
+  @protected
+  CoordinateUnit dco_decode_coordinate_unit(dynamic raw);
+
+  @protected
   CoreProperties dco_decode_core_properties(dynamic raw);
 
   @protected
@@ -1897,6 +1903,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement> dco_decode_list_ocr_element(dynamic raw);
 
   @protected
+  List<OcrPageCoordinateFrame> dco_decode_list_ocr_page_coordinate_frame(
+    dynamic raw,
+  );
+
+  @protected
   List<OcrPageFailure> dco_decode_list_ocr_page_failure(dynamic raw);
 
   @protected
@@ -1937,6 +1948,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfFormField> dco_decode_list_pdf_form_field(dynamic raw);
+
+  @protected
+  List<PdfPageCoordinateFrame> dco_decode_list_pdf_page_coordinate_frame(
+    dynamic raw,
+  );
 
   @protected
   List<PiiCategory> dco_decode_list_pii_category(dynamic raw);
@@ -2139,6 +2155,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrMode dco_decode_ocr_mode(dynamic raw);
+
+  @protected
+  OcrPageCoordinateFrame dco_decode_ocr_page_coordinate_frame(dynamic raw);
 
   @protected
   OcrPageFailure dco_decode_ocr_page_failure(dynamic raw);
@@ -2667,6 +2686,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw);
 
   @protected
+  List<OcrPageCoordinateFrame>? dco_decode_opt_list_ocr_page_coordinate_frame(
+    dynamic raw,
+  );
+
+  @protected
   List<OcrPageFailure>? dco_decode_opt_list_ocr_page_failure(dynamic raw);
 
   @protected
@@ -2691,6 +2715,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfAnnotation>? dco_decode_opt_list_pdf_annotation(dynamic raw);
+
+  @protected
+  List<PdfPageCoordinateFrame>? dco_decode_opt_list_pdf_page_coordinate_frame(
+    dynamic raw,
+  );
 
   @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw);
@@ -2804,6 +2833,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfMetadata dco_decode_pdf_metadata(dynamic raw);
+
+  @protected
+  PdfPageCoordinateFrame dco_decode_pdf_page_coordinate_frame(dynamic raw);
 
   @protected
   PiiCategory dco_decode_pii_category(dynamic raw);
@@ -4429,6 +4461,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConversionOptions sse_decode_conversion_options(SseDeserializer deserializer);
 
   @protected
+  CoordinateOrigin sse_decode_coordinate_origin(SseDeserializer deserializer);
+
+  @protected
+  CoordinateUnit sse_decode_coordinate_unit(SseDeserializer deserializer);
+
+  @protected
   CoreProperties sse_decode_core_properties(SseDeserializer deserializer);
 
   @protected
@@ -5193,6 +5231,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement> sse_decode_list_ocr_element(SseDeserializer deserializer);
 
   @protected
+  List<OcrPageCoordinateFrame> sse_decode_list_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OcrPageFailure> sse_decode_list_ocr_page_failure(
     SseDeserializer deserializer,
   );
@@ -5245,6 +5288,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfFormField> sse_decode_list_pdf_form_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PdfPageCoordinateFrame> sse_decode_list_pdf_page_coordinate_frame(
     SseDeserializer deserializer,
   );
 
@@ -5499,6 +5547,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrMode sse_decode_ocr_mode(SseDeserializer deserializer);
+
+  @protected
+  OcrPageCoordinateFrame sse_decode_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
 
   @protected
   OcrPageFailure sse_decode_ocr_page_failure(SseDeserializer deserializer);
@@ -6221,6 +6274,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OcrPageCoordinateFrame>? sse_decode_opt_list_ocr_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OcrPageFailure>? sse_decode_opt_list_ocr_page_failure(
     SseDeserializer deserializer,
   );
@@ -6253,6 +6311,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PdfAnnotation>? sse_decode_opt_list_pdf_annotation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PdfPageCoordinateFrame>? sse_decode_opt_list_pdf_page_coordinate_frame(
     SseDeserializer deserializer,
   );
 
@@ -6386,6 +6449,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfMetadata sse_decode_pdf_metadata(SseDeserializer deserializer);
+
+  @protected
+  PdfPageCoordinateFrame sse_decode_pdf_page_coordinate_frame(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PiiCategory sse_decode_pii_category(SseDeserializer deserializer);
@@ -8552,6 +8620,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_coordinate_origin(
+    CoordinateOrigin self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_coordinate_unit(
+    CoordinateUnit self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_core_properties(
     CoreProperties self,
     SseSerializer serializer,
@@ -9548,6 +9628,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ocr_page_coordinate_frame(
+    List<OcrPageCoordinateFrame> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_ocr_page_failure(
     List<OcrPageFailure> self,
     SseSerializer serializer,
@@ -9616,6 +9702,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_pdf_form_field(
     List<PdfFormField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pdf_page_coordinate_frame(
+    List<PdfPageCoordinateFrame> self,
     SseSerializer serializer,
   );
 
@@ -9945,6 +10037,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ocr_page_coordinate_frame(
+    OcrPageCoordinateFrame self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_ocr_page_failure(
@@ -10814,6 +10912,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_ocr_page_coordinate_frame(
+    List<OcrPageCoordinateFrame>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_ocr_page_failure(
     List<OcrPageFailure>? self,
     SseSerializer serializer,
@@ -10858,6 +10962,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_pdf_annotation(
     List<PdfAnnotation>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_pdf_page_coordinate_frame(
+    List<PdfPageCoordinateFrame>? self,
     SseSerializer serializer,
   );
 
@@ -11022,6 +11132,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pdf_metadata(PdfMetadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_page_coordinate_frame(
+    PdfPageCoordinateFrame self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_pii_category(PiiCategory self, SseSerializer serializer);

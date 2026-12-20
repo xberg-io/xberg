@@ -1099,7 +1099,7 @@ pub(crate) fn extract_all_from_native_document(
                 Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => rotation,
                 Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => return None,
             };
-            crate::types::PdfPageCoordinateFrame::new((page_index + 1) as u32, llx, lly, urx, ury, rotation)
+            crate::types::PdfPageCoordinateFrame::from_media_box((page_index + 1) as u32, llx, lly, urx, ury, rotation)
         })
         .collect();
     use crate::pdf::native::table::repeated_schema_header;
