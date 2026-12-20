@@ -352,3 +352,10 @@ fn test_deeply_nested_svg_does_not_overflow_the_stack() {
     let text = extract_text_from_xhtml(&xhtml);
     assert!(text.contains("tail"), "got: {text}");
 }
+
+#[test]
+fn should_resolve_a_chapter_without_a_switch_to_itself() {
+    let xhtml = "<html><body><p>No conditional content here.</p></body></html>";
+    let resolved = resolve_epub_switch_elements(xhtml, &[XHTML_NAMESPACE]);
+    assert!(matches!(resolved, Cow::Borrowed(text) if std::ptr::eq(text, xhtml)));
+}
