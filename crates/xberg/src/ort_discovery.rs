@@ -395,10 +395,11 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     #[cfg(feature = "sceptre-ocr-ort")]
     let environment = sceptre::ort_environment()
         .map_err(|error| ort::Error::from(Box::new(error) as Box<dyn std::error::Error + Send + Sync>))?;
-    let environment = ENVIRONMENT.get_or_init(|| environment);
+    // Sibling crates adopt it before it is published, so a thread that finds it published never
+    // builds one of their sessions ahead of the adoption or its shared-pool flag. ~keep
     #[cfg(feature = "paddle-ocr-ort")]
     if !adopt_environment_with(
-        environment,
+        &environment,
         xberg_paddle_ocr::adopt_ort_environment,
         xberg_paddle_ocr::adopt_environment_with_shared_thread_pool,
     ) {
@@ -406,12 +407,13 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     }
     #[cfg(feature = "ner-onnx")]
     if !adopt_environment_with(
-        environment,
+        &environment,
         xberg_gliner::adopt_ort_environment,
         xberg_gliner::adopt_environment_with_shared_thread_pool,
     ) {
         tracing::warn!("GLiNER already holds its own ONNX Runtime environment");
     }
+    let environment = ENVIRONMENT.get_or_init(|| environment);
     Ok(environment)
 }
 
@@ -443,6 +445,18 @@ pub(crate) fn shared_thread_pool_active() -> bool {
 #[cfg(any(ort_session_providers, feature = "ner-onnx"))]
 pub(crate) fn shared_thread_pool_size() -> Option<usize> {
     Some(SHARED_POOL_THREADS.load(std::sync::atomic::Ordering::Acquire)).filter(|n| *n != 0)
+}
+
+/// What a cached session's thread budget contributes to its cache key: 0 under the shared pool,
+/// which ignores per-session budgets, else the budget (at least 1) the session owns its threads
+/// for. Read after the session exists, since building the first one creates the environment.
+#[cfg(feature = "layout-detection")]
+pub(crate) fn session_threads_key(thread_budget: usize) -> usize {
+    if shared_thread_pool_active() {
+        0
+    } else {
+        thread_budget.max(1)
+    }
 }
 
 /// Threading of one session. Under the shared pool this sets nothing: ONNX Runtime ignores
@@ -1166,7 +1180,14 @@ mod shared_environment_tests {
         [varint_field(1, 8), field(7, &graph), field(8, &varint_field(2, 13))].concat()
     }
 
-    #[cfg(not(feature = "sceptre-ocr-ort"))]
+    #[cfg(all(
+        not(feature = "sceptre-ocr-ort"),
+        any(
+            feature = "onnx-runtime",
+            feature = "paddle-ocr-ort",
+            all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
+        )
+    ))]
     #[test]
     fn the_environment_runs_every_session_on_one_shared_pool() {
         if super::test_ort_environment("the_environment_runs_every_session_on_one_shared_pool").is_none() {
@@ -1174,6 +1195,21 @@ mod shared_environment_tests {
         }
         assert!(super::shared_thread_pool_active());
         assert!(super::shared_thread_pool_size().is_some_and(|threads| threads >= 1));
+    }
+
+    /// Cached sessions are reusable at any budget when they share the pool.
+    #[cfg(all(
+        not(feature = "sceptre-ocr-ort"),
+        feature = "layout-detection",
+        feature = "onnx-runtime"
+    ))]
+    #[test]
+    fn cached_sessions_are_keyed_by_budget_only_without_the_shared_pool() {
+        if super::test_ort_environment("cached_sessions_are_keyed_by_budget_only_without_the_shared_pool").is_none() {
+            return;
+        }
+        assert_eq!(super::session_threads_key(1), 0);
+        assert_eq!(super::session_threads_key(8), 0);
     }
 
     #[test]

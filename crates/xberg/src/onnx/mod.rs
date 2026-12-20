@@ -667,7 +667,7 @@ pub(crate) fn build_session(
 /// `model_path`, sharing one `PrepackedWeights` container so the packed weights exist once.
 /// With the default of one session no container is made and the result is exactly
 /// [`build_session`].
-#[cfg(onnx_retrieval)]
+#[cfg(all(onnx_retrieval, any(feature = "embeddings", feature = "reranker")))]
 pub(crate) fn build_session_pool(
     model_path: &Path,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -690,11 +690,13 @@ pub(crate) fn build_session_pool(
 ///
 /// [`acquire`](Self::acquire) hands out a free session, so concurrent callers run in parallel up
 /// to the pool size; with one session it is a plain mutex.
+#[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
 pub(crate) struct SessionPool {
     sessions: Vec<parking_lot::Mutex<ort::session::Session>>,
     next: std::sync::atomic::AtomicUsize,
 }
 
+#[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
 impl SessionPool {
     /// Pool over `sessions`, which must not be empty.
     pub(crate) fn new(sessions: Vec<ort::session::Session>) -> Self {
