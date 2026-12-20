@@ -3349,7 +3349,9 @@ pub(crate) async fn recognize_formula_regions_for_test(
 /// the leveled frame, so a PDF extraction refuses it.
 fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
     #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
-    if let Some(ocr) = config.ocr.as_ref() {
+    if !config.effective_disable_ocr()
+        && let Some(ocr) = config.ocr.as_ref()
+    {
         crate::image::deskew::reject_for_pdf(ocr)?;
     }
     #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]

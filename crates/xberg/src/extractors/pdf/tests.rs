@@ -12340,12 +12340,46 @@ async fn a_pdf_extraction_refuses_a_deskewing_ocr_backend_before_reading_the_fil
 
     let refused = extract(config("sceptre", serde_json::json!({ "deskew": true }))).await;
     let refused_with_paddle = extract(config("paddle-ocr", serde_json::json!({ "deskew": true }))).await;
+    let refused_with_alias = extract(config("paddleocr", serde_json::json!({ "deskew": true }))).await;
     let allowed = extract(config("sceptre", serde_json::json!({ "deskew": false }))).await;
 
-    for error in [refused, refused_with_paddle] {
+    for error in [refused, refused_with_paddle, refused_with_alias] {
         let message = error.expect_err("deskew must be refused for PDF input").to_string();
         assert!(message.contains("deskew is not supported for PDF input"), "{message}");
     }
     let message = allowed.expect_err("not a pdf").to_string();
     assert!(!message.contains("deskew"), "{message}");
+}
+
+/// #4577: the deskew refusal depends on the OCR route that runs, not on a backend name
+/// sitting in the configuration while OCR is off or another pipeline runs.
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+#[tokio::test]
+async fn a_pdf_extraction_does_not_refuse_deskew_when_the_ocr_route_never_reads_it() {
+    let on = serde_json::json!({ "deskew": true });
+    let configs = [
+        serde_json::json!({ "ocr": { "enabled": false, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "disable_ocr": true, "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "ocr_mode": { "mode": "disabled" }, "ocr": { "enabled": true, "backend": "sceptre", "backend_options": on } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on,
+            "pipeline": { "stages": [ { "backend": "tesseract", "priority": 100 } ] } } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "tesseract", "backend_options": on } }),
+    ];
+    for (index, value) in configs.into_iter().enumerate() {
+        let config: ExtractionConfig = serde_json::from_value(value).unwrap();
+        let error = PdfExtractor::new()
+            .extract_content(b"not a pdf", "application/pdf", &config)
+            .await
+            .expect_err("non-PDF input must fail to parse");
+        assert!(
+            matches!(error, crate::XbergError::Parsing { .. }),
+            "config {} must reach the parser: {error}",
+            index + 1
+        );
+        assert!(
+            !error.to_string().contains("deskew is not supported"),
+            "config {} must not refuse deskew: {error}",
+            index + 1
+        );
+    }
 }
