@@ -1,7 +1,7 @@
 //! Applies an image's `/SMask` to its decoded pixels (ISO 32000-1 §11.6.5.3), so an extracted
 //! image carries the alpha it is painted with.
 
-use super::{PdfImage, PdfImageHandle, PdfImageSource, decode_ranges, extract_image_from_xobject};
+use super::{ImageData, PdfImage, PdfImageHandle, PdfImageSource, decode_ranges, extract_image_from_xobject};
 use crate::error::{Error, Result};
 use crate::object::Object;
 use image::{DynamicImage, GrayImage};
@@ -25,6 +25,55 @@ impl PdfImageHandle<'_> {
     /// Returns `None` when the image names no soft-mask image XObject, or when the composited
     /// raster would exceed the size limit. In both cases the mask is not part of the result.
     pub fn apply_soft_mask(&self, image: &PdfImage) -> Result<Option<SoftMaskedImage>> {
+        let Some(alpha) = self.soft_mask_alpha()? else {
+            return Ok(None);
+        };
+        if alpha.as_raw().is_empty() {
+            return Err(Error::Image("soft mask carries no sample".to_string()));
+        }
+        if alpha.as_raw().iter().all(|&sample| sample == u8::MAX) {
+            return Ok(Some(SoftMaskedImage::Opaque));
+        }
+
+        let color = image.to_dynamic_image()?;
+        let Some(size) = composite_size((color.width(), color.height()), alpha.dimensions()) else {
+            return Ok(None);
+        };
+        Ok(Some(SoftMaskedImage::Composited(composite(color, &alpha, size))))
+    }
+
+    /// [`apply_soft_mask`](Self::apply_soft_mask) for a caller that still holds the decoded image
+    /// by value: a raw raster is moved into the composited image instead of copied. The image's
+    /// metadata stays available, but its [`data`](PdfImage::data) is empty whenever this returns
+    /// `Some(SoftMaskedImage::Composited)`. `Opaque` and `None` leave the image untouched.
+    pub fn apply_soft_mask_taking(&self, image: &mut PdfImage) -> Result<Option<SoftMaskedImage>> {
+        let Some(alpha) = self.soft_mask_alpha()? else {
+            return Ok(None);
+        };
+        if alpha.as_raw().is_empty() {
+            return Err(Error::Image("soft mask carries no sample".to_string()));
+        }
+        if alpha.as_raw().iter().all(|&sample| sample == u8::MAX) {
+            return Ok(Some(SoftMaskedImage::Opaque));
+        }
+        if matches!(image.data(), ImageData::Raw { .. }) {
+            // A raw image decodes at its declared size, so the composite capacity check can run
+            // before the raster is moved out.
+            let Some(size) = composite_size((image.width(), image.height()), alpha.dimensions()) else {
+                return Ok(None);
+            };
+            let color = image.take_dynamic_image()?;
+            return Ok(Some(SoftMaskedImage::Composited(composite(color, &alpha, size))));
+        }
+        let color = image.to_dynamic_image()?;
+        let Some(size) = composite_size((color.width(), color.height()), alpha.dimensions()) else {
+            return Ok(None);
+        };
+        Ok(Some(SoftMaskedImage::Composited(composite(color, &alpha, size))))
+    }
+
+    /// Decode this image's `/SMask` plane to its 8-bit alpha samples, with its `/Decode` applied.
+    fn soft_mask_alpha(&self) -> Result<Option<GrayImage>> {
         let PdfImageSource::XObject(reference) = self.source else {
             return Ok(None);
         };
@@ -63,18 +112,7 @@ impl PdfImageHandle<'_> {
                 pixel[0] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
-        if alpha.as_raw().is_empty() {
-            return Err(Error::Image("soft mask carries no sample".to_string()));
-        }
-        if alpha.as_raw().iter().all(|&sample| sample == u8::MAX) {
-            return Ok(Some(SoftMaskedImage::Opaque));
-        }
-
-        let color = image.to_dynamic_image()?;
-        let Some(size) = composite_size((color.width(), color.height()), alpha.dimensions()) else {
-            return Ok(None);
-        };
-        Ok(Some(SoftMaskedImage::Composited(composite(color, &alpha, size))))
+        Ok(Some(alpha))
     }
 }
 

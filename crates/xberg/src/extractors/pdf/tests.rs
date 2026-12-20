@@ -4,6 +4,7 @@ use crate::core::config::OcrQualityThresholds;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn test_table_label(table: &crate::types::Table) -> &str {
     table
         .cells
