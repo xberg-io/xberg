@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ExtractInput.bytes` is now `Option<bytes::Bytes>` instead of `Option<Vec<u8>>`, and `ExtractInput::from_bytes` / `from_json_with_bytes` take `impl Into<bytes::Bytes>` (`Vec<u8>`, `Bytes`, `String` and `&'static [u8]` still work; copy a borrowed non-static slice with `Bytes::copy_from_slice`). JSON stays the integer array (base64 string also accepted). Migration: build with `Bytes::from(vec)`, read with `input.bytes.as_deref()`, take a `Vec` with `Vec::from(bytes)`. Language-binding crates need an alef regeneration to map the new type. (#3809)
 - `InternalDocumentExtractor` gains a defaulted `extract_shared(Bytes, ..)` entry point, which `DocumentExtractor::extract` and the default `extract_path` now call instead of `extract_content(&[u8])`. Extractors that override only `extract_content` behave as before; migration for ones that copy the slice into a task: override `extract_shared` and move the `Bytes` handle. (#3816)
 
+### Changed
+
+- The `transcription` feature no longer depends on the `mel_spec` crate: the Whisper log-mel front end is now implemented in-tree (`crates/xberg/src/transcription/mel.rs`, on `realfft`) and agrees with `mel_spec` to ~4e-5 on the log-mel values. This removes the duplicate `image` 0.24 / `png` 0.17 / `tiff` 0.9 / `gif` 0.13 / `ndarray` 0.16 trees from `Cargo.lock`. No public API change; only builds that depended on `xberg` pulling `mel_spec` transitively are affected. `tokenizers` 0.21 (with `safetensors` 0.5, `fancy-regex` 0.14) remains via `model2vec-rs` until upstream moves to tokenizers 0.23. (#3873)
+
 ### Performance
 
 - API multipart and base64 uploads, and `/detect` payloads, reach the extractor as the original `Bytes` with no `to_vec`, and the native PDF engine takes that buffer as its source instead of `Bytes::copy_from_slice`. (#3809)

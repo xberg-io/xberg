@@ -559,7 +559,7 @@ transcription-types = []
 transcription = [
     "transcription-types",
     "dep:lru",
-    "dep:mel_spec",
+    "dep:realfft",
     "dep:ndarray",
     "dep:ort",
     "dep:hf-hub",
@@ -1423,7 +1423,7 @@ lru = { version = "0.19", optional = true }
 mail-parser = { version = "1.0.6", features = ["full_encoding"], optional = true }
 # AsciiMath parser, used to reach LaTeX through the shared MathML converter.
 mathemascii = { version = "0.4.0", optional = true }
-mel_spec = { version = "0.6", optional = true }
+realfft = { version = "3.5", optional = true }
 memchr = "2.8.4"
 memmap2 = { workspace = true }
 mime = { workspace = true }

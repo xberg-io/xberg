@@ -721,7 +721,7 @@ dependencies = [
  "dirs 7.0.0",
  "dotenvy",
  "futures",
- "image 0.25.10",
+ "image",
  "inferno",
  "jiff",
  "jsonschema",
@@ -3552,16 +3552,6 @@ dependencies = [
 
 [[package]]
 name = "gif"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae047235e33e2829703574b54fdec96bfbad892062d97fed2f76022287de61b"
-dependencies = [
- "color_quant",
- "weezl 0.1.12",
-]
-
-[[package]]
-name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
@@ -3929,7 +3919,7 @@ dependencies = [
  "bitflags 2.13.2",
  "html-escape",
  "html5ever",
- "image 0.25.10",
+ "image",
  "memchr",
  "once_cell",
  "phf",
@@ -4335,24 +4325,6 @@ dependencies = [
 
 [[package]]
 name = "image"
-version = "0.24.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5690139d2f55868e080017335e4b94cb7414274c74f1669c84fb5feba2c9f69d"
-dependencies = [
- "bytemuck",
- "byteorder",
- "color_quant",
- "exr",
- "gif 0.13.3",
- "jpeg-decoder",
- "num-traits",
- "png 0.17.16",
- "qoi",
- "tiff 0.9.1",
-]
-
-[[package]]
-name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
@@ -4361,14 +4333,14 @@ dependencies = [
  "byteorder-lite",
  "color_quant",
  "exr",
- "gif 0.14.2",
+ "gif",
  "image-webp",
  "moxcms",
  "num-traits",
- "png 0.18.1",
+ "png",
  "ravif",
  "rayon",
- "tiff 0.11.3",
+ "tiff",
  "zune-core",
  "zune-jpeg",
 ]
@@ -4391,7 +4363,7 @@ checksum = "c7b27bc0867dc40df08deb53d6e96342db6e0702e7ae33ed09a4eba33e594b05"
 dependencies = [
  "approx",
  "getrandom 0.4.4",
- "image 0.25.10",
+ "image",
  "itertools 0.14.0",
  "nalgebra",
  "num",
@@ -5310,19 +5282,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mel_spec"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ec0a444f4f221da350d7af8b3665b015ec082da441f888e875b249a389233b2"
-dependencies = [
- "cc",
- "image 0.24.9",
- "ndarray 0.16.1",
- "realfft",
- "rustfft",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5657,21 +5616,6 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "tempfile",
-]
-
-[[package]]
-name = "ndarray"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "882ed72dce9365842bf196bdeedf5055305f11fc8c03dee7bb0194a6cad34841"
-dependencies = [
- "matrixmultiply",
- "num-complex",
- "num-integer",
- "num-traits",
- "portable-atomic",
- "portable-atomic-util",
- "rawpointer",
 ]
 
 [[package]]
@@ -6238,7 +6182,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
  "libloading 0.9.1",
- "ndarray 0.17.2",
+ "ndarray",
  "ort-sys",
  "smallvec",
  "tracing",
@@ -6549,19 +6493,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
 dependencies = [
  "plotters-backend",
-]
-
-[[package]]
-name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -6945,21 +6876,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edecfcd5d755a5e5d98e24cf43113e7cdaec5a070edd0f6b250c03a573da30fa"
 
 [[package]]
-name = "qoi"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
 name = "qrcode"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 dependencies = [
- "image 0.25.10",
+ "image",
 ]
 
 [[package]]
@@ -7646,7 +7568,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15469072ec2f788a9bfa1f7ea4edca49e45c14d754ce38ae3df5396ccc9f041c"
 dependencies = [
  "g2p",
- "image 0.25.10",
+ "image",
  "lru 0.18.5",
  "zeroize",
 ]
@@ -7896,9 +7818,9 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "hf-hub",
- "image 0.25.10",
+ "image",
  "imageproc",
- "ndarray 0.17.2",
+ "ndarray",
  "num_cpus",
  "once_cell",
  "ort",
@@ -9130,17 +9052,6 @@ dependencies = [
 
 [[package]]
 name = "tiff"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba1310fcea54c6a9a4fd1aad794ecc02c31682f6bfbecdf460bf19533eed1e3e"
-dependencies = [
- "flate2",
- "jpeg-decoder",
- "weezl 0.1.12",
-]
-
-[[package]]
-name = "tiff"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
@@ -9234,7 +9145,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "log",
- "png 0.18.1",
+ "png",
  "tiny-skia-path",
 ]
 
@@ -9789,7 +9700,7 @@ dependencies = [
  "log",
  "maplit",
  "metrics",
- "ndarray 0.17.2",
+ "ndarray",
  "num-complex",
  "num-integer",
  "num-traits",
@@ -9817,7 +9728,7 @@ dependencies = [
  "lazy_static",
  "libm",
  "maplit",
- "ndarray 0.17.2",
+ "ndarray",
  "nom 8.0.0",
  "nom-language",
  "num-integer",
@@ -11199,7 +11110,7 @@ dependencies = [
  "html-to-markdown-rs",
  "icu_provider",
  "icu_segmenter",
- "image 0.25.10",
+ "image",
  "include_dir",
  "indexmap",
  "infer",
@@ -11217,7 +11128,6 @@ dependencies = [
  "lru 0.19.2",
  "mail-parser",
  "mathemascii",
- "mel_spec",
  "memchr",
  "memmap2",
  "mime",
@@ -11225,7 +11135,7 @@ dependencies = [
  "minijinja",
  "model2vec-rs",
  "moka",
- "ndarray 0.17.2",
+ "ndarray",
  "nom-exif",
  "num_cpus",
  "once_cell",
@@ -11243,6 +11153,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rake",
  "rayon",
+ "realfft",
  "regex",
  "reqwest",
  "resvg",
@@ -11271,7 +11182,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
- "tiff 0.11.3",
+ "tiff",
  "tokenizers 0.21.4",
  "tokenizers 0.23.2",
  "tokio",
@@ -11322,7 +11233,7 @@ dependencies = [
  "candle-transformers",
  "fs2",
  "hf-hub",
- "image 0.25.10",
+ "image",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
@@ -11402,7 +11313,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "half",
- "ndarray 0.17.2",
+ "ndarray",
  "ort",
  "parking_lot 0.13.0",
  "regex",
@@ -11465,7 +11376,7 @@ dependencies = [
  "hayro-jbig2",
  "hayro-jpeg2000",
  "hex-literal",
- "image 0.25.10",
+ "image",
  "jiff",
  "jpeg-decoder",
  "jpeg-encoder",
@@ -11520,9 +11431,9 @@ version = "2.0.0"
 dependencies = [
  "geo-clipper",
  "geo-types",
- "image 0.25.10",
+ "image",
  "imageproc",
- "ndarray 0.17.2",
+ "ndarray",
  "ort",
  "serde",
  "tempfile",
@@ -11538,7 +11449,7 @@ dependencies = [
  "bindgen",
  "bitflags 2.13.2",
  "bytemuck",
- "image 0.25.10",
+ "image",
  "itertools 0.15.0",
  "jiff",
  "libloading 0.9.1",
@@ -11603,7 +11514,7 @@ version = "2.0.0"
 dependencies = [
  "cc",
  "cmake",
- "image 0.25.10",
+ "image",
  "libc",
  "pkg-config",
  "reqwest",
