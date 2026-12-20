@@ -284,6 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** the decomposed-ligature repair joins `of icina` and `of icial` in Spanish, Italian, Polish and other non-English text again, deciding English from the language's stopwords instead of a ten-word list, and no longer reads the document's lower-cased word witnesses, so an English document that names `Los Angeles` keeps `of inbound` (#4568).
+- **pdf:** a stream whose `/Filter` array holds a reference that resolves to an integer, a dictionary or a stream is read as having no such filter instead of failing to decode and losing the page content (#4570).
 - **pdf:** with `table_model = "slanet_auto"`, a missing table classifier or SLANeXT wireless model now gives one `pdf_tables` processing warning naming it and keeps the result out of the extraction cache, as for a table model that fails to load; table recognition still falls back to the wired model (#4468).
 - **ocr:** a PDF extraction refuses `ocr.backend_options.deskew` only when the OCR route that runs uses PaddleOCR or Sceptre with the option on. Disabled OCR, `disable_ocr`, another backend, or an explicit pipeline without a deskewing PaddleOCR or Sceptre stage no longer fails with the deskew error (#4577).
 - **pdf:** an invisible OCR text layer whose row holds more large heading words than body words measures a wide gutter by the words on either side, so body words across the gutter keep their own size instead of taking the heading size (#4622).
