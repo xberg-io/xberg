@@ -342,7 +342,8 @@ impl Preparation<'_> {
         policy: &ImagePreprocessingConfig,
     ) -> crate::Result<Option<i32>> {
         let (width, height) = decoded.image.dimensions();
-        if !source_dpi.is_finite()
+        if policy.skip_upscale
+            || !source_dpi.is_finite()
             || source_dpi <= 0.0
             || normalized.0 <= width
             || normalized.1 <= height

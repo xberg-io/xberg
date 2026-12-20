@@ -11473,6 +11473,19 @@ class ImagePreprocessingConfig {
   /// requested in that combination (GH#1837).
   final bool normalizeShadedRows;
 
+  /// Leave rasters whose source resolution is below `target_dpi` at their own resolution instead
+  /// of upscaling them.
+  ///
+  /// The built-in Tesseract preprocessing path normally resamples a lower-density raster up to
+  /// `target_dpi`; this option keeps its pixels unresampled and reports the real source
+  /// resolution to Tesseract. Rasters already above `target_dpi` and the
+  /// `max_image_dimension` clamp are still resized as before.
+  ///
+  /// Skipping the upscale trades accuracy on low-density input for speed and memory. On a
+  /// 96 DPI scanned page, skipping the upscale raised character error rate from 1.16% to 2.56%
+  /// (issue #3791). Defaults to `false`.
+  final bool skipUpscale;
+
   const ImagePreprocessingConfig({
     required this.targetDpi,
     required this.autoRotate,
@@ -11482,6 +11495,7 @@ class ImagePreprocessingConfig {
     required this.binarizationMethod,
     required this.invertColors,
     required this.normalizeShadedRows,
+    required this.skipUpscale,
   });
 
   @override
@@ -11493,7 +11507,8 @@ class ImagePreprocessingConfig {
       contrastEnhance.hashCode ^
       binarizationMethod.hashCode ^
       invertColors.hashCode ^
-      normalizeShadedRows.hashCode;
+      normalizeShadedRows.hashCode ^
+      skipUpscale.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -11507,7 +11522,8 @@ class ImagePreprocessingConfig {
           contrastEnhance == other.contrastEnhance &&
           binarizationMethod == other.binarizationMethod &&
           invertColors == other.invertColors &&
-          normalizeShadedRows == other.normalizeShadedRows;
+          normalizeShadedRows == other.normalizeShadedRows &&
+          skipUpscale == other.skipUpscale;
 }
 
 class ImagePreprocessingMetadata {
@@ -15642,8 +15658,9 @@ class PaddleOcrConfig {
   /// Controls the expansion of detected text regions
   final double detDbUnclipRatio;
 
-  /// Maximum side length for detection image (default: 1024)
-  /// Larger images may be resized to this limit for faster inference
+  /// Maximum side length for detection image (default: 4096)
+  /// Larger images are resized to this limit for faster inference; pages up to this long
+  /// side keep their native resolution so small text is not shrunk before detection.
   final PlatformInt64 detLimitSideLen;
 
   /// Batch size for recognition inference (default: 6)
@@ -17400,12 +17417,11 @@ sealed class PiiCategory with _$PiiCategory {
   /// Passport number. Opt-in.
   const factory PiiCategory.passportNumber() = PiiCategory_PassportNumber;
 
-  /// Driving licence number. Opt-in. No country has a detector for it yet,
-  /// so selecting it matches nothing.
+  /// Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR.
   const factory PiiCategory.driverLicense() = PiiCategory_DriverLicense;
 
-  /// VAT identification number. Opt-in. No country has a detector for it yet,
-  /// so selecting it matches nothing.
+  /// VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with
+  /// the country prefix.
   const factory PiiCategory.vatId() = PiiCategory_VatId;
 }
 
