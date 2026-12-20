@@ -114,8 +114,8 @@ use super::rendering::{
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::scoring::{
     NativeTextStats, OcrPageNoiseVerdict, accept_or_reject_ocr_page, compute_quality_score, mean_text_conf_of,
-    ocr_content_is_repairable_prose, page_ocr_confidence, pipeline_stage_score, repair_ocr_list_markers,
-    repair_ocr_numeric_tokens, word_count_of,
+    ocr_content_is_repairable_prose, page_ocr_confidence, pipeline_stage_score, repair_ocr_decimal_comma_tokens,
+    repair_ocr_list_markers, repair_ocr_numeric_tokens, word_count_of,
 };
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -4915,6 +4915,11 @@ impl MixedOcrContext<'_> {
 
     fn repair_page_texts(&mut self) {
         for text in self.ocr_results.values_mut() {
+            // The decimal-comma shape (`2.685.95`) is invalid in every locale, so this narrow
+            // repair runs even when the opt-in `numeric_repair` rules are off. ~keep
+            if let std::borrow::Cow::Owned(repaired) = repair_ocr_decimal_comma_tokens(text) {
+                *text = repaired;
+            }
             if let std::borrow::Cow::Owned(repaired) = repair_ocr_list_markers(text) {
                 *text = repaired;
             }

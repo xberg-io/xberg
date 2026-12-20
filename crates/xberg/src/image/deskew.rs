@@ -24,20 +24,41 @@ const MIN_INK_PIXELS: usize = 200;
 /// `OcrConfig::backend_options` key that turns deskewing on for PaddleOCR and Sceptre.
 const DESKEW_OPTION: &str = "deskew";
 
-/// Whether this call asks for the raster to be leveled before recognition. Off by default:
-/// the returned geometry is then in the leveled frame, and the measured accuracy gain is
-/// mixed across pages.
+/// Whether this call asks for the raster to be leveled before recognition.
+///
+/// `backend_options.deskew` is the backend-specific switch and wins whenever it is present,
+/// including an explicit `false`. Otherwise `tesseract_config.preprocessing.deskew`, the
+/// preprocessing option every OCR backend shares through `OcrConfig`, applies to PaddleOCR and
+/// Sceptre too. Off by default: the returned geometry is then in the leveled frame, and the
+/// measured accuracy gain is mixed across pages.
 pub(crate) fn requested(config: &OcrConfig) -> bool {
-    options_request_deskew(config.backend_options.as_ref())
+    stage_requested(config.backend_options.as_ref(), config.tesseract_config.as_ref())
 }
 
-fn options_request_deskew(options: Option<&serde_json::Value>) -> bool {
+fn stage_requested(
+    backend_options: Option<&serde_json::Value>,
+    tesseract_config: Option<&crate::types::TesseractConfig>,
+) -> bool {
+    explicit_deskew_option(backend_options)
+        .or_else(|| preprocessing_requests_deskew(tesseract_config))
+        .unwrap_or(false)
+}
+
+fn preprocessing_requests_deskew(tesseract_config: Option<&crate::types::TesseractConfig>) -> Option<bool> {
+    tesseract_config
+        .and_then(|config| config.preprocessing.as_ref())
+        .map(|preprocessing| preprocessing.deskew)
+}
+
+/// The explicit boolean value of `backend_options.deskew`; a non-boolean value is ignored with a
+/// warning, so the caller can fall back to the preprocessing setting.
+fn explicit_deskew_option(options: Option<&serde_json::Value>) -> Option<bool> {
     match options.and_then(|options| options.get(DESKEW_OPTION)) {
-        None => false,
-        Some(serde_json::Value::Bool(enabled)) => *enabled,
+        None => None,
+        Some(serde_json::Value::Bool(enabled)) => Some(*enabled),
         Some(other) => {
             tracing::warn!(value = %other, "Ignoring OCR backend option `deskew`: it must be a boolean");
-            false
+            None
         }
     }
 }
@@ -64,11 +85,18 @@ fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipeline
 /// boxes back to the page frame, margins and points, and knows only the quarter-turn it
 /// applied, not the leveling angle, so the boxes would land off the text.
 pub(crate) fn reject_for_pdf(config: &OcrConfig) -> crate::Result<()> {
-    let requests_deskew = match route_pipeline(config) {
-        Some(pipeline) => pipeline.stages.iter().any(|stage| {
-            reads_deskewed_raster(&stage.backend) && options_request_deskew(stage.backend_options.as_ref())
-        }),
-        None => reads_deskewed_raster(&config.backend) && requested(config),
+    let requests_deskew = if config.pipeline.is_some() {
+        route_pipeline(config).is_some_and(|pipeline| {
+            pipeline.stages.iter().any(|stage| {
+                reads_deskewed_raster(&stage.backend)
+                    && stage_requested(
+                        stage.backend_options.as_ref(),
+                        stage.tesseract_config.as_ref().or(config.tesseract_config.as_ref()),
+                    )
+            })
+        })
+    } else {
+        reads_deskewed_raster(&config.backend) && requested(config)
     };
     if requests_deskew {
         return Err(crate::XbergError::validation(
@@ -258,6 +286,41 @@ mod tests {
         assert_ne!(deskew_if(true, ruled_page(1.3)), ruled_page(1.3));
     }
 
+    #[test]
+    fn honors_preprocessing_deskew_unless_a_backend_option_overrides_it() {
+        let preprocessing = |deskew| {
+            Some(crate::types::ImagePreprocessingConfig {
+                deskew,
+                ..crate::types::ImagePreprocessingConfig::default()
+            })
+        };
+        let config = |options: Option<serde_json::Value>,
+                      preprocessing: Option<crate::types::ImagePreprocessingConfig>| OcrConfig {
+            backend_options: options,
+            tesseract_config: preprocessing.map(|preprocessing| crate::types::TesseractConfig {
+                preprocessing: Some(preprocessing),
+                ..crate::types::TesseractConfig::default()
+            }),
+            ..OcrConfig::default()
+        };
+
+        assert!(!requested(&config(None, None)));
+        assert!(requested(&config(None, preprocessing(true))));
+        assert!(!requested(&config(None, preprocessing(false))));
+        assert!(!requested(&config(
+            Some(serde_json::json!({ "deskew": false })),
+            preprocessing(true)
+        )));
+        assert!(requested(&config(
+            Some(serde_json::json!({ "deskew": true })),
+            preprocessing(false)
+        )));
+        assert!(requested(&config(
+            Some(serde_json::json!({ "deskew": true })),
+            preprocessing(true)
+        )));
+    }
+
     /// `lines` text rows of `length` pixels each, sloping by `degrees`, in sample coordinates.
     fn ink_lines(lines: u32, length: u32, degrees: f32) -> Vec<(f32, f32)> {
         let slope = degrees.to_radians().tan();
@@ -345,9 +408,9 @@ mod tests {
             .finish();
         let asked = tracing::subscriber::with_default(subscriber, || {
             ["yes", "true"]
-                .map(|value| options_request_deskew(Some(&serde_json::json!({ "deskew": value }))))
+                .map(|value| explicit_deskew_option(Some(&serde_json::json!({ "deskew": value }))) == Some(true))
                 .into_iter()
-                .chain([options_request_deskew(Some(&serde_json::json!({ "deskew": 1 })))])
+                .chain([explicit_deskew_option(Some(&serde_json::json!({ "deskew": 1 }))) == Some(true)])
                 .any(|asked| asked)
         });
 
@@ -388,6 +451,26 @@ mod tests {
         };
 
         assert!(reject_for_pdf(&config).is_err());
+    }
+
+    #[test]
+    fn pdf_input_refuses_preprocessing_deskew_for_paddle_and_sceptre_but_not_tesseract() {
+        let config = |backend: &str, deskew: bool| OcrConfig {
+            backend: backend.to_string(),
+            tesseract_config: Some(crate::types::TesseractConfig {
+                preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                    deskew,
+                    ..crate::types::ImagePreprocessingConfig::default()
+                }),
+                ..crate::types::TesseractConfig::default()
+            }),
+            ..OcrConfig::default()
+        };
+
+        assert!(reject_for_pdf(&config("paddle-ocr", true)).is_err());
+        assert!(reject_for_pdf(&config("sceptre", true)).is_err());
+        assert!(reject_for_pdf(&config("paddle-ocr", false)).is_ok());
+        assert!(reject_for_pdf(&config("tesseract", true)).is_ok());
     }
 
     #[test]

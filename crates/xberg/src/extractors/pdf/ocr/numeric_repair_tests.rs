@@ -167,6 +167,48 @@ fn should_not_touch_ordinary_prose_numbers() {
     }
 }
 
+#[test]
+fn should_repair_a_decimal_comma_read_as_a_dot() {
+    for (before, expected) in [
+        ("Total 2.685.95 and 2.691.15", "Total 2.685,95 and 2.691,15"),
+        ("R$ 1.234.567.89", "R$ 1.234.567,89"),
+        ("(12.345.67)", "(12.345,67)"),
+        ("amount 2.685.95, next", "amount 2.685,95, next"),
+    ] {
+        assert_eq!(repair_ocr_numeric_tokens(before).as_ref(), expected);
+        assert_eq!(repair_ocr_decimal_comma_tokens(before).as_ref(), expected);
+    }
+}
+
+#[test]
+fn should_leave_locale_valid_or_non_amount_dotted_numbers_alone() {
+    for text in [
+        "grouped integer 1.234.567",
+        "version 1.2.3",
+        "address 192.168.1.1",
+        "phone 555.123.4567",
+        "leading group 1234.567.89",
+        "one decimal digit 1.234.5",
+        "four decimal digits 1.234.5678",
+        "suffix 2.685.95x",
+        "percent 2.685.95%",
+        "already local 2.685,95",
+    ] {
+        let out = repair_ocr_decimal_comma_tokens(text);
+        assert!(
+            matches!(out, std::borrow::Cow::Borrowed(_)),
+            "unexpectedly rewrote {text} to {}",
+            out.as_ref()
+        );
+        assert_eq!(out.as_ref(), text);
+        assert_eq!(
+            repair_ocr_numeric_tokens(text).as_ref(),
+            text,
+            "numeric repair rewrote {text}"
+        );
+    }
+}
+
 /// A bare 4-digit year with no `FY ` prefix is indistinguishable from a genuine 4-digit
 /// amount to the separator rule alone -- this is exactly the limitation the issue's own
 /// "Suggested fix" names ("in prose, a four-digit number is often a year or an identifier")
