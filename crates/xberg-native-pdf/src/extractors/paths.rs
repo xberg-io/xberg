@@ -113,9 +113,23 @@ fn miter_reach_bbox(path: &PathContent) -> Rect {
 }
 
 /// Whether a path is one rectangle with no width or no height. The content parser reads a `re` with
-/// missing operands as such a rectangle, so it is no clip: it must not hide every path that follows. ~keep
+/// missing operands as such a rectangle, so it is no clip: it must not hide every path that follows.
+/// A matrix that rotates or skews the page turns the rectangle into a polygon of four points
+/// (see `PathExtractor::rectangle`); with no width or no height the points pair up. ~keep
 fn is_flat_rectangle(operations: &[PathOperation]) -> bool {
-    matches!(operations, [PathOperation::Rectangle(_, _, width, height)] if *width == 0.0 || *height == 0.0)
+    match operations {
+        [PathOperation::Rectangle(_, _, width, height)] => *width == 0.0 || *height == 0.0,
+        [
+            PathOperation::MoveTo(x1, y1),
+            PathOperation::LineTo(x2, y2),
+            PathOperation::LineTo(x3, y3),
+            PathOperation::LineTo(x4, y4),
+            PathOperation::ClosePath,
+        ] => {
+            ((x1, y1) == (x4, y4) && (x2, y2) == (x3, y3)) || ((x1, y1) == (x2, y2) && (x3, y3) == (x4, y4))
+        }
+        _ => false,
+    }
 }
 
 /// Intersect `bbox` with `clip`, preserving zero-width/zero-height lines that lie on or inside

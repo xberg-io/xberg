@@ -315,3 +315,25 @@ fn a_flat_rectangle_clip_leaves_the_clips_in_force_before_it() {
     let bbox = paths[0].bbox;
     assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (10.0, 20.0, 80.0, 10.0));
 }
+
+#[test]
+fn a_flat_rectangle_under_a_rotating_matrix_is_no_clip() {
+    // A rotation turns the rectangle into a polygon of four points, two by two the same.
+    for content in [
+        &b"0 1 -1 0 0 0 cm 0 0 100 0 re W n 0 0 200 100 re f\n"[..],
+        &b"0 1 -1 0 0 0 cm 0 0 0 100 re W* n 0 0 200 100 re f\n"[..],
+        &b"0.6 0.8 -0.8 0.6 0 0 cm 0 0 100 0 re W n 0 0 200 100 re f\n"[..],
+        &b"0.6 0.8 -0.8 0.6 0 0 cm 10 re W n 0 0 200 100 re f\n"[..],
+    ] {
+        let paths = paths_of(content);
+        assert_eq!(paths.len(), 1, "`{}`: {paths:?}", String::from_utf8_lossy(content));
+    }
+}
+
+#[test]
+fn a_rotated_rectangle_with_an_area_still_clips() {
+    let paths = paths_of(b"0 1 -1 0 0 0 cm 0 0 100 50 re W n 0 0 300 300 re f 0 -500 10 10 re f\n");
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (-50.0, 0.0, 50.0, 100.0));
+}
