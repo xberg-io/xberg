@@ -197,6 +197,28 @@ pub struct ExtractedDocument {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<PageContent>>,
 
+    /// Typed per-page PDF coordinate frames in raw MediaBox user space.
+    ///
+    /// One record per page whose MediaBox yields a valid extent and whose `/Rotate` is absent
+    /// or malformed-free. Each record carries the MediaBox lower-left origin, unswapped extent
+    /// and clockwise rotation; the same records are dual-written to
+    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. `None` when the
+    /// document has no PDF pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub pdf_page_coordinate_frames: Option<Vec<super::PdfPageCoordinateFrame>>,
+
+    /// Typed per-page OCR processed-raster coordinate frames.
+    ///
+    /// One record per OCR page with public elements, sorted by page number. Each record names
+    /// the pixel dimensions a consumer joins to `ocr_elements` through each element's
+    /// `page_number`; the same records are dual-written to
+    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. `None` when no OCR
+    /// page exposes a frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub ocr_page_coordinate_frames: Option<Vec<super::OcrPageCoordinateFrame>>,
+
     /// Semantic elements when element-based result format is enabled.
     ///
     /// When result_format is set to ElementBased, this field contains semantic

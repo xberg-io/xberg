@@ -3265,6 +3265,11 @@ async fn test_letter_by_letter_label_page_still_goes_to_ocr_when_ocr_reads_it_al
 /// leaves the second as body text. `rotate` optionally sets `/Rotate` on the page (GH#1654).
 #[cfg(feature = "pdf")]
 fn coordinate_frame_test_pdf(rotate: Option<i32>) -> Vec<u8> {
+    coordinate_frame_test_pdf_with_crop(rotate, None)
+}
+
+#[cfg(feature = "pdf")]
+fn coordinate_frame_test_pdf_with_crop(rotate: Option<i32>, crop_box: Option<[i32; 4]>) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 
@@ -3309,6 +3314,17 @@ fn coordinate_frame_test_pdf(rotate: Option<i32>) -> Vec<u8> {
     };
     if let Some(rotate) = rotate {
         page_dict.set("Rotate", rotate);
+    }
+    if let Some(crop_box) = crop_box {
+        page_dict.set(
+            "CropBox",
+            vec![
+                crop_box[0].into(),
+                crop_box[1].into(),
+                crop_box[2].into(),
+                crop_box[3].into(),
+            ],
+        );
     }
     let page_id = document.add_object(page_dict);
 
@@ -3364,10 +3380,10 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
         .metadata
         .additional
         .get("pdf_page_coordinate_frames")
-        .expect("pdf_page_coordinate_frames must be present when a page has hierarchy blocks")
+        .expect("pdf_page_coordinate_frames must be present for a page with a usable MediaBox")
         .as_array()
         .expect("pdf_page_coordinate_frames must be a JSON array");
-    assert_eq!(frames.len(), 1, "exactly one page has hierarchy blocks");
+    assert_eq!(frames.len(), 1, "exactly one page has a usable MediaBox");
 
     let frame = &frames[0];
     assert_eq!(frame["page_number"], serde_json::json!(1));
@@ -3378,6 +3394,17 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
     assert_eq!(frame["unit"], serde_json::json!("point"));
     assert_eq!(frame["origin"], serde_json::json!("bottom_left"));
     assert_eq!(frame["clockwise_rotation"], serde_json::json!(0));
+
+    let typed = &result.pdf_page_coordinate_frames;
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].page_number, 1);
+    assert_eq!((typed[0].origin_x, typed[0].origin_y), (10.0, -100.0));
+    assert_eq!((typed[0].width, typed[0].height), (612.0, 792.0));
+    assert_eq!(
+        serde_json::to_value(&typed[0]).expect("typed frame serializes"),
+        *frame,
+        "the typed field and the additional key must carry the same record"
+    );
 }
 
 #[tokio::test]
@@ -3395,7 +3422,7 @@ async fn pdf_page_coordinate_frame_reports_rotation_without_swapping_extent() {
         .metadata
         .additional
         .get("pdf_page_coordinate_frames")
-        .expect("pdf_page_coordinate_frames must be present when a page has hierarchy blocks")
+        .expect("pdf_page_coordinate_frames must be present for a page with a usable MediaBox")
         .as_array()
         .expect("pdf_page_coordinate_frames must be a JSON array");
     assert_eq!(frames.len(), 1);
@@ -3405,6 +3432,37 @@ async fn pdf_page_coordinate_frame_reports_rotation_without_swapping_extent() {
     // Deliberately un-swapped: this describes raw PDF user space, not the displayed frame.
     assert_eq!(frame["width"], serde_json::json!(612.0));
     assert_eq!(frame["height"], serde_json::json!(792.0));
+    let typed = result
+        .pdf_page_coordinate_frames
+        .first()
+        .expect("typed rotated PDF frame must be present");
+    assert_eq!(typed.clockwise_rotation, 90);
+    assert_eq!((typed.width, typed.height), (612.0, 792.0));
+}
+
+#[tokio::test]
+#[cfg(feature = "pdf")]
+async fn pdf_page_coordinate_frame_reports_media_box_not_crop_box() {
+    let content = coordinate_frame_test_pdf_with_crop(None, Some([50, 50, 500, 600]));
+    let config = coordinate_frame_extraction_config();
+    let extractor = PdfExtractor::new();
+    let result = extractor
+        .extract_content(&content, "application/pdf", &config)
+        .await
+        .expect("cropped coordinate frame fixture must extract");
+
+    let typed = result
+        .pdf_page_coordinate_frames
+        .first()
+        .expect("the page frame must be present");
+    assert_eq!(typed.page_number, 1);
+    assert_eq!((typed.origin_x, typed.origin_y), (10.0, -100.0));
+    assert_eq!((typed.width, typed.height), (612.0, 792.0));
+    assert_eq!(
+        result.metadata.additional.get("pdf_page_coordinate_frames"),
+        Some(&serde_json::json!([typed])),
+        "the additional key must mirror the typed frame exactly"
+    );
 }
 
 #[tokio::test]
@@ -3433,6 +3491,10 @@ async fn pdf_page_coordinate_frame_omits_page_with_malformed_rotation() {
             );
         }
     }
+    assert!(
+        result.pdf_page_coordinate_frames.is_empty(),
+        "a page with malformed /Rotate must have no typed frame either"
+    );
 }
 
 #[test]

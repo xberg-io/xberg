@@ -3,6 +3,7 @@
 pub mod annotations;
 pub(crate) mod builder;
 pub mod classification;
+pub mod coordinate_frame;
 pub mod diagram;
 pub mod djot;
 pub mod document_structure;
@@ -29,6 +30,7 @@ pub mod uri;
 
 pub use annotations::*;
 pub use classification::{ClassificationLabel, PageClassification};
+pub use coordinate_frame::*;
 pub use djot::*;
 pub use document_structure::{
     AnnotationKind, ContentLayer, DocumentNode, DocumentRelationship, DocumentStructure, GridCell, NodeContent, NodeId,

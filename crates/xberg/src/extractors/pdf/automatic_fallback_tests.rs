@@ -270,11 +270,7 @@ fn recognized_page(page_number: u32) -> crate::types::internal::InternalDocument
         recognition: 0.93,
     });
     page.push_element(element);
-    page.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
-        page_number,
-        640,
-        480,
-    ));
+    page.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(page_number, 640, 480));
     page.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY.into(),
         serde_json::json!([{"page_number": page_number, "psm": 6}]),

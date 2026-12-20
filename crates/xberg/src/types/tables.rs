@@ -15,26 +15,23 @@ pub struct Table {
     pub cells: Vec<Vec<String>>,
     /// Page number where the table was found (1-indexed)
     pub page_number: u32,
-    /// Bounding box of the table's position. Only populated when position data is
-    /// available from the producing extractor.
+    /// Bounding box of the table's position in the page's coordinate frame. Only populated
+    /// when position data is available from the producing extractor.
     ///
-    /// The coordinate space depends on how the table was produced, and callers must
-    /// know which route produced a given `Table` before interpreting this field:
+    /// The box always uses the same frame as the rest of the page's geometry:
     ///
-    /// - Tables extracted from a PDF's native content, and tables recognized on a
-    ///   scanned PDF page that went through xberg's OCR pipeline (`--force-ocr` /
-    ///   `--ocr-scanned-pages`), are in **PDF points with a bottom-left origin**
-    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). For the OCR
-    ///   case, the pipeline rescales the backend's raw pixel output into this space
-    ///   before it reaches `Table::bounding_box` — see
-    ///   `rescale_ocr_bboxes_to_page_points` in `extractors::pdf::ocr`.
-    /// - Tables detected by OCR on a standalone image with no backing PDF page (for
-    ///   example extracting a bare PNG/JPEG/TIFF) are in **raster pixel coordinates
-    ///   with a top-left origin** (x0=left, y0=top, x1=right, y1=bottom; y increases
-    ///   downward) — the same convention the OCR backend (Tesseract, PaddleOCR,
-    ///   candle-based backends) or the layout detector reported them in. There is no
-    ///   PDF page geometry to rescale into for this case, so the raw pixel box is
-    ///   passed through unchanged.
+    /// - On PDF pages, **PDF points with a bottom-left origin** in raw PDF user space
+    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). The page frame record
+    ///   (`pdf_page_coordinate_frames` / `metadata.additional.pdf_page_coordinate_frames`)
+    ///   names the MediaBox lower-left origin (which may be non-zero or negative), unswapped
+    ///   extent and `/Rotate`. Native PDF tables already use this frame; tables from OCR or
+    ///   layout-detection routes are converted from their raster pixels into it, including
+    ///   the MediaBox origin offset and the top-left to bottom-left flip.
+    /// - On standalone image pages (a bare PNG/JPEG/TIFF with no backing PDF page), the
+    ///   page frame is the processed OCR raster: **raster pixels with a top-left origin**
+    ///   (x0=left, y0=top, x1=right, y1=bottom; y increases downward), matching
+    ///   `OcrElement` geometry and the page's OCR coordinate frame.
+    /// - Formats without page geometry leave this field `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(nullable = false))]

@@ -286,6 +286,40 @@ let table = Table { cells, markdown, page_number, bounding_box, table_id, cell_s
 let table = Table { cells, page_number, ..Default::default() };
 ```
 
+## Coordinate frames and table boxes
+
+Per-page coordinate frames are typed on the result, in addition to the keys in `metadata.additional` that 1.x
+callers already read:
+
+| Field | Type | Contents |
+| --- | --- | --- |
+| `ExtractedDocument.ocr_page_coordinate_frames` | `OcrPageCoordinateFrame[]` | One processed-raster frame per OCR page with public elements: `page_number`, `width`, `height`, `unit: "pixel"`, `origin: "top_left"` |
+| `ExtractedDocument.pdf_page_coordinate_frames` | `PdfPageCoordinateFrame[]` | One raw MediaBox frame per PDF page with a usable MediaBox and valid or absent `/Rotate`: `page_number`, `origin_x`, `origin_y`, `width`, `height`, `unit: "point"`, `origin: "bottom_left"`, `clockwise_rotation` |
+
+`metadata.additional.ocr_page_coordinate_frames` and `metadata.additional.pdf_page_coordinate_frames` keep the
+same records through 2.0. A 1.x result that has only those keys still deserializes; the typed fields are `None`
+until it passes through extraction, or are populated from the keys when a 1.x payload is fed to the pipeline.
+PDF frames now cover every page with a usable MediaBox (except a page whose `/Rotate` is malformed, which is
+omitted fail-closed), not only pages that have hierarchy blocks.
+
+`Table.bounding_box` always uses the page's coordinate frame:
+
+- On PDF pages (native or OCR) it is in PDF points with a bottom-left origin in raw PDF user space. The
+  `pdf_page_coordinate_frames` record gives the MediaBox origin (which can be non-zero or negative), extent and
+  `/Rotate`. OCR tables are converted from raster pixels with both the MediaBox origin offset and the y-flip.
+- On standalone image pages it is in processed-raster pixels with a top-left origin, matching `OcrElement`
+  geometry and `ocr_page_coordinate_frames`.
+- Formats without page geometry leave it unset.
+
+```json
+{
+  "pdf_page_coordinate_frames": [
+    { "page_number": 1, "origin_x": 10.0, "origin_y": -100.0, "width": 612.0, "height": 792.0,
+      "unit": "point", "origin": "bottom_left", "clockwise_rotation": 0 }
+  ]
+}
+```
+
 ## Keyword extraction limits
 
 - Scoring reads at most `keywords.max_input_bytes` of text (default 4 MiB). Longer text is sampled evenly across the

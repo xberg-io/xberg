@@ -36,7 +36,7 @@ pub(crate) type PdfExtractionPhaseResult = (
     Vec<crate::types::PdfFormField>,
     Vec<crate::types::ProcessingWarning>,
     Option<Vec<String>>,
-    Vec<crate::types::internal::PdfPageCoordinateFrame>,
+    Vec<crate::types::PdfPageCoordinateFrame>,
     OutlinedPages,
 );
 
@@ -1084,12 +1084,24 @@ pub(crate) fn extract_all_from_native_document(
         return Err(crate::error::XbergError::Cancelled);
     }
 
-    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page, computed alongside the
-    // margin-filtering media-box read below while the native document is still in scope. Not
-    // yet filtered to pages that actually end up with hierarchy blocks -- `mod.rs` does that
-    // once `assign_hierarchy_to_pages` has run, since that happens after this function
-    // returns and the `NativeDocument` this loop reads from is dropped. ~keep
-    let mut pdf_page_coordinate_frames: Vec<crate::types::internal::PdfPageCoordinateFrame> = Vec::new();
+    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page with a usable MediaBox
+    // and a `/Rotate` that is absent or well-formed. Computed here while the native document is
+    // still in scope; page geometry (including tables and hierarchy boxes) uses this frame.
+    let pdf_page_coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame> = (0..doc.doc.page_count().unwrap_or(0))
+        .filter_map(|page_index| {
+            let (llx, lly, urx, ury) = doc.doc.get_page_media_box(page_index).ok()?;
+            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
+            // malformed gets no record at all rather than a silently-degraded
+            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
+            // absent `/Rotate`. ~keep
+            let rotation = match doc.doc.get_page_rotation_status(page_index) {
+                Ok(xberg_native_pdf::PageRotation::Absent) => 0,
+                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => rotation,
+                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => return None,
+            };
+            crate::types::PdfPageCoordinateFrame::new((page_index + 1) as u32, llx, lly, urx, ury, rotation)
+        })
+        .collect();
     use crate::pdf::native::table::repeated_schema_header;
     let ruled_count = native_table_grids.iter().take_while(|metadata| metadata.ruled).count();
     let complete_table_mask: Vec<bool> = native_table_grids
@@ -1142,7 +1154,7 @@ pub(crate) fn extract_all_from_native_document(
         }
 
         for (page_index, page) in native_pages.iter_mut().enumerate() {
-            let (llx, lower_y, urx, upper_y) =
+            let (_, lower_y, _, upper_y) =
                 doc.doc
                     .get_page_media_box(page_index)
                     .map_err(|error| crate::error::XbergError::Parsing {
@@ -1160,34 +1172,6 @@ pub(crate) fn extract_all_from_native_document(
                     margins,
                 )
             });
-
-            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
-            // malformed gets no record at all rather than a silently-degraded
-            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
-            // absent `/Rotate`. ~keep
-            match doc.doc.get_page_rotation_status(page_index) {
-                Ok(xberg_native_pdf::PageRotation::Absent) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        0,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        rotation,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => {}
-            }
         }
 
         let total_segs: usize = native_pages.iter().map(|page| page.segments.len()).sum();
