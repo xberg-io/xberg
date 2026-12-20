@@ -298,6 +298,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **chunking:** plain-output Markdown chunks that open at a heading whose line repeats earlier text, such as the opening paragraph or an image alt, keep that heading in `heading_path` and `heading_context` instead of an empty or shortened path (#4684).
 - **docx:** Djot output keeps the italic of a bold-italic run in a paragraph with overlapping formatting, writing `*_text_*` instead of losing the emphasis; Markdown and HTML output is unchanged (#4712).
 - **pdf:** paragraph text is built line by line and lines are joined from the last and first word, so hyphen welds, CJK joins, line-break spaces and raised note-number gaps no longer depend on which paragraph holds a line, and moving a paragraph break leaves the words unchanged (#4666).
 - **pdf:** a middle-dot ellipsis (`· · ·`) in a subscripted formula row such as `a21 a22 · · · a2n` stays in its paragraph instead of splitting into a middle-dot list item, keeping all dots in plain and Markdown output (#4676).
