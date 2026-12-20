@@ -2095,6 +2095,8 @@ jobs:
 
   cli-binaries:
     name: Build CLI binary (${{ matrix.target }}${{ matrix.archive_suffix }})
+    # Slowest legs without an order file run 92-110 minutes. ~keep
+    timeout-minutes: 180
     needs: [prepare, check-cli]
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.release_cli == 'true' && (needs.check-cli.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
@@ -2106,14 +2108,15 @@ jobs:
         # shipped beside it on first model use, so text-only runs never map it. The Windows
         # archives still link onnxruntime.dll; their closure gates require that import.
         # `heic-dynamic` does the same for libheif and its codecs on the Unix legs (ADR-0019).
-        # `order_file` lays out the code a training run touches contiguously (ADR-0020); the thin-LTO
-        # aarch64 gnu leg renames promoted local functions per module, so its names would not match. ~keep
+        # `order_file: true` lays out the code a training run touches contiguously (ADR-0020); the thin-LTO
+        # aarch64 gnu leg renames promoted local functions per module, so its names would not match.
+        # Off on every leg: the training build is unbounded and killed the v1.5.5 legs (#4094). ~keep
         include:
           - {
               os: ubuntu-24.04,
               target: x86_64-unknown-linux-gnu,
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic",
-              order_file: true,
+              order_file: false,
             }
           - {
               os: ubuntu-24.04-arm,
@@ -2124,13 +2127,13 @@ jobs:
               os: macos-26,
               target: aarch64-apple-darwin,
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic,candle-metal",
-              order_file: true,
+              order_file: false,
             }
           - {
               os: macos-26-intel,
               target: x86_64-apple-darwin,
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic",
-              order_file: true,
+              order_file: false,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
           # Second Windows x64 archive without `heic`. The default Windows build links the vcpkg
