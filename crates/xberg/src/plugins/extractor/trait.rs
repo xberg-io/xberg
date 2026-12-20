@@ -148,13 +148,28 @@ pub trait InternalDocumentExtractor: Plugin {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument>;
 
+    /// Extract a payload the caller holds as shared [`bytes::Bytes`].
+    ///
+    /// The default borrows the buffer and calls [`extract_content`](Self::extract_content).
+    /// An extractor that hands its input to a blocking task or a native engine overrides
+    /// this to move a clone of the handle there instead of copying the slice, which also keeps
+    /// a mapped file mapped (the default [`extract_path`](Self::extract_path) passes it here).
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_content(&content, mime_type, config).await
+    }
+
     /// Extract a path into the pipeline representation.
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         #[cfg(feature = "tokio-runtime")]
         {
             use crate::core::io;
-            let bytes = io::open_file_bytes(path)?;
-            self.extract_content(&bytes, mime_type, config).await
+            let bytes = io::open_file_bytes(path)?.into_bytes();
+            self.extract_shared(bytes, mime_type, config).await
         }
         #[cfg(not(feature = "tokio-runtime"))]
         {
@@ -194,7 +209,7 @@ where
                     )
                 })?;
                 let mime_type = input.mime_type.as_deref().unwrap_or("application/octet-stream");
-                InternalDocumentExtractor::extract_content(self, &bytes, mime_type, config).await?
+                InternalDocumentExtractor::extract_shared(self, bytes, mime_type, config).await?
             }
             ExtractInputKind::Uri => {
                 let uri = input.uri.ok_or_else(|| {
@@ -224,5 +239,62 @@ where
 
     fn can_handle(&self, path: &Path, mime_type: &str) -> bool {
         InternalDocumentExtractor::can_handle(self, path, mime_type)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct Probe {
+        seen: Mutex<Option<(usize, bool)>>,
+    }
+
+    impl Plugin for Probe {
+        fn name(&self) -> &str {
+            "shared-probe"
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl InternalDocumentExtractor for Probe {
+        async fn extract_content(&self, content: &[u8], mime: &str, _: &ExtractionConfig) -> Result<InternalDocument> {
+            *self.seen.lock().unwrap() = Some((content.as_ptr() as usize, false));
+            Ok(InternalDocument::new(mime))
+        }
+        async fn extract_shared(
+            &self,
+            content: bytes::Bytes,
+            mime: &str,
+            _: &ExtractionConfig,
+        ) -> Result<InternalDocument> {
+            *self.seen.lock().unwrap() = Some((content.as_ptr() as usize, true));
+            Ok(InternalDocument::new(mime))
+        }
+        fn supported_mime_types(&self) -> &[&str] {
+            &["text/plain"]
+        }
+    }
+
+    #[tokio::test]
+    async fn extract_input_bytes_reach_extract_shared_without_a_copy() {
+        let probe = Probe { seen: Mutex::new(None) };
+        let payload = bytes::Bytes::from_static(b"shared payload");
+        let pointer = payload.as_ptr() as usize;
+        let input = ExtractInput::from_bytes(payload, "text/plain", None);
+        DocumentExtractor::extract(&probe, input, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(*probe.seen.lock().unwrap(), Some((pointer, true)));
     }
 }

@@ -1532,6 +1532,15 @@ impl InternalDocumentExtractor for HtmlExtractor {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, html_extract_sync).await
+    }
+
     #[cfg(feature = "tokio-runtime")]
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),

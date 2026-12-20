@@ -71,7 +71,7 @@ impl FileBytes {
     ///
     /// A mapping becomes the owner of the returned `Bytes` and stays mapped until the last
     /// clone or slice of it drops, so the [`open_file_bytes`] contract extends to that point.
-    #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+    #[cfg(feature = "tokio-runtime")]
     pub(crate) fn into_bytes(self) -> bytes::Bytes {
         match self.inner {
             FileBytesInner::Heap(bytes) => bytes::Bytes::from(bytes),
@@ -213,6 +213,27 @@ pub(crate) async fn extract_bytes_offloaded(
             move || parse(&content, &mime_type, &config)
         },
         || parse(content, mime_type, config),
+    )
+    .await
+}
+
+/// [`extract_bytes_offloaded`] for a payload the caller holds as shared [`bytes::Bytes`]: the
+/// blocking task takes a handle on the buffer instead of a copy of it.
+// Unused when no feature that routes a bytes extractor through it is enabled. ~keep
+#[allow(dead_code)]
+pub(crate) async fn extract_shared_offloaded(
+    content: bytes::Bytes,
+    mime_type: &str,
+    config: &crate::core::config::ExtractionConfig,
+    parse: fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>,
+) -> Result<crate::types::internal::InternalDocument> {
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let (content, mime_type, config) = (content.clone(), mime_type.to_owned(), config.clone());
+            move || parse(&content, &mime_type, &config)
+        },
+        || parse(&content, mime_type, config),
     )
     .await
 }

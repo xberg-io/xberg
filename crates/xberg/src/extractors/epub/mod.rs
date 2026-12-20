@@ -876,6 +876,15 @@ impl InternalDocumentExtractor for EpubExtractor {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_epub_sync).await
     }
 
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_epub_sync).await
+    }
+
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     async fn extract_path(
         &self,

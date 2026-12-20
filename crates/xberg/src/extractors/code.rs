@@ -333,6 +333,15 @@ impl InternalDocumentExtractor for CodeExtractor {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_bytes_sync).await
     }
 
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_bytes_sync).await
+    }
+
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let declared_size =
             std::fs::metadata(path).map_or(0, |metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX));

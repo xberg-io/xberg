@@ -504,12 +504,14 @@ impl Plugin for PptxExtractor {
     }
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl InternalDocumentExtractor for PptxExtractor {
-    async fn extract_content(
+impl PptxExtractor {
+    /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
+    /// already has one, which a blocking task takes by handle instead of a copy.
+    #[cfg_attr(not(feature = "tokio-runtime"), allow(unused_variables))]
+    async fn extract_with_owner(
         &self,
         content: &[u8],
+        owned: Option<bytes::Bytes>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -533,7 +535,7 @@ impl InternalDocumentExtractor for PptxExtractor {
                     if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
                         return Err(crate::error::XbergError::Cancelled);
                     }
-                    let content_owned = content.to_vec();
+                    let content_owned = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
                     let options = crate::extraction::pptx::PptxExtractionOptions {
                         extract_images,
                         page_config: config.pages.clone(),
@@ -629,6 +631,29 @@ impl InternalDocumentExtractor for PptxExtractor {
             "extraction complete"
         );
         Ok(doc)
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+impl InternalDocumentExtractor for PptxExtractor {
+    async fn extract_content(
+        &self,
+        content: &[u8],
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_with_owner(content, None, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_with_owner(&content, Some(content.clone()), mime_type, config)
+            .await
     }
 
     #[cfg_attr(feature = "otel", tracing::instrument(
