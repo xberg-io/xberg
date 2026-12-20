@@ -45,6 +45,22 @@ impl OcrPage {
         }
     }
 
+    /// [`Self::encoded`] that encodes a large raster off the async executor.
+    pub(crate) async fn encoded_async(&self) -> crate::Result<Bytes> {
+        match self {
+            Self::Encoded(bytes) => Ok(bytes.clone()),
+            Self::Raster(raster) => Ok(crate::plugins::shared_image_bytes(&raster.encoded_png_async().await?)),
+        }
+    }
+
+    /// Bytes this page keeps live: the encoded image, or the raster's pixels and any PNG made from them.
+    pub(crate) fn held_bytes(&self) -> usize {
+        match self {
+            Self::Encoded(bytes) => bytes.len(),
+            Self::Raster(raster) => raster.rgb().len().saturating_add(raster.encoded_len()),
+        }
+    }
+
     /// Read the page with `backend`: pixels directly for a raster, encoded bytes otherwise.
     pub(crate) async fn read<B: OcrBackend + ?Sized>(
         &self,
@@ -72,6 +88,26 @@ mod tests {
         assert_eq!(first.as_ptr(), second.as_ptr(), "the PNG is encoded once and shared");
         assert!(raster.is_encoded());
         assert!(first.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    /// A raster above the blocking threshold is encoded off the executor, yet shares the very PNG a
+    /// synchronous encode would have produced, and the page-level async accessor agrees.
+    #[tokio::test]
+    async fn large_raster_encodes_on_the_blocking_pool_and_shares_one_png() {
+        let raster = Arc::new(OcrRaster::from_rgb8(vec![90; 600 * 600 * 3], 600, 600).unwrap());
+        let page = OcrPage::from(Arc::clone(&raster));
+        let first = page.encoded_async().await.unwrap();
+        assert!(raster.is_encoded());
+        let second = raster.encoded_png().unwrap();
+        assert_eq!(first.as_ptr(), second.as_ptr());
+        assert_eq!(page.held_bytes(), raster.rgb().len() + raster.encoded_len());
+    }
+
+    #[test]
+    fn an_unencoded_raster_holds_only_its_pixels() {
+        let raster = Arc::new(OcrRaster::from_rgb8(vec![1; 8 * 8 * 3], 8, 8).unwrap());
+        assert_eq!(raster.encoded_len(), 0);
+        assert_eq!(OcrPage::from(raster).held_bytes(), 8 * 8 * 3);
     }
 
     #[test]

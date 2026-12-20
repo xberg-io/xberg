@@ -2756,6 +2756,11 @@ mod ocr_page;
 pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
 };
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) use ocr_page::OcrPage;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "image_photo_title.rs"]
 mod image_photo_title;
@@ -2832,7 +2837,7 @@ fn allows_standalone_sparse_rows(
         && !ocr.numeric_repair
 }
 
-#[cfg(any(feature = "pdf", test))]
+#[cfg(test)]
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
@@ -2859,7 +2864,6 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
 /// [`process_whole_image_ocr_with_sparse_retry`] for a page that may be an uncompressed raster: the
 /// primary read and every retry read its pixels directly, and a PNG is encoded only if a backend
 /// or a retry that needs the encoded form actually runs.
-#[cfg(any(feature = "pdf", test))]
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
@@ -2882,6 +2886,54 @@ pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
         StandaloneTesseract::default(),
     )
     .await
+}
+
+/// The first read of a page: through the standalone Tesseract policy when one applies, else as it is.
+/// Kept out of the caller's frame, which already holds every retry's state.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+async fn read_primary_page(
+    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    page: &ocr_page::OcrPage,
+    standalone: &StandaloneTesseract<'_>,
+    (original_config, effective_config): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
+) -> crate::Result<crate::types::ExtractedDocument> {
+    Ok({
+        let wants_standalone_bytes = standalone.table_rows.is_some() || {
+            #[cfg(feature = "pdf")]
+            {
+                standalone.sparse_rows && standalone.sparse_retry.is_some()
+            }
+            #[cfg(not(feature = "pdf"))]
+            {
+                false
+            }
+        };
+        // A page that cannot be encoded takes the ordinary read, as an unchanged original would. ~keep
+        let standalone_bytes = if wants_standalone_bytes {
+            Box::pin(page.encoded_async())
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "standalone read skipped: the page could not be encoded"))
+                .ok()
+        } else {
+            None
+        };
+        match (standalone.table_rows, standalone_bytes) {
+            (Some(tesseract), Some(encoded)) => {
+                Box::pin(tesseract.process_standalone_table_image(encoded, effective_config)).await?
+            }
+            #[cfg(feature = "pdf")]
+            (None, Some(encoded)) if standalone.sparse_rows && standalone.sparse_retry.is_some() => {
+                let tesseract = standalone.sparse_retry.expect("checked above");
+                Box::pin(tesseract.process_standalone_sparse_image(
+                    encoded,
+                    effective_config,
+                    is_implicit_horizontal_tesseract(original_config),
+                ))
+                .await?
+            }
+            _ => page.read(backend.as_ref(), effective_config).await?,
+        }
+    })
 }
 
 #[cfg(all(
@@ -2911,26 +2963,26 @@ async fn process_whole_image_ocr(
     };
     // The standalone policies read a Tesseract-specific encoded image; every other read takes the page as it is.
     #[cfg(feature = "ocr")]
-    let primary = match standalone.table_rows {
-        Some(tesseract) => {
-            Box::pin(tesseract.process_standalone_table_image(page.encoded()?, effective_config.as_ref())).await?
-        }
-        #[cfg(feature = "pdf")]
-        None if standalone.sparse_rows
-            && let Some(tesseract) = standalone.sparse_retry =>
-        {
-            Box::pin(tesseract.process_standalone_sparse_image(
-                page.encoded()?,
-                effective_config.as_ref(),
-                is_implicit_horizontal_tesseract(original_config),
-            ))
-            .await?
-        }
-        None => page.read(backend.as_ref(), effective_config.as_ref()).await?,
-    };
+    let primary = Box::pin(read_primary_page(
+        backend,
+        &page,
+        &standalone,
+        (original_config, effective_config.as_ref()),
+    ))
+    .await?;
     #[cfg(not(feature = "ocr"))]
     let primary = page.read(backend.as_ref(), effective_config.as_ref()).await?;
     let rtl_retry = should_retry_sparse_rtl_ocr(original_config, effective_config.as_ref(), &primary);
+    // The right-to-left comparison reads the encoded page; one that cannot be encoded keeps the primary read. ~keep
+    let rtl_encoded = if rtl_retry {
+        Box::pin(page.encoded_async())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "right-to-left retry skipped: the page could not be encoded"))
+            .ok()
+    } else {
+        None
+    };
+    let rtl_retry = rtl_encoded.is_some();
     if !whole_page_raster && !rtl_retry {
         // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
         let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
@@ -2952,13 +3004,13 @@ async fn process_whole_image_ocr(
 
     let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
     if !rtl_retry && !standard_retry {
-        let primary = retry_split_sparse_lines(
+        let primary = Box::pin(retry_split_sparse_lines(
             backend,
             page.clone(),
             (original_config, effective_config.as_ref()),
             cancel_token,
             primary,
-        )
+        ))
         .await?;
         let primary = Box::pin(image_unbinarized_retry::retry(
             backend,
@@ -3012,10 +3064,10 @@ async fn process_whole_image_ocr(
                 .await
             }
         },
-        None => page.read(backend.as_ref(), &fallback_config).await,
+        None => Box::pin(page.read(backend.as_ref(), &fallback_config)).await,
     };
     #[cfg(not(feature = "ocr"))]
-    let fallback_result = page.read(backend.as_ref(), &fallback_config).await;
+    let fallback_result = Box::pin(page.read(backend.as_ref(), &fallback_config)).await;
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
         return Err(crate::XbergError::Cancelled);
     }
@@ -3035,15 +3087,15 @@ async fn process_whole_image_ocr(
             return Ok(apply_rtl_capture_public_policy(original_config, primary));
         }
     };
-    if rtl_retry {
-        let selected = select_rtl_retry_result(
+    if let Some(rtl_encoded) = rtl_encoded {
+        let selected = Box::pin(select_rtl_retry_result(
             backend,
-            page.encoded()?,
+            rtl_encoded,
             (original_config, &fallback_config),
             primary,
             fallback,
             cancel_token,
-        )
+        ))
         .await?;
         let selected = Box::pin(image_unbinarized_retry::retry(
             backend,
@@ -3920,13 +3972,12 @@ impl ImageExtractor {
             .as_deref()
             .filter(|_| image_photo_title::eligible(config, ocr_config, mime_type))
         {
-            Some(tesseract) => Some((
-                tesseract,
-                match &ocr_page {
-                    ocr_page::OcrPage::Raster(raster) => raster.encoded_png()?,
-                    ocr_page::OcrPage::Encoded(_) => std::sync::Arc::clone(shared_content),
-                },
-            )),
+            // A title is optional: a page that cannot be encoded simply gets none. ~keep
+            Some(tesseract) => match &ocr_page {
+                ocr_page::OcrPage::Raster(raster) => Box::pin(raster.encoded_png_async()).await.ok(),
+                ocr_page::OcrPage::Encoded(_) => Some(std::sync::Arc::clone(shared_content)),
+            }
+            .map(|png| (tesseract, png)),
             None => None,
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -10890,7 +10941,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", feature = "pdf"))]
+    #[cfg(all(feature = "ocr", feature = "pdf", paddle_ocr))]
     #[test]
     fn decimal_comma_repair_reaches_every_standalone_image_ocr_surface() {
         use crate::types::OcrBoundingGeometry;

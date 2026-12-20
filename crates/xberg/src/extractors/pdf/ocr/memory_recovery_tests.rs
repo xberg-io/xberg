@@ -137,7 +137,7 @@ fn assert_decode_budget_failure(image: &image::DynamicImage) {
     let limits = limits();
     validate_png_encode_pages_individually(std::iter::once(image), &limits)
         .expect("the real page-raster encode budget passes");
-    let bytes = Arc::new(encode_png(image));
+    let bytes = crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(encode_png(image)));
     let error = upright_raster_for_backend(
         &bytes,
         WIDTH,
@@ -453,7 +453,7 @@ fn assert_rotation_remains_a_decode_budget_failure(cap: usize) {
     };
     validate_png_encode_pages_individually(std::iter::once(&image), &limits).unwrap();
     let error = upright_raster_for_backend(
-        &Arc::new(encode_png(&image)),
+        &crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(encode_png(&image))),
         WIDTH,
         HEIGHT,
         90,

@@ -6,6 +6,7 @@ mod recognition;
 #[cfg(auto_rotate)]
 mod two_tables;
 
+use crate::extractors::image::OcrPage;
 use std::sync::Arc;
 
 use crate::cancellation::{CancellationToken, check_cancelled};
@@ -153,7 +154,7 @@ impl OrientationRetry {
     pub(super) async fn after_ocr(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -176,7 +177,7 @@ impl OrientationRetry {
     async fn after_ocr_unscrubbed(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -218,7 +219,7 @@ impl OrientationRetry {
     pub(super) async fn after_mixed_prose(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         config: &OcrConfig,
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -244,7 +245,7 @@ impl OrientationRetry {
     async fn after_implicit(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         (caller_config, config): (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
@@ -262,11 +263,15 @@ impl OrientationRetry {
             if !empty {
                 return true;
             }
-            let raster = Arc::clone(&raster);
+            let raster = raster.clone();
             let limits = config.security_limits.clone().unwrap_or_default();
-            tokio::task::spawn_blocking(move || raster_has_glyphs(&raster, &limits))
-                .await
-                .unwrap_or(false)
+            tokio::task::spawn_blocking(move || {
+                raster
+                    .encoded()
+                    .is_ok_and(|encoded| raster_has_glyphs(&encoded, &limits))
+            })
+            .await
+            .unwrap_or(false)
         };
         if !self.prepare_retry(cancel, probe).await? {
             return Ok(original);
@@ -276,10 +281,7 @@ impl OrientationRetry {
         // The turned page is read as an upright primary read is: a sparse read that cut its lines
         // apart is read again as one column. ~keep
         let read = async {
-            match backend
-                .process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config)
-                .await
-            {
+            match raster.read(backend.as_ref(), &rotated_config).await {
                 Ok(read) => {
                     crate::extractors::image::retry_split_sparse_lines(
                         backend,
@@ -349,7 +351,7 @@ impl OrientationRetry {
     async fn after_recognition(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
@@ -399,10 +401,7 @@ impl OrientationRetry {
         let mut retry_config = recognition::capture_words(config);
         retry_config.tessdata_path = Some(directory.into());
         retry_config.tesseract_config.get_or_insert_default().psm = Some(1);
-        let candidate = requesting_page_down(
-            backend.process_image_owned(crate::plugins::shared_image_bytes(&raster), &retry_config),
-        )
-        .await;
+        let candidate = requesting_page_down(raster.read(backend.as_ref(), &retry_config)).await;
         check_cancelled(cancel)?;
         match candidate {
             Ok(mut candidate) => {
@@ -448,7 +447,7 @@ impl OrientationRetry {
     async fn after_half_turn(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         config: &OcrConfig,
         original: ExtractedDocument,
         witness: &[String],
@@ -463,7 +462,11 @@ impl OrientationRetry {
             .acquire()
             .await
             .expect("half-turn semaphore never closes");
-        let half_turned = match tokio::task::spawn_blocking(move || half_turn(&raster, &limits)).await {
+        let half_turned = match tokio::task::spawn_blocking(move || {
+            raster.encoded().ok().and_then(|encoded| half_turn(&encoded, &limits))
+        })
+        .await
+        {
             Ok(half_turned) => half_turned,
             Err(error) if error.is_cancelled() => return Err(crate::XbergError::Cancelled),
             Err(error) => {
@@ -1300,7 +1303,7 @@ mod tests {
         let result = retry
             .after_ocr(
                 &backend,
-                Arc::new(png_with_one_red_corner()),
+                Arc::new(png_with_one_red_corner()).into(),
                 (&ocr, &ocr),
                 Ok(primary),
                 None,
@@ -1335,7 +1338,7 @@ mod tests {
         let result = retry
             .after_ocr(
                 &backend,
-                Arc::new(png_with_one_red_corner()),
+                Arc::new(png_with_one_red_corner()).into(),
                 (&ocr, &ocr),
                 Ok(inverted_primary()),
                 None,
@@ -1413,7 +1416,7 @@ mod tests {
             let result = retry
                 .after_ocr(
                     &backend,
-                    Arc::new(png_with_one_red_corner()),
+                    Arc::new(png_with_one_red_corner()).into(),
                     (read_config, read_config),
                     Ok(inverted_primary()),
                     None,

@@ -967,7 +967,7 @@ pub(crate) fn normalize_rendered_page_for_ocr(
     rotate_png_page_if_needed(png_data, width, height, ocr_page_correction_degrees(rotation_degrees))
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+#[cfg(any(feature = "layout-detection", test))]
 pub(crate) fn normalize_rendered_page_for_ocr_with_security_limits(
     png_data: Vec<u8>,
     width: u32,
@@ -1229,7 +1229,7 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
     render_pdf_ocr_page_with_budget_evidence(doc, page_index, images_config, security_limits, &mut false, None)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+#[cfg(any(feature = "layout-detection", test))]
 pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,

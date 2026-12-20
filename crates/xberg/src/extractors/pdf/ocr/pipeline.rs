@@ -105,8 +105,8 @@ use super::rendering::open_pdf_for_full_ocr;
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PageBoxPt, PreRenderedPageGeometry,
     XObjectRecoveryOutcome, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
-    recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
+    page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
+    raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
     render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
     share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
     whole_page_raster_for_ocr_page,
@@ -3510,8 +3510,7 @@ impl MixedOcrContext<'_> {
         // batch that hid the defect in #1666 was the workaround. The batch's own footprint is
         // bounded by `batch_size` above, which free memory decides. ~keep
         validate_png_encode_pages_individually(page_images.iter().map(|(_, image)| image), security_limits)?;
-        let encoded = encode_selected_pages(&page_images, security_limits)?;
-        drop(page_images);
+        let encoded = encode_selected_pages(page_images, security_limits)?;
         // A page whose backend call failed waits here for the embedded-image retry below.
         let mut failed_pages: ahash::AHashMap<usize, crate::XbergError> = ahash::AHashMap::new();
         #[cfg_attr(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))), allow(unused_mut))]
@@ -3548,7 +3547,7 @@ impl MixedOcrContext<'_> {
 
         if self.capture_rasters {
             for (page_idx, png_arc, w, h) in &encoded {
-                let png_bytes = bytes::Bytes::copy_from_slice(png_arc.as_ref());
+                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
                 self.captured_rasters
                     .push(build_page_raster_image(*page_idx, png_bytes, *w, *h));
             }
@@ -3632,7 +3631,7 @@ impl MixedOcrContext<'_> {
                 .direct_prose_retry
                 .as_ref()
                 .filter(|_| self.mixed_page_allows_prose(idx, whole_page_raster))
-                .map(|retry| (std::sync::Arc::clone(retry), std::sync::Arc::clone(&upright_data)));
+                .map(|retry| (std::sync::Arc::clone(retry), upright_data.ocr_page()));
             let original_config = ocr_config_resolved.clone();
             let retained_bytes = retained_ocr_source_bytes(data, &upright_data, 0);
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -3706,10 +3705,10 @@ impl MixedOcrContext<'_> {
                         whole_page_raster,
                         correction_degrees,
                     },
-                    upright_data,
+                    upright_data.ocr_page(),
                     cancel_token.as_ref(),
                     |data| {
-                        let read = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                        let read = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                             &backend_clone,
                             data,
                             &original_config,
@@ -3754,9 +3753,9 @@ impl MixedOcrContext<'_> {
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let scale_only = false;
                 #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-                let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                let result = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                     &backend_clone,
-                    upright_data,
+                    upright_data.ocr_page(),
                     &original_config,
                     &config_clone,
                     crate::extractors::image::SparseRetryPolicy {
@@ -3957,9 +3956,9 @@ impl MixedOcrContext<'_> {
                     (ocr_config_resolved, config_for_page.into_owned()),
                     retained_bytes,
                 )?;
-                crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                     backend,
-                    upright_data,
+                    upright_data.ocr_page(),
                     &original,
                     &effective,
                     crate::extractors::image::SparseRetryPolicy {
@@ -3973,7 +3972,7 @@ impl MixedOcrContext<'_> {
             .await;
             #[cfg(target_arch = "wasm32")]
             let result = backend
-                .process_image(upright_data.as_slice(), config_for_page.as_ref())
+                .process_image(upright_data.png()?.as_slice(), config_for_page.as_ref())
                 .await;
             crate::engine::seams::emit_ocr_page(*page_idx + 1, self.page_rotations.len(), backend.name());
             let extraction_result = match result {
@@ -4478,7 +4477,7 @@ impl MixedOcrContext<'_> {
         let probing_hidden_layer = self.probing_hidden_layer;
         let retry_pages = encoded
             .iter()
-            .map(|(page_idx, png, _, _)| (page_idx, Some(png.as_slice())))
+            .map(|(page_idx, png, _, _)| (page_idx, Some(png)))
             .chain(budget_refused_pages.iter().map(|page_idx| (page_idx, None)))
             .filter(|(page_idx, _)| !abandoned_pages.contains(*page_idx))
             .filter(|_| !probing_hidden_layer);
@@ -4502,7 +4501,7 @@ impl MixedOcrContext<'_> {
             let page_number = (page_idx + 1) as u32;
             let page_text = self.ocr_results.get(&page_number).map_or("", String::as_str);
             let trigger = match png {
-                Some(png) => page_needs_xobject_fallback(page_text, png, security_limits),
+                Some(png) => page_source_needs_xobject_fallback(page_text, png, security_limits),
                 None => super::rendering::XObjectFallbackTrigger {
                     needs_fallback: true,
                     draw_failed: true,
@@ -4700,44 +4699,27 @@ struct SingleBackendRead {
     retry_dpi: Option<crate::pdf::render::OcrRasterDpi>,
 }
 
-/// Encode the batch's rasters for the OCR backend, in parallel where OS threads exist.
+/// Hand the batch's rasters to the OCR backend as raw pixels, in parallel where OS threads exist.
+/// A page is PNG-encoded later, and only if a consumer asks for it.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn encode_selected_pages(
-    page_images: &[(usize, image::DynamicImage)],
+    page_images: Vec<(usize, image::DynamicImage)>,
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<Vec<EncodedPage>> {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         page_images
-            .par_iter()
-            .map(|(page_idx, image)| encode_one_page(*page_idx, image, security_limits))
+            .into_par_iter()
+            .map(|(page_idx, image)| raster_page_from_owned_image(page_idx, image, security_limits))
             .fork_safe_collect()
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
         page_images
-            .iter()
-            .map(|(page_idx, image)| encode_one_page(*page_idx, image, security_limits))
+            .into_iter()
+            .map(|(page_idx, image)| raster_page_from_owned_image(page_idx, image, security_limits))
             .collect()
     }
-}
-
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-fn encode_one_page(
-    page_idx: usize,
-    image: &image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
-) -> crate::Result<EncodedPage> {
-    let rgb = rgb_for_png_encode(image, security_limits)?;
-    let (w, h) = rgb.dimensions();
-    let mut buf = Cursor::new(Vec::new());
-    PngEncoder::new(&mut buf)
-        .write_image(rgb.as_raw(), w, h, image::ColorType::Rgb8.into())
-        .map_err(|e| crate::XbergError::Parsing {
-            message: format!("Failed to encode page {} for OCR: {}", page_idx + 1, e),
-            source: None,
-        })?;
-    Ok((page_idx, std::sync::Arc::new(buf.into_inner()), w, h))
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -10058,39 +10040,91 @@ pub(super) fn rendered_page_source_dpi(
 /// they do today.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn upright_raster_for_backend(
-    data: &std::sync::Arc<Vec<u8>>,
+    data: &super::rendering::PageSource,
     width: u32,
     height: u32,
     page_rotation_degrees: u32,
     orientation_handling: crate::plugins::PageOrientationHandling,
     security_limits: Option<&crate::extractors::security::SecurityLimits>,
-) -> crate::Result<(std::sync::Arc<Vec<u8>>, u32, u32, u32)> {
+) -> crate::Result<(super::rendering::PageSource, u32, u32, u32)> {
+    use super::rendering::PageSource;
     if page_rotation_degrees == 0 || orientation_handling != crate::plugins::PageOrientationHandling::RequiresUpright {
-        return Ok((std::sync::Arc::clone(data), width, height, 0));
+        return Ok((data.clone(), width, height, 0));
     }
     let correction_degrees = page_rotation_degrees % 360;
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
     let security_limits = security_limits.unwrap_or(&default_security_limits);
-    let (rotated, new_width, new_height) = crate::pdf::render::rotate_png_page_if_needed_with_security_limits(
-        (**data).clone(),
-        width,
-        height,
-        correction_degrees,
-        security_limits,
-    )?;
-    Ok((std::sync::Arc::new(rotated), new_width, new_height, correction_degrees))
+    match data {
+        PageSource::Png(png) => {
+            let (rotated, new_width, new_height) = crate::pdf::render::rotate_png_page_if_needed_with_security_limits(
+                (**png).clone(),
+                width,
+                height,
+                correction_degrees,
+                security_limits,
+            )?;
+            Ok((
+                PageSource::Png(std::sync::Arc::new(rotated)),
+                new_width,
+                new_height,
+                correction_degrees,
+            ))
+        }
+        PageSource::Raster(raster) => {
+            let (rotated, new_width, new_height) = rotate_raster_page(raster, correction_degrees, security_limits)?;
+            Ok((
+                PageSource::from_rgb8(rotated, new_width, new_height)?,
+                new_width,
+                new_height,
+                correction_degrees,
+            ))
+        }
+    }
+}
+
+/// The raster's pixels turned by `degrees`, read in place: only the turned copy is allocated.
+///
+/// Admitted as the PNG route's decode, turn and re-encode of the same page was, so the raw route
+/// never takes a turn the encoded route refused. ~keep
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn rotate_raster_page(
+    raster: &crate::plugins::OcrRaster,
+    degrees: u32,
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> crate::Result<(Vec<u8>, u32, u32)> {
+    let (width, height) = (raster.width(), raster.height());
+    super::rendering::validate_page_turn(width, height, raster.rgb().len(), security_limits)?;
+    let view = image::ImageBuffer::<image::Rgb<u8>, &[u8]>::from_raw(width, height, raster.rgb()).ok_or_else(|| {
+        crate::XbergError::Parsing {
+            message: format!("Rendered page does not hold {width}x{height} RGB pixels"),
+            source: None,
+        }
+    })?;
+    let rotated = match degrees % 360 {
+        90 => image::imageops::rotate90(&view),
+        180 => image::imageops::rotate180(&view),
+        270 => image::imageops::rotate270(&view),
+        _ => image::RgbImage::from_raw(width, height, raster.rgb().to_vec()).ok_or_else(|| {
+            crate::XbergError::Parsing {
+                message: format!("Rendered page does not hold {width}x{height} RGB pixels"),
+                source: None,
+            }
+        })?,
+    };
+    let (new_width, new_height) = rotated.dimensions();
+    Ok((rotated.into_raw(), new_width, new_height))
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), not(target_arch = "wasm32")))]
 fn retained_ocr_source_bytes(
-    original: &std::sync::Arc<Vec<u8>>,
-    upright: &std::sync::Arc<Vec<u8>>,
+    original: &super::rendering::PageSource,
+    upright: &super::rendering::PageSource,
     retained_pixels: usize,
 ) -> usize {
-    // The backend already charges the upright PNG. Only a distinct original allocation is extra. ~keep
-    if std::sync::Arc::ptr_eq(original, upright) {
+    // The backend already charges the upright page. Only a distinct original allocation is extra. ~keep
+    if original.ptr_eq(upright) {
         retained_pixels
     } else {
-        retained_pixels.saturating_add(original.capacity())
+        retained_pixels.saturating_add(original.retained_bytes())
     }
 }
 

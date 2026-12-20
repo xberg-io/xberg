@@ -45,7 +45,7 @@ pub struct OcrRaster {
     rgb: Arc<Vec<u8>>,
     width: u32,
     height: u32,
-    png: std::sync::OnceLock<std::result::Result<Arc<Vec<u8>>, String>>,
+    png: std::sync::OnceLock<Arc<Vec<u8>>>,
 }
 
 impl OcrRaster {
@@ -73,7 +73,7 @@ impl OcrRaster {
     /// Wrap an RGB8 raster whose PNG form already exists, so no backend ever encodes it again.
     pub fn from_rgb8_with_png(rgb: Vec<u8>, width: u32, height: u32, png: Arc<Vec<u8>>) -> Result<Self> {
         let raster = Self::from_rgb8(rgb, width, height)?;
-        let _ = raster.png.set(Ok(png));
+        let _ = raster.png.set(png);
         Ok(raster)
     }
 
@@ -97,18 +97,49 @@ impl OcrRaster {
         self.png.get().is_some()
     }
 
+    /// Bytes of the PNG form once it exists, else zero.
+    pub fn encoded_len(&self) -> usize {
+        self.png.get().map_or(0, |png| png.capacity())
+    }
+
     /// The raster as PNG bytes, encoded on first call and shared afterwards.
     ///
     /// # Errors
     ///
     /// `XbergError::Other` when encoding fails or PNG encoding is not compiled in.
     pub fn encoded_png(&self) -> Result<Arc<Vec<u8>>> {
-        self.png
-            .get_or_init(|| encode_rgb8_png(&self.rgb, self.width, self.height))
-            .clone()
-            .map_err(crate::XbergError::Other)
+        if let Some(png) = self.png.get() {
+            return Ok(Arc::clone(png));
+        }
+        // A failed encode is not stored, so it cannot poison the raster for later consumers. ~keep
+        let png = encode_rgb8_png(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)?;
+        Ok(Arc::clone(self.png.get_or_init(|| png)))
+    }
+
+    /// [`Self::encoded_png`] without stalling an async executor: a raster large enough for the
+    /// encode to take noticeable time is encoded on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::encoded_png`], plus `XbergError::Other` if the blocking task fails.
+    pub async fn encoded_png_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
+        if let Some(png) = self.png.get() {
+            return Ok(Arc::clone(png));
+        }
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+            let raster = Arc::clone(self);
+            return tokio::task::spawn_blocking(move || raster.encoded_png())
+                .await
+                .map_err(|error| crate::XbergError::Other(format!("PNG encode task failed: {error}")))?;
+        }
+        self.encoded_png()
     }
 }
+
+/// Rasters from this size up are PNG-encoded off the async executor.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const BLOCKING_ENCODE_MIN_BYTES: usize = 256 * 1024;
 
 #[cfg(feature = "image-encode")]
 fn encode_rgb8_png(rgb: &[u8], width: u32, height: u32) -> std::result::Result<Arc<Vec<u8>>, String> {
@@ -479,7 +510,7 @@ pub trait OcrBackend: Plugin {
     /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
     #[cfg_attr(alef, alef(skip))]
     async fn process_rgb_pixels(&self, raster: Arc<OcrRaster>, config: &OcrConfig) -> Result<ExtractedDocument> {
-        let png = raster.encoded_png()?;
+        let png = raster.encoded_png_async().await?;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.process_image_owned(shared_png(&png), config).await

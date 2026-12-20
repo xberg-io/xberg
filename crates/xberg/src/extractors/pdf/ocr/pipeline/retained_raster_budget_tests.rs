@@ -1,3 +1,4 @@
+use super::super::rendering::PageSource;
 use super::{retained_ocr_source_bytes, upright_raster_for_backend};
 use crate::core::config::OcrConfig;
 use crate::extractors::image::reserve_retained_ocr_raster;
@@ -16,17 +17,17 @@ fn rotated_png_reserves_the_distinct_original_allocation_for_both_pdf_routes() {
     image::codecs::png::PngEncoder::new(&mut encoded)
         .write_image(raster.as_raw(), 8, 16, image::ColorType::Rgb8.into())
         .unwrap();
-    let original = Arc::new(encoded);
+    let original = PageSource::Png(Arc::new(encoded));
     let upright = |angle| {
         upright_raster_for_backend(&original, 8, 16, angle, PageOrientationHandling::RequiresUpright, None).unwrap()
     };
     let (same, width, height, angle) = upright(0);
-    assert!(Arc::ptr_eq(&original, &same));
+    assert!(original.ptr_eq(&same));
     assert_eq!((width, height, angle), (8, 16, 0));
     let (rotated, width, height, angle) = upright(90);
-    assert!(!Arc::ptr_eq(&original, &rotated));
+    assert!(!original.ptr_eq(&rotated));
     assert_eq!((width, height, angle), (16, 8, 90));
-    assert!(original.capacity() > original.len().max(rotated.capacity()));
+    assert!(original.retained_bytes() > original.png().unwrap().len().max(rotated.retained_bytes()));
 
     crate::plugins::ensure_ocr_backends_initialized();
     let backend = get_ocr_backend_registry().read().get("tesseract").unwrap();
@@ -51,8 +52,60 @@ fn rotated_png_reserves_the_distinct_original_allocation_for_both_pdf_routes() {
         assert_eq!(remaining(unrotated), [LIMIT - raster_bytes; 2]);
 
         let rotated = retained_ocr_source_bytes(&original, &rotated, raster_bytes);
-        assert_eq!(remaining(rotated), [LIMIT - raster_bytes - original.capacity(); 2]);
+        assert_eq!(
+            remaining(rotated),
+            [LIMIT - raster_bytes - original.retained_bytes(); 2]
+        );
     }
     let overflow = retained_ocr_source_bytes(&original, &rotated, usize::MAX);
     assert!(reserve_retained_ocr_raster(&backend, (config(), config()), overflow).is_err());
+}
+
+#[test]
+fn rotated_raster_matches_the_png_rotation_and_reserves_its_distinct_original() {
+    let mut raster = image::RgbImage::from_pixel(8, 16, image::Rgb([21, 34, 55]));
+    raster.put_pixel(0, 0, image::Rgb([200, 1, 2]));
+    let original = PageSource::from_rgb8(raster.as_raw().clone(), 8, 16).unwrap();
+    let upright = |source: &PageSource, angle| {
+        upright_raster_for_backend(source, 8, 16, angle, PageOrientationHandling::RequiresUpright, None).unwrap()
+    };
+    let (same, ..) = upright(&original, 0);
+    assert!(original.ptr_eq(&same));
+    for angle in [90, 180, 270] {
+        let (rotated, width, height, applied) = upright(&original, angle);
+        assert!(!original.ptr_eq(&rotated));
+        assert_eq!(applied, angle);
+        let expected = crate::pdf::render::rotate_dynamic_image(image::DynamicImage::ImageRgb8(raster.clone()), angle);
+        assert_eq!((width, height), (expected.width(), expected.height()));
+        let PageSource::Raster(rotated_raster) = &rotated else {
+            panic!("a raster stays a raster when turned");
+        };
+        assert_eq!(rotated_raster.rgb(), expected.as_bytes());
+        assert!(!rotated_raster.is_encoded(), "turning a page must not encode it");
+    }
+    let (rotated, ..) = upright(&original, 90);
+    assert_eq!(retained_ocr_source_bytes(&original, &same, 5), 5);
+    assert_eq!(
+        retained_ocr_source_bytes(&original, &rotated, 5),
+        5 + original.retained_bytes()
+    );
+}
+
+#[test]
+fn raster_rotation_is_refused_when_the_turned_copy_does_not_fit() {
+    let original = PageSource::from_rgb8(vec![0; 400 * 300 * 3], 400, 300).unwrap();
+    let limits = SecurityLimits {
+        max_content_size: 400 * 300 * 3,
+        ..Default::default()
+    };
+    let error = upright_raster_for_backend(
+        &original,
+        400,
+        300,
+        90,
+        PageOrientationHandling::RequiresUpright,
+        Some(&limits),
+    )
+    .expect_err("the raster and its turned copy exceed the limit");
+    assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
 }

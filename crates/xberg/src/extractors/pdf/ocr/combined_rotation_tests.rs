@@ -103,7 +103,7 @@ mod tests {
 
     fn backend_raster(case: Case) -> (DynamicImage, u32, u32, u32) {
         let (png, width, height, correction) = upright_raster_for_backend(
-            &raw_raster(),
+            &crate::extractors::pdf::ocr::rendering::PageSource::Png(raw_raster()),
             400,
             200,
             90,
@@ -112,7 +112,7 @@ mod tests {
         )
         .expect("real page-upright raster preparation");
         assert_eq!((width, height, correction), (200, 400, 90));
-        let upright = image::load_from_memory(&png).expect("real upright PNG");
+        let upright = image::load_from_memory(&png.png().unwrap()).expect("real upright PNG");
         assert_eq!((upright.width(), upright.height()), (200, 400));
         let scaled = upright.resize_exact(
             width * case.scale,
