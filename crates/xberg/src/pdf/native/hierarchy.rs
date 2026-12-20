@@ -3596,6 +3596,22 @@ mod tests {
     }
 
     #[test]
+    fn projected_segment_carries_the_leading_word_advance_of_its_span() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        let segment = super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
+        assert_eq!(segment.leading_word_advance(), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_when_the_space_is_the_last_glyph() {
+        let trailing = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&trailing), None);
+        let mut widths = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![]);
+        widths.char_widths = vec![5.0, 5.0, f32::NAN];
+        assert_eq!(super::leading_word_advance(&widths), None);
+    }
+
+    #[test]
     fn should_interleave_internal_and_suffix_subscripts_from_character_geometry() {
         let base = positioned_span("H SO", 100.0, 200.0, 20.0, 10.0, vec![100.0, 105.0, 110.0, 115.0]);
         let trailing = positioned_span(" solution", 125.0, 200.0, 40.0, 10.0, vec![]);

@@ -408,6 +408,26 @@ mod tests {
     }
 
     #[test]
+    fn leading_word_advance_is_kept_when_a_moved_segment_drops_its_stale_ink_range() {
+        let mut moved = segment(0.0);
+        moved.set_ink_x_range(Some((112.0, 120.0)));
+        moved.x += 5.0;
+        moved.set_leading_word(Some((18.0, 4.0)));
+        assert_eq!(moved.leading_word_advance(), Some((18.0, 4.0)));
+        assert_eq!(moved.upright_ink_extent(), moved.upright_advance_extent());
+    }
+
+    #[test]
+    fn ink_range_is_kept_when_the_leading_word_advance_is_cleared() {
+        let mut both = segment(0.0);
+        both.set_ink_x_range(Some((112.0, 120.0)));
+        both.set_leading_word(Some((18.0, 4.0)));
+        both.set_leading_word(None);
+        assert_eq!(both.upright_ink_extent(), (112.0, 120.0));
+        assert_eq!(both.leading_word_advance(), None);
+    }
+
+    #[test]
     fn should_record_no_ink_for_a_reversed_or_infinite_range() {
         let mut segment = segment(0.0);
         segment.set_ink_x_range(Some((120.0, 112.0)));

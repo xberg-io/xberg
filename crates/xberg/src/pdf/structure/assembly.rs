@@ -8156,4 +8156,124 @@ mod hard_end_join_tests {
         assert_eq!(boxes.len(), 2);
         assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
     }
+
+    fn bounding_boxes(document: &InternalDocument) -> Vec<Option<BoundingBox>> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .map(|element| element.bbox.clone())
+            .collect()
+    }
+
+    fn paragraph_elements(document: &InternalDocument) -> Vec<&crate::types::internal::InternalElement> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect()
+    }
+
+    #[test]
+    fn split_paragraph_has_no_box_where_the_paragraph_has_none() {
+        let mut unboxed = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        unboxed.block_bbox = None;
+        let document = assemble(unboxed, false);
+        assert_eq!(bounding_boxes(&document), [None, None]);
+    }
+
+    #[test]
+    fn split_paragraph_boxes_each_part_by_its_own_lines() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let boxes = bounding_boxes(&document);
+        assert_eq!(boxes.len(), 3);
+        let boxes: Vec<BoundingBox> = boxes.into_iter().map(|bbox| bbox.expect("each part has a box")).collect();
+        assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
+        assert!(boxes[1].y0 > boxes[2].y1, "{boxes:?}");
+        assert!(boxes[0].y1 - boxes[0].y0 < 20.0, "{boxes:?}");
+    }
+
+    #[test]
+    fn split_paragraph_keeps_the_box_of_the_paragraph_when_no_part_is_cut() {
+        let whole = assemble(paragraph(&[("Alpha one.", false), ("____", false)]), false);
+        let held = assemble(paragraph(&[("Alpha one.", true), ("____", false)]), false);
+        assert_eq!(paragraph_elements(&held).len(), 1);
+        assert_eq!(bounding_boxes(&held), bounding_boxes(&whole));
+    }
+
+    #[test]
+    fn split_paragraph_stamps_the_font_size_on_every_part() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let sizes: Vec<Option<f32>> = paragraph_elements(&document)
+            .iter()
+            .map(|element| element.measured_font_size())
+            .collect();
+        assert_eq!(sizes, [Some(12.0), Some(12.0), Some(12.0)]);
+    }
+
+    #[test]
+    fn split_paragraph_gives_each_part_the_annotations_that_fall_in_it() {
+        let mut bold = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        for line in &mut bold.lines {
+            line.is_bold = true;
+            for segment in &mut line.segments {
+                segment.is_bold = true;
+            }
+        }
+        let document = assemble(bold, false);
+        let parts = paragraph_elements(&document);
+        assert_eq!(parts.len(), 2);
+        for part in parts {
+            let ranges: Vec<(u32, u32)> = part
+                .annotations
+                .iter()
+                .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                .map(|annotation| (annotation.start, annotation.end))
+                .collect();
+            assert_eq!(ranges, [(0, part.text.len() as u32)], "{:?}", part.text);
+        }
+    }
+
+    #[test]
+    fn split_paragraph_stays_whole_when_the_text_holds_a_math_sentinel() {
+        let text = format!("Alpha {}x{} one.", '\u{FDD0}', '\u{FDD1}');
+        let document = assemble(paragraph(&[(text.as_str(), true), ("Bravo two.", false)]), false);
+        assert_eq!(paragraph_elements(&document).len(), 1);
+    }
+
+    #[test]
+    fn split_paragraph_ignores_inline_math_in_a_typewriter_paragraph() {
+        let mut typed = paragraph(&[("so a = b + c", true), ("= d + e holds.", false)]);
+        for line in &mut typed.lines {
+            line.is_monospace = true;
+            for segment in &mut line.segments {
+                segment.is_monospace = true;
+            }
+        }
+        let document = assemble(typed, true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements.iter().all(|text| !text.contains('$')), "{elements:?}");
+    }
+
+    #[test]
+    fn split_paragraph_reads_no_inline_math_in_text_that_holds_a_dollar_sign() {
+        let document = assemble(paragraph(&[("cost $5 so a = b + c", true), ("= d + e holds.", false)]), true);
+        assert_eq!(texts(&document).len(), 2);
+    }
+
+    #[test]
+    fn split_paragraph_cuts_where_a_math_span_ends_with_the_line() {
+        let document = assemble(paragraph(&[("so a = b + c", true), ("holds here.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements[0].ends_with("$a = b + c$"), "{elements:?}");
+        assert_eq!(elements[1], "holds here.");
+    }
 }

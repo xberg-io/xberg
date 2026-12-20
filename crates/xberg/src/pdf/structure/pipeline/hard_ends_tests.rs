@@ -182,3 +182,261 @@ fn hard_end_ignores_a_mark_inside_the_next_word() {
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, true, false]);
 }
+
+// Clause tests. Each test has an input that only one clause decides: removing that clause turns it red.
+
+fn at(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> PdfLine {
+    line(vec![segment(text, x, width, leading)])
+}
+
+fn paragraph_marks(paragraph: &PdfParagraph) -> Vec<bool> {
+    paragraph.lines.iter().map(|line| line.hard_end).collect()
+}
+
+/// A column that needs 20 units for its first word and a space.
+const SHORT: Option<(f32, f32)> = Some((20.0, 5.0));
+
+/// A left column: its lines end at 100, 70 and 30.
+fn left_column() -> PdfParagraph {
+    paragraph(vec![
+        at("Left edge line of the column", 0.0, 100.0, None),
+        at("Alpha.", 0.0, 70.0, None),
+        at("Bravo.", 0.0, 30.0, SHORT),
+    ])
+}
+
+/// A right column that starts at 130: with the left column it leaves a corridor from 100 to 130.
+fn right_column() -> PdfParagraph {
+    paragraph(vec![
+        at("Right edge line of the column", 130.0, 100.0, None),
+        at("Alpha.", 130.0, 70.0, None),
+        at("Bravo.", 130.0, 30.0, SHORT),
+    ])
+}
+
+#[test]
+fn hard_end_marks_each_column_of_a_two_column_page() {
+    let mut page = vec![left_column(), right_column()];
+    mark_hard_ends(&mut page);
+    assert_eq!(paragraph_marks(&page[0]), [false, true, false]);
+    assert_eq!(paragraph_marks(&page[1]), [false, true, false]);
+}
+
+#[test]
+fn hard_end_does_not_read_the_edge_from_a_line_across_the_corridor() {
+    let wide = paragraph(vec![
+        at("A line across both columns of the page", 0.0, 200.0, None),
+        at("Left edge line of the column", 0.0, 100.0, None),
+        at("Alpha.", 0.0, 95.0, None),
+        at("Bravo.", 0.0, 30.0, SHORT),
+    ]);
+    let mut page = vec![wide, right_column()];
+    mark_hard_ends(&mut page);
+    assert_eq!(paragraph_marks(&page[0]), [false, false, false, false]);
+}
+
+#[test]
+fn hard_end_never_marks_a_line_that_lies_across_the_corridor() {
+    let across = paragraph(vec![
+        at("A line across both columns of the page", 0.0, 200.0, None),
+        at("Alpha.", 0.0, 140.0, None),
+        at("Bravo.", 0.0, 135.0, Some((5.0, 2.0))),
+    ]);
+    let mut page = vec![across, left_column(), right_column()];
+    mark_hard_ends(&mut page);
+    assert_eq!(paragraph_marks(&page[0]), [false, false, false]);
+}
+
+#[test]
+fn hard_end_never_marks_before_a_line_on_the_other_side_of_the_corridor() {
+    let mixed = paragraph(vec![
+        at("Left edge line of the column", 0.0, 100.0, None),
+        at("Alpha.", 0.0, 90.0, None),
+        at("Bravo.", 0.0, 135.0, Some((5.0, 2.0))),
+    ]);
+    let mut page = vec![mixed, right_column()];
+    mark_hard_ends(&mut page);
+    assert_eq!(paragraph_marks(&page[0]), [false, false, false]);
+}
+
+#[test]
+fn hard_end_needs_the_next_line_to_share_the_left_edge() {
+    let mut page = three_lines("Alpha.", at("Bravo.", 20.0, 30.0, SHORT));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false]);
+}
+
+#[test]
+fn hard_end_needs_the_next_line_to_share_the_font_size() {
+    let mut next = at("Bravo.", 0.0, 30.0, SHORT);
+    next.segments[0].font_size = 14.0;
+    let mut page = three_lines("Alpha.", next);
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false]);
+}
+
+#[test]
+fn hard_end_stops_reading_the_edge_at_a_line_with_no_upright_position() {
+    let mut turned = at("Turned", 0.0, 150.0, None);
+    turned.segments[0].rotation_degrees = 90.0;
+    let mut page = vec![paragraph(vec![
+        edge_line(),
+        turned,
+        text_line("Alpha.", 150.0, None),
+        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+    ])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false]);
+}
+
+#[test]
+fn hard_end_does_not_read_the_edge_from_an_indented_line() {
+    let mut page = vec![paragraph(vec![
+        at("An indented line that ends at the edge", 20.0, 180.0, None),
+        text_line("Alpha.", 150.0, None),
+        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+    ])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false]);
+}
+
+#[test]
+fn hard_end_stops_reading_the_edge_at_an_indented_line_of_running_text() {
+    let mut page = vec![paragraph(vec![
+        edge_line(),
+        at("An indented line", 20.0, 100.0, None),
+        text_line("Alpha.", 150.0, None),
+        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+    ])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false]);
+}
+
+#[test]
+fn hard_end_reads_the_edge_past_an_indented_heading() {
+    let mut heading = paragraph(vec![at("An indented heading", 20.0, 100.0, None)]);
+    heading.heading_level = Some(2);
+    let mut page = vec![
+        paragraph(vec![edge_line()]),
+        heading,
+        paragraph(vec![
+            text_line("Alpha.", 150.0, None),
+            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        ]),
+    ];
+    mark_hard_ends(&mut page);
+    assert_eq!(paragraph_marks(&page[2]), [true, false]);
+}
+
+#[test]
+fn hard_end_skips_every_paragraph_that_is_not_running_text() {
+    let kinds: [(&str, fn(&mut PdfParagraph)); 6] = [
+        ("heading", |paragraph| paragraph.heading_level = Some(2)),
+        ("list item", |paragraph| paragraph.is_list_item = true),
+        ("code", |paragraph| paragraph.is_code_block = true),
+        ("formula", |paragraph| paragraph.is_formula = true),
+        ("furniture", |paragraph| paragraph.is_page_furniture = true),
+        ("ocr text", |paragraph| {
+            paragraph.ocr_source_spans.push(crate::types::internal::OcrSourceSpan {
+                owner: crate::types::internal::InternalElementId::generate("paragraph", "", None, 0),
+                occurrence: 0,
+                replacement: None,
+                insertion: None,
+                panel_order: None,
+                source: 0..1,
+                destination: 0,
+            });
+        }),
+    ];
+    for (kind, apply) in kinds {
+        let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+        apply(&mut page[0]);
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false, false], "{kind}");
+    }
+}
+
+#[test]
+fn hard_end_numbers_the_lines_of_each_paragraph_from_its_own_first_line() {
+    let page_paragraph = || {
+        paragraph(vec![
+            edge_line(),
+            text_line("Alpha.", 150.0, Some((40.0, 10.0))),
+            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        ])
+    };
+    let mut page = vec![page_paragraph(), page_paragraph()];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, true, false, false, true, false]);
+}
+
+#[test]
+fn hard_end_adds_a_space_to_an_estimated_first_word() {
+    let word = format!("Brav{}.", "o".repeat(5));
+    let mut tight = three_lines("Alpha.", text_line(&word, 50.0, None));
+    mark_hard_ends(&mut tight);
+    assert_eq!(marks(&tight), [false, false, false]);
+    let mut loose = three_lines("Alpha.", text_line(&word, 47.0, None));
+    mark_hard_ends(&mut loose);
+    assert_eq!(marks(&loose), [false, true, false]);
+}
+
+#[test]
+fn hard_end_skips_a_line_that_begins_with_a_mark_of_the_word_before() {
+    let mut page = three_lines("Alpha.", text_line("; Bravo", 35.0, Some((5.0, 5.0))));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false]);
+}
+
+#[test]
+fn hard_end_reads_a_sentence_end_before_a_closing_mark() {
+    let mut page = three_lines("Alpha beta.)", text_line("gamma delta", 55.0, Some((25.0, 5.0))));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, true, false]);
+}
+
+/// The page built by the pipeline from segments carries the marks: the pass runs on every page.
+#[test]
+fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
+    use super::{TextRepairWitnesses, segments_to_paragraphs};
+    use crate::pdf::structure::assembly::assemble_internal_document;
+    use crate::types::internal::ElementKind;
+
+    let list_line = |text: &str, index: usize, width: f32, leading: Option<(f32, f32)>| {
+        let mut line = segment(text, 72.0, width, leading);
+        let baseline = 700.0 - 14.0 * index as f32;
+        line.y = baseline;
+        line.baseline_y = baseline;
+        line
+    };
+    let segments = vec![
+        list_line("A full opening line of the paragraph runs to the right edge.", 0, 300.0, None),
+        list_line("Alpha one.", 1, 50.0, Some((25.0, 3.0))),
+        list_line("Bravo two.", 2, 50.0, Some((30.0, 3.0))),
+        list_line("Charlie three.", 3, 70.0, Some((35.0, 3.0))),
+    ];
+    let paragraphs = segments_to_paragraphs(segments, &[], &[], &TextRepairWitnesses::default());
+    let flags: Vec<(String, bool)> = paragraphs
+        .iter()
+        .flat_map(|paragraph| paragraph.lines.iter())
+        .map(|line| (line.segments[0].text.clone(), line.hard_end))
+        .collect();
+    let opening = "A full opening line of the paragraph runs to the right edge.";
+    assert_eq!(
+        flags,
+        [
+            (opening.to_string(), false),
+            ("Alpha one.".to_string(), true),
+            ("Bravo two.".to_string(), true),
+            ("Charlie three.".to_string(), false),
+        ]
+    );
+    let document = assemble_internal_document(vec![paragraphs], &[], None, &[], &Default::default());
+    let texts: Vec<&str> = document
+        .elements
+        .iter()
+        .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+        .map(|element| element.text.as_str())
+        .collect();
+    assert_eq!(texts, [&format!("{opening} Alpha one.")[..], "Bravo two.", "Charlie three."]);
+}
