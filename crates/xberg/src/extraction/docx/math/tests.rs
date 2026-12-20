@@ -164,6 +164,12 @@ fn test_run_plain_text() {
 }
 
 #[test]
+fn should_treat_a_carriage_return_in_math_text_as_a_space() {
+    let latex = omml_to_latex("<m:r><m:t>a&#13;b</m:t></m:r>");
+    assert_eq!(latex, "a b");
+}
+
+#[test]
 fn should_escape_literal_caret_and_tilde_in_math_run() {
     let latex = omml_to_latex(r#"<m:r><m:t>x^2~y</m:t></m:r>"#);
     assert_eq!(latex, r"x\hat{}2\sim y");
