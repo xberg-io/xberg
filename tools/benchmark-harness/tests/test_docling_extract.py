@@ -257,6 +257,39 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert payload["metadata"]["batch_api"] == "docling_jobkit.DoclingConverterManager.convert_documents"
         assert payload["metadata"]["benchmark_timing_scope"] == "cold_end_to_end_subprocess"
 
+    def test_batch_pins_easyocr_and_maps_ocr_languages(self) -> None:
+        """The jobkit batch path must use EasyOCR, not Docling's host-dependent auto selection."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules(events)),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.extract_batch(["scan.pdf"], ocr_enabled=True, ocr_language="chi_sim+eng")
+
+        manager = _Manager.last
+        assert manager is not None
+        assert manager.options.do_ocr is True
+        assert manager.options.ocr_preset == "easyocr"
+        assert manager.options.ocr_lang == ["ch_sim", "en"]
+
+    def test_batch_pinned_easyocr_keeps_its_default_languages_for_unmapped_chinese_tags(self) -> None:
+        """An unmapped language leaves EasyOCR's default list alone, matching the single-file path."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules(events)),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.extract_batch(["document.pdf"], ocr_enabled=True, ocr_language="deu")
+
+        manager = _Manager.last
+        assert manager is not None
+        assert manager.options.ocr_preset == "easyocr"
+        assert not hasattr(manager.options, "ocr_lang")
+
     def test_batch_plaintext_renders_export_to_text(self) -> None:
         """Plaintext output must render via ``export_to_text``, not markdown."""
         wrapper = _load_wrapper()
