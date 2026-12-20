@@ -29,6 +29,119 @@ pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
     Bytes::from_owner(Shared(Arc::clone(data)))
 }
 
+/// An uncompressed RGB8 page raster handed to an OCR backend without an encode/decode round trip.
+///
+/// Built-in backends that can read pixels directly override [`OcrBackend::process_rgb_pixels`] and
+/// never touch the encoded form. Every other backend (plugins, foreign-language bindings) is
+/// served by [`OcrRaster::encoded_png`], which encodes the raster as a PNG once, on first use, and
+/// shares the result with every later consumer (retries, other backends). A raster whose pixels
+/// are only ever read directly is therefore never encoded at all.
+///
+/// Excluded from the polyglot binding surface: it is a host-side perf type; foreign backends
+/// receive the encoded bytes through [`OcrBackend::process_image`].
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug)]
+pub struct OcrRaster {
+    rgb: Arc<Vec<u8>>,
+    width: u32,
+    height: u32,
+    png: std::sync::OnceLock<std::result::Result<Arc<Vec<u8>>, String>>,
+}
+
+impl OcrRaster {
+    /// Wrap tightly packed RGB8 pixels (`width * height * 3` bytes).
+    ///
+    /// # Errors
+    ///
+    /// `XbergError::Validation` when the buffer length does not match the dimensions.
+    pub fn from_rgb8(rgb: Vec<u8>, width: u32, height: u32) -> Result<Self> {
+        let expected = u64::from(width) * u64::from(height) * 3;
+        if width == 0 || height == 0 || rgb.len() as u64 != expected {
+            return Err(crate::XbergError::validation(format!(
+                "RGB8 raster of {} bytes does not match {width}x{height} pixels",
+                rgb.len()
+            )));
+        }
+        Ok(Self {
+            rgb: Arc::new(rgb),
+            width,
+            height,
+            png: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// Wrap an RGB8 raster whose PNG form already exists, so no backend ever encodes it again.
+    pub fn from_rgb8_with_png(rgb: Vec<u8>, width: u32, height: u32, png: Arc<Vec<u8>>) -> Result<Self> {
+        let raster = Self::from_rgb8(rgb, width, height)?;
+        let _ = raster.png.set(Ok(png));
+        Ok(raster)
+    }
+
+    /// Tightly packed RGB8 pixels.
+    pub fn rgb(&self) -> &[u8] {
+        self.rgb.as_slice()
+    }
+
+    /// Raster width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Raster height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Whether the PNG form has been produced yet.
+    pub fn is_encoded(&self) -> bool {
+        self.png.get().is_some()
+    }
+
+    /// The raster as PNG bytes, encoded on first call and shared afterwards.
+    ///
+    /// # Errors
+    ///
+    /// `XbergError::Other` when encoding fails or PNG encoding is not compiled in.
+    pub fn encoded_png(&self) -> Result<Arc<Vec<u8>>> {
+        self.png
+            .get_or_init(|| encode_rgb8_png(&self.rgb, self.width, self.height))
+            .clone()
+            .map_err(crate::XbergError::Other)
+    }
+}
+
+#[cfg(feature = "image-encode")]
+fn encode_rgb8_png(rgb: &[u8], width: u32, height: u32) -> std::result::Result<Arc<Vec<u8>>, String> {
+    use image::ImageEncoder;
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    // A transient buffer decoded by a backend, so compression ratio does not matter.
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(rgb, width, height, image::ExtendedColorType::Rgb8)
+    .map_err(|error| format!("Failed to encode raster as PNG: {error}"))?;
+    Ok(Arc::new(png.into_inner()))
+}
+
+#[cfg(not(feature = "image-encode"))]
+fn encode_rgb8_png(_: &[u8], _: u32, _: u32) -> std::result::Result<Arc<Vec<u8>>, String> {
+    Err("PNG encoding requires the image-encode feature".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_png(data: &Arc<Vec<u8>>) -> Bytes {
+    struct Shared(Arc<Vec<u8>>);
+    impl AsRef<[u8]> for Shared {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_slice()
+        }
+    }
+    Bytes::from_owner(Shared(Arc::clone(data)))
+}
+
 /// OCR backend types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 pub enum OcrBackendType {
@@ -353,6 +466,28 @@ pub trait OcrBackend: Plugin {
     #[cfg_attr(alef, alef(skip))]
     async fn process_image_owned(&self, image_bytes: Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image(&image_bytes[..], config).await
+    }
+
+    /// Process an uncompressed RGB8 page raster.
+    ///
+    /// Built-in backends override this to read the pixels directly, skipping the PNG encode and
+    /// decode of every page. The default encodes the raster once through
+    /// [`OcrRaster::encoded_png`] (shared with any later retry) and delegates to
+    /// [`Self::process_image_owned`], so plugin backends keep receiving encoded bytes and need no
+    /// change.
+    ///
+    /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
+    #[cfg_attr(alef, alef(skip))]
+    async fn process_rgb_pixels(&self, raster: Arc<OcrRaster>, config: &OcrConfig) -> Result<ExtractedDocument> {
+        let png = raster.encoded_png()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.process_image_owned(shared_png(&png), config).await
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.process_image(png.as_slice(), config).await
+        }
     }
 
     /// Process a file and extract text via OCR.

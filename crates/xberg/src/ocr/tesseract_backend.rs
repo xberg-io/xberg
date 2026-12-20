@@ -618,6 +618,25 @@ pub(crate) fn unknown_dpi_jpeg_preparation_fails(image_bytes: &[u8], config: &In
     !full_decode_fits
 }
 
+/// What one in-memory Tesseract read starts from.
+enum OcrInput {
+    Encoded(bytes::Bytes),
+    Raster(Arc<crate::plugins::OcrRaster>),
+}
+
+impl OcrInput {
+    fn source(&self) -> super::processor::OcrSource<'_> {
+        match self {
+            Self::Encoded(bytes) => super::processor::OcrSource::Encoded(&bytes[..]),
+            Self::Raster(raster) => super::processor::OcrSource::Rgb(super::processor::RgbPixels {
+                pixels: raster.rgb(),
+                width: raster.width(),
+                height: raster.height(),
+            }),
+        }
+    }
+}
+
 impl TesseractBackend {
     /// [`unknown_dpi_jpeg_preparation_fails`] for the config [`Self::process_image_with_dpi_policy`]
     /// hands the processor.
@@ -638,6 +657,22 @@ impl TesseractBackend {
             ImageOcrPolicy::Default
         };
         self.process_image_with_policy(image_bytes, config, policy, false).await
+    }
+
+    /// [`Self::process_image_with_dpi_policy`] for an uncompressed raster read without encoding it.
+    pub(crate) async fn process_raster_with_dpi_policy(
+        &self,
+        raster: Arc<crate::plugins::OcrRaster>,
+        config: &OcrConfig,
+        allow_bounded_inferred_upscale: bool,
+    ) -> Result<ExtractedDocument> {
+        let policy = if allow_bounded_inferred_upscale {
+            ImageOcrPolicy::BoundedInferredUpscale
+        } else {
+            ImageOcrPolicy::Default
+        };
+        self.process_input_with_policy(OcrInput::Raster(raster), config, policy, false)
+            .await
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -693,6 +728,17 @@ impl TesseractBackend {
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
     ) -> Result<ExtractedDocument> {
+        self.process_input_with_policy(OcrInput::Encoded(image_bytes), config, policy, defer_element_selection)
+            .await
+    }
+
+    async fn process_input_with_policy(
+        &self,
+        image_bytes: OcrInput,
+        config: &OcrConfig,
+        policy: ImageOcrPolicy,
+        defer_element_selection: bool,
+    ) -> Result<ExtractedDocument> {
         #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
         read_counter::record(config);
         let retry_threshold = Self::script_retry_threshold(config);
@@ -727,8 +773,8 @@ impl TesseractBackend {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
                         super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                            processor.process_image_with_retry(
-                                &image_bytes[..],
+                            processor.process_source_with_retry(
+                                image_bytes.source(),
                                 &tess_config_clone,
                                 output_format,
                                 policy,
@@ -856,6 +902,15 @@ impl OcrBackend for TesseractBackend {
 
     async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_with_dpi_policy(image_bytes, config, false).await
+    }
+
+    async fn process_rgb_pixels(
+        &self,
+        raster: Arc<crate::plugins::OcrRaster>,
+        config: &OcrConfig,
+    ) -> Result<ExtractedDocument> {
+        self.process_input_with_policy(OcrInput::Raster(raster), config, ImageOcrPolicy::Default, false)
+            .await
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {

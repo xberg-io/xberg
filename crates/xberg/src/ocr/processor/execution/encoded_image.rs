@@ -10,8 +10,22 @@ use crate::types::ImagePreprocessingConfig;
 
 const JPEG_PREPARATION_CANDIDATES: usize = 4;
 
+/// An uncompressed RGB8 page handed to the OCR engine without an encode/decode round trip.
+#[derive(Clone, Copy)]
+pub(crate) struct RgbPixels<'a> {
+    pub pixels: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+}
+
 struct Preparation<'a> {
+    /// The encoded source, empty for a raw RGB source (it has no container metadata).
     bytes: &'a [u8],
+    /// The raw RGB source, when the page never was encoded.
+    raw: Option<RgbPixels<'a>>,
+    /// Bytes the source keeps alive for the whole preparation: the encoded length, or the raw
+    /// pixel buffer, which the caller retains (never less than the encoded route charges).
+    retained: usize,
     limits: &'a SecurityLimits,
     config: &'a TesseractConfig,
     images: Option<&'a ImageExtractionConfig>,
@@ -44,6 +58,7 @@ pub(super) fn prepare_encoded_ocr_image(
     prepare_with_dpi_policy(bytes, limits, config, images, ci_debug_enabled, false)
 }
 
+#[cfg(test)]
 pub(super) fn prepare_with_dpi_policy(
     bytes: &[u8],
     limits: &SecurityLimits,
@@ -52,8 +67,28 @@ pub(super) fn prepare_with_dpi_policy(
     ci_debug_enabled: bool,
     allow_bounded_inferred_upscale: bool,
 ) -> crate::Result<PreparedOcrImage> {
+    prepare_source(
+        (bytes, None),
+        limits,
+        config,
+        images,
+        ci_debug_enabled,
+        allow_bounded_inferred_upscale,
+    )
+}
+
+pub(super) fn prepare_source(
+    (bytes, raw): (&[u8], Option<RgbPixels<'_>>),
+    limits: &SecurityLimits,
+    config: &TesseractConfig,
+    images: Option<&ImageExtractionConfig>,
+    ci_debug_enabled: bool,
+    allow_bounded_inferred_upscale: bool,
+) -> crate::Result<PreparedOcrImage> {
     let preparation = Preparation {
         bytes,
+        raw,
+        retained: raw.map_or(bytes.len(), |raw| raw.pixels.len()),
         limits,
         config,
         images,
@@ -88,6 +123,15 @@ pub(super) fn prepare_with_dpi_policy(
 }
 
 impl Preparation<'_> {
+    fn recover_source(&self) -> (usize, bool) {
+        let recoverable = self.raw.is_some()
+            || matches!(
+                image::guess_format(self.bytes),
+                Ok(image::ImageFormat::Png | image::ImageFormat::Tiff | image::ImageFormat::Jpeg)
+            );
+        (self.retained, recoverable)
+    }
+
     fn is_jpeg(&self) -> bool {
         self.bytes.starts_with(&[0xff, 0xd8])
     }
@@ -96,7 +140,42 @@ impl Preparation<'_> {
         resolve_known_source_dpi(self.config.source_dpi, self.bytes, width, height)
     }
 
+    fn decode_raw(&self, raw: RgbPixels<'_>, assessment: &Assessment) -> crate::Result<DecodedOcrImage> {
+        let pixels = u64::from(raw.width) * u64::from(raw.height);
+        let image = (raw.pixels.len() as u64 == pixels * 3)
+            .then(|| image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec()))
+            .flatten()
+            .ok_or_else(|| {
+                crate::XbergError::validation(format!(
+                    "raw RGB page of {} bytes does not match {}x{} pixels",
+                    raw.pixels.len(),
+                    raw.width,
+                    raw.height
+                ))
+            })?;
+        if pixels > assessment.maximum_pixels {
+            return Err(self.native_error("OCR raw image workspace", false));
+        }
+        // The same live-bytes admission the encoded decode applies: the source plus its working copy.
+        crate::extraction::image_decode::validate_image_live_bytes(
+            raw.width,
+            raw.height,
+            (raw.pixels.len() as u64).saturating_mul(2),
+            0,
+            self.limits,
+        )?;
+        Ok(DecodedOcrImage {
+            image,
+            original_width: raw.width,
+            original_height: raw.height,
+            scale_denominator: 1,
+        })
+    }
+
     fn decode(&self, assessment: &Assessment) -> crate::Result<DecodedOcrImage> {
+        if let Some(raw) = self.raw {
+            return self.decode_raw(raw, assessment);
+        }
         self.gray_input.set(false);
         let planned = self.config.preprocessing.clone().unwrap_or_default();
         let dpi_config = ocr_dpi_config(&planned, self.images);
@@ -107,13 +186,8 @@ impl Preparation<'_> {
             |scale| {
                 if scale.denominator != 1
                     && assessment.policy.as_ref().is_some_and(|policy| {
-                        native_image_budget::known_phase_peak(
-                            scale.width,
-                            scale.height,
-                            self.bytes.len(),
-                            policy.as_ref(),
-                        )
-                        .is_ok_and(|peak| peak.is_none())
+                        native_image_budget::known_phase_peak(scale.width, scale.height, self.retained, policy.as_ref())
+                            .is_ok_and(|peak| peak.is_none())
                     })
                 {
                     rejected_policy.set(true);
@@ -189,9 +263,9 @@ impl Preparation<'_> {
         preprocessing: Option<&ImagePreprocessingConfig>,
     ) -> crate::Result<Option<u64>> {
         if self.gray_input.get() {
-            native_image_budget::known_gray_phase_peak(width, height, self.bytes.len(), preprocessing)
+            native_image_budget::known_gray_phase_peak(width, height, self.retained, preprocessing)
         } else {
-            native_image_budget::known_phase_peak(width, height, self.bytes.len(), preprocessing)
+            native_image_budget::known_phase_peak(width, height, self.retained, preprocessing)
         }
     }
 
@@ -306,9 +380,9 @@ impl Preparation<'_> {
             policy: Some(policy.cloned()),
             maximum_pixels: (u64::from(decoded.image.width()) * u64::from(decoded.image.height())).saturating_sub(1),
         };
-        Ok(budgeted_downscale::recover(
+        Ok(budgeted_downscale::recover_retained(
             decoded.image,
-            self.bytes,
+            self.recover_source(),
             self.limits,
             policy,
             self.images,
@@ -321,6 +395,10 @@ impl Preparation<'_> {
     /// resolution is inferred: the caller's requested upscale keeps its refusal, and a reduced
     /// decode has no inferred resolution of the original to scale. ~keep
     fn can_shrink_upscale(&self, decoded: &DecodedOcrImage) -> bool {
+        if self.raw.is_some() {
+            // A raw raster behaves as the PNG it replaces: always shrinkable.
+            return true;
+        }
         match image::guess_format(self.bytes) {
             Ok(image::ImageFormat::Png | image::ImageFormat::Tiff) => true,
             Ok(image::ImageFormat::Jpeg) => {
@@ -391,7 +469,7 @@ impl Preparation<'_> {
                     height,
                     source_dpi,
                     &dpi_config,
-                    self.bytes.len(),
+                    self.retained,
                     resize_limit,
                 )
                 .is_ok())
@@ -415,7 +493,7 @@ impl Preparation<'_> {
                 height,
                 source_dpi,
                 &ocr_dpi_config(policy, self.images),
-                self.bytes.len(),
+                self.retained,
                 self.limits.max_content_size,
             )
             .is_ok())
@@ -491,7 +569,7 @@ impl Preparation<'_> {
             height,
             dpi,
             &ocr_dpi_config(policy, self.images),
-            self.bytes.len(),
+            self.retained,
             self.limits.max_content_size,
         )?;
         Err(self.native_error("OCR native image workspace after DPI resize", true))
@@ -506,7 +584,7 @@ impl Preparation<'_> {
             && native_image_budget::known_phase_peak(
                 decoded.image.width(),
                 decoded.image.height(),
-                self.bytes.len(),
+                self.retained,
                 preprocessing,
             )?
             .is_none()
@@ -568,9 +646,9 @@ impl Preparation<'_> {
         dpi: Option<f64>,
         error: crate::XbergError,
     ) -> crate::Result<Candidate> {
-        budgeted_downscale::recover(
+        budgeted_downscale::recover_retained(
             decoded.image,
-            self.bytes,
+            self.recover_source(),
             self.limits,
             preprocessing,
             self.images,
@@ -623,7 +701,7 @@ impl Preparation<'_> {
             height,
             dpi,
             &dpi_config,
-            self.bytes.len(),
+            self.retained,
             self.limits.max_content_size,
         ) else {
             return Ok(false);
@@ -1040,5 +1118,168 @@ mod tests {
             &png_fixture([0, 0, 0], true),
             &config
         ));
+    }
+
+    fn textured_raster(width: u32, height: u32) -> image::RgbImage {
+        image::RgbImage::from_fn(width, height, |x, y| {
+            let band = ((x / 7 + y / 5) % 2) as u8;
+            image::Rgb([40 + band * 150, 60 + band * 120, (x.wrapping_mul(y) % 251) as u8])
+        })
+    }
+
+    fn encode_png(image: &image::RgbImage) -> Vec<u8> {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+        encoded.into_inner()
+    }
+
+    fn prepare_raw(
+        image: &image::RgbImage,
+        config: &TesseractConfig,
+        images: Option<&ImageExtractionConfig>,
+        budget: usize,
+    ) -> crate::Result<PreparedOcrImage> {
+        prepare_source(
+            (
+                &[],
+                Some(RgbPixels {
+                    pixels: image.as_raw(),
+                    width: image.width(),
+                    height: image.height(),
+                }),
+            ),
+            &SecurityLimits {
+                max_content_size: budget,
+                ..Default::default()
+            },
+            config,
+            images,
+            false,
+            false,
+        )
+    }
+
+    fn prepare_png(
+        image: &image::RgbImage,
+        config: &TesseractConfig,
+        images: Option<&ImageExtractionConfig>,
+        budget: usize,
+    ) -> crate::Result<PreparedOcrImage> {
+        prepare_with_dpi_policy(
+            &encode_png(image),
+            &SecurityLimits {
+                max_content_size: budget,
+                ..Default::default()
+            },
+            config,
+            images,
+            false,
+            false,
+        )
+    }
+
+    fn equivalence_configs() -> Vec<(&'static str, TesseractConfig)> {
+        vec![
+            ("default", TesseractConfig::default()),
+            (
+                "known_dpi_upscale",
+                TesseractConfig {
+                    source_dpi: Some(100.0),
+                    preprocessing: Some(contrast_policy()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "known_dpi_no_resize",
+                TesseractConfig {
+                    source_dpi: Some(300.0),
+                    preprocessing: Some(contrast_policy()),
+                    ..Default::default()
+                },
+            ),
+        ]
+    }
+
+    /// A raw RGB page must prepare to exactly the raster, resolution and metadata the PNG it replaces
+    /// prepares to: skipping the encode may not change what Tesseract reads.
+    #[test]
+    fn raw_rgb_prepares_identically_to_its_png() {
+        let image = textured_raster(240, 160);
+        let images = ImageExtractionConfig {
+            auto_adjust_dpi: Some(false),
+            ..Default::default()
+        };
+        for (name, config) in equivalence_configs() {
+            let budget = SecurityLimits::default().max_content_size;
+            let raw = prepare_raw(&image, &config, Some(&images), budget).expect(name);
+            let png = prepare_png(&image, &config, Some(&images), budget).expect(name);
+            assert_eq!((raw.width, raw.height), (png.width, png.height), "{name}: dimensions");
+            assert_eq!(raw.source_dpi, png.source_dpi, "{name}: source dpi");
+            assert_eq!(
+                raw.apply_pix_preprocessing, png.apply_pix_preprocessing,
+                "{name}: preprocessing"
+            );
+            assert_eq!(raw.data, png.data, "{name}: pixels");
+            assert_eq!(
+                format!("{:?}", raw.image_preprocessing),
+                format!("{:?}", png.image_preprocessing),
+                "{name}: preprocessing metadata"
+            );
+        }
+    }
+
+    /// The raw route retains the pixel buffer, which is at least as large as the PNG it replaces, so
+    /// it may never admit a page the encoded route refuses, and both agree when the budget is ample.
+    #[test]
+    fn raw_rgb_never_admits_more_than_its_png_under_a_tight_budget() {
+        let image = textured_raster(200, 100);
+        let config = TesseractConfig {
+            source_dpi: Some(100.0),
+            preprocessing: Some(contrast_policy()),
+            ..Default::default()
+        };
+        let images = ImageExtractionConfig {
+            auto_adjust_dpi: Some(false),
+            ..Default::default()
+        };
+        let pixels = image.as_raw().len();
+        let mut raw_admitted = 0;
+        for budget in (1..=40).map(|step| step * pixels / 2) {
+            let raw = prepare_raw(&image, &config, Some(&images), budget);
+            let png = prepare_png(&image, &config, Some(&images), budget);
+            if raw.is_ok() {
+                raw_admitted += 1;
+                assert!(png.is_ok(), "budget {budget}: raw admitted a page its PNG refuses");
+            }
+        }
+        assert!(raw_admitted > 0, "the sweep never admitted the raw page");
+        let ample = SecurityLimits::default().max_content_size;
+        assert!(prepare_raw(&image, &config, Some(&images), ample).is_ok());
+        assert!(prepare_png(&image, &config, Some(&images), ample).is_ok());
+        let error = prepare_raw(&image, &config, Some(&images), pixels - 1)
+            .err()
+            .expect("a budget below the pixel buffer must refuse the raw page");
+        assert!(matches!(error, crate::XbergError::Validation { .. }), "{error}");
+    }
+
+    #[test]
+    fn raw_rgb_with_mismatched_dimensions_is_refused() {
+        let image = textured_raster(8, 8);
+        let result = prepare_source(
+            (
+                &[],
+                Some(RgbPixels {
+                    pixels: &image.as_raw()[..10],
+                    width: 8,
+                    height: 8,
+                }),
+            ),
+            &SecurityLimits::default(),
+            &TesseractConfig::default(),
+            None,
+            false,
+            false,
+        );
+        assert!(result.is_err());
     }
 }

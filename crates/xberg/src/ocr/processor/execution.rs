@@ -1537,6 +1537,47 @@ mod dpi_workspace;
 mod native_image_budget;
 
 mod encoded_image;
+pub(crate) use encoded_image::RgbPixels;
+
+/// What one OCR read decodes from: an encoded image file, or an uncompressed RGB8 page that was
+/// never encoded. The cache identity of each is distinct (see `blake3_hash_rgb8`).
+#[derive(Clone, Copy)]
+pub(crate) enum OcrSource<'a> {
+    Encoded(&'a [u8]),
+    Rgb(RgbPixels<'a>),
+}
+
+impl OcrSource<'_> {
+    /// Bytes the source holds alive for the read.
+    fn retained_len(&self) -> usize {
+        match self {
+            Self::Encoded(bytes) => bytes.len(),
+            Self::Rgb(raw) => raw.pixels.len(),
+        }
+    }
+
+    fn cache_hash(&self) -> String {
+        match self {
+            Self::Encoded(bytes) => crate::cache::blake3_hash_bytes(bytes),
+            Self::Rgb(raw) => crate::cache::blake3_hash_rgb8(raw.pixels, raw.width, raw.height),
+        }
+    }
+
+    /// The encoded bytes, empty for a raw raster (it has no container metadata).
+    fn encoded(&self) -> &[u8] {
+        match self {
+            Self::Encoded(bytes) => bytes,
+            Self::Rgb(_) => &[],
+        }
+    }
+
+    fn raw(&self) -> Option<RgbPixels<'_>> {
+        match self {
+            Self::Encoded(_) => None,
+            Self::Rgb(raw) => Some(*raw),
+        }
+    }
+}
 #[cfg(test)]
 use encoded_image::prepare_encoded_ocr_image;
 
@@ -2857,8 +2898,27 @@ mod primary_read_metadata;
 /// # Returns
 ///
 /// OCR extraction result containing text and optional tables
+#[cfg(test)]
 pub(super) fn perform_ocr(
     image_bytes: &[u8],
+    config: &TesseractConfig,
+    api_pool: &Arc<TesseractApiPool>,
+    extraction_config: Option<&ExtractionConfig>,
+    models: &ModelContext,
+    policy: ImageOcrPolicy,
+) -> Result<OcrExtractionResult, OcrError> {
+    perform_ocr_source(
+        OcrSource::Encoded(image_bytes),
+        config,
+        api_pool,
+        extraction_config,
+        models,
+        policy,
+    )
+}
+
+pub(super) fn perform_ocr_source(
+    source: OcrSource<'_>,
     config: &TesseractConfig,
     api_pool: &Arc<TesseractApiPool>,
     extraction_config: Option<&ExtractionConfig>,
@@ -2869,7 +2929,7 @@ pub(super) fn perform_ocr(
     log_ci_debug(ci_debug_enabled, "perform_ocr:start", || {
         format!(
             "bytes={} language={} output={} use_cache={}",
-            image_bytes.len(),
+            source.retained_len(),
             config.language,
             config.output_format,
             config.use_cache
@@ -2877,13 +2937,13 @@ pub(super) fn perform_ocr(
     });
 
     let _span = tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::tesseract_page",
-        input_bytes = image_bytes.len(),
+        input_bytes = source.retained_len(),
         psm = config.psm,
         language = %config.language
     )
     .entered();
     let request = OcrRequest {
-        image_bytes,
+        source,
         config,
         api_pool,
         extraction_config,
@@ -3091,7 +3151,7 @@ pub(super) fn perform_ocr(
 
 /// The inputs of one `perform_ocr` call: they stay fixed for every phase of the page.
 struct OcrRequest<'a> {
-    image_bytes: &'a [u8],
+    source: OcrSource<'a>,
     config: &'a TesseractConfig,
     api_pool: &'a Arc<TesseractApiPool>,
     extraction_config: Option<&'a ExtractionConfig>,
@@ -3116,8 +3176,8 @@ impl OcrRequest<'_> {
         let images_config = self
             .extraction_config
             .and_then(|extraction_config| extraction_config.images.as_ref());
-        encoded_image::prepare_with_dpi_policy(
-            self.image_bytes,
+        encoded_image::prepare_source(
+            (self.source.encoded(), self.source.raw()),
             &self.security_limits,
             self.config,
             images_config,
@@ -3301,7 +3361,7 @@ impl OcrRequest<'_> {
                 .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set preprocessed image: {error}")))?;
         } else {
             let raw_peak =
-                native_image_budget::known_phase_peak(image.width, image.height, self.image_bytes.len(), None)
+                native_image_budget::known_phase_peak(image.width, image.height, self.source.retained_len(), None)
                     .map_err(|error| OcrError::ImageProcessingFailed(error.to_string()))?;
             if raw_peak.is_some_and(|peak| peak > self.security_limits.max_content_size as u64) {
                 return Err(OcrError::ImageProcessingFailed(format!(
@@ -3330,7 +3390,7 @@ impl OcrRequest<'_> {
                 && full_scan_table::can_hold_leader_raster(
                     pix,
                     (image.width, image.height),
-                    self.image_bytes.len(),
+                    self.source.retained_len(),
                     image.preprocessing.as_ref(),
                     &self.security_limits,
                 )
@@ -3746,10 +3806,15 @@ impl OcrRequest<'_> {
             recover_blank_quantity_from_source(
                 || {
                     self.source_raster
-                        .get_or_init(|| {
-                            crate::extraction::image::load_image_for_ocr(self.image_bytes, &self.security_limits)
-                                .ok()
-                                .map(image::DynamicImage::into_rgb8)
+                        .get_or_init(|| match self.source {
+                            OcrSource::Encoded(bytes) => {
+                                crate::extraction::image::load_image_for_ocr(bytes, &self.security_limits)
+                                    .ok()
+                                    .map(image::DynamicImage::into_rgb8)
+                            }
+                            OcrSource::Rgb(raw) => {
+                                image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec())
+                            }
                         })
                         .as_ref()
                 },
@@ -4325,6 +4390,26 @@ pub(super) fn process_image_with_retry(
     policy: ImageOcrPolicy,
     retry_threshold: Option<f64>,
 ) -> Result<OcrExtractionResult, OcrError> {
+    process_source_with_retry(
+        OcrSource::Encoded(image_bytes),
+        config,
+        cache,
+        api_pool,
+        output_format,
+        policy,
+        retry_threshold,
+    )
+}
+
+pub(super) fn process_source_with_retry(
+    image_bytes: OcrSource<'_>,
+    config: &TesseractConfig,
+    cache: &OcrCache,
+    api_pool: &Arc<TesseractApiPool>,
+    output_format: Option<crate::core::config::OutputFormat>,
+    policy: ImageOcrPolicy,
+    retry_threshold: Option<f64>,
+) -> Result<OcrExtractionResult, OcrError> {
     config.validate().map_err(OcrError::InvalidConfiguration)?;
 
     let resolved = if policy.requires_provisioned_models() {
@@ -4335,7 +4420,7 @@ pub(super) fn process_image_with_retry(
     let wildcard = resolved.is_some();
     let config = resolved.as_ref().unwrap_or(config);
 
-    process_image_resolved(
+    process_source_resolved(
         image_bytes,
         config,
         cache,
@@ -4362,6 +4447,7 @@ struct ModelRequest {
 /// Handles cache lookup, OCR execution, and cache storage. Callers are
 /// responsible for validating and resolving wildcards in the config before
 /// calling this function.
+#[cfg(test)]
 fn process_image_resolved(
     image_bytes: &[u8],
     config: &TesseractConfig,
@@ -4371,7 +4457,27 @@ fn process_image_resolved(
     policy: ImageOcrPolicy,
     request: ModelRequest,
 ) -> Result<OcrExtractionResult, OcrError> {
-    let image_hash = crate::cache::blake3_hash_bytes(image_bytes);
+    process_source_resolved(
+        OcrSource::Encoded(image_bytes),
+        config,
+        cache,
+        api_pool,
+        output_format,
+        policy,
+        request,
+    )
+}
+
+fn process_source_resolved(
+    image_bytes: OcrSource<'_>,
+    config: &TesseractConfig,
+    cache: &OcrCache,
+    api_pool: &Arc<TesseractApiPool>,
+    output_format: Option<crate::core::config::OutputFormat>,
+    policy: ImageOcrPolicy,
+    request: ModelRequest,
+) -> Result<OcrExtractionResult, OcrError> {
+    let image_hash = image_bytes.cache_hash();
 
     // Share one resolved model revision between cached output and its native handle. ~keep
     let models = if policy.requires_provisioned_models() {
@@ -4422,7 +4528,7 @@ fn process_image_resolved(
         ..Default::default()
     });
 
-    let result = perform_ocr(
+    let result = perform_ocr_source(
         image_bytes,
         config,
         api_pool,
