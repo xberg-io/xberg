@@ -3130,6 +3130,9 @@ enum CandleTrocrVariant {
   largePrinted,
   baseHandwritten,
   largeHandwritten,
+
+  /// German handwriting (`fhswf/TrOCR_german_handwritten`, AFL-3.0).
+  largeHandwrittenGerman,
 }
 
 /// How a generated image caption interacts with existing alternate text.
@@ -21385,11 +21388,16 @@ class TrocrBackendOptions {
   /// Optional immutable Hugging Face model revision.
   final String? hfRevision;
 
+  /// Segment a full page into text lines and run TrOCR on each crop. Defaults to
+  /// `false`, which keeps the line-only input contract and rejects tall images.
+  final bool? fullPage;
+
   const TrocrBackendOptions({
     this.variant,
     this.device,
     this.cacheDir,
     this.hfRevision,
+    this.fullPage,
   });
 
   @override
@@ -21397,7 +21405,8 @@ class TrocrBackendOptions {
       variant.hashCode ^
       device.hashCode ^
       cacheDir.hashCode ^
-      hfRevision.hashCode;
+      hfRevision.hashCode ^
+      fullPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -21407,7 +21416,8 @@ class TrocrBackendOptions {
           variant == other.variant &&
           device == other.device &&
           cacheDir == other.cacheDir &&
-          hfRevision == other.hfRevision;
+          hfRevision == other.hfRevision &&
+          fullPage == other.fullPage;
 }
 
 /// Semantic classification of an extracted URI.

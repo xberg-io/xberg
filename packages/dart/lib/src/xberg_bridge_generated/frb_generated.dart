@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 674560843; // alef:dart-schema-salt original=-38927801
+  int get rustContentHash => -632718697; // alef:dart-schema-salt original=-38927801
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -27533,13 +27533,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TrocrBackendOptions dco_decode_trocr_backend_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return TrocrBackendOptions(
       variant: dco_decode_opt_box_autoadd_candle_trocr_variant(arr[0]),
       device: dco_decode_opt_box_autoadd_candle_device_preference(arr[1]),
       cacheDir: dco_decode_opt_String(arr[2]),
       hfRevision: dco_decode_opt_String(arr[3]),
+      fullPage: dco_decode_opt_box_autoadd_bool(arr[4]),
     );
   }
 
@@ -40031,11 +40032,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_cacheDir = sse_decode_opt_String(deserializer);
     var var_hfRevision = sse_decode_opt_String(deserializer);
+    var var_fullPage = sse_decode_opt_box_autoadd_bool(deserializer);
     return TrocrBackendOptions(
       variant: var_variant,
       device: var_device,
       cacheDir: var_cacheDir,
       hfRevision: var_hfRevision,
+      fullPage: var_fullPage,
     );
   }
 
@@ -51184,6 +51187,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_String(self.cacheDir, serializer);
     sse_encode_opt_String(self.hfRevision, serializer);
+    sse_encode_opt_box_autoadd_bool(self.fullPage, serializer);
   }
 
   @protected

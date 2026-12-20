@@ -63,7 +63,7 @@ All four Candle backends drop an output line that reads as noise rather than rec
 | ---------------- | -------------------- | ----------------------------------- | --------------------------- | ------------------ | ---------------- | ----------------------- | ----------------------- | ------------------------ |
 | **Speed**        | Fast                 | Model-dependent                     | Fast on CPU                 | Moderate           | Moderate         | Moderate                | Moderate                | Slow (API latency)       |
 | **Accuracy**     | Good                 | Excellent                           | Good                        | Excellent          | Good             | Excellent               | Excellent               | Highest                  |
-| **Languages**    | 100+                 | 80+ (11 script families)            | 8 EasyOCR gen2 groups       | All               | English          | 20+ (CJK + Latin)       | 20+ (CJK + Latin)       | All (provider-dependent) |
+| **Languages**    | 100+                 | 80+ (11 script families)            | 8 EasyOCR gen2 groups       | All               | English, German (handwritten variant) | 20+ (CJK + Latin)       | 20+ (CJK + Latin)       | All (provider-dependent) |
 | **Installation** | System package       | Built-in (native) or Python package | Built-in or Cargo feature   | Built-in           | Built-in         | Built-in                | Built-in                | API key only             |
 | **Model size**   | ~10 MB               | Mobile ~8 MB, Server ~120 MB        | Downloaded on first use     | ~3 GB              | ~1.3-2.4 GB      | ~4 GB                   | ~2.5 GB                 | None (cloud-hosted)      |
 | **GPU support**  | No                   | Yes                                 | No (CPU-only in Xberg 1.1) | Yes (Metal/CUDA)   | Yes (Metal/CUDA) | Yes (Metal/CUDA)        | Yes (Metal/CUDA)        | N/A (server-side)        |
@@ -81,27 +81,46 @@ All four Candle backends drop an output line that reads as noise rather than rec
 The remaining backends cover larger-model and hosted use cases:
 
 - **Candle GLM-OCR** — Excellent accuracy with VLM-level reasoning on 0.9B-param GLM model. Pure Rust, GPU-accelerated (Metal on macOS, CUDA on Linux). Region-aware layout dispatch. First download ~3 GB.
-- **Candle TrOCR** — Reads one cropped text line per image, in English only, with printed or handwritten checkpoints (~1.3 GB base, ~2.2-2.4 GB large). Full pages are unsupported; images taller than 300 px are rejected. See [Handwriting](#handwriting).
+- **Candle TrOCR** — Reads one cropped text line per image, with printed or handwritten checkpoints (~1.3 GB base, ~2.2-2.4 GB large), English and an opt-in German handwritten variant. Full-page input is opt-in via `full_page` line segmentation; by default images taller than 300 px are rejected. See [Handwriting](#handwriting).
 - **Candle DeepSeek-OCR** — Deep learning-based OCR combining SAM + CLIP + Qwen2 + DeepSeek MoE. Multilingual with strong CJK coverage. Pure Rust, GPU-accelerated. First download 6.7 GB (BF16 weights).
 - **Candle PaddleOCR-VL** — SigLIP vision encoder + Ernie-4.5 text decoder. Lightweight multilingual model with CJK and Latin support. Pure Rust, GPU-accelerated. First download ~2.5 GB.
 - **VLM** — Best for handwritten text, poor scans, Arabic/Farsi, and complex layouts. Requires an API key and incurs per-token costs. See [LLM Integration](/guides/llm-integration/) for full details.
 
 ## Handwriting
 
-No OCR backend here has a measured handwriting accuracy, so test on your own pages before relying on one.
+The shipped handwriting recognizers are TrOCR checkpoints. They are line-level models, and no
+English or German handwriting accuracy has been measured in this repository yet, so test on your
+own pages before relying on one. The repository has no labelled English or German handwriting
+fixture; `tools/ocr-measure/handwriting_baseline.py` runs the evaluation once you provide pages
+and ground truth. (The one in-corpus handwritten page, Pinkas, is Hebrew and Yiddish.)
 
 | Input | What works today |
 | --- | --- |
-| One cropped English line, at most 300 px tall | `candle-trocr` with `variant` set to `base-handwritten` or `large-handwritten` |
-| A full page | TrOCR does not support it and rejects images taller than 300 px; a shorter page image is not detected, so crop each text line first, as xberg does not do it for you. The other backends accept pages but are unmeasured on handwriting. The [VLM backend](/guides/llm-integration/#vlm-ocr) sends the page to the model provider you configure. |
-| German or another language | No handwriting-specific model ships. |
+| One cropped line, at most 300 px tall | `candle-trocr` with `variant` set to `base-handwritten` or `large-handwritten` (English), or `large-handwritten-german` (German) |
+| A full page, English or German | Set `backend_options.full_page` to `true` on `candle-trocr`. It segments the page into horizontal text lines, sends each line crop to TrOCR, joins the recognized lines with newlines, and emits one line-level `OcrElement` per recognized line with its page rectangle. It assumes dark ink on a light background and single-column reading order; it does not deskew, split multiple columns, or separate overlapping lines. A page with no detected lines returns empty content and a `candle-trocr` processing warning. |
+| A full page without TrOCR | The other local backends accept whole pages but are unmeasured on handwriting; `candle-paddleocr-vl`, `candle-glm-ocr` and `candle-deepseek-ocr` make no measured handwriting claim. The [VLM backend](/guides/llm-integration/#vlm-ocr) sends the page to the provider you configure and is the escalation alternative. |
+| German or another language | German has the opt-in `large-handwritten-german` TrOCR variant (`fhswf/TrOCR_german_handwritten`, AFL-3.0, from `microsoft/trocr-large-handwritten`). It is fine-tuned on modern German lines and has no measured xberg accuracy; its tokenizer vocabulary and merges match the pinned shared TrOCR tokenizer. Other languages have no handwriting-specific model. |
 
-Both handwritten TrOCR checkpoints are fine-tuned on English. The `candle-trocr` default is `base-printed`, so set the variant:
+The default `candle-trocr` mode stays line-only: without `full_page: true`, an image taller than
+300 px is rejected rather than force-resized into a fabricated whole-page decode. The default
+variant is `base-printed`. For a single line:
 
 ```bash title="Terminal"
 xberg extract line.png --force-ocr true \
   --config-json '{"ocr":{"backend":"candle-trocr","backend_options":{"variant":"base-handwritten"}}}'
 ```
+
+For a full-page handwritten letter or form (segmented top-to-bottom into lines):
+
+```bash title="Terminal"
+xberg extract page.png --force-ocr true \
+  --config-json '{"ocr":{"backend":"candle-trocr","backend_options":{"variant":"large-handwritten","full_page":true}}}'
+```
+
+For German pages use `"variant":"large-handwritten-german"` with `"full_page":true`. Each line is
+one autoregressive TrOCR decode, so dense pages take proportionally longer. The full-page path
+keeps per-line geometry and warns on a no-text page; measure it on your own documents with the
+handwriting baseline harness before adopting it.
 
 ## Installation
 
