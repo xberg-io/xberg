@@ -73,7 +73,7 @@ async fn extract_with_structure(
     include_document_structure: bool,
 ) -> ExtractedDocument {
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         include_document_structure,
         ocr,

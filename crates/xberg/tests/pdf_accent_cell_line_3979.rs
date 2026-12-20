@@ -81,7 +81,7 @@ fn ruled_cell_pdf(second_line: &str) -> Vec<u8> {
 
 fn content(pdf: &[u8]) -> String {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         result_format: ResultFormat::Unified,
         output_format: OutputFormat::Markdown,

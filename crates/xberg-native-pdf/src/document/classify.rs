@@ -98,7 +98,7 @@ impl PdfDocument {
             return Err(Error::EncryptedPdf);
         }
         let (bbox, page_area) = self.page_signal_geometry(page)?;
-        let spans = self.extract_spans(page).unwrap_or_default();
+        let spans = self.extract_spans_shared(page).unwrap_or_default();
         let (text_glyph_count, text_area_ratio) = Self::text_glyphs_and_area(&spans, bbox, page_area);
         Ok(crate::extractors::auto::ScanTextSignals {
             text_glyph_count,
@@ -115,10 +115,10 @@ impl PdfDocument {
         (px0, py0, px1, py1): (f32, f32, f32, f32),
         page_area: f32,
     ) -> (usize, f32, f32, f32, f32, String) {
-        let spans = self.extract_spans(page).unwrap_or_default();
+        let spans = self.extract_spans_shared(page).unwrap_or_default();
         let (glyphs, text_area_ratio) = Self::text_glyphs_and_area(&spans, (px0, py0, px1, py1), page_area);
         let mut text = String::new();
-        for s in &spans {
+        for s in spans.iter() {
             if s.artifact_type.is_some() || s.text.is_empty() {
                 continue;
             }
@@ -196,7 +196,7 @@ impl PdfDocument {
         let _warnings = self.warning_scope();
         let mut invisible = 0usize;
         let mut glyph_bytes = 0usize;
-        if let Ok(data) = self.cached_page_content(page)
+        if let Ok(data) = self.get_page_content_shared(page)
             && let Ok(ops) = crate::content::parse_content_stream(&data)
         {
             let mut rm: u8 = 0;

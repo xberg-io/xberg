@@ -1,5 +1,5 @@
 use super::*;
-use crate::helpers::FixedLineRenderer;
+use crate::helpers::{FixedLineRenderer, PageWritingRenderer};
 use xberg::plugins::register_renderer;
 
 /// The name of the registered custom renderer, whose output is one line without the words.
@@ -339,6 +339,13 @@ impl xberg::plugins::Renderer for ParagraphsOnlyRenderer {
             .collect::<Vec<_>>()
             .join("\n\n"))
     }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            picture_text: false,
+            ..Default::default()
+        }
+    }
 }
 
 /// A renderer that keeps the text of a paragraph but not the text of a picture with an image
@@ -369,4 +376,140 @@ fn page_content_has_no_picture_words_when_a_custom_renderer_keeps_paragraphs_onl
             run.document.content
         );
     }
+}
+
+/// A registered custom renderer that writes one fixed line and declares it keeps the text of a
+/// picture but not the text of a paragraph.
+struct PictureTextWithoutParagraphsRenderer;
+
+impl xberg::plugins::Plugin for PictureTextWithoutParagraphsRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-without-paragraphs"
+    }
+}
+
+impl xberg::plugins::Renderer for PictureTextWithoutParagraphsRenderer {
+    fn render_result(&self, _result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        Ok(FIXED_LINE.to_string())
+    }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            paragraph_text: false,
+            picture_text: true,
+            page_content: false,
+        }
+    }
+}
+
+/// Keeping picture text without paragraph text is not enough to get the picture words into the
+/// pages: the choice needs both, so page 1 has no more words than `content` (#4231).
+#[test]
+fn page_content_has_no_picture_words_when_a_custom_renderer_declares_picture_text_without_paragraphs() {
+    register_renderer(Arc::new(PictureTextWithoutParagraphsRenderer)).expect("the renderer registers");
+    let backends = [
+        "picture-text-without-paragraphs-append-on",
+        "picture-text-without-paragraphs-append-off",
+    ];
+    for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
+        let run = extract_with_page_content_built_from_elements(
+            backend,
+            OutputFormat::Custom("pdf-picture-text-without-paragraphs".to_string()),
+            append_ocr_text,
+        );
+        assert_eq!(run.document.content, FIXED_LINE, "{setting}");
+        assert_eq!(
+            words_in(run.page_content(1)),
+            words_in(&run.document.content),
+            "{setting}: page 1 {:?}, content {:?}",
+            run.page_content(1),
+            run.document.content
+        );
+    }
+}
+
+/// A registered renderer that writes the pages of the document and declares only that.
+struct PageContentOnlyRenderer;
+
+impl xberg::plugins::Plugin for PageContentOnlyRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-page-content-only"
+    }
+}
+
+impl xberg::plugins::Renderer for PageContentOnlyRenderer {
+    fn render_result(&self, result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        Ok(crate::helpers::pages_written(
+            result.pages.as_deref().unwrap_or_default(),
+        ))
+    }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            paragraph_text: false,
+            picture_text: false,
+            page_content: true,
+        }
+    }
+}
+
+/// A renderer that declares it writes page content gets the picture words into its pages, even
+/// when it writes no paragraph or picture element.
+#[test]
+fn renderer_that_writes_page_content_only_has_the_picture_words() {
+    register_renderer(Arc::new(PageContentOnlyRenderer)).expect("the renderer registers");
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-page-content-only",
+        OutputFormat::Custom("pdf-picture-text-page-content-only".to_string()),
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+}
+
+/// A renderer that writes the pages of the document writes nothing for a document without pages.
+/// Its `content` keeps the picture words (#4290).
+#[test]
+fn page_writing_custom_renderer_content_has_the_picture_words() {
+    const NAME: &str = "pdf-picture-text-page-writing";
+    register_renderer(Arc::new(PageWritingRenderer { name: NAME })).expect("the renderer registers");
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-page-writing",
+        OutputFormat::Custom(NAME.to_string()),
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+    assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
+}
+
+/// A registered renderer that counts its render calls.
+struct CountingRenderer(Arc<AtomicUsize>);
+
+impl xberg::plugins::Plugin for CountingRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-counting"
+    }
+}
+
+impl xberg::plugins::Renderer for CountingRenderer {
+    fn render_result(&self, result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(result.content.clone())
+    }
+}
+
+/// The renderer receives the extracted document only, never a document made up to learn what it
+/// writes (#4292).
+#[test]
+fn custom_renderer_runs_once_per_extraction() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    register_renderer(Arc::new(CountingRenderer(Arc::clone(&calls)))).expect("the renderer registers");
+    extract_with_page_content_built_from_elements(
+        "picture-text-counting",
+        OutputFormat::Custom("pdf-picture-text-counting".to_string()),
+        true,
+    );
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

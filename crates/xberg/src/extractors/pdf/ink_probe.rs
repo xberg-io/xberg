@@ -259,7 +259,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
+    let document = match super::pdf_reopen(config).open(content.clone()) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");
@@ -412,7 +412,6 @@ fn reference_reader(probe: &Probe<'_>) -> ExtractionConfig {
         priority: 100,
         language: Some(latin.language.clone()),
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,

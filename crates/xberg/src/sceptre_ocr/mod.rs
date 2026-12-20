@@ -331,7 +331,7 @@ impl SceptreOcrBackend {
         Ok((sceptre_config, languages))
     }
 
-    async fn process_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         if image_bytes.is_empty() {
             return Err(XbergError::validation("Cannot run Sceptre OCR on empty image data"));
         }
@@ -348,9 +348,10 @@ impl SceptreOcrBackend {
         #[cfg(not(auto_rotate))]
         let rotation = RotationContext {};
 
+        let deskew = crate::image::deskew::requested(config);
         let output = tokio::task::spawn_blocking(move || {
             let _execution_permit = execution_permit;
-            run_blocking(image_bytes.as_slice(), sceptre_config, reader_cell, rotation)
+            run_blocking(&image_bytes[..], sceptre_config, reader_cell, rotation, deskew)
         })
         .await
         .map_err(|error| XbergError::Plugin {
@@ -381,16 +382,17 @@ impl Plugin for SceptreOcrBackend {
 #[async_trait]
 impl OcrBackend for SceptreOcrBackend {
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> Result<ExtractedDocument> {
-        self.process_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_owned(image_bytes, config).await
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let bytes = crate::core::io::read_file_async(path).await?;
-        self.process_owned(Arc::new(bytes), config).await
+        self.process_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, language: &str) -> bool {
@@ -407,20 +409,20 @@ impl OcrBackend for SceptreOcrBackend {
         supported_language_aliases().into_iter().map(str::to_string).collect()
     }
 
-    /// Sceptre's page confidence is EasyOCR's length-penalised `custom_mean` rescaled to
-    /// 0-100. It is not comparable to Tesseract's scale: on one document a real text page
-    /// scored 39 while a pure line-art drawing scored 74, an inverted ordering relative to
-    /// legibility. Never gate on this value.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Uncalibrated
-    }
-
-    /// Measured on a `/Rotate 270` scanned ordinance: sceptre produced character garbage on the
-    /// sideways raster and only read correctly once the same page was rendered upright first.
-    /// This is the same value as the trait default, made explicit here because it is a
-    /// measurement, not an unverified inheritance.
-    fn page_orientation_handling(&self) -> crate::plugins::PageOrientationHandling {
-        crate::plugins::PageOrientationHandling::RequiresUpright
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            // Sceptre's page confidence is EasyOCR's length-penalised `custom_mean` rescaled to
+            // 0-100. It is not comparable to Tesseract's scale: on one document a real text page
+            // scored 39 while a pure line-art drawing scored 74, an inverted ordering relative to
+            // legibility. Never gate on this value.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Uncalibrated,
+            // Measured on a `/Rotate 270` scanned ordinance: sceptre produced character garbage on the
+            // sideways raster and only read correctly once the same page was rendered upright first.
+            // This is the same value as the trait default, made explicit here because it is a
+            // measurement, not an unverified inheritance.
+            page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            ..Default::default()
+        }
     }
 }
 
@@ -446,6 +448,7 @@ fn run_blocking(
     config: sceptre::OcrConfig,
     reader_cell: ReaderCell,
     rotation: RotationContext,
+    deskew: bool,
 ) -> Result<BlockingOutput> {
     #[cfg(not(auto_rotate))]
     let _ = rotation;
@@ -456,8 +459,9 @@ fn run_blocking(
     }
     let decoded = decode_sceptre_image(image_bytes)?;
     #[cfg(auto_rotate)]
-    let (image, orientation, was_rotated) = decode_and_rotate(decoded, rotation.enabled, rotation.detector.as_deref())?;
-    #[cfg(not(auto_rotate))]
+    let (decoded, orientation, was_rotated) =
+        rotate_if_detected(decoded, rotation.enabled, rotation.detector.as_deref())?;
+    let decoded = crate::image::deskew::deskew_if(deskew, decoded);
     let image = Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw()).map_err(map_sceptre_error)?;
     let width = image.width();
     let height = image.height();
@@ -488,15 +492,13 @@ fn decode_sceptre_image(image_bytes: &[u8]) -> Result<image::RgbImage> {
 }
 
 #[cfg(auto_rotate)]
-fn decode_and_rotate(
+fn rotate_if_detected(
     decoded: image::RgbImage,
     auto_rotate: bool,
     detector: Option<&crate::doc_orientation::DocOrientationDetector>,
-) -> Result<(Image, Option<crate::doc_orientation::OrientationResult>, bool)> {
+) -> Result<(image::RgbImage, Option<crate::doc_orientation::OrientationResult>, bool)> {
     if !auto_rotate {
-        return Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw())
-            .map(|image| (image, None, false))
-            .map_err(map_sceptre_error);
+        return Ok((decoded, None, false));
     }
     let detector = detector.ok_or_else(|| ocr_error("Sceptre orientation detector was not initialized"))?;
 
@@ -504,9 +506,7 @@ fn decode_and_rotate(
         Ok(orientation) => orientation,
         Err(error) => {
             tracing::warn!(error = %error, "Sceptre orientation detection failed; using the original image");
-            return Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw())
-                .map(|image| (image, None, false))
-                .map_err(map_sceptre_error);
+            return Ok((decoded, None, false));
         }
     };
     let should_rotate = orientation.degrees != 0 && orientation.confidence >= crate::doc_orientation::MIN_CONFIDENCE;
@@ -515,9 +515,7 @@ fn decode_and_rotate(
     } else {
         decoded
     };
-    Image::from_rgb8(rotated.width(), rotated.height(), rotated.into_raw())
-        .map(|image| (image, Some(orientation), should_rotate))
-        .map_err(map_sceptre_error)
+    Ok((rotated, Some(orientation), should_rotate))
 }
 
 #[cfg(auto_rotate)]
@@ -783,7 +781,7 @@ fn build_metadata(languages: &[String], output: &BlockingOutput) -> Metadata {
 ///     false-positive risk, because there is nothing to infer.
 ///   - For raw images with no `/Rotate` to consult, `crate::doc_orientation` (a PP-LCNet
 ///     classifier) already runs ahead of this backend, cross-backend, behind `config.auto_rotate`
-///     (`decode_and_rotate` below), with its own coordinate-frame correction in
+///     (`rotate_if_detected` below), with its own coordinate-frame correction in
 ///     `extractors::pdf::ocr::undo_auto_rotate_document_bboxes`.
 ///
 /// That leaves only images with unknown rotation and `auto_rotate` left off as a case

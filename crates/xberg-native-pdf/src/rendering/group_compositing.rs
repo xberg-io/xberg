@@ -1,3 +1,4 @@
+use super::region_snapshot::{RegionSnapshot, RgbaSnapshot};
 use super::{FormEntry, PageRenderer};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
@@ -32,6 +33,14 @@ impl GroupSidecar {
             cmyk: sidecar.cmyk().to_vec(),
             spots: sidecar.spot_state().to_vec(),
         })
+    }
+
+    /// The captured spot and process planes, whole, as the soft mask's backdrops.
+    pub(super) fn into_snapshots(self, dims: (u32, u32)) -> (RegionSnapshot<1>, RgbaSnapshot) {
+        (
+            RegionSnapshot::whole(self.spots, dims),
+            RegionSnapshot::whole(self.cmyk, dims),
+        )
     }
 
     pub(super) fn clear(&self, renderer: &mut PageRenderer) {

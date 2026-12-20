@@ -78,7 +78,10 @@ pub use core::{chunk_text, render_heading_breadcrumb};
 // feature combinations that enable `chunking` alone. ~keep
 #[allow(unused_imports)]
 pub(crate) use builder::resolve_token_counter;
-pub(crate) use core::chunk_text_with_heading_source;
+pub(crate) use builder::{
+    is_tokenizer_failure_warning, report_tokenizer_failure, tokenizer_failure_mark, tokenizer_failure_since,
+};
+pub(crate) use core::{HeadingScope, chunk_text_lenient, chunk_text_with_heading_source};
 pub use processor::ChunkingProcessor;
 pub use rag::chunk_for_rag;
 #[cfg(feature = "chunking-tokenizers")]

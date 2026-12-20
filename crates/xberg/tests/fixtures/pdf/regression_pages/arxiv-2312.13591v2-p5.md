@@ -4,7 +4,7 @@
 
 TABLE IV. The mass spectra and selected decay channels of the molecular pentaquarks in $\Sigma_{c}^{(&#42;)}D^{(&#42;)},\Xi_{c}^{(',&#42;)}D^{(&#42;)}$ and $\Sigma_{c}^{(&#42;)}D^{(&#42;)},\Xi_{c}^{(',&#42;)}D^{(&#42;)}$ sys-
 
-¯ tems. The isospin average masses of the corresponding systems are given in the brackets in the second column, e.g., in the form $\Sigma_{c}D&#91;4320.7&#93;.$ The subscripts B/V denote the bound/virtual state solutions. The superscript ♯ means that this state might be nonexistent in the range of parameters, while the † represents that this state can also be the near-threshold bound (virtual) state ifit is labeled as the virtual (bound) state in this table. The (pole) masses are given in units of MeV.
+¯ tems. The isospin average masses of the corresponding systems are given in the brackets in the second column, e.g., in the form $\Sigma_{c}D&#91;4320.7&#93;.$ The subscripts B/V denote the bound/virtual state solutions. The superscript ♯ means that this state might be nonexistent in the range of parameters, while the † represents that this state can also be the near-threshold bound (virtual) state if it is labeled as the virtual (bound) state in this table. The (pole) masses are given in units of MeV.
 
 $I(J^{P})$ Systems [Thr.]
 

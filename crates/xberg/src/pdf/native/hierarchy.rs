@@ -1561,8 +1561,50 @@ fn project_final_spans(
         })
         .map(|span| project_final_span(span, mcid_roles, script_geometry))
         .collect();
+    let segments = if artifacts.watermarks {
+        segments
+    } else {
+        without_oblique_watermarks(segments)
+    };
 
     dedupe_redrawn_segments(segments)
+}
+
+/// Least ratio of an oblique segment's font size to the page's median upright font size for it to
+/// read as a watermark. A diagonal column label is set in the body size.
+const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
+
+/// The page's segments without its untagged watermark: oblique text
+/// ([`SegmentData::is_oblique`]) set at least [`WATERMARK_MIN_FONT_RATIO`] times the size of the
+/// upright text beside it. A diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` drawn over every
+/// page of a statement carries no `/Artifact` tag, and was read as a heading on each page. A page
+/// whose oblique text, of any size, outweighs its upright text, counted in characters, keeps
+/// everything: its oblique text is the page (a rotated body and its larger title), and the upright
+/// text beside it is furniture such as a folio. A segment the structure tree gave a role keeps
+/// it: a tagged diagonal heading is no watermark. ~keep
+pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
+    let mut upright_sizes: Vec<f32> = segments
+        .iter()
+        .filter(|segment| !segment.is_oblique() && segment.font_size > 0.0)
+        .map(|segment| segment.font_size)
+        .collect();
+    if upright_sizes.is_empty() || !segments.iter().any(SegmentData::is_oblique) {
+        return segments;
+    }
+    upright_sizes.sort_by(f32::total_cmp);
+    let body_size = upright_sizes[upright_sizes.len() / 2];
+    let is_watermark = |segment: &SegmentData| {
+        segment.assigned_role.is_none()
+            && segment.is_oblique()
+            && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO
+    };
+    let chars = |segment: &SegmentData| segment.text.chars().filter(|c| !c.is_whitespace()).count();
+    let oblique_chars: usize = segments.iter().filter(|segment| segment.is_oblique()).map(chars).sum();
+    let upright_chars: usize = segments.iter().filter(|segment| !segment.is_oblique()).map(chars).sum();
+    if oblique_chars >= upright_chars {
+        return segments;
+    }
+    segments.into_iter().filter(|segment| !is_watermark(segment)).collect()
 }
 
 pub(super) fn project_flat_painted_span(span: &xberg_native_pdf::layout::TextSpan) -> SegmentData {
@@ -3191,6 +3233,204 @@ mod tests {
             super::two_up_gutter(&spans, GH2227_PAGE_WIDTH, GH2227_PAGE_HEIGHT),
             None
         );
+    }
+
+    fn rotated(mut segment: SegmentData, rotation_degrees: f32) -> SegmentData {
+        segment.rotation_degrees = rotation_degrees;
+        segment
+    }
+
+    #[test]
+    fn a_diagonal_segment_with_a_structure_role_is_not_a_watermark() {
+        let mut heading = rotated(seg("Appendix heading", 64.0, 187.0, 16.0, true), 45.0);
+        heading.assigned_role = Some(2);
+        let segments = vec![
+            seg("ATM WDL 62144121 CARD PAYMENT", 36.0, 748.0, 8.0, false),
+            seg("CARD PAYMENT PALM MART LAGOS NG", 36.0, 730.0, 8.0, false),
+            heading,
+        ];
+        let kept = super::without_oblique_watermarks(segments);
+        assert_eq!(kept.len(), 3);
+        let mut untagged = kept;
+        untagged[2].assigned_role = None;
+        assert_eq!(super::without_oblique_watermarks(untagged).len(), 2);
+    }
+
+    #[test]
+    fn a_large_upright_heading_beside_a_diagonal_watermark_is_kept() {
+        let segments = vec![
+            seg("Statement of account for the month", 36.0, 766.0, 16.0, true),
+            seg("ATM WDL 62144121 CARD PAYMENT", 36.0, 748.0, 8.0, false),
+            seg("Closing balance carried forward", 36.0, 730.0, 8.0, false),
+            rotated(seg("SPECIMEN", 64.0, 187.0, 30.0, false), 45.0),
+        ];
+        let kept: Vec<String> = super::without_oblique_watermarks(segments)
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "Statement of account for the month",
+                "ATM WDL 62144121 CARD PAYMENT",
+                "Closing balance carried forward"
+            ]
+        );
+    }
+
+    #[test]
+    fn large_diagonal_text_over_upright_body_is_dropped_as_a_watermark() {
+        let segments = vec![
+            seg("Narration", 36.0, 766.0, 8.0, true),
+            seg("ATM WDL 62144121", 36.0, 748.0, 8.0, false),
+            seg("35,789.00", 346.0, 748.0, 8.0, false),
+            seg("CARD PAYMENT PALM MART LAGOS NG", 36.0, 730.0, 8.0, false),
+            rotated(
+                seg("SYNTHETIC - NOT A REAL BANK STATEMENT", 64.0, 187.0, 30.0, true),
+                45.0,
+            ),
+        ];
+        let kept: Vec<String> = super::without_oblique_watermarks(segments)
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "Narration",
+                "ATM WDL 62144121",
+                "35,789.00",
+                "CARD PAYMENT PALM MART LAGOS NG"
+            ]
+        );
+    }
+
+    #[test]
+    fn oblique_body_text_beside_a_small_upright_folio_is_kept() {
+        let segments = vec![
+            seg("Page 3", 300.0, 20.0, 7.0, false),
+            rotated(seg("Grand opening of the north wing", 80.0, 300.0, 14.0, true), 30.0),
+            rotated(seg("Doors open at nine on Saturday", 80.0, 270.0, 14.0, false), 30.0),
+        ];
+        assert_eq!(super::without_oblique_watermarks(segments).len(), 3);
+    }
+
+    /// The rotated body text counts towards the page's oblique text though it is smaller than a
+    /// watermark: with it, the page is oblique, and its larger title is no watermark.
+    #[test]
+    fn rotated_page_keeps_its_title_set_larger_than_the_upright_folio() {
+        let segments = vec![
+            seg("Page 3 of 12", 300.0, 20.0, 7.0, false),
+            rotated(seg("SALE", 80.0, 330.0, 14.0, true), 30.0),
+            rotated(
+                seg("Everything in the store at half price", 80.0, 300.0, 10.0, false),
+                30.0,
+            ),
+        ];
+        assert_eq!(super::without_oblique_watermarks(segments).len(), 3);
+    }
+
+    #[test]
+    fn quarter_turned_skewed_and_body_size_diagonal_text_is_kept() {
+        let segments = vec![
+            seg("Body line", 36.0, 700.0, 10.0, false),
+            rotated(seg("Sideways table cell", 500.0, 300.0, 10.0, false), 90.0),
+            rotated(seg("Upside down", 300.0, 100.0, 10.0, false), 270.0),
+            rotated(seg("Skewed scan line", 36.0, 650.0, 10.0, false), 2.0),
+            rotated(seg("Diagonal column label", 200.0, 600.0, 10.0, false), 45.0),
+        ];
+        let kept = super::without_oblique_watermarks(segments.clone());
+        assert_eq!(kept.len(), segments.len());
+    }
+
+    /// The watermark gate sits at 1.5 times the body size, at 10 degrees from every quarter turn, and
+    /// at equal oblique and upright characters.
+    #[test]
+    fn watermark_gate_holds_at_its_ratio_angle_and_character_boundaries() {
+        let body = || {
+            vec![
+                seg("Narration of the statement", 36.0, 766.0, 8.0, false),
+                seg("Closing balance carried", 36.0, 748.0, 8.0, false),
+            ]
+        };
+        let kept = |mark: SegmentData| {
+            let mut segments = body();
+            segments.push(mark);
+            super::without_oblique_watermarks(segments).len()
+        };
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 11.9, false), 45.0)), 3);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 12.0, false), 45.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 9.0)), 3);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 10.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 80.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 81.0)), 3);
+
+        let upright = ["abcde", "fghij"];
+        let page = |oblique_text: &str| {
+            let mut segments: Vec<SegmentData> =
+                upright.iter().map(|text| seg(text, 36.0, 700.0, 8.0, false)).collect();
+            segments.push(rotated(seg(oblique_text, 64.0, 187.0, 30.0, false), 45.0));
+            super::without_oblique_watermarks(segments).len()
+        };
+        assert_eq!(
+            page("abcdefghij"),
+            3,
+            "as many oblique characters as upright keeps the page"
+        );
+        assert_eq!(
+            page("abcdefghi"),
+            2,
+            "fewer oblique characters than upright drops the watermark"
+        );
+    }
+
+    /// The text hierarchy's span path drops an untagged diagonal watermark, and keeps it when the
+    /// content filter includes watermarks.
+    #[test]
+    fn final_spans_drop_an_untagged_diagonal_watermark_unless_watermarks_are_kept() {
+        let spans = || {
+            let mut watermark = text_span("SYNTHETIC - NOT A REAL BANK STATEMENT", 64.0, 187.0, 600.0);
+            watermark.font_size = 30.0;
+            watermark.rotation_degrees = 45.0;
+            let body = |text: &str, y: f32| {
+                let mut span = text_span(text, 36.0, y, 140.0);
+                span.font_size = 8.0;
+                span
+            };
+            vec![
+                body("Narration", 766.0),
+                body("ATM WDL 62144121", 748.0),
+                body("CARD PAYMENT PALM MART LAGOS NG", 730.0),
+                watermark,
+            ]
+        };
+        let texts = |artifacts: ArtifactRetention| -> Vec<String> {
+            super::project_final_spans(
+                spans(),
+                &std::collections::HashMap::new(),
+                artifacts,
+                super::ScriptGeometry::Flatten,
+            )
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect()
+        };
+
+        assert_eq!(
+            texts(ArtifactRetention::default()),
+            ["Narration", "ATM WDL 62144121", "CARD PAYMENT PALM MART LAGOS NG"]
+        );
+        let keep = ArtifactRetention::from_content_filter(Some(&crate::core::config::ContentFilterConfig {
+            include_watermarks: true,
+            ..Default::default()
+        }));
+        assert_eq!(texts(keep).len(), 4);
+    }
+
+    #[test]
+    fn page_of_only_oblique_text_keeps_it() {
+        let segments = vec![rotated(seg("Rotated poster title", 100.0, 100.0, 30.0, true), 30.0)];
+        assert_eq!(super::without_oblique_watermarks(segments).len(), 1);
     }
 
     fn seg(text: &str, x: f32, y: f32, font_size: f32, is_bold: bool) -> SegmentData {

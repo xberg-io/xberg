@@ -1,5 +1,5 @@
 use crate::core::config::OcrConfig;
-use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
 
@@ -42,25 +42,26 @@ impl OcrBackend for Observer {
     fn supported_languages_for(&self, config: &OcrConfig) -> Vec<String> {
         self.backend.supported_languages_for(config)
     }
-    fn supports_table_detection(&self) -> bool {
-        self.backend.supports_table_detection()
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            table_detection: self.backend.capabilities().table_detection,
+            confidence_semantics: self.backend.capabilities().confidence_semantics,
+            page_orientation_handling: self.backend.capabilities().page_orientation_handling,
+            ..Default::default()
+        }
     }
     fn probe(&self, config: &OcrConfig) -> crate::doctor::DoctorCheck {
         self.backend.probe(config)
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        self.backend.confidence_semantics()
-    }
-    fn page_orientation_handling(&self) -> PageOrientationHandling {
-        self.backend.page_orientation_handling()
-    }
+
     async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-        self.process_image_owned(Arc::new(bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(bytes), config)
+            .await
     }
     async fn process_image_file(&self, path: &std::path::Path, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.backend.process_image_file(path, config).await
     }
-    async fn process_image_owned(&self, bytes: Arc<Vec<u8>>, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+    async fn process_image_owned(&self, bytes: bytes::Bytes, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         let input_sha = super::fixture::sha(&bytes);
         let input_len = bytes.len();
         let result = self.backend.process_image_owned(bytes, config).await;

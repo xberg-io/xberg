@@ -109,3 +109,5 @@ pub use tesseract_wasm_backend::TesseractWasmBackend;
 pub use types::{BatchItemResult, ExtractionResult, PSMMode, Table, TesseractConfig};
 #[cfg(feature = "ocr")]
 pub use utils::compute_hash;
+#[cfg(feature = "ocr")]
+pub use validation::validate_language_code;

@@ -101,19 +101,21 @@ impl OcrBackend for FixedBackend {
         OcrBackendType::Custom
     }
 
-    fn supports_table_detection(&self) -> bool {
-        true
-    }
-
-    fn emits_structured_markdown(&self) -> bool {
-        matches!(
-            self.payload,
-            Payload::MarkdownAndTable
-                | Payload::MarkdownTableOnly
-                | Payload::MarkdownWithTrailingProse
-                | Payload::MarkdownWithUnmatchedTable
-                | Payload::MarkdownWithEmptyTableMarkdown
-        )
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            table_detection: true,
+            emits_structured_markdown: {
+                matches!(
+                    self.payload,
+                    Payload::MarkdownAndTable
+                        | Payload::MarkdownTableOnly
+                        | Payload::MarkdownWithTrailingProse
+                        | Payload::MarkdownWithUnmatchedTable
+                        | Payload::MarkdownWithEmptyTableMarkdown
+                )
+            },
+            ..Default::default()
+        }
     }
 }
 

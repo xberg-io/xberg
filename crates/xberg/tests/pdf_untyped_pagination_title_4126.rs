@@ -25,7 +25,7 @@ fn page_markdown(stem: &str) -> Option<String> {
         return None;
     }
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()

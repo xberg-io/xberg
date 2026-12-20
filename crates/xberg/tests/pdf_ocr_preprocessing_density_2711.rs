@@ -39,7 +39,7 @@ async fn read(
     );
     std::fs::write(models.path().join("eng.traineddata"), model).unwrap();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         images,
         pdf_options: Some(PdfConfig {

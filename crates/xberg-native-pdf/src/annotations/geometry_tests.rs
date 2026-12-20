@@ -392,3 +392,332 @@ fn appended_polygon_passes_an_external_structural_check_when_available() {
         }
     }
 }
+
+/// Two empty pages; the first already holds one annotation.
+fn two_page_document() -> Vec<u8> {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>"),
+        (4, "<< /Type /Page /Parent 2 0 R >>"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    finish_pdf(pdf, offsets)
+}
+
+fn labelled_triangle(label: &str) -> PolygonAnnotation {
+    let mut annotation = PolygonAnnotation::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
+    annotation.contents = Some(label.to_string());
+    annotation
+}
+
+fn contents_by_page(bytes: Vec<u8>) -> Vec<Vec<String>> {
+    let document = PdfDocument::from_bytes(bytes).expect("the document opens");
+    (0..2)
+        .map(|page| {
+            document
+                .get_annotations(page)
+                .expect("annotations are read")
+                .into_iter()
+                .filter_map(|annotation| annotation.contents)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn several_annotations_are_appended_in_one_incremental_section() {
+    let source = two_page_document();
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let (first, second, third) = (
+        labelled_triangle("first"),
+        labelled_triangle("second"),
+        labelled_triangle("third"),
+    );
+    let written = document
+        .append_polygon_annotations(&[(1, &first), (0, &second), (1, &third)])
+        .expect("the annotations are appended");
+
+    assert!(written.starts_with(&source));
+    let sections = |bytes: &[u8]| bytes.windows(9).filter(|window| *window == b"startxref").count();
+    assert_eq!(sections(&written), sections(&source) + 1);
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert_eq!(appended.matches(" obj\n").count(), 5, "three annotations and two pages");
+    assert!(appended.contains("/Size 9"), "{appended}");
+    assert_eq!(
+        contents_by_page(written),
+        [vec!["existing", "second"], vec!["first", "third"]]
+    );
+}
+
+#[test]
+fn a_batch_with_one_invalid_entry_writes_nothing() {
+    let document = PdfDocument::from_bytes(two_page_document()).expect("the document opens");
+    let valid = labelled_triangle("valid");
+    let invalid = PolygonAnnotation::new(vec![[0.0, 0.0], [1.0, 1.0]]);
+    assert!(
+        document
+            .append_polygon_annotations(&[(0, &valid), (1, &invalid)])
+            .is_err()
+    );
+    assert!(
+        document
+            .append_polygon_annotations(&[(0, &valid), (2, &valid)])
+            .is_err()
+    );
+}
+
+#[test]
+fn an_empty_batch_returns_the_source_unchanged() {
+    let source = two_page_document();
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    assert_eq!(
+        document.append_polygon_annotations(&[]).expect("nothing to add"),
+        source
+    );
+}
+
+#[test]
+fn a_stale_trailer_size_does_not_overwrite_an_existing_object() {
+    let mut source = two_page_document();
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 6")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert!(appended.contains("6 0 obj\n"), "{appended}");
+    assert!(appended.contains("/Size 7"), "{appended}");
+    assert_eq!(contents_by_page(written), [vec!["existing", "new"], vec![]]);
+}
+
+#[test]
+fn pages_sharing_an_object_number_across_generations_are_rejected() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // Generation 0 of object 3 precedes the live generation-1 body and is only found by scanning. ~keep
+    pdf.extend_from_slice(b"3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n");
+    let mut offsets = Vec::new();
+    for (id, generation, body) in [
+        (1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            0,
+            "<< /Type /Pages /Kids [3 0 R 3 1 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, 1, "<< /Type /Page /Parent 2 0 R >>"),
+    ] {
+        offsets.push((pdf.len(), generation));
+        pdf.extend_from_slice(format!("{id} {generation} obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for (offset, generation) in offsets {
+        pdf.extend_from_slice(format!("{offset:010} {generation:05} n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    let document = PdfDocument::from_bytes(pdf).expect("the document opens");
+    let annotation = labelled_triangle("new");
+
+    document
+        .append_polygon_annotations(&[(0, &annotation), (0, &annotation)])
+        .expect("one page reference takes several annotations");
+    let error = document
+        .append_polygon_annotations(&[(0, &annotation), (1, &annotation)])
+        .expect_err("the two page references cannot share one xref section");
+    assert!(error.to_string().contains("two generations"), "{error}");
+}
+
+#[test]
+fn annotation_objects_missing_from_the_xref_are_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // The array (6) and one of its entries (7) are left out of the xref and only found by scanning. ~keep
+    pdf.extend_from_slice(b"6 0 obj\n[5 0 R 7 0 R]\nendobj\n");
+    pdf.extend_from_slice(
+        b"7 0 obj\n<< /Type /Annot /Subtype /Text /Rect [0 0 1 1] /Contents (unindexed) >>\nendobj\n",
+    );
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (4, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let document = PdfDocument::from_bytes(finish_pdf(pdf, offsets)).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    assert_eq!(
+        contents_by_page(written),
+        [vec!["existing", "unindexed", "new"], vec!["existing", "unindexed"]]
+    );
+}
+
+#[test]
+fn an_indirect_annots_array_above_its_entries_is_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // The array (6) is the highest object and is missing from the xref; its only entry (5) is indexed. ~keep
+    pdf.extend_from_slice(b"6 0 obj\n[5 0 R]\nendobj\n");
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (4, "<< /Length 0 >>\nstream\n\nendstream"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let document = PdfDocument::from_bytes(finish_pdf(pdf, offsets)).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let document = PdfDocument::from_bytes(written).expect("the written document opens");
+    let contents: Vec<_> = document
+        .get_annotations(0)
+        .expect("annotations are read")
+        .into_iter()
+        .filter_map(|annotation| annotation.contents)
+        .collect();
+    assert_eq!(contents, ["existing", "new"]);
+}
+
+#[test]
+fn an_unreferenced_object_above_a_stale_trailer_size_is_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, "<< /Type /Page /Parent 2 0 R >>"),
+        (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let mut source = finish_pdf(pdf, offsets);
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 5")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert!(!appended.contains("\n4 0 obj\n"), "{appended}");
+    assert!(appended.contains("5 0 obj\n"), "{appended}");
+}
+
+#[test]
+fn a_page_content_stream_missing_from_the_xref_is_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // The content stream (4) is left out of the xref and only found by scanning; `/Size` is 4. ~keep
+    pdf.extend_from_slice(b"4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n");
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let source = finish_pdf(pdf, offsets);
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert!(!appended.contains("\n4 0 obj\n"), "{appended}");
+    assert!(appended.contains("5 0 obj\n"), "{appended}");
+}
+
+/// Builds a one-page document whose xref omits object 8 (found only by a file scan) and whose
+/// trailer `/Size` is 4. `contents` is the page's `/Contents` entry and `resources` its inline
+/// resources. ~keep
+fn document_with_unindexed_object_8(contents: &str, resources: &str, indexed_extra: &[(u32, &str)]) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    pdf.extend_from_slice(b"8 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+    let mut offsets = Vec::new();
+    let page = format!("<< /Type /Page /Parent 2 0 R {contents} {resources} >>");
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>".to_string(),
+        ),
+        (3, page),
+        (7, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string()),
+    ];
+    objects.extend(indexed_extra.iter().map(|(id, body)| (*id, (*body).to_string())));
+    for (id, body) in objects {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let mut source = finish_pdf(pdf, offsets);
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 8")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    source
+}
+
+fn appended_text(source: Vec<u8>) -> String {
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+    String::from_utf8_lossy(&written[source.len()..]).into_owned()
+}
+
+#[test]
+fn an_object_missing_from_the_xref_behind_a_nested_resource_is_not_overwritten() {
+    let source = document_with_unindexed_object_8("", "/Resources << /Font << /F1 8 0 R >> >>", &[]);
+    let appended = appended_text(source);
+    assert!(!appended.contains("\n8 0 obj\n"), "{appended}");
+    assert!(appended.contains("9 0 obj\n"), "{appended}");
+}
+
+#[test]
+fn an_object_missing_from_the_xref_behind_an_indirect_array_is_not_overwritten() {
+    let source = document_with_unindexed_object_8("/Contents 4 0 R", "", &[(4, "[8 0 R]")]);
+    let appended = appended_text(source);
+    assert!(!appended.contains("\n8 0 obj\n"), "{appended}");
+    assert!(appended.contains("9 0 obj\n"), "{appended}");
+}

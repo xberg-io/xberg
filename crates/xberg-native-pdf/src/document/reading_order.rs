@@ -262,7 +262,7 @@ impl PdfDocument {
         // Probe content stream for text-showing operators. If we can't
         // read the content stream, be conservative and say yes (let
         // extraction try). ~keep
-        match self.cached_page_content(page_index) {
+        match self.get_page_content_shared(page_index) {
             Ok(content_data) => Ok(Self::may_contain_text(&content_data)),
             Err(_) => Ok(true),
         }
@@ -1170,7 +1170,18 @@ impl PdfDocument {
     /// # }
     /// ```
     pub fn extract_spans(&self, page_index: usize) -> Result<Vec<crate::layout::TextSpan>> {
-        self.shared_page_spans(page_index).map(|cached| cached.0.clone())
+        self.shared_page_spans(page_index).map(|cached| cached.0.to_vec())
+    }
+
+    /// The page's spans as [`Self::extract_spans`] returns them, shared with the span cache instead
+    /// of copied. Repeat calls for a page return the same allocation until the caches are cleared,
+    /// so a read-only caller pays no per-span copy.
+    ///
+    /// # Errors
+    /// Returns an error when the page, fonts or content cannot be decoded.
+    pub fn extract_spans_shared(&self, page_index: usize) -> Result<std::sync::Arc<[crate::layout::TextSpan]>> {
+        self.shared_page_spans(page_index)
+            .map(|cached| std::sync::Arc::clone(&cached.0))
     }
 
     /// The page's spans as [`Self::extract_spans`] returns them, shared with the span cache instead
@@ -1187,7 +1198,7 @@ impl PdfDocument {
         }
         let (spans, mc_actualtext) = self.extract_spans_raw_with_mc_actualtext(page_index)?;
         let spans = self.postprocess_spans(page_index, spans)?;
-        let cached = std::sync::Arc::new((spans, mc_actualtext));
+        let cached = std::sync::Arc::new((std::sync::Arc::from(spans), mc_actualtext));
         self.page_spans_cache
             .lock_or_recover()
             .insert(page_index, std::sync::Arc::clone(&cached));

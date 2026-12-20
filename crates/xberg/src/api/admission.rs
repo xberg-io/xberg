@@ -270,13 +270,10 @@ mod tests {
         let handler = {
             let token = token.clone();
             axum::routing::get(move || {
-                let mut config = crate::ExtractionConfig {
-                    cancel_token: Some(token.clone()),
-                    ..Default::default()
-                };
+                let token = token.clone();
                 async move {
-                    let _cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
-                    let installed = config.cancel_token.clone().expect("token installed");
+                    let _cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+                    let installed = _cancel_on_drop.token();
                     tokio::spawn(async move {
                         while !installed.is_cancelled() {
                             tokio::time::sleep(Duration::from_millis(5)).await;

@@ -96,7 +96,7 @@ fn two_column_and_table_pdf() -> Vec<u8> {
 fn extract(pdf: &[u8], output_format: OutputFormat) -> String {
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..ExtractionConfig::default()
     };

@@ -559,7 +559,10 @@ async fn stock_read(
         None,
         |bytes| async move {
             calls.fetch_add(1, SeqCst);
-            fixture.backend.process_image_owned(bytes, config).await
+            fixture
+                .backend
+                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), config)
+                .await
         },
     )
     .await

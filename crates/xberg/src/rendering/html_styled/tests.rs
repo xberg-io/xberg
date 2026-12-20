@@ -48,6 +48,21 @@ fn heading_emits_level_classes() {
 }
 
 #[test]
+fn heading_writes_its_source_label_before_the_text() {
+    let mut element = InternalElement::text(ElementKind::Heading { level: 2 }, "Prices", 0);
+    element.set_list_item_source_label("1.1");
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        out.contains(r#"<span class="kb-list-marker">1.1</span> Prices</h2>"#),
+        "label missing: {out}"
+    );
+}
+
+#[test]
 fn wrapper_always_present() {
     let doc = InternalDocument::new("text/plain");
     let out = render(HtmlOutputConfig::default(), &doc);
@@ -213,6 +228,33 @@ fn table_emits_thead_tbody() {
     assert!(out.contains(r#"class="kb-tbody""#), "tbody missing: {out}");
     assert!(out.contains("<th"), "th missing: {out}");
     assert!(out.contains("<td"), "td missing: {out}");
+}
+
+#[test]
+fn table_cell_line_breaks_become_br_elements() {
+    use crate::types::tables::Table;
+    let mut doc = InternalDocument::new("text/plain");
+    let idx = doc.push_table(Table {
+        cells: vec![
+            vec!["Head\nline".to_string()],
+            vec!["One <1>\nTwo\r\nThree".to_string()],
+        ],
+        page_number: 1,
+        ..Default::default()
+    });
+    doc.push_element(InternalElement::text(ElementKind::Table { table_index: idx }, "", 0));
+    let out = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &doc,
+    );
+    assert!(out.contains(r#"<th class="kb-th">Head<br>line</th>"#), "{out}");
+    assert!(
+        out.contains(r#"<td class="kb-td">One &lt;1&gt;<br>Two<br>Three</td>"#),
+        "{out}"
+    );
 }
 
 fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocument {

@@ -131,6 +131,9 @@ impl<'doc> TextExtractor<'doc> {
         // Detect RTL glyph DRAW DIRECTION on the raw stream order, BEFORE the
         // reading-order sort destroys it (ISO 32000-1 §14.8.2.3.3 method 1). ~keep
         self.detect_rtl_draw_direction();
+
+        // Before the sort, the dedup and the merge, all of which read a span's baseline and size. ~keep
+        self.level_ocr_layer_rows();
         Ok(())
     }
 
@@ -242,7 +245,14 @@ impl<'doc> TextExtractor<'doc> {
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
         if !self.has_emission_filter() {
-            parse_and_execute_text_only(content_stream, |op| self.execute_operator(op))
+            let (document, resources) = (self.document, self.resources.clone());
+            let mut gs_selects_font = |dict_name: &str| {
+                document.zip(resources.as_deref()).is_some_and(|(doc, resources)| {
+                    super::operators::ext_g_state_font(doc, resources, dict_name)
+                        .is_some_and(|font| doc.get_or_load_font_for_rendering(&font.reference).is_ok())
+                })
+            };
+            parse_and_execute_text_only_with_fonts(content_stream, &mut gs_selects_font, |op| self.execute_operator(op))
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
             // filtering needs BDC/EMC. The text-only parser does not guarantee

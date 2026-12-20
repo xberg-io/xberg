@@ -1,2 +1,9 @@
 # Intended losses of the corpus word check. One line for each lost word: <path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>.
 # A line accepts that one loss and no other. A document that left the corpus uses the word `*`, the word total of the reference and 0.
+latex/latex-reader.latex	and	23	22	author markup is read like a heading: \and separates authors with a comma
+latex/latex_document.tex	and	5	4	author markup is read like a heading: \and separates authors with a comma
+latex/math/apssamp_456d02.tex	date	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
+latex/math/apssamp_456d02.tex	today	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
+latex/math/physics_7344b9.tex	texttt	1	0	title markup is read like a heading: \texttt keeps only its text
+latex/math/testmath_232f5d.tex	fn	1	0	title markup is read like a heading: the \fn macro name is no longer literal text
+latex/math/testmath_232f5d.tex	pkg	1	0	title markup is read like a heading: the \pkg macro name is no longer literal text

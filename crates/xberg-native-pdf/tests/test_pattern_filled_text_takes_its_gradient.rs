@@ -133,7 +133,7 @@ fn broken_subset_font() -> Vec<u8> {
     let mut font: Vec<u8> = Vec::new();
     font.extend(be32(0x0001_0000)); // sfnt version
     font.extend(be16(num_tables));
-    let entry_selector = 15 - num_tables.leading_zeros() as u16; // floor(log2 n)
+    let entry_selector = 15 - num_tables.leading_zeros() as u16;
     let search_range = (1u16 << entry_selector) * 16;
     font.extend(be16(search_range));
     font.extend(be16(entry_selector));

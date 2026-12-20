@@ -33,6 +33,31 @@ async fn any_other_stage_error_keeps_the_result_out_of_the_cache() {
     }
 }
 
+#[cfg(feature = "liter-llm")]
+#[tokio::test]
+async fn a_permanent_provider_rejection_still_caches_and_a_transient_one_does_not() {
+    use crate::llm::provider_failure::ProviderCallFailure;
+    use liter_llm::LiterLlmError;
+
+    let rejected = |error| XbergError::parsing_with_source("LLM request failed", ProviderCallFailure::new(error));
+    assert!(
+        publishable_after(rejected(LiterLlmError::BadRequest {
+            message: "too large".to_string(),
+            status: 413,
+            upstream: None,
+        }))
+        .await
+    );
+    assert!(
+        !publishable_after(rejected(LiterLlmError::ServerError {
+            message: "boom".to_string(),
+            status: 500,
+            upstream: None,
+        }))
+        .await
+    );
+}
+
 #[tokio::test]
 async fn a_stage_failure_ends_with_its_operation() {
     scope(async { block_publication_after_untyped_stage_failure() }).await;

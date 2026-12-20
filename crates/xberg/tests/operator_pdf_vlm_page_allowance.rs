@@ -233,7 +233,7 @@ async fn managed_whole_document_ocr_never_sends_pages_outside_the_allowance() {
     for maximum in [0, 1] {
         let server = start_provider().await;
         let result = extract(&ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config(&server, maximum)
         })
         .await;
@@ -262,7 +262,7 @@ async fn forced_ocr_keeps_native_text_when_escalation_is_refused_and_local_ocr_f
     let _local = LocalBackendGuard::register_backend(true);
     let server = start_provider().await;
     let result = extract(&ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..config(&server, 0)
     })
     .await;
@@ -282,7 +282,7 @@ async fn forced_ocr_without_a_refused_escalation_preserves_the_original_failure(
     let _local = LocalBackendGuard::register_backend(true);
     let server = start_provider().await;
     let mut extraction = config(&server, 0);
-    extraction.force_ocr = true;
+    extraction.ocr_mode = xberg::OcrMode::Force;
     let ocr = extraction.ocr.as_mut().expect("fixture OCR config");
     ocr.vlm_fallback = VlmFallbackPolicy::Disabled;
     ocr.pipeline = Some(serde_json::from_value(json!({"stages": [{"backend": LOCAL_BACKEND}]})).unwrap());
@@ -307,7 +307,7 @@ async fn managed_whole_document_ocr_sends_all_physical_pages_when_they_fit() {
     let _local = LocalBackendGuard::register();
     let server = start_provider().await;
     let result = extract(&ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..config(&server, PAGE_WIDTHS.len())
     })
     .await;
@@ -333,7 +333,7 @@ async fn managed_selected_ocr_shares_one_allowance_across_parallel_pages() {
     let _local = LocalBackendGuard::register();
     let server = start_provider().await;
     let result = extract(&ExtractionConfig {
-        force_ocr_pages: Some(vec![1, 2, 3]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1, 2, 3] },
         ..config(&server, 1)
     })
     .await;
@@ -349,7 +349,7 @@ async fn direct_and_always_vlm_keep_reading_every_page() {
     for direct in [true, false] {
         let server = start_provider().await;
         let mut extraction = config(&server, 0);
-        extraction.force_ocr = true;
+        extraction.ocr_mode = xberg::OcrMode::Force;
         let ocr = extraction.ocr.as_mut().expect("fixture OCR config");
         if direct {
             ocr.backend = "vlm".into();

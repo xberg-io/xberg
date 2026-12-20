@@ -19,8 +19,8 @@ fn noise_config(pipeline: bool, whole_document: bool, discard: bool) -> Extracti
         pipeline.quality_thresholds = thresholds;
     }
     if whole_document {
-        config.force_ocr_pages = None;
-        config.force_ocr = true;
+        config.ocr_mode = xberg::OcrMode::Auto;
+        config.ocr_mode = xberg::OcrMode::Force;
     }
     config
 }

@@ -8,16 +8,19 @@ use std::fmt::Write;
 #[cfg(feature = "chunking-tokenizers")]
 use crate::chunking::text_splitter::ChunkCapacity;
 use crate::chunking::text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
-use crate::error::Result;
+use crate::error::{Result, XbergError};
 use crate::types::{HeadingContext, PageBoundary};
+use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
 use super::builder::TokenizerBackendSizer;
-use super::builder::{build_chunk_config, build_chunks, resolve_token_counter};
+use super::builder::{
+    build_chunk_config, build_chunks, resolve_token_counter, tokenizer_failure_mark, tokenizer_failure_since,
+};
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
-use super::headings::{build_heading_map, resolve_heading_context};
+use super::headings::{HeadingAlignment, build_foreign_heading_map, build_heading_map, resolve_heading_context};
 use super::validation::validate_utf8_boundaries;
 
 /// Split text into chunks with optional page boundary tracking.
@@ -34,6 +37,13 @@ use super::validation::validate_utf8_boundaries;
 /// # Returns
 ///
 /// A ChunkingResult containing all chunks and their metadata.
+///
+/// # Errors
+///
+/// Fails if the configuration or page boundaries are invalid, and if a registered tokenizer
+/// backend reports zero tokens for non-empty text. A direct caller has no `processing_warnings`
+/// to carry that, so it gets an error instead of character counts passed off as token counts.
+/// Extraction reports the same failure as a `chunking` warning and keeps the result.
 ///
 /// # Examples
 ///
@@ -59,15 +69,48 @@ pub fn chunk_text(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result = chunk_text_lenient(text, config, page_boundaries)?;
+    match tokenizer_failure_since(mark) {
+        Some(backend) => Err(XbergError::Plugin {
+            message: "reported zero tokens for non-empty text while chunking; chunk sizes would be \
+                      character counts, not tokens"
+                .to_string(),
+            plugin_name: backend,
+        }),
+        None => Ok(result),
+    }
+}
+
+/// [`chunk_text`] that keeps a result built while a tokenizer backend failed; the caller reports
+/// the failure with [`super::report_tokenizer_failure`].
+pub(crate) fn chunk_text_lenient(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+) -> Result<ChunkingResult> {
     let resolved_config = config.resolve_preset();
     chunk_text_with_heading_source(
         text,
         &resolved_config,
         page_boundaries,
         None,
+        None,
+        HeadingScope::Page,
         &|| false,
         &Default::default(),
     )
+}
+
+/// How far a heading reaches in `heading_context`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadingScope {
+    /// Up to the end of its page, so concatenated documents do not share headings (#1289).
+    Page,
+    /// Across pages, for formats whose page breaks record a layout rather than a document
+    /// boundary, such as DOCX (#4357).
+    #[cfg(feature = "office")]
+    Document,
 }
 
 /// Chunk text with an optional separate markdown source for heading context resolution.
@@ -75,11 +118,59 @@ pub fn chunk_text(
 /// When `heading_source` is provided, it is used instead of `text` for building the
 /// heading map. This is needed when `text` is plain text (no markdown headings) but
 /// the original document had headings that were stripped during rendering.
+///
+/// `heading_source_boundaries` cut `heading_source` into the pages `page_boundaries` cut `text`
+/// into; chunk offsets are mapped into it page by page (#4452).
+///
+/// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
+/// its boundaries are the character-sizing ones and no chunk carries a token count.
 pub(crate) fn chunk_text_with_heading_source(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
+    heading_source_boundaries: Option<&[PageBoundary]>,
+    heading_scope: HeadingScope,
+    stop: &dyn Fn() -> bool,
+    memo: &super::vectors::EmbeddingMemo,
+) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result = chunk_with_configured_sizing(
+        text,
+        config,
+        page_boundaries,
+        heading_source,
+        heading_source_boundaries,
+        heading_scope,
+        stop,
+        memo,
+    )?;
+    if tokenizer_failure_since(mark).is_none() {
+        return Ok(result);
+    }
+    let by_characters = ChunkingConfig {
+        sizing: crate::core::config::ChunkSizing::Characters,
+        ..config.clone()
+    };
+    chunk_with_configured_sizing(
+        text,
+        &by_characters,
+        page_boundaries,
+        heading_source,
+        heading_source_boundaries,
+        heading_scope,
+        stop,
+        memo,
+    )
+}
+
+fn chunk_with_configured_sizing(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+    heading_source: Option<&str>,
+    heading_source_boundaries: Option<&[PageBoundary]>,
+    heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
     memo: &super::vectors::EmbeddingMemo,
 ) -> Result<ChunkingResult> {
@@ -99,20 +190,45 @@ pub(crate) fn chunk_text_with_heading_source(
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop, memo);
+        return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
-    let (text_chunks, measured_sizes) = split_text_by_sizing(text, config)?;
+    let failure_mark = tokenizer_failure_mark();
+    let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
+    // Sizes measured while the backend was failing may be character counts, so count again.
+    measured_sizes = measured_sizes.filter(|_| tokenizer_failure_since(failure_mark).is_none());
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
     if config.chunker_type == ChunkerType::Markdown {
-        let heading_map = build_heading_map(heading_source.unwrap_or(text));
+        // A heading source apart from the chunked text has its own offsets; chunks are mapped into
+        // it by page. Cut into other pages than the text, it cannot be mapped: its headings are then
+        // resolved at the chunk's plain offsets, which is approximate but keeps the heading path.
+        let mut alignment = heading_source
+            .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, heading_source_boundaries));
+        // Aligned offsets are the rendering's own, so its headings keep their line ends and are
+        // scoped by the rendering's pages; only unaligned offsets need the offset-only map.
+        let heading_map = match heading_source {
+            Some(source) if alignment.is_none() => build_foreign_heading_map(source),
+            Some(source) => build_heading_map(source),
+            None => build_heading_map(text),
+        };
         if !heading_map.is_empty() {
-            let page_index = page_boundaries.map(PageIndex::new).transpose()?;
+            let scoping_boundaries = if alignment.is_some() {
+                heading_source_boundaries
+            } else {
+                page_boundaries
+            };
+            let page_index = scoping_boundaries
+                .filter(|_| heading_scope == HeadingScope::Page)
+                .map(PageIndex::new)
+                .transpose()?;
             for chunk in &mut chunks {
-                chunk.metadata.heading_context =
-                    resolve_heading_context(chunk.metadata.byte_start, &heading_map, page_index.as_ref());
+                let offset = match alignment.as_mut() {
+                    Some(alignment) => alignment.markdown_offset(chunk.metadata.byte_start, &chunk.content),
+                    None => chunk.metadata.byte_start,
+                };
+                chunk.metadata.heading_context = resolve_heading_context(offset, &heading_map, page_index.as_ref());
                 // Reclassify now that heading context is known: heading-context-aware
                 // rules (e.g. `is_schedule`) are dead at construction time, where
                 // `build_chunks` always classifies with `heading_context = None` (#211).
@@ -126,14 +242,14 @@ pub(crate) fn chunk_text_with_heading_source(
         }
     }
 
-    let lengths_before_headers: Vec<usize> = if measured_sizes.is_some() {
-        chunks.iter().map(|chunk| chunk.content.len()).collect()
+    let mut content_changed: Vec<bool> = if measured_sizes.is_some() {
+        vec![false; chunks.len()]
     } else {
         Vec::new()
     };
 
     if config.chunker_type == ChunkerType::Markdown && config.table_chunking == TableChunkingMode::RepeatHeader {
-        inject_table_headers(&mut chunks);
+        inject_table_headers(text, &mut chunks, measured_sizes.as_mut(), &mut content_changed);
     }
 
     // Populate `token_count` from the configured tokenizer sizer, if any (#255).
@@ -146,19 +262,19 @@ pub(crate) fn chunk_text_with_heading_source(
     // whose content changed afterwards (a repeated table header) is measured again.
     if let Some(sizes) = measured_sizes {
         let mut counter = None;
-        for ((chunk, size), length_before) in chunks.iter_mut().zip(sizes).zip(lengths_before_headers) {
-            chunk.metadata.token_count = if chunk.content.len() == length_before {
+        for ((chunk, size), changed) in chunks.iter_mut().zip(sizes).zip(content_changed) {
+            chunk.metadata.token_count = if !changed {
                 Some(size)
             } else {
                 counter
                     .get_or_insert_with(|| resolve_token_counter(&config.sizing))
                     .as_ref()
-                    .map(|count| count(&chunk.content))
+                    .and_then(|count| count(&chunk.content))
             };
         }
     } else if let Some(counter) = resolve_token_counter(&config.sizing) {
         for chunk in &mut chunks {
-            chunk.metadata.token_count = Some(counter(&chunk.content));
+            chunk.metadata.token_count = counter(&chunk.content);
         }
     }
 
@@ -325,28 +441,29 @@ fn split_with_config_sized<'a, S: ChunkSizer>(
 
 /// Prepend the table header to every chunk that is a continuation of a split table.
 ///
-/// A "table header" is two consecutive lines where the first starts with `|` and
-/// the second is a separator (`|---…` or `|:--…`). A "continuation chunk" is one
-/// that starts with a `|`-prefixed line but does NOT already have a separator line
-/// within its first two lines — i.e. it is mid-table rows without a header.
+/// Table boundaries come from the Markdown parser, so a `|` outside a table (prose, code)
+/// is not a row. A chunk is a continuation when its first non-whitespace byte lies in the
+/// body of a table, whether at the start of a row or in the middle of one, and some chunk
+/// holds that table's whole header and separator. A header the splitter had to cut is
+/// never repeated. Only tables whose rows start with `|` are handled.
 ///
 /// Only called when `table_chunking == RepeatHeader` and `chunker_type == Markdown`.
-fn inject_table_headers(chunks: &mut [crate::types::Chunk]) {
-    fn extract_table_header(content: &str) -> Option<String> {
-        let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
-
-        let mut lines = content.lines();
-        let first_raw = lines.next()?;
-        let first = strip_line_terminator(first_raw);
-        if !first.starts_with('|') {
-            return None;
-        }
-        let second_raw = lines.next()?;
-        let second = strip_line_terminator(second_raw);
-        if !is_table_separator(second) {
-            return None;
-        }
-        Some(format!("{first}{line_ending}{second}{line_ending}"))
+fn inject_table_headers(
+    source_text: &str,
+    chunks: &mut Vec<crate::types::Chunk>,
+    mut measured_sizes: Option<&mut Vec<usize>>,
+    content_changed: &mut Vec<bool>,
+) {
+    struct TableSpan {
+        start: usize,
+        header_end: usize,
+        body_start: usize,
+        rows_end: usize,
+        header: String,
+        /// Whether a chunk seen so far holds the whole header and separator.
+        header_emitted: bool,
+        /// Index and first page of a chunk that holds nothing but this header and separator.
+        header_only_chunk: Option<(usize, Option<u32>)>,
     }
 
     fn strip_line_terminator(line: &str) -> &str {
@@ -355,58 +472,113 @@ fn inject_table_headers(chunks: &mut [crate::types::Chunk]) {
             .unwrap_or(line)
     }
 
-    fn is_table_separator(line: &str) -> bool {
-        if !line.starts_with('|') {
-            return false;
-        }
-        let cells: Vec<&str> = line.split('|').filter(|c| !c.is_empty()).collect();
-        if cells.is_empty() {
-            return false;
-        }
-        cells.iter().all(|cell| is_separator_cell(cell))
-    }
-
-    fn is_separator_cell(cell: &str) -> bool {
-        let s = cell.trim_matches(|c: char| c == ' ' || c == '\t');
-        let s = s.strip_prefix(':').unwrap_or(s);
-        if !s.starts_with('-') {
-            return false;
-        }
-        let after_dashes = s.trim_start_matches('-');
-        let dash_count = s.len() - after_dashes.len();
-        if dash_count < 2 {
-            return false;
-        }
-        matches!(after_dashes, "" | ":")
-    }
-
-    fn is_table_continuation(content: &str) -> bool {
-        let trimmed = content.trim_start();
-        if !trimmed.starts_with('|') {
-            return false;
-        }
-        let mut lines = trimmed.lines();
-        let first = lines.next().unwrap_or("").trim();
-        if !first.starts_with('|') {
-            return false;
-        }
-        let second = lines.next().unwrap_or("").trim();
-        !is_table_separator(second)
-    }
-
-    let mut last_header: Option<String> = None;
-
-    for chunk in chunks.iter_mut() {
-        let content = &chunk.content;
-
-        if let Some(header) = extract_table_header(content) {
-            last_header = Some(header);
-        } else if is_table_continuation(content) {
-            if let Some(ref header) = last_header {
-                chunk.content = format!("{header}{}", chunk.content);
+    fn table_spans(source_text: &str) -> Vec<TableSpan> {
+        let mut spans = Vec::new();
+        for (event, range) in Parser::new_ext(source_text, Options::ENABLE_TABLES).into_offset_iter() {
+            if !matches!(event, Event::Start(Tag::Table(_))) {
+                continue;
             }
-        } else {
-            last_header = None;
+            let line_start = source_text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let mut lines = source_text[line_start..range.end].split_inclusive('\n');
+            let (Some(first), Some(second)) = (lines.next(), lines.next()) else {
+                continue;
+            };
+            // A table may be indented by up to three spaces, and a trimmed chunk starts at the pipe.
+            let indent = first.len() - first.trim_start_matches(' ').len();
+            let start = line_start + indent;
+            if !first[indent..].starts_with('|') {
+                continue;
+            }
+            let line_ending = if first.ends_with("\r\n") { "\r\n" } else { "\n" };
+            let separator = strip_line_terminator(second).trim_end();
+            let body_start = line_start + first.len() + second.len();
+            // GFM reads a line without pipes directly below a table as one more row.
+            // It is prose for the purpose of header repetition.
+            let rows: usize = lines
+                .take_while(|line| line.trim_start().starts_with('|'))
+                .map(str::len)
+                .sum();
+            spans.push(TableSpan {
+                start,
+                header_end: line_start + first.len() + separator.len(),
+                body_start,
+                rows_end: body_start + rows,
+                header: format!(
+                    "{}{line_ending}{separator}{line_ending}",
+                    strip_line_terminator(&first[indent..])
+                ),
+                header_emitted: false,
+                header_only_chunk: None,
+            });
+        }
+        spans
+    }
+
+    let mut tables = table_spans(source_text);
+    let mut current = 0;
+    let mut drop_indices: Vec<usize> = Vec::new();
+
+    for (idx, chunk) in chunks.iter_mut().enumerate() {
+        let byte_start = chunk.metadata.byte_start;
+        let byte_end = chunk.metadata.byte_end;
+        let rest = source_text.get(byte_start..).unwrap_or_default();
+        let content_start = byte_start + rest.len() - rest.trim_start().len();
+
+        // Chunks are ordered by `byte_start`, so tables that ended before this one never return.
+        while tables.get(current).is_some_and(|table| table.rows_end <= content_start) {
+            current += 1;
+        }
+
+        if let Some(table) = tables.get_mut(current)
+            && table.header_emitted
+            && table.start < content_start
+            && table.body_start < byte_end
+        {
+            // A chunk that begins on the separator line has no column names and no rows of its own there.
+            let rows = if content_start < table.body_start {
+                &source_text[table.body_start..byte_end]
+            } else {
+                chunk.content.as_str()
+            };
+            chunk.content = format!("{}{}", table.header, rows);
+            if let Some(changed) = content_changed.get_mut(idx) {
+                *changed = true;
+            }
+            if let Some((dropped, dropped_first_page)) = table.header_only_chunk.take() {
+                drop_indices.push(dropped);
+                // The continuation now carries the dropped chunk's header, so it starts on that page.
+                chunk.metadata.first_page = [chunk.metadata.first_page, dropped_first_page]
+                    .into_iter()
+                    .flatten()
+                    .min();
+            }
+        }
+
+        for table in tables[current..].iter_mut().take_while(|table| table.start < byte_end) {
+            if byte_start <= table.start && table.header_end <= byte_end {
+                table.header_emitted = true;
+                table.header_only_chunk = (content_start == table.start && byte_end <= table.body_start)
+                    .then_some((idx, chunk.metadata.first_page));
+            }
+        }
+    }
+
+    if !drop_indices.is_empty() {
+        for &idx in drop_indices.iter().rev() {
+            chunks.remove(idx);
+            if let Some(sizes) = measured_sizes.as_deref_mut()
+                && idx < sizes.len()
+            {
+                sizes.remove(idx);
+            }
+            if idx < content_changed.len() {
+                content_changed.remove(idx);
+            }
+        }
+        let total = chunks.len();
+        for (idx, chunk) in chunks.iter_mut().enumerate() {
+            chunk.metadata.chunk_index = idx;
+            chunk.metadata.total_chunks = total;
         }
     }
 }

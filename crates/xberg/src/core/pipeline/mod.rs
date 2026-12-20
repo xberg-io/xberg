@@ -639,6 +639,17 @@ fn config_without_chunk_vectors_after_time_limit(
     Some((trimmed, dropped))
 }
 
+/// Error for a configured redaction that no post-processor will apply; failing closed keeps
+/// unredacted text from being returned as if it had been redacted.
+#[cfg(feature = "redaction")]
+fn redaction_will_not_run_error() -> crate::XbergError {
+    crate::XbergError::validation(
+        "redaction is configured but the redaction post-processor will not run \
+         (post-processing disabled, `redaction` excluded by the postprocessor config, or the \
+         processor is unregistered); leave `redaction` unset to turn redaction off",
+    )
+}
+
 async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
@@ -695,6 +706,7 @@ async fn run_pipeline_impl(
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -843,6 +855,22 @@ async fn run_pipeline_impl(
         None
     };
 
+    // Runs before any processor: execution turns a non-plugin error from a processor into a
+    // warning, which would let the original text through.
+    #[cfg(feature = "redaction")]
+    if config.redaction.is_some() {
+        let redaction_runs = execution::should_processor_run(&pp_config, "redaction")
+            && processor_stages.as_ref().is_some_and(|snapshot| {
+                [&snapshot.early, &snapshot.middle, &snapshot.late]
+                    .into_iter()
+                    .flat_map(|stage| stage.iter())
+                    .any(|processor| crate::plugins::Plugin::name(processor.as_ref()) == "redaction")
+            });
+        if !redaction_runs {
+            return Err(redaction_will_not_run_error());
+        }
+    }
+
     let include_structure = config.include_document_structure;
     let mut captioning_carry_over = CaptioningCarryOver::default();
     if let Some(snapshot) = &processor_stages {
@@ -925,6 +953,9 @@ async fn run_pipeline_impl(
     #[cfg(not(feature = "redaction"))]
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
     result.internal_document = doc_for_elements;
     captioning_carry_over.apply(&mut result);
 
@@ -1216,6 +1247,11 @@ fn chunk_readers_active(
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
+    // This path runs no post-processors, so configured redaction can never be applied.
+    #[cfg(feature = "redaction")]
+    if config.redaction.is_some() {
+        return Err(redaction_will_not_run_error());
+    }
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
     crate::rendering::table_math::follow_markdown_escaping(&mut doc);
@@ -1223,6 +1259,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -1290,6 +1327,9 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     let include_structure = config.include_document_structure;
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
 
     // GH#1703: mirror `run_pipeline` -- rendering above has consumed the OCR text, so the bytes
     // read only for embedded-image OCR (GH#1662) go unless the caller asked for images. ~keep
@@ -1744,57 +1784,8 @@ enum PagePictureText {
     /// JSON leaves out the text of a picture that has an image element.
     AnchoredOnly,
     /// None: the renderer's output does not keep the text of a paragraph (`dot`, a registered
-    /// renderer that writes something else).
+    /// renderer that declares so).
     None,
-}
-
-/// A word no document has. Rendered inside a paragraph, it tells whether a renderer's output
-/// keeps the text of a paragraph.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-const PARAGRAPH_TEXT_PROBE: &str = "xbergparagraphprobe";
-
-/// A word no document has. As the OCR text of a picture with an image element, it tells whether
-/// a renderer's output keeps the text of such a picture.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-const PICTURE_TEXT_PROBE: &str = "xbergpictureprobe";
-
-/// What the output of a renderer keeps of a document, found by rendering a probe document.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-struct RendererKeeps {
-    paragraph_text: bool,
-    picture_text: bool,
-}
-
-/// What the output of the renderer `name` keeps, found by rendering a document of one paragraph
-/// and one picture with OCR text: what a renderer writes is not known from its name or from its
-/// being registered, since a registered renderer that keeps the default `render_result` returns
-/// the plain rendering, the built-in `djot` renderer writes paragraphs and a renderer may write
-/// paragraphs and leave out the text of a picture. A renderer that fails on the probe is taken to
-/// keep both, as every format did before (#4231).
-#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn renderer_keeps(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> RendererKeeps {
-    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-
-    let mut probe = InternalDocument::new("probe");
-    probe.push_element(InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0));
-    probe.push_element(InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0));
-    probe.images = vec![crate::types::ExtractedImage {
-        ocr_result: Some(Box::new(crate::types::ExtractedDocument {
-            content: PICTURE_TEXT_PROBE.to_string(),
-            ..Default::default()
-        })),
-        ..Default::default()
-    }];
-    match registry.render(name, &probe) {
-        Ok(rendered) => RendererKeeps {
-            paragraph_text: rendered.contains(PARAGRAPH_TEXT_PROBE),
-            picture_text: rendered.contains(PICTURE_TEXT_PROBE),
-        },
-        Err(_) => RendererKeeps {
-            paragraph_text: true,
-            picture_text: true,
-        },
-    }
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -1806,19 +1797,14 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
         OutputFormat::Custom(name) => {
             crate::plugins::ensure_renderers_initialized();
             let registry = crate::plugins::registry::get_renderer_registry();
-            let registry = registry.read();
-            if name == "plain"
-                || registry.renders_markdown(name)
-                || registry.renders_html(name)
-                || !registry.is_registered(name)
-            {
-                return PagePictureText::Every;
-            }
-            let keeps = renderer_keeps(&registry, name);
-            match (keeps.paragraph_text, keeps.picture_text) {
-                (true, true) => PagePictureText::Every,
-                (true, false) => PagePictureText::AnchoredOnly,
-                (false, _) => PagePictureText::None,
+            // A name with no renderer gets the plain rendering, which the default describes.
+            let keeps = registry.read().capabilities(name).unwrap_or_default();
+            if keeps.page_content || (keeps.paragraph_text && keeps.picture_text) {
+                PagePictureText::Every
+            } else if keeps.paragraph_text {
+                PagePictureText::AnchoredOnly
+            } else {
+                PagePictureText::None
             }
         }
         _ => PagePictureText::Every,
@@ -1989,6 +1975,25 @@ fn fold_embedded_image_ocr_text_with_gap(
         }
         true
     });
+}
+
+/// With `PdfConfig::annotations_in_content` off, move the annotations out of `doc` so that no
+/// rendering of it lists them. The caller puts them back on the derived result.
+fn take_unlisted_annotations(
+    doc: &mut InternalDocument,
+    config: &ExtractionConfig,
+) -> Option<Vec<crate::types::annotations::PdfAnnotation>> {
+    #[cfg(feature = "pdf")]
+    let unlisted = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| !options.annotations_in_content);
+    #[cfg(not(feature = "pdf"))]
+    let unlisted = {
+        let _ = config;
+        false
+    };
+    if unlisted { doc.annotations.take() } else { None }
 }
 
 /// How the OCR text of a picture is rendered: `(ocr_text_only, append_ocr_text)`.
@@ -2290,6 +2295,24 @@ fn table_is_nfc(table: &crate::types::Table) -> bool {
 #[cfg(feature = "quality")]
 fn nfc_table(table: &mut crate::types::Table) {
     nfc_in_place(&mut table.markdown);
+    let crate::types::Table {
+        cells,
+        cell_annotations,
+        ..
+    } = table;
+    for in_cell in cell_annotations.chunk_by_mut(|left, right| (left.row, left.col) == (right.row, right.col)) {
+        let Some(cell) = in_cell
+            .first()
+            .and_then(|record| cells.get_mut(record.row as usize)?.get_mut(record.col as usize))
+        else {
+            continue;
+        };
+        let mut annotations: Vec<_> = in_cell.iter().map(|record| record.annotation.clone()).collect();
+        nfc_annotated_text(cell, &mut annotations);
+        for (record, annotation) in in_cell.iter_mut().zip(annotations) {
+            record.annotation = annotation;
+        }
+    }
     for cell in table
         .cells
         .iter_mut()
@@ -2727,6 +2750,21 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
         );
     }
 
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn configured_redaction_fails_closed_on_sync_pipeline() {
+        let mut doc = InternalDocument::new("pptx");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "secret@example.com", 0));
+        let config = ExtractionConfig {
+            redaction: Some(Default::default()),
+            ..Default::default()
+        };
+
+        let err = run_pipeline_sync(doc, &config).unwrap_err();
+
+        assert!(matches!(err, crate::XbergError::Validation { .. }), "got: {err:?}");
+    }
+
     #[test]
     fn append_ocr_text_appends_after_embedded_image_markdown_on_sync_pipeline() {
         let mut doc = InternalDocument::new("pptx");
@@ -2802,6 +2840,48 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             "append_ocr_text=false must not inject OCR text, got: {:?}",
             result.content
         );
+    }
+}
+
+#[cfg(all(test, feature = "pdf", not(feature = "tokio-runtime")))]
+mod issue_4350_sync_pipeline_annotation_tests {
+    use super::*;
+    use crate::core::config::PdfConfig;
+    use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
+    use crate::types::internal::{ElementKind, InternalElement};
+
+    #[test]
+    fn annotations_in_content_false_keeps_them_out_of_content_on_sync_pipeline() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body text.", 0));
+        doc.annotations = Some(vec![PdfAnnotation {
+            annotation_type: PdfAnnotationType::Text,
+            content: Some("Margin note".to_string()),
+            author: None,
+            page_number: 1,
+            bounding_box: None,
+            modified: None,
+            color: None,
+            subject: None,
+            quad_points: None,
+            marked_text: None,
+            vertices: None,
+            ink_list: None,
+            measure: None,
+        }]);
+        let config = ExtractionConfig {
+            pdf_options: Some(PdfConfig {
+                annotations_in_content: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let result = run_pipeline_sync(doc, &config).unwrap();
+
+        assert!(!result.content.contains("Margin note"), "content: {:?}", result.content);
+        let annotations = result.annotations.expect("annotations must still be returned");
+        assert_eq!(annotations[0].content.as_deref(), Some("Margin note"));
     }
 }
 

@@ -4,7 +4,7 @@ use std::io::Write;
 
 use flate2::{Compression, write::ZlibEncoder};
 use lopdf::{Document, Object, Stream, dictionary};
-use xberg::core::config::{ExtractInput, ExtractionConfig, ImageExtractionConfig, OcrStrategy};
+use xberg::core::config::{ExtractInput, ExtractionConfig, ImageExtractionConfig};
 
 const WIDTH: usize = 101;
 const HEIGHT: usize = 100;
@@ -61,7 +61,7 @@ async fn scanned_pages_exports_packed_rgb_from_an_indirect_predictor() {
     let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3).map(|index| (index * 29 + 17) as u8).collect();
     let input = ExtractInput::from_bytes(scanned_rgb_pdf(&samples), "application/pdf", None);
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.5 },
+        ocr_mode: xberg::OcrMode::ScannedPages { min_confidence: 0.5 },
         images: Some(ImageExtractionConfig {
             extract_images: true,
             run_ocr_on_images: false,

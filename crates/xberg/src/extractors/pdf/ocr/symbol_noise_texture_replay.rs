@@ -23,7 +23,9 @@ async fn read_with_selected_page(
 ) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: selected_page.map(|page| vec![page]),
+        ocr_mode: selected_page.map_or(crate::OcrMode::Auto, |page| crate::OcrMode::ForcePages {
+            pages: vec![page],
+        }),
         output_format: format,
         pages: Some(PageConfig {
             extract_pages: true,
