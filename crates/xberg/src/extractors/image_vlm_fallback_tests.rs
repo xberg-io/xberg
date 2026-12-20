@@ -147,7 +147,10 @@ impl Drop for VlmBackendGuard {
     }
 }
 
-fn install_mock_vlm() -> (VlmBackendGuard, Arc<AtomicUsize>, Arc<Mutex<Vec<Option<String>>>>) {
+type VlmCalls = Arc<AtomicUsize>;
+type SeenVlmConfigs = Arc<Mutex<Vec<Option<String>>>>;
+
+fn install_mock_vlm() -> (VlmBackendGuard, VlmCalls, SeenVlmConfigs) {
     let _ = crate::plugins::unregister_ocr_backend("vlm");
     let calls = Arc::new(AtomicUsize::new(0));
     let seen_vlm_configs = Arc::new(Mutex::new(Vec::new()));

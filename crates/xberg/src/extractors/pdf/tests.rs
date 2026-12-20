@@ -1133,9 +1133,11 @@ fn image_omitted_pages_are_withheld_from_native_layout_readers() {
     let inputs = || {
         (
             Some(
-                std::iter::repeat_with(|| std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3]))))
-                    .take(2)
-                    .collect::<Vec<_>>(),
+                std::iter::repeat_with(|| {
+                    std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])))
+                })
+                .take(2)
+                .collect::<Vec<_>>(),
             ),
             Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
             None,
@@ -10905,21 +10907,21 @@ mod native_text_stop_tests {
     }
 
     fn extract_native_bytes(content: Vec<u8>, config: ExtractionConfig) -> NativeBlockingOutput {
-        extract_native_blocking(
-            content.into(),
+        extract_native_blocking(NativeBlockingInput {
+            content: content.into(),
             config,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_images: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_results: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_hints: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_acceleration_override: None,
             #[cfg(feature = "layout-detection")]
-            None,
-            None,
-        )
+            region_text_layout: None,
+            preopened_native: None,
+        })
         .expect("the native extraction must succeed")
     }
 
