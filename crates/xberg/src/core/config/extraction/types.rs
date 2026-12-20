@@ -575,7 +575,8 @@ impl UrlExtractionConfig {
 }
 
 /// Image extraction configuration.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "super::wire::ImageExtractionConfigWire")]
 pub struct ImageExtractionConfig {
     /// Extract images from documents
     #[serde(default = "default_true")]

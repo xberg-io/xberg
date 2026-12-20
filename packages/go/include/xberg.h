@@ -16340,6 +16340,22 @@ double xberg_image_dpi_horizontal(XBERGAlefHandle handle);
 double xberg_image_dpi_vertical(XBERGAlefHandle handle);
 
 /**
+ * Create a `ImageExtractionConfig` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_image_extraction_config_free`.
+ */
+XBERGAlefHandle xberg_image_extraction_config_from_json(const char *json);
+
+/**
+ * Serialize a `ImageExtractionConfig` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_image_extraction_config_to_json(XBERGAlefHandle handle);
+
+/**
  * Free a `ImageExtractionConfig` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
