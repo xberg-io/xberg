@@ -428,6 +428,12 @@ impl super::PageRenderer {
             .fetch_add(snapshot.byte_len(), std::sync::atomic::Ordering::Relaxed);
         snapshot
     }
+
+    #[cfg(test)]
+    pub(super) fn charge_sidecar_snapshot(&self, bytes: usize) {
+        self.sidecar_snapshot_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 #[cfg(test)]

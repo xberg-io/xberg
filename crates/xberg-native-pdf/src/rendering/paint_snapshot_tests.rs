@@ -1089,15 +1089,21 @@ fn sidecar_group_document(
     document_from_objects(&objects)
 }
 
-/// The rendered pixels and both sidecar planes, with the narrowed and whole-page group snapshots.
-fn render_sidecar_both(doc: &PdfDocument) -> [(Vec<u8>, Vec<u8>, Vec<u8>); 2] {
+/// The rendered pixels and both sidecar planes, with the narrowed and whole-page group snapshots,
+/// and the sidecar snapshot bytes each run allocated.
+fn render_sidecar_both(doc: &PdfDocument) -> [(Vec<u8>, Vec<u8>, Vec<u8>, usize); 2] {
     let render = |full: bool| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
         renderer.force_cmyk_sidecar = true;
         renderer.full_group_snapshots = full;
         let image = renderer.render_page(doc, 0).expect("synthetic page renders");
         let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
-        (image.data, sidecar.cmyk().to_vec(), sidecar.spot_state().to_vec())
+        (
+            image.data,
+            sidecar.cmyk().to_vec(),
+            sidecar.spot_state().to_vec(),
+            renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed),
+        )
     };
     [render(false), render(true)]
 }
@@ -1111,15 +1117,25 @@ fn a_sidecar_group_snapshot_copies_only_its_rectangle_of_each_plane() {
         right: 11,
         bottom: 9,
     };
+    let before_sidecar = renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed);
     let snapshot = super::super::super::group_compositing::GroupSidecar::capture(&renderer, Some(rect))
         .expect("the renderer has a sidecar");
+    assert_eq!(
+        renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed) - before_sidecar,
+        8 * 4 * 4 + 8 * 4 * 2
+    );
     let (spots, cmyk) = snapshot.into_snapshots();
     assert_eq!(cmyk.byte_len(), 8 * 4 * 4);
     assert_eq!(spots.byte_len(), 8 * 4 * 2);
 
     renderer.full_group_snapshots = true;
+    let before_full = renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed);
     let snapshot = super::super::super::group_compositing::GroupSidecar::capture(&renderer, Some(rect))
         .expect("the renderer has a sidecar");
+    assert_eq!(
+        renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed) - before_full,
+        SIZE as usize * SIZE as usize * 4 + SIZE as usize * SIZE as usize * 2
+    );
     let (spots, cmyk) = snapshot.into_snapshots();
     assert_eq!(cmyk.byte_len(), SIZE as usize * SIZE as usize * 4);
     assert_eq!(spots.byte_len(), SIZE as usize * SIZE as usize * 2);
@@ -1151,6 +1167,12 @@ fn sidecar_groups_render_the_same_planes_as_whole_page_snapshots() {
                 assert_eq!(narrowed.0, full.0, "{case}: rendered pixels differ");
                 assert_eq!(narrowed.1, full.1, "{case}: process planes differ");
                 assert_eq!(narrowed.2, full.2, "{case}: spot planes differ");
+                assert!(
+                    narrowed.3 > 0 && narrowed.3 < full.3,
+                    "{case}: sidecar snapshots must stay bounded ({} of {} bytes)",
+                    narrowed.3,
+                    full.3
+                );
             }
         }
     }

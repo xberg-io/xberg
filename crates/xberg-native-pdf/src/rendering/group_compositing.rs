@@ -32,10 +32,11 @@ impl GroupSidecar {
         let sidecar = renderer.cmyk_sidecar.as_ref()?;
         let dims = sidecar.dims();
         let bounds = renderer.snapshot_bounds(dims.0, dims.1, bounds);
-        Some(Self {
-            cmyk: RgbaSnapshot::of(sidecar.cmyk(), dims, bounds),
-            spots: RegionSnapshot::of(sidecar.spot_state(), dims, bounds),
-        })
+        let cmyk = RgbaSnapshot::of(sidecar.cmyk(), dims, bounds);
+        let spots = RegionSnapshot::of(sidecar.spot_state(), dims, bounds);
+        #[cfg(test)]
+        renderer.charge_sidecar_snapshot(cmyk.byte_len() + spots.byte_len());
+        Some(Self { cmyk, spots })
     }
 
     /// The captured spot and process planes as the soft mask's backdrops.

@@ -454,7 +454,10 @@ impl PageRenderer {
                 let bounds = mask.rgba.bounds();
                 mask.process = self.cmyk_sidecar.as_ref().map(|sidecar| {
                     let dims = sidecar.dims();
-                    RgbaSnapshot::of(sidecar.cmyk(), dims, bounds)
+                    let snapshot = RgbaSnapshot::of(sidecar.cmyk(), dims, bounds);
+                    #[cfg(test)]
+                    self.charge_sidecar_snapshot(snapshot.byte_len());
+                    snapshot
                 });
             }
         }

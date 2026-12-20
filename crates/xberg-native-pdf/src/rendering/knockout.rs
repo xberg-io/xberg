@@ -146,11 +146,13 @@ impl KnockoutBackdrop {
         let rgba = renderer.rgba_snapshot(pixmap, bounds);
         let plane_bounds = rgba.bounds();
         let sidecar = renderer.cmyk_sidecar.as_ref();
-        Self {
-            rgba,
-            cmyk: sidecar.map(|sidecar| RgbaSnapshot::of(sidecar.cmyk(), sidecar.dims(), plane_bounds)),
-            spots: sidecar.map(|sidecar| RegionSnapshot::of(sidecar.spot_state(), sidecar.dims(), plane_bounds)),
-        }
+        let cmyk = sidecar.map(|sidecar| RgbaSnapshot::of(sidecar.cmyk(), sidecar.dims(), plane_bounds));
+        let spots = sidecar.map(|sidecar| RegionSnapshot::of(sidecar.spot_state(), sidecar.dims(), plane_bounds));
+        #[cfg(test)]
+        renderer.charge_sidecar_snapshot(
+            cmyk.as_ref().map_or(0, RgbaSnapshot::byte_len) + spots.as_ref().map_or(0, RegionSnapshot::byte_len),
+        );
+        Self { rgba, cmyk, spots }
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer, pixmap: &mut Pixmap) {
@@ -836,6 +838,26 @@ mod tests {
             assert_eq!(backdrop.rgba.byte_len(), 4 * 3 * 4);
             assert_eq!(backdrop.cmyk.as_ref().expect("process plane").byte_len(), 4 * 3 * 4);
             assert_eq!(backdrop.spots.as_ref().expect("spot planes").byte_len(), 4 * 3 * 2);
+        }
+        let narrowed = renderer
+            .sidecar_snapshot_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(narrowed, 2 * (4 * 3 * 4 + 4 * 3 * 2));
+
+        drop(group);
+        renderer
+            .sidecar_snapshot_bytes
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        renderer.full_group_snapshots = true;
+        let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
+        let full = renderer
+            .sidecar_snapshot_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(full, 2 * (8 * 6 * 4 + 8 * 6 * 2));
+        assert!(narrowed < full, "the clip bounds the knockout sidecar snapshots");
+        for backdrop in [&group.backdrop, &group.accumulator] {
+            assert_eq!(backdrop.cmyk.as_ref().expect("process plane").byte_len(), 8 * 6 * 4);
+            assert_eq!(backdrop.spots.as_ref().expect("spot planes").byte_len(), 8 * 6 * 2);
         }
     }
 

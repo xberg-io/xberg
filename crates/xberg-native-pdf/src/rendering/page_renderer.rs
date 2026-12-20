@@ -395,6 +395,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    sidecar_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     smask_form_renders: usize,
