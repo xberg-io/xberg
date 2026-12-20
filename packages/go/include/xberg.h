@@ -21448,6 +21448,10 @@ XBERGAlefHandle xberg_paddle_ocr_config_with_det_db_unclip_ratio(XBERGAlefHandle
 
 /**
  * Sets the maximum side length for detection images.
+ *
+ * `length` is clamped to `64..=4096` to bound detection memory. A value of `0`
+ * written through configuration disables downscaling in the engine; use the default
+ * or an explicit bound for large pages.
  * \param length Maximum side length in pixels
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
@@ -29264,6 +29268,30 @@ char *xberg_trocr_backend_options_cache_dir(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_trocr_backend_options_hf_revision(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_CANDLE_OCR)
+/**
+ * Get the `full_page` field from a `TrocrBackendOptions`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_trocr_backend_options_full_page(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_CANDLE_OCR)
+/**
+ * Report whether the `full_page` field on a `TrocrBackendOptions` is `Some`.
+ *
+ * `xberg_trocr_backend_options_full_page` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_trocr_backend_options_has_full_page(XBERGAlefHandle handle);
 #endif
 
 /**

@@ -29465,8 +29465,8 @@ public class TrocrBackendOptions: TrocrBackendOptionsRefMut {
     }
 }
 extension TrocrBackendOptions {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ variant: Optional<CandleTrocrVariant>, _ device: Optional<CandleDevicePreference>, _ cache_dir: Optional<GenericIntoRustString>, _ hf_revision: Optional<GenericIntoRustString>) {
-        self.init(ptr: __swift_bridge__$TrocrBackendOptions$new({ if let val = variant { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = device { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(cache_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(hf_revision) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ variant: Optional<CandleTrocrVariant>, _ device: Optional<CandleDevicePreference>, _ cache_dir: Optional<GenericIntoRustString>, _ hf_revision: Optional<GenericIntoRustString>, _ full_page: Optional<Bool>) {
+        self.init(ptr: __swift_bridge__$TrocrBackendOptions$new({ if let val = variant { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = device { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(cache_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(hf_revision) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), full_page.intoFfiRepr()))
     }
 }
 public class TrocrBackendOptionsRefMut: TrocrBackendOptionsRef {
@@ -29496,6 +29496,10 @@ extension TrocrBackendOptionsRef {
 
     public func hfRevision() -> Optional<RustString> {
         { let val = __swift_bridge__$TrocrBackendOptions$hf_revision(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func fullPage() -> Optional<Bool> {
+        __swift_bridge__$TrocrBackendOptions$full_page(ptr).intoSwiftRepr()
     }
 }
 extension TrocrBackendOptions: Vectorizable {

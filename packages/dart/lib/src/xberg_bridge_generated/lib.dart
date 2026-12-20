@@ -3130,6 +3130,9 @@ enum CandleTrocrVariant {
   largePrinted,
   baseHandwritten,
   largeHandwritten,
+
+  /// German handwriting (`fhswf/TrOCR_german_handwritten`, AFL-3.0).
+  largeHandwrittenGerman,
 }
 
 /// How a generated image caption interacts with existing alternate text.
@@ -15454,9 +15457,11 @@ class OrtSessionOptions {
   /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
   final bool cpuArena;
 
-  /// Intra-op thread count. `None` (default) uses the standard thread budget
-  /// (`min(cores, 8)` or the cgroup quota). Values below 1, negative ones included, are
-  /// raised to 1. Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+  /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+  /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
+  /// Values below 1, negative ones included, are raised to 1. The pool is created with the
+  /// first model load, so set this before then: a later change does not resize it (a warning
+  /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
   /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
   /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
   final PlatformInt64? maxThreads;
@@ -15642,8 +15647,9 @@ class PaddleOcrConfig {
   /// Controls the expansion of detected text regions
   final double detDbUnclipRatio;
 
-  /// Maximum side length for detection image (default: 1024)
-  /// Larger images may be resized to this limit for faster inference
+  /// Maximum side length for detection image (default: 4096)
+  /// Larger images are resized to this limit for faster inference; pages up to this long
+  /// side keep their native resolution so small text is not shrunk before detection.
   final PlatformInt64 detLimitSideLen;
 
   /// Batch size for recognition inference (default: 6)
@@ -21366,11 +21372,16 @@ class TrocrBackendOptions {
   /// Optional immutable Hugging Face model revision.
   final String? hfRevision;
 
+  /// Segment a full page into text lines and run TrOCR on each crop. Defaults to
+  /// `false`, which keeps the line-only input contract and rejects tall images.
+  final bool? fullPage;
+
   const TrocrBackendOptions({
     this.variant,
     this.device,
     this.cacheDir,
     this.hfRevision,
+    this.fullPage,
   });
 
   @override
@@ -21378,7 +21389,8 @@ class TrocrBackendOptions {
       variant.hashCode ^
       device.hashCode ^
       cacheDir.hashCode ^
-      hfRevision.hashCode;
+      hfRevision.hashCode ^
+      fullPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -21388,7 +21400,8 @@ class TrocrBackendOptions {
           variant == other.variant &&
           device == other.device &&
           cacheDir == other.cacheDir &&
-          hfRevision == other.hfRevision;
+          hfRevision == other.hfRevision &&
+          fullPage == other.fullPage;
 }
 
 /// Semantic classification of an extracted URI.
