@@ -17400,12 +17400,11 @@ sealed class PiiCategory with _$PiiCategory {
   /// Passport number. Opt-in.
   const factory PiiCategory.passportNumber() = PiiCategory_PassportNumber;
 
-  /// Driving licence number. Opt-in. No country has a detector for it yet,
-  /// so selecting it matches nothing.
+  /// Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR.
   const factory PiiCategory.driverLicense() = PiiCategory_DriverLicense;
 
-  /// VAT identification number. Opt-in. No country has a detector for it yet,
-  /// so selecting it matches nothing.
+  /// VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with
+  /// the country prefix.
   const factory PiiCategory.vatId() = PiiCategory_VatId;
 }
 
