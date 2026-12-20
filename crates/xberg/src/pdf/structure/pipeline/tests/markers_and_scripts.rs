@@ -1029,6 +1029,48 @@ fn should_still_split_a_smaller_run_a_full_leading_below_its_predecessor() {
     );
 }
 
+/// GH#4676: `dots.py` sets `a21 a22 · · · a2n` as separate 12 pt runs with 8 pt subscripts
+/// three points lower. Returning from a subscript to the baseline must not make the following
+/// middle-dot ellipsis a new list item; all three dots stay in the formula in both renderings.
+#[test]
+fn should_keep_a_middle_dot_ellipsis_in_a_subscripted_formula_row() {
+    let mut segments = Vec::new();
+    for (text, x, baseline, size, width) in [
+        ("a", 100.0, 400.0, 12.0, 6.67),
+        ("21", 107.0, 397.0, 8.0, 8.9),
+        ("a", 129.0, 400.0, 12.0, 6.67),
+        ("22", 136.0, 397.0, 8.0, 8.9),
+        ("·", 158.0, 400.0, 12.0, 4.0),
+        ("·", 172.0, 400.0, 12.0, 4.0),
+        ("·", 186.0, 400.0, 12.0, 4.0),
+        ("a", 200.0, 400.0, 12.0, 6.67),
+        ("2n", 207.0, 397.0, 8.0, 8.9),
+    ] {
+        segments.push(sized_seg(text, x, baseline, width, size));
+    }
+
+    let paragraphs = segments_to_paragraphs(segments, &[], &[], &TextRepairWitnesses::default());
+    assert_eq!(paragraphs.len(), 1);
+    assert!(!paragraphs[0].is_list_item);
+
+    let document = crate::pdf::structure::assembly::assemble_internal_document(
+        vec![paragraphs],
+        &[],
+        None,
+        &[],
+        &Default::default(),
+    );
+    let markdown = crate::rendering::render_markdown(&document);
+    let plain = crate::rendering::render_plain(&document);
+    assert_eq!(markdown.matches('·').count(), 3, "{markdown}");
+    assert!(
+        markdown.contains("a<sub>21</sub> a<sub>22</sub> · · · a<sub>2n</sub>"),
+        "{markdown}"
+    );
+    assert!(!markdown.lines().any(|line| line.starts_with("- ·")), "{markdown}");
+    assert_eq!(plain.matches('·').count(), 3, "{plain}");
+}
+
 /// A run after a subscript sits back on the paragraph's own baseline; the subscript must not
 /// latch `current_is_single_visual_line` off and split it.
 #[test]

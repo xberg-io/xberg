@@ -157,3 +157,13 @@ fn arrow_bullets_are_recognized_only_at_the_start() {
     assert!(!looks_like_list_item("Follow A ➢ B"));
     assert!(!is_bare_list_marker("➢ First item"));
 }
+
+#[test]
+fn middle_dot_ellipsis_is_not_a_list_marker() {
+    for ellipsis in ["· · · a2n", "· · ·", "·· ·", "·\n·\n·\na\n2n"] {
+        assert!(!looks_like_list_item(ellipsis), "{ellipsis}");
+    }
+    for item in ["· first substantial item", "• another substantial item"] {
+        assert!(looks_like_list_item(item), "{item}");
+    }
+}
