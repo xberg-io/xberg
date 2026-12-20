@@ -63,6 +63,36 @@ pub(crate) use pages::source_short_circuits_ocr_page_text;
 /// Internal marker consumed by page derivation before publishing metadata. ~keep
 pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
 
+/// The picture text that the pipeline left out of prebuilt pages because the output format's
+/// renderer keeps none of it, as `(page number, text)` pairs. Consumed before publishing
+/// metadata: the plain fallback of a failed render writes that text, so page content gets it
+/// back. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
+
+/// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn append_page_picture_text(
+    prebuilt_pages: &mut Option<Vec<crate::types::PageContent>>,
+    ocr_text_pages: &mut Vec<u32>,
+    page_number: u32,
+    text: &str,
+) {
+    let Some(page) = prebuilt_pages
+        .as_mut()
+        .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
+    else {
+        return;
+    };
+    if !page.content.is_empty() {
+        page.content.push_str("\n\n");
+    }
+    page.content.push_str(text);
+    if !ocr_text_pages.contains(&page_number) {
+        ocr_text_pages.push(page_number);
+    }
+}
+
 /// Whether a backend contributed its own page structure: a public `DocumentStructure`, or a
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
@@ -873,6 +903,9 @@ fn compute_formatted_content_observed(
     plain_from_ir: bool,
     plain: &str,
 ) -> Option<String> {
+    // Taken before any renderer runs, so that no output publishes it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
     // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
     // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
     // `pre_rendered_content`; without an element tree or a requested format to render from, that
@@ -884,7 +917,7 @@ fn compute_formatted_content_observed(
     {
         return doc.pre_rendered_content.take();
     }
-    match output_format {
+    let formatted_content = match output_format {
         crate::core::config::OutputFormat::Plain => None,
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
@@ -923,7 +956,18 @@ fn compute_formatted_content_observed(
             }
         }
         crate::core::config::OutputFormat::Custom(name) => compute_custom_formatted_content(doc, name, observer, plain),
+    };
+    // No rendering means `content` is plain, which has the text of every picture. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if formatted_content.is_none() {
+        for (page_number, text) in withheld_picture_text
+            .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
+            .unwrap_or_default()
+        {
+            append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
+        }
     }
+    formatted_content
 }
 
 fn compute_custom_formatted_content(
