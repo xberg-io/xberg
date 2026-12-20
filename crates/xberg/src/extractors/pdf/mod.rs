@@ -336,7 +336,7 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 #[cfg(feature = "pdf")]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
     let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
-    authenticate_for_count(&document, configured_passwords(config));
+    let _ = crate::pdf::native::authenticate_with_passwords(&document, configured_passwords(config));
     document.page_count().ok()
 }
 
@@ -348,21 +348,6 @@ fn configured_passwords(config: &ExtractionConfig) -> &[String] {
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or_default()
-}
-
-/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
-/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
-/// the document as it was: the count then fails and the caller decides what that means.
-#[cfg(feature = "pdf")]
-fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
-    if document.authenticate(b"").unwrap_or(false) {
-        return;
-    }
-    for password in passwords {
-        if document.authenticate(password.as_bytes()).unwrap_or(false) {
-            return;
-        }
-    }
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
