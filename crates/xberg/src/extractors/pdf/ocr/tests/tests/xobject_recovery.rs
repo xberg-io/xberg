@@ -609,13 +609,6 @@ async fn xobject_recovery_rejects_oversized_structured_text() {
     let results = [
         ExtractedDocument {
             tables: vec![Table {
-                markdown: oversized.clone(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-        ExtractedDocument {
-            tables: vec![Table {
                 cells: vec![vec![oversized.clone()]],
                 ..Default::default()
             }],
@@ -922,7 +915,6 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
                 Ok(ExtractedDocument {
                     tables: vec![Table {
                         cells: vec![vec!["Item".to_string(), "Amount".to_string()]],
-                        markdown: "| Item | Amount |\n| --- | --- |\n".to_string(),
                         ..Default::default()
                     }],
                     ..Default::default()

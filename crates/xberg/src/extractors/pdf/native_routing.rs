@@ -40,7 +40,7 @@ use crate::types::internal::InternalDocument;
 pub(super) struct OcrRoutingState {
     pub(super) tables: Vec<crate::types::Table>,
     pub(super) elements: Vec<crate::types::OcrElement>,
-    pub(super) coordinate_frames: Vec<crate::types::internal::OcrPageCoordinateFrame>,
+    pub(super) coordinate_frames: Vec<crate::types::OcrPageCoordinateFrame>,
     pub(super) internal_doc: Option<InternalDocument>,
     pub(super) llm_usage: Vec<crate::types::LlmUsage>,
     pub(super) page_texts: Option<Vec<String>>,

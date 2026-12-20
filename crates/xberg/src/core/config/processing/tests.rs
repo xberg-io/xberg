@@ -29,7 +29,7 @@ fn test_postprocessor_config_build_lookup_sets() {
 #[test]
 fn test_chunking_config_defaults() {
     let config = ChunkingConfig::default();
-    assert_eq!(config.max_characters, 1000);
+    assert_eq!(config.max_size, 1000);
     assert_eq!(config.overlap, 200);
     assert!(config.trim);
     assert_eq!(config.chunker_type, ChunkerType::Text);
@@ -186,7 +186,7 @@ fn test_resolve_preset_balanced() {
         ..Default::default()
     };
     let resolved = config.resolve_preset();
-    assert_eq!(resolved.max_characters, 1024);
+    assert_eq!(resolved.max_size, 1024);
     assert_eq!(resolved.overlap, 100);
     assert!(resolved.embedding.is_none());
 }
@@ -208,7 +208,7 @@ fn test_resolve_preset_preserves_explicit_embedding() {
         ..Default::default()
     };
     let resolved = config.resolve_preset();
-    assert_eq!(resolved.max_characters, 512);
+    assert_eq!(resolved.max_size, 512);
     assert_eq!(resolved.overlap, 50);
     match &resolved.embedding.unwrap().model {
         EmbeddingModelType::Custom { model_id, .. } => assert_eq!(model_id, "custom/model"),
@@ -220,12 +220,12 @@ fn test_resolve_preset_preserves_explicit_embedding() {
 #[test]
 fn test_resolve_preset_no_preset_returns_unchanged() {
     let config = ChunkingConfig {
-        max_characters: 500,
+        max_size: 500,
         overlap: 50,
         ..Default::default()
     };
     let resolved = config.resolve_preset();
-    assert_eq!(resolved.max_characters, 500);
+    assert_eq!(resolved.max_size, 500);
     assert_eq!(resolved.overlap, 50);
     assert!(resolved.embedding.is_none());
 }
@@ -234,12 +234,12 @@ fn test_resolve_preset_no_preset_returns_unchanged() {
 #[test]
 fn test_resolve_preset_unknown_name_returns_unchanged() {
     let config = ChunkingConfig {
-        max_characters: 500,
+        max_size: 500,
         preset: Some("nonexistent".to_string()),
         ..Default::default()
     };
     let resolved = config.resolve_preset();
-    assert_eq!(resolved.max_characters, 500);
+    assert_eq!(resolved.max_size, 500);
 }
 
 #[test]
@@ -449,4 +449,84 @@ fn resolve_preset_preserves_explicit_sparse_and_late_interaction_configs() {
             .batch_size,
         8
     );
+}
+
+#[test]
+fn chunking_config_serializes_canonical_max_size_and_overlap() {
+    let value = serde_json::to_value(ChunkingConfig::default()).expect("chunking config must serialize");
+
+    assert_eq!(value.get("max_size"), Some(&serde_json::json!(1000)));
+    assert_eq!(value.get("overlap"), Some(&serde_json::json!(200)));
+    for legacy in ["max_chars", "max_characters", "max_overlap"] {
+        assert!(
+            value.get(legacy).is_none(),
+            "canonical JSON must not emit {legacy}: {value}"
+        );
+    }
+}
+
+#[test]
+fn chunking_config_reads_canonical_and_legacy_chunking_names() {
+    for (json, expected_size, expected_overlap) in [
+        (r#"{"max_size":500,"overlap":50}"#, 500, 50),
+        (r#"{"max_chars":500,"max_overlap":50}"#, 500, 50),
+        (r#"{"max_characters":500,"overlap":50}"#, 500, 50),
+        (r#"{"max_chars":500,"overlap":50}"#, 500, 50),
+    ] {
+        let config: ChunkingConfig = serde_json::from_str(json).unwrap_or_else(|error| panic!("{json}: {error}"));
+        assert_eq!(config.max_size, expected_size, "{json}");
+        assert_eq!(config.overlap, expected_overlap, "{json}");
+
+        let encoded = serde_json::to_value(&config).expect("chunking config must serialize");
+        assert_eq!(
+            encoded.get("max_size"),
+            Some(&serde_json::json!(expected_size)),
+            "{json}"
+        );
+        assert_eq!(
+            encoded.get("overlap"),
+            Some(&serde_json::json!(expected_overlap)),
+            "{json}"
+        );
+        for legacy in ["max_chars", "max_characters", "max_overlap"] {
+            assert!(
+                encoded.get(legacy).is_none(),
+                "{json} serialized legacy key {legacy}: {encoded}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chunking_config_rejects_unknown_and_conflicting_chunking_names() {
+    for json in [
+        r#"{"maxChars":500}"#,
+        r#"{"max_size":500,"unknown":1}"#,
+        r#"{"max_size":500,"max_chars":400}"#,
+        r#"{"max_size":500,"max_characters":400}"#,
+        r#"{"overlap":50,"max_overlap":40}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ChunkingConfig>(json).is_err(),
+            "invalid chunking config must be rejected: {json}"
+        );
+    }
+}
+
+#[test]
+fn chunking_config_toml_roundtrips_canonical_and_legacy_names() {
+    let canonical: ChunkingConfig = toml::from_str("max_size = 500\noverlap = 50\n").expect("canonical TOML parses");
+    assert_eq!((canonical.max_size, canonical.overlap), (500, 50));
+
+    let serialized = toml::to_string(&canonical).expect("chunking config serializes to TOML");
+    assert!(serialized.contains("max_size = 500"), "{serialized}");
+    assert!(serialized.contains("overlap = 50"), "{serialized}");
+    assert!(!serialized.contains("max_chars"), "{serialized}");
+    assert!(!serialized.contains("max_overlap"), "{serialized}");
+
+    let legacy: ChunkingConfig = toml::from_str("max_chars = 500\nmax_overlap = 50\n").expect("1.x TOML aliases parse");
+    assert_eq!((legacy.max_size, legacy.overlap), (500, 50));
+    let characters: ChunkingConfig =
+        toml::from_str("max_characters = 400\noverlap = 40\n").expect("max_characters alias parses");
+    assert_eq!((characters.max_size, characters.overlap), (400, 40));
 }

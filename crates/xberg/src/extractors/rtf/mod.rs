@@ -397,7 +397,6 @@ fn extracted_image(index: usize, rtf_img: images::RtfImage) -> ExtractedImage {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     }
 }
 

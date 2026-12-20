@@ -13,30 +13,25 @@ use serde::{Deserialize, Serialize};
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)
     pub cells: Vec<Vec<String>>,
-    /// Markdown representation of the table
-    pub markdown: String,
     /// Page number where the table was found (1-indexed)
     pub page_number: u32,
-    /// Bounding box of the table's position. Only populated when position data is
-    /// available from the producing extractor.
+    /// Bounding box of the table's position in the page's coordinate frame. Only populated
+    /// when position data is available from the producing extractor.
     ///
-    /// The coordinate space depends on how the table was produced, and callers must
-    /// know which route produced a given `Table` before interpreting this field:
+    /// The box always uses the same frame as the rest of the page's geometry:
     ///
-    /// - Tables extracted from a PDF's native content, and tables recognized on a
-    ///   scanned PDF page that went through xberg's OCR pipeline (`--force-ocr` /
-    ///   `--ocr-scanned-pages`), are in **PDF points with a bottom-left origin**
-    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). For the OCR
-    ///   case, the pipeline rescales the backend's raw pixel output into this space
-    ///   before it reaches `Table::bounding_box` — see
-    ///   `rescale_ocr_bboxes_to_page_points` in `extractors::pdf::ocr`.
-    /// - Tables detected by OCR on a standalone image with no backing PDF page (for
-    ///   example extracting a bare PNG/JPEG/TIFF) are in **raster pixel coordinates
-    ///   with a top-left origin** (x0=left, y0=top, x1=right, y1=bottom; y increases
-    ///   downward) — the same convention the OCR backend (Tesseract, PaddleOCR,
-    ///   candle-based backends) or the layout detector reported them in. There is no
-    ///   PDF page geometry to rescale into for this case, so the raw pixel box is
-    ///   passed through unchanged.
+    /// - On PDF pages, **PDF points with a bottom-left origin** in raw PDF user space
+    ///   (x0=left, y0=bottom, x1=right, y1=top; y increases upward). The page frame record
+    ///   (`pdf_page_coordinate_frames` / `metadata.additional.pdf_page_coordinate_frames`)
+    ///   names the MediaBox lower-left origin (which may be non-zero or negative), unswapped
+    ///   extent and `/Rotate`. Native PDF tables already use this frame; tables from OCR or
+    ///   layout-detection routes are converted from their raster pixels into it, including
+    ///   the MediaBox origin offset and the top-left to bottom-left flip.
+    /// - On standalone image pages (a bare PNG/JPEG/TIFF with no backing PDF page), the
+    ///   page frame is the processed OCR raster: **raster pixels with a top-left origin**
+    ///   (x0=left, y0=top, x1=right, y1=bottom; y increases downward), matching
+    ///   `OcrElement` geometry and the page's OCR coordinate frame.
+    /// - Formats without page geometry leave this field `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(nullable = false))]
@@ -131,7 +126,6 @@ impl Default for Table {
     fn default() -> Self {
         Self {
             cells: Vec::new(),
-            markdown: String::new(),
             page_number: 0,
             bounding_box: None,
             table_id: None,
@@ -245,10 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn table_to_markdown_matches_the_stored_markdown_for_a_headed_table() {
+    fn table_to_markdown_renders_a_headed_table() {
         let cells = grid(&[&["Name", "Note"], &["a|b", "line\nbreak"], &["short"]]);
         let table = Table {
-            markdown: crate::rendering::common::render_table_markdown(&cells),
             cells,
             ..Default::default()
         };
@@ -256,7 +249,6 @@ mod tests {
             table_to_markdown(&table),
             "| Name | Note |\n| --- | --- |\n| a\\|b | line<br>break |\n| short |  |\n"
         );
-        assert_eq!(table_to_markdown(&table), table.markdown);
     }
 
     #[test]
@@ -387,7 +379,6 @@ mod tests {
                 vec!["A".to_string(), "B".to_string()],
                 vec!["C".to_string(), "D".to_string()],
             ],
-            markdown: "| A | B |\n|---|---|\n| C | D |".to_string(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 50.0,
@@ -399,6 +390,7 @@ mod tests {
         };
 
         let json = serde_json::to_string(&table).unwrap();
+        assert!(!json.contains("\"markdown\""));
         assert!(json.contains("\"bounding_box\""));
         assert!(json.contains("\"x0\":50.0"));
         assert!(json.contains("\"y1\":700.0"));
@@ -417,7 +409,6 @@ mod tests {
     fn test_table_without_bounding_box_serialization() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 2,
             bounding_box: None,
             ..Default::default()
@@ -442,7 +433,6 @@ mod tests {
     fn test_table_bounding_box_clone_and_debug() {
         let table = Table {
             cells: vec![],
-            markdown: String::new(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 10.0,
@@ -467,7 +457,6 @@ mod tests {
                 vec!["Header1".to_string(), "Header2".to_string()],
                 vec!["Val1".to_string(), "Val2".to_string()],
             ],
-            markdown: "| Header1 | Header2 |\n|---|---|\n| Val1 | Val2 |".to_string(),
             page_number: 3,
             bounding_box: Some(BoundingBox {
                 x0: 72.0,
@@ -482,7 +471,6 @@ mod tests {
         let deserialized: Table = serde_json::from_value(json_value).unwrap();
 
         assert_eq!(deserialized.cells, original.cells);
-        assert_eq!(deserialized.markdown, original.markdown);
         assert_eq!(deserialized.page_number, original.page_number);
         assert_eq!(deserialized.bounding_box, original.bounding_box);
     }
@@ -494,7 +482,6 @@ mod tests {
                 vec!["Name".to_string(), "Age".to_string()],
                 vec!["Alice".to_string(), "30".to_string()],
             ],
-            markdown: "| Name | Age |\n|---|---|\n| Alice | 30 |".to_string(),
             page_number: 1,
             table_id: Some("table-1".to_string()),
             columns: Some(vec!["Name".to_string(), "Age".to_string()]),
@@ -514,7 +501,6 @@ mod tests {
     fn test_table_id_and_columns_omitted_when_absent() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 1,
             ..Default::default()
         };

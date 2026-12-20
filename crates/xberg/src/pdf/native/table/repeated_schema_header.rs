@@ -507,7 +507,6 @@ fn split_painted_records(
                     .collect();
                 Table {
                     columns: cells.first().cloned(),
-                    markdown: crate::table_core::table_to_markdown(&cells),
                     cells,
                     page_number: table.page_number,
                     bounding_box: Some(bounding_box),

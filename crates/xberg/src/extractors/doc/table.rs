@@ -338,10 +338,8 @@ fn emit_table(
     scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
     parent: Option<NestedParent>,
 ) -> u32 {
-    let markdown = crate::rendering::common::render_table_markdown(&cells);
     let table_index = doc.push_table(Table {
         cells,
-        markdown,
         ..Default::default()
     });
     let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0);

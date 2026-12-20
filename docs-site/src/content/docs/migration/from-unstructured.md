@@ -291,7 +291,7 @@ curl -X POST "http://localhost:8000/extract" \
 | `coordinates=true`                    | Always included when available       | Bounding boxes in element metadata |
 | `languages=["eng"]`                   | `ocr.language="eng"`                 | OCR language                       |
 | `extract_image_block_types=["image"]` | `images.extract_images=true`         | Image extraction                   |
-| `chunking_strategy="by_title"`        | `chunking.max_chars=1000`            | Text chunking (basic)              |
+| `chunking_strategy="by_title"`        | `chunking.max_size=1000`            | Text chunking (basic)              |
 | `embedding_model="..."`               | `chunking.embedding.model="..."`     | Embedding generation               |
 
 ## Migration Checklist

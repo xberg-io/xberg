@@ -87,10 +87,15 @@ fn gutter(row: &[SegmentData]) -> Option<Gutter> {
     })
 }
 
+/// Whether a line on `baseline_y` sits under `above`, at most `gap_in_em` font sizes down.
+fn follows_at(above: &SegmentData, baseline_y: f32, font_size: f32, gap_in_em: f32) -> bool {
+    let gap = above.baseline_y - baseline_y;
+    gap >= 0.0 && gap <= font_size * gap_in_em
+}
+
 /// Whether `line` sits under `above`, at most `gap_in_em` font sizes down.
 fn follows(above: &SegmentData, line: &SegmentData, gap_in_em: f32) -> bool {
-    let gap = above.baseline_y - line.baseline_y;
-    gap >= 0.0 && gap <= line.font_size * gap_in_em
+    follows_at(above, line.baseline_y, line.font_size, gap_in_em)
 }
 
 /// The line number of `row`, when it ends in the same column as the `first` one. A wrapped line
@@ -108,19 +113,32 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
     let mut number = first.number;
     let mut numbered = 1;
     let mut end = start + 1;
+    let mut code_font_size = segments[rows[start].start..rows[start].end]
+        .get(1)
+        .map(|segment| segment.font_size);
     for (index, row) in rows.iter().enumerate().skip(start + 1) {
         let line = &segments[row.start..row.end];
         match numbered_at(line, &first) {
             Some(next)
-                if number.checked_add(1) == Some(next.number)
-                    && follows(
+                if number.checked_add(1) == Some(next.number) && {
+                    let anchor = line.get(1).unwrap_or(&line[0]);
+                    let gap_font_size = line.get(1).map_or_else(
+                        || code_font_size.unwrap_or(anchor.font_size),
+                        |segment| segment.font_size,
+                    );
+                    follows_at(
                         &segments[row.start - 1],
-                        line.get(1).unwrap_or(&line[0]),
+                        anchor.baseline_y,
+                        gap_font_size,
                         NUMBERED_GAP_IN_EM,
-                    ) =>
+                    )
+                } =>
             {
                 number = next.number;
                 numbered += 1;
+                if code_font_size.is_none() {
+                    code_font_size = line.get(1).map(|segment| segment.font_size);
+                }
             }
             _ if is_code(line)
                 && line.first().is_some_and(|segment| {
@@ -187,22 +205,22 @@ fn is_prose_line(line: &str) -> bool {
 /// code word inside a sentence does not split the paragraph. A line that is monospace throughout
 /// keeps its flag, and so does a single character: a Courier `o` is a list bullet.
 pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
-    for row in rows(segments) {
-        let line = &mut segments[row.start..row.end];
-        if !line
+    let rows = rows(segments);
+    let mut to_demote: Vec<usize> = Vec::new();
+    let mut spaced: Vec<usize> = Vec::new();
+    let demoted = |segment: &SegmentData| segment.text.trim().chars().count() > 1;
+    let flag_after = |segment: &SegmentData| segment.is_monospace && !demoted(segment);
+    for (row_index, row) in rows.iter().enumerate() {
+        let line = &segments[row.start..row.end];
+        if line
             .iter()
             .any(|segment| !segment.is_monospace && !segment.text.trim().is_empty())
         {
-            continue;
-        }
-        let demoted = |segment: &SegmentData| segment.text.trim().chars().count() > 1;
-        let flag_after = |segment: &SegmentData| segment.is_monospace && !demoted(segment);
-        // A change of face is what separates the words around a code word, and demoting removes
-        // it: write the space the original flags would have drawn. ~keep
-        let spaced: Vec<usize> = (1..line.len())
-            .filter(|&index| {
+            // A change of face is what separates the words around a code word, and demoting removes
+            // it: write the space the original flags would have drawn. ~keep
+            spaced.extend((1..line.len()).filter_map(|index| {
                 let (previous, next) = (&line[index - 1], &line[index]);
-                previous.is_monospace != next.is_monospace
+                (previous.is_monospace != next.is_monospace
                     && flag_after(previous) == flag_after(next)
                     && (is_note_number(previous, next)
                         || match (
@@ -211,16 +229,36 @@ pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
                         ) {
                             (Some(last), Some(first)) => segments_need_space(previous, last, next, first),
                             _ => false,
-                        })
-            })
-            .collect();
-        line.iter_mut()
-            .filter(|segment| demoted(segment))
-            .for_each(|segment| segment.is_monospace = false);
-        for index in spaced {
-            if !line[index - 1].text.ends_with(char::is_whitespace) {
-                line[index - 1].text.push(' ');
+                        }))
+                .then_some(row.start + index - 1)
+            }));
+            to_demote.extend(
+                line.iter()
+                    .enumerate()
+                    .filter_map(|(index, segment)| demoted(segment).then_some(row.start + index)),
+            );
+        }
+        if row_index > 0 {
+            let previous_index = rows[row_index - 1].end - 1;
+            let previous = &segments[previous_index];
+            let next = &line[0];
+            if previous.is_unrotated()
+                && next.is_unrotated()
+                && previous.is_monospace != next.is_monospace
+                && flag_after(previous) == flag_after(next)
+                && is_note_number(previous, next)
+                && has_horizontal_gap(previous, next)
+            {
+                spaced.push(previous_index);
             }
+        }
+    }
+    for index in to_demote {
+        segments[index].is_monospace = false;
+    }
+    for index in spaced {
+        if !segments[index].text.ends_with(char::is_whitespace) {
+            segments[index].text.push(' ');
         }
     }
 }
@@ -233,6 +271,13 @@ fn is_note_number(previous: &SegmentData, next: &SegmentData) -> bool {
         && next.is_monospace
         && !number.is_empty()
         && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether the source leaves a gap between `previous` and `next` along the line.
+fn has_horizontal_gap(previous: &SegmentData, next: &SegmentData) -> bool {
+    let (_, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    next_start - previous_end > 0.0
 }
 
 /// The listing's text, one printed line per line, each segment placed in its character column.
@@ -413,6 +458,17 @@ mod tests {
                 Chunk::Prose(_) => None,
             })
             .collect()
+    }
+
+    fn paragraph_text(segments: Vec<SegmentData>) -> String {
+        let paragraphs = super::super::segments_to_paragraphs(segments, &[], &[], &Default::default());
+        paragraphs
+            .iter()
+            .map(|paragraph| {
+                super::super::super::assembly::extract_text_and_annotations(paragraph, &Default::default()).0
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     #[test]
@@ -650,6 +706,81 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(text.contains("4 git clone"), "{text}");
+    }
+
+    #[test]
+    fn a_footnote_number_in_another_row_keeps_its_space_when_the_source_has_a_gap() {
+        let mut gutter = segment("4", 83.0, 697.2, false);
+        gutter.width = 4.0;
+        gutter.height = 6.0;
+        gutter.font_size = 6.0;
+        let mut code = segment("git clone https://github.com/lwiest/StarRaiders", 87.4, 700.0, true);
+        code.height = 8.0;
+        code.font_size = 8.0;
+        let mut junction = segment("or", 310.0, 700.0, false);
+        junction.height = 8.0;
+        junction.font_size = 8.0;
+        let mut rest = segment("unzip pocorgtfo13.pdf StarRaiders.zip", 325.0, 700.0, true);
+        rest.height = 8.0;
+        rest.font_size = 8.0;
+        let text = paragraph_text(vec![gutter, code, junction, rest]);
+        assert!(text.contains("4 git clone"), "{text}");
+        assert!(text.contains("or unzip"), "{text}");
+    }
+
+    #[test]
+    fn a_footnote_number_before_a_monospace_url_keeps_its_space() {
+        let mut gutter = segment("14", 42.24, 697.2, false);
+        gutter.width = 6.672;
+        gutter.height = 6.0;
+        gutter.font_size = 6.0;
+        let mut url = segment("http://yurichev.com/mirrors/x86-timing.pdf", 49.5, 700.0, true);
+        url.height = 8.0;
+        url.font_size = 8.0;
+        let mut bracket = segment("]", 230.0, 700.0, false);
+        bracket.height = 8.0;
+        bracket.font_size = 8.0;
+        let text = paragraph_text(vec![gutter, url, bracket]);
+        assert!(text.contains("14 http://"), "{text}");
+    }
+
+    #[test]
+    fn a_footnote_number_touching_monospace_in_another_row_does_not_add_a_space() {
+        let mut gutter = segment("4", 83.0, 697.2, false);
+        gutter.width = 4.0;
+        gutter.height = 6.0;
+        gutter.font_size = 6.0;
+        let mut code = segment("git clone https://github.com/lwiest/StarRaiders", 87.0, 700.0, true);
+        code.height = 8.0;
+        code.font_size = 8.0;
+        let mut junction = segment("or", 310.0, 700.0, false);
+        junction.height = 8.0;
+        junction.font_size = 8.0;
+        let mut rest = segment("unzip pocorgtfo13.pdf StarRaiders.zip", 325.0, 700.0, true);
+        rest.height = 8.0;
+        rest.font_size = 8.0;
+        let text = paragraph_text(vec![gutter, code, junction, rest]);
+        assert!(text.contains("4git clone"), "{text}");
+    }
+
+    #[test]
+    fn a_double_spaced_listing_with_a_numbered_blank_row_is_one_listing() {
+        let segments = (1..=6)
+            .flat_map(|value| {
+                let baseline = 700.0 - value as f32 * 24.0;
+                let mut gutter = number(value, baseline);
+                gutter.font_size = 6.0;
+                let mut row = vec![gutter];
+                if value != 4 {
+                    row.push(code("def run do", 0, baseline));
+                }
+                row
+            })
+            .collect();
+        assert_eq!(
+            listings(segments),
+            vec!["1 def run do\n2 def run do\n3 def run do\n4\n5 def run do\n6 def run do".to_string()]
+        );
     }
 
     #[test]

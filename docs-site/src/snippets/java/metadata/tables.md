@@ -19,7 +19,7 @@ public class Main {
             ExtractedDocument result = output.results().get(0);
             for (Table table : result.tables()) {
                 System.out.println("Table with " + table.cells().size() + " rows");
-                System.out.println(table.markdown());
+                System.out.println(Xberg.tableToMarkdown(table));
                 for (List<String> row : table.cells()) {
                     System.out.println(row);
                 }

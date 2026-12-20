@@ -299,7 +299,6 @@ fn should_redact_every_text_field_and_populate_the_report() {
     output.chunks = Some(vec![chunk(&format!("{name} signed."))]);
     output.tables = vec![Table {
         cells: vec![vec!["Signatory".into(), name.into()]],
-        markdown: format!("| Signatory | {name} |"),
         page_number: 1,
         ..Default::default()
     }];
@@ -318,7 +317,10 @@ fn should_redact_every_text_field_and_populate_the_report() {
         format!("{MASK} signed.")
     );
     assert_eq!(output.tables[0].cells[0][1], MASK);
-    assert_eq!(output.tables[0].markdown, format!("| Signatory | {MASK} |"));
+    assert_eq!(
+        xberg::table_to_markdown(&output.tables[0]),
+        format!("| Signatory | {MASK} |\n| --- |\n")
+    );
     assert_eq!(output.metadata.subject, Some(format!("Agreement with {MASK}")));
     assert_eq!(
         categories(&output),

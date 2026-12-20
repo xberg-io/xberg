@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:0faab5ff795303ee39bdd49981e897a145a49794e488e0a0829bcec356568360
-Source-Hash: blake3:30a67b98b7c9b965c75ca50268fd2c943b18153b2ade9eba5b6de7548029c00b
+Content-Hash: blake3:235193bc2757f8f8297af2d2e101c8334aa32edc271a751d2a84fd886f402c2c
+Source-Hash: blake3:4db34620c5abb2cd35138cba0380c02363aaa64720d9c0ebf77bd90b44c5d359
 Schema-Version: v1
 -->
 
@@ -288,16 +288,17 @@ interface ExtractedDocument {
 ```typescript
 interface Table {
   cells: string[][]; // 2D array (rows × columns)
-  markdown: string;
   pageNumber: number; // 1-indexed
 }
 ```
 
 ```typescript
+import { tableToMarkdown } from "@xberg-io/xberg";
+
 const output = await extract({ kind: "uri", uri: "document.pdf" });
 output.results[0].tables?.forEach((table) => {
   console.log(`Table with ${table.cells?.length ?? 0} rows`);
-  console.log(table.markdown);
+  console.log(tableToMarkdown(table));
 });
 ```
 

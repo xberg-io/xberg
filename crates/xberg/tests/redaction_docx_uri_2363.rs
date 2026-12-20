@@ -61,7 +61,7 @@ async fn extract_docx(bytes: &[u8], format: OutputFormat, redact: bool) -> Extra
         }),
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(bytes, DOCX, None), &config)
+    let response = extract(ExtractInput::from_bytes(bytes.to_vec(), DOCX, None), &config)
         .await
         .unwrap();
     assert_eq!(response.results.len(), 1);

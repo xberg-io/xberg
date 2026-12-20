@@ -41,7 +41,6 @@ impl OcrBackend for TableRead {
         read.content = format!("{PROSE}\n\n{TABLE}\nEvery accepted word must survive.");
         read.tables = vec![Table {
             cells: vec![vec!["Region".into(), "Total".into()], vec!["North".into(), "10".into()]],
-            markdown: TABLE.into(),
             page_number: 1,
             ..Default::default()
         }];

@@ -99,10 +99,27 @@ fn heading_above(lines: &[LineBand], segments: &[SegmentData], first: usize) -> 
 }
 
 /// Whether `stack` is wrapped prose too narrow for its width to tell it from entries: its last
-/// line ends a sentence and not every line does, where entries end all alike. ~keep
+/// line ends a sentence and not every line does, unless the stack reads as a list of names and
+/// the last closes with a full stop. ~keep
 fn reads_as_a_sentence(stack: &[LineBand], segments: &[SegmentData]) -> bool {
-    let ends_sentence = |line: &LineBand| ends_a_sentence(&line_text(line, segments));
-    stack.last().is_some_and(ends_sentence) && !stack.iter().all(ends_sentence)
+    let texts: Vec<String> = stack.iter().map(|line| line_text(line, segments)).collect();
+    let Some(last) = texts.last() else {
+        return false;
+    };
+    if !ends_a_sentence(last) || texts.iter().all(|text| ends_a_sentence(text)) {
+        return false;
+    }
+    !(ends_with_full_stop(last) && texts.iter().all(|text| reads_as_entry_name(text)))
+}
+
+/// Whether every word of `text` starts with an uppercase letter or a non-letter: a name,
+/// address or list entry, where a wrapped sentence keeps lowercase words in its lines. ~keep
+fn reads_as_entry_name(text: &str) -> bool {
+    text.split_whitespace().all(|word| {
+        word.chars()
+            .find(|character| character.is_alphabetic())
+            .is_none_or(|character| character.is_uppercase())
+    })
 }
 
 /// The text of `line` from left to right: a font change can set its closing punctuation or its
@@ -134,11 +151,23 @@ pub(super) fn line_text(line: &LineBand, segments: &[SegmentData]) -> String {
     text
 }
 
+/// The last word of `text` without its closing quotes or brackets. ~keep
+fn closing_word(text: &str) -> &str {
+    text.split_whitespace()
+        .next_back()
+        .unwrap_or_default()
+        .trim_end_matches(['"', '\'', ')', '\u{201d}', '\u{2019}'])
+}
+
+/// Whether `text` closes with a full stop, possibly inside a closing quote or bracket. ~keep
+fn ends_with_full_stop(text: &str) -> bool {
+    closing_word(text).ends_with('.')
+}
+
 /// Whether the last word of `text` closes a sentence. A word with a full stop inside it, such
 /// as `p.m.`, or one of [`TRAILING_ABBREVIATIONS`] is an abbreviation. ~keep
 fn ends_a_sentence(text: &str) -> bool {
-    let word = text.split_whitespace().next_back().unwrap_or_default();
-    let word = word.trim_end_matches(['"', '\'', ')', '\u{201d}', '\u{2019}']);
+    let word = closing_word(text);
     let ends_with_stop = |stem: &str| {
         let stem = stem.trim_start_matches(['"', '\'', '(', '\u{201c}', '\u{2018}']);
         !stem.contains('.')

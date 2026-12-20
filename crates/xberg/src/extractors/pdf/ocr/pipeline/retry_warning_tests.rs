@@ -81,7 +81,6 @@ impl OcrBackend for ClampedThenFragmented {
             if self.table {
                 result.tables = vec![crate::types::Table {
                     cells: vec![vec!["kept".to_owned()]],
-                    markdown: "| kept |".to_owned(),
                     ..Default::default()
                 }];
             }

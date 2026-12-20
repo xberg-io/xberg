@@ -154,11 +154,31 @@ fn loose_one_line_entries_between_two_tight_paragraphs_stay_separate() {
 /// A 16pt heading, then `lines` at 10pt and `pitch` points apart, with no tight paragraph on
 /// the page to measure the leading from.
 fn below_a_heading(pitch: f32, lines: &[&str]) -> Vec<u8> {
-    let mut stream = String::from("BT /F1 16 Tf 72 720 Td (Opening hours) Tj ET\n");
+    below_heading("Opening hours", pitch, lines)
+}
+
+fn below_heading(heading: &str, pitch: f32, lines: &[&str]) -> Vec<u8> {
+    let mut stream = format!("BT /F1 16 Tf 72 720 Td ({heading}) Tj ET\n");
     for (k, text) in lines.iter().enumerate() {
         stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 692.0 - pitch * k as f32);
     }
     build(&stream)
+}
+
+/// GH#4508: a short list of name entries under a heading stays one paragraph per entry when
+/// its last entry ends in an abbreviation outside the common list or a stray full stop.
+#[test]
+fn name_entries_under_a_heading_stay_separate_when_the_last_ends_in_a_full_stop() {
+    for last in ["Umbrella Pty.", "Umbrella Intl.", "Hooli.", "Hooli Inc."] {
+        let lines = ["Acme Holdings", "Globex Industries", "Initech Systems", last];
+        let content = content(&below_heading("Suppliers", 23.0, &lines));
+        let paragraphs = paragraphs(&content);
+        assert_eq!(paragraphs.len(), 5, "{last}: {content}");
+        assert_eq!(paragraphs[0].trim(), "# Suppliers", "{last}: {content}");
+        for (paragraph, line) in paragraphs[1..].iter().zip(lines) {
+            assert_eq!(paragraph.trim(), line, "{last}: {content}");
+        }
+    }
 }
 
 #[test]

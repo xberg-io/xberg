@@ -25,7 +25,7 @@
 //!
 //! # fn example() -> xberg::Result<()> {
 //! let config = ChunkingConfig {
-//!     max_characters: 500,
+//!     max_size: 500,
 //!     overlap: 50,
 //!     trim: true,
 //!     chunker_type: ChunkerType::Text,

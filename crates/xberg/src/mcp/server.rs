@@ -2884,9 +2884,29 @@ mod tests {
         serde_json::json!({"kind": "bytes", "bytes": probe.content().as_bytes(), "mime_type": "text/plain"})
     }
 
+    const PROBE_CHILD_ROOT: &str = "XBERG_MCP_PROBE_CHILD";
+
+    fn run_probe_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, PROBE_CHILD_ROOT, child, |_| {});
+    }
+
+    fn in_probe_child() -> bool {
+        crate::utils::test_support::child_test_root(PROBE_CHILD_ROOT).is_some()
+    }
+
+    #[test]
+    fn dropping_an_mcp_extract_call_cancels_its_extraction() {
+        run_probe_child("dropping_an_mcp_extract_call_cancels_its_extraction_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_an_mcp_extract_call_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_an_mcp_extract_call_cancels_its_extraction"]
+    async fn dropping_an_mcp_extract_call_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("mcp-extract");
         let server = XbergMcp::with_config(ExtractionConfig::default());
         let params = serde_json::from_value(serde_json::json!({"input": probe_input(&probe)})).expect("valid params");
@@ -2899,9 +2919,17 @@ mod tests {
         crate::cancellation::probe::assert_cancelled(&token).await;
     }
 
+    #[test]
+    fn dropping_an_mcp_batch_call_cancels_its_extraction() {
+        run_probe_child("dropping_an_mcp_batch_call_cancels_its_extraction_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_an_mcp_batch_call_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_an_mcp_batch_call_cancels_its_extraction"]
+    async fn dropping_an_mcp_batch_call_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("mcp-batch");
         let server = XbergMcp::with_config(ExtractionConfig::default());
         let params =

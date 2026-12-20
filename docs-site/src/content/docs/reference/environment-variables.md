@@ -28,8 +28,8 @@ language = "eng"
 backend = "tesseract"
 
 [chunking]
-max_chars = 2000
-max_overlap = 300
+max_size = 2000
+overlap = 300
 ```
 
 ## API Server Configuration
@@ -344,7 +344,7 @@ export XBERG_CHUNKING_MAX_OVERLAP=500
 **Example Error**:
 
 ```text
-Chunking overlap (500) cannot be greater than or equal to max_chars (1000)
+overlap (500) must be less than max_size (1000)
 ```
 
 ### XBERG_CHUNKING_TOKENIZER

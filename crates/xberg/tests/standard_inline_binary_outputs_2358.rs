@@ -15,7 +15,7 @@ async fn converted(source: &[u8], format: &str) -> Vec<u8> {
         use_cache: false,
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source, "text/html", None), &config)
+    let response = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
         .await
         .expect("public HTML conversion must succeed");
     assert_eq!(response.results.len(), 1, "one real input must produce one output");

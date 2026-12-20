@@ -311,8 +311,8 @@ min_confidence = 50.0
 
 # Text chunking (useful for LLM processing)
 [chunking]
-max_chars = 1000
-max_overlap = 200
+max_size = 1000
+overlap = 200
 
 # PDF-specific options
 [pdf_options]
@@ -859,7 +859,7 @@ xberg extract document.pdf --format json
 #   "content": "Document content...",
 #   "mime_type": "application/pdf",
 #   "metadata": { "title": "...", "author": "..." },
-#   "tables": [{ "markdown": "...", "cells": [...], "page_number": 0 }]
+#   "tables": [{ "cells": [...], "page_number": 0 }]
 # }
 ```
 

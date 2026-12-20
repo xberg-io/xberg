@@ -190,7 +190,7 @@ fn markdown_preserves_every_data_row_with_an_empty_syntax_header() {
     }
     assert_eq!(result.tables.len(), 2);
     for table in result.tables {
-        assert_eq!(nonempty_lines(&table.markdown), page);
+        assert_eq!(nonempty_lines(&xberg::table_to_markdown(&table)), page);
         assert_eq!(table.cells, expected_rows());
         assert_eq!(table.columns, None);
     }
@@ -299,6 +299,6 @@ fn an_authored_header_stays_the_markdown_header() {
     );
     assert_eq!(result.tables.len(), 2);
     for table in result.tables {
-        assert_eq!(nonempty_lines(&table.markdown), page);
+        assert_eq!(nonempty_lines(&xberg::table_to_markdown(&table)), page);
     }
 }

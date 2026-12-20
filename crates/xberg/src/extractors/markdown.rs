@@ -630,10 +630,8 @@ impl MarkdownExtractor {
                 }
                 Event::End(TagEnd::Table) => {
                     if !table_rows.is_empty() {
-                        let markdown = super::frontmatter_utils::cells_to_markdown(&table_rows);
                         let table = Table {
                             cells: std::mem::take(&mut table_rows),
-                            markdown,
                             columns: table_columns.take(),
                             page_number: 1,
                             bounding_box: None,
@@ -1306,7 +1304,7 @@ mod tests {
         let table = &result.tables[0];
         assert!(!table.cells.is_empty());
         assert_eq!(table.cells[0].len(), 2);
-        assert!(!table.markdown.is_empty());
+        assert!(!crate::table_to_markdown(table).is_empty());
     }
 
     #[tokio::test]

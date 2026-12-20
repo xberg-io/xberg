@@ -203,7 +203,7 @@ enum Commands {
 
         /// Inline JSON configuration. Applied after config file but before individual flags.
         ///
-        /// Example: --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_chars":1000}}'
+        /// Example: --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_size":1000}}'
         #[arg(long)]
         config_json: Option<String>,
 
@@ -271,7 +271,7 @@ enum Commands {
 
         /// Inline JSON configuration. Applied after config file but before individual flags.
         ///
-        /// Example: --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_chars":1000}}'
+        /// Example: --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_size":1000}}'
         #[arg(long)]
         config_json: Option<String>,
 
@@ -893,9 +893,9 @@ impl std::str::FromStr for WireFormat {
 /// Controls the format of the extracted content (not the CLI output format).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum ContentOutputFormatArg {
-    /// Plain text (default)
+    /// Plain text
     Plain,
-    /// Markdown format
+    /// Markdown format (default)
     Markdown,
     /// Djot markup format
     Djot,
@@ -1458,7 +1458,7 @@ fn main() -> Result<()> {
             let mut chunking_config = base_config.chunking.unwrap_or_default();
 
             if let Some(size) = chunk_size {
-                chunking_config.max_characters = size;
+                chunking_config.max_size = size;
                 if chunk_overlap.is_none() && chunking_config.overlap >= size {
                     chunking_config.overlap = size / 4;
                 }

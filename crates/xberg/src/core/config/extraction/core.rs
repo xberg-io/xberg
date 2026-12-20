@@ -254,11 +254,11 @@ pub struct ExtractionConfig {
     #[serde(default = "ExtractionConfig::default_max_embedded_file_bytes")]
     pub max_embedded_file_bytes: Option<u64>,
 
-    /// Content text format (default: Plain).
+    /// Content text format (default: Markdown).
     ///
     /// Controls the format of the extracted content:
-    /// - `Plain`: Raw extracted text (default)
-    /// - `Markdown`: Markdown formatted output
+    /// - `Plain`: Raw extracted text
+    /// - `Markdown`: Markdown formatted output (default)
     /// - `Djot`: Djot markup format (requires djot feature)
     /// - `Html`: HTML formatted output
     ///
@@ -667,7 +667,7 @@ impl Default for ExtractionConfig {
             transcription: None,
             use_layout_for_markdown: false,
             result_format: crate::types::ResultFormat::Unified,
-            output_format: OutputFormat::Plain,
+            output_format: OutputFormat::Markdown,
             escape_markdown: true,
             table_anchors: false,
             jupyter_cell_rendering: JupyterCellRendering::Both,
@@ -1137,7 +1137,7 @@ impl ExtractionConfig {
     /// Checks:
     /// - `ocr`: backend name, VLM backend/model requirements, language codes, and the
     ///   `vlm_fallback` quality threshold.
-    /// - `chunking`: `max_characters` is non-zero and `overlap` is smaller than it.
+    /// - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
     /// - `token_reduction`: `mode` is one of the recognized reduction levels.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
@@ -1202,11 +1202,11 @@ impl ExtractionConfig {
             }
 
             // Only meaningful when the raw fields are the ones that will be used. A `preset`
-            // replaces both `max_characters` and `overlap` in `ChunkingConfig::resolve_preset`,
+            // replaces both `max_size` and `overlap` in `ChunkingConfig::resolve_preset`,
             // and both fields carry serde defaults, so validating them alongside a preset would
             // reject a config on values the preset discards before anything reads them. ~keep
             if chunking.preset.is_none() {
-                validate_chunking_params(chunking.max_characters, chunking.overlap)?;
+                validate_chunking_params(chunking.max_size, chunking.overlap)?;
             }
         }
 
@@ -2127,6 +2127,17 @@ mod tests {
         let json = r#"{"ocr": {"backend": "tesseract"}}"#;
         let config: ExtractionConfig = serde_json::from_str(json).unwrap();
         assert!(!config.effective_disable_ocr(), "OCR should be enabled by default");
+    }
+
+    #[test]
+    fn output_format_defaults_to_markdown() {
+        assert_eq!(
+            ExtractionConfig::default().output_format,
+            OutputFormat::Markdown,
+            "the v2 default output format is Markdown"
+        );
+        let parsed: ExtractionConfig = serde_json::from_str("{}").expect("an empty config must deserialize");
+        assert_eq!(parsed.output_format, OutputFormat::Markdown);
     }
 
     #[cfg(feature = "layout-detection")]

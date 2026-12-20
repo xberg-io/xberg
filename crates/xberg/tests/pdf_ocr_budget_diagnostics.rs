@@ -64,7 +64,6 @@ impl OcrBackend for FixedBackend {
             if matches!(self.payload, Payload::Table) {
                 result.tables.push(xberg::types::Table {
                     cells: vec![vec!["Item".to_owned(), "Amount".to_owned()]],
-                    markdown: "| Item | Amount |\n| --- | --- |\n".to_owned(),
                     ..Default::default()
                 });
             } else if matches!(self.payload, Payload::Formula) {

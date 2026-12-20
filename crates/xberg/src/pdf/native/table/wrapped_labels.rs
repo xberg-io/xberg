@@ -46,7 +46,6 @@ pub(super) fn consolidate(table: &mut Table, words: &[HocrWord], paths: &[PathCo
     }
     let first = table.cells.remove(index);
     table.cells[index][0] = format!("{} {}", first[0], table.cells[index][0]);
-    table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
 }
 
 // ~keep A filled sliver can veto joining two rows. It supplies no enclosing stroke.

@@ -20,6 +20,8 @@ from llama_index.readers.xberg._types import (
     SerializedElement,
 )
 
+from xberg import table_to_markdown
+
 if TYPE_CHECKING:
     from xberg import (
         Chunk,
@@ -244,7 +246,7 @@ def append_tables(content: str, tables: "list[Table]") -> str:
     if not tables:
         return content
     for table in tables:
-        table_md = table.markdown
+        table_md = table_to_markdown(table).strip()
         if table_md and table_md.strip() not in content:
             content = content.rstrip() + "\n\n" + table_md
     return content

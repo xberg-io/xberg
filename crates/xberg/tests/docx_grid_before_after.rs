@@ -87,7 +87,8 @@ fn grid_before_and_after_keep_cells_under_their_columns() {
         .collect();
     assert_eq!(table.cells, expected);
 
-    for markdown in [table.markdown.as_str(), result.content.as_str()] {
+    let table_markdown = xberg::table_to_markdown(table);
+    for markdown in [table_markdown.as_str(), result.content.as_str()] {
         for row in ["|  | 10 | 20 |", "| Total | 30 |  |"] {
             assert!(markdown.contains(row), "{row:?} missing from {markdown:?}");
         }

@@ -129,7 +129,6 @@ impl OcrBackend for TablePageBackend {
                     vec!["Quarterly".into(), "inventory".into(), "report".into()],
                     vec!["north".into(), "region".into()],
                 ],
-                markdown: "| Quarterly | inventory | report |\n| north | region |".into(),
                 bounding_box: TABLE_BOX,
                 ..Default::default()
             }],

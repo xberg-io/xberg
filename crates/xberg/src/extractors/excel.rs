@@ -268,7 +268,6 @@ impl ExcelExtractor {
                 let tables = if page_tables {
                     vec![Arc::new(Table {
                         cells: cells.clone(),
-                        markdown,
                         page_number,
                         bounding_box: None,
                         columns: columns.clone(),

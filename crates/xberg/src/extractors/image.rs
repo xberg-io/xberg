@@ -640,7 +640,6 @@ fn push_cached_layout_region(
         builder.push_table(
             crate::types::Table {
                 cells: recognized.cells.clone(),
-                markdown: recognized.markdown.clone(),
                 page_number: 1,
                 bounding_box: Some(crate::types::BoundingBox {
                     x0: recognized.detection_bbox.x1 as f64,
@@ -879,14 +878,16 @@ fn assemble_cached_layout_elements(
 fn cached_document_has_structure(document: &InternalDocument) -> bool {
     use crate::types::internal::ElementKind;
 
-    document.tables.iter().any(|table| {
-        !table.markdown.trim().is_empty() || table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
-    }) || document.elements.iter().any(|element| {
-        matches!(
-            element.kind,
-            ElementKind::Heading { .. } | ElementKind::Code | ElementKind::Formula | ElementKind::ListItem { .. }
-        )
-    })
+    document
+        .tables
+        .iter()
+        .any(|table| !crate::table_to_markdown(table).trim().is_empty())
+        || document.elements.iter().any(|element| {
+            matches!(
+                element.kind,
+                ElementKind::Heading { .. } | ElementKind::Code | ElementKind::Formula | ElementKind::ListItem { .. }
+            )
+        })
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -2138,7 +2139,7 @@ fn update_recovery_tables(
     }
     let mut updated = false;
     for table in tables {
-        let markdown_contained_source = !token_occurrences(&table.markdown, source).is_empty();
+        let markdown_contained_source = !token_occurrences(&crate::table_to_markdown(table), source).is_empty();
         let mut table_updated = false;
         for row in &mut table.cells {
             for cell in row {
@@ -2154,7 +2155,6 @@ fn update_recovery_tables(
             return Err(());
         }
         if table_updated {
-            table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
             updated = true;
         }
     }
@@ -3345,9 +3345,6 @@ fn apply_numeric_repair_to_standalone_image_ocr(
                     *cell = repaired;
                 }
             }
-        }
-        if let std::borrow::Cow::Owned(repaired) = repair_ocr_numeric_tokens(&table.markdown) {
-            table.markdown = repaired;
         }
     }
 }
@@ -5072,7 +5069,6 @@ impl InternalDocumentExtractor for ImageExtractor {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
 
         #[cfg(feature = "ocr")]
@@ -6371,7 +6367,6 @@ mod tests {
                 vec![label.to_string(), "1".to_string()],
                 vec!["Widget".to_string(), "2".to_string()],
             ],
-            markdown: format!("| {label} | 1 |\n| --- | --- |\n| Widget | 2 |"),
             bounding_box: bbox,
             ..Default::default()
         }
@@ -6935,7 +6930,6 @@ mod tests {
                 }]),
                 tables: vec![crate::types::Table {
                     cells: vec![vec!["(2-17),".to_string()]],
-                    markdown: "| (2-17), |".to_string(),
                     columns: Some(vec!["(2-17),".to_string()]),
                     ..Default::default()
                 }],
@@ -6970,7 +6964,7 @@ mod tests {
             assert_eq!(selected.ocr_elements.as_ref().unwrap()[0].text, "(A-17),");
             assert_eq!(selected.tables[0].cells[0][0], "(A-17),");
             assert_eq!(selected.tables[0].columns.as_ref().unwrap()[0], "(A-17),");
-            assert!(selected.tables[0].markdown.contains("(A-17),"));
+            assert!(crate::table_to_markdown(&selected.tables[0]).contains("(A-17),"));
             let internal = selected.ocr_internal_document.as_ref().unwrap();
             assert_eq!(internal.elements[0].text, "code (A-17),");
             assert_eq!(internal.tables[0].cells[0][0], "(A-17),");

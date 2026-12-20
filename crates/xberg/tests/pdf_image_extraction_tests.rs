@@ -447,7 +447,7 @@ fn extract_with_pages_images_and_chunks(relative_path: &str) -> xberg::types::Ex
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             ..Default::default()
         }),
         ..Default::default()

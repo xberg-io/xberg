@@ -41,7 +41,7 @@ fn trimmed(row: &[String]) -> Vec<&str> {
 fn describe(tables: &[Table]) -> String {
     tables
         .iter()
-        .map(|table| table.markdown.as_str())
+        .map(xberg::table_to_markdown)
         .collect::<Vec<_>>()
         .join("\n---\n")
 }

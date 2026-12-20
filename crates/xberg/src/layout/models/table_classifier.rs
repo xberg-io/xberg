@@ -54,6 +54,36 @@ pub struct TableClassifier {
 }
 
 impl TableClassifier {
+    /// A model that loads and classifies every table as wired, so pipeline tests can exercise a
+    /// loaded classifier without a model file.
+    #[cfg(all(test, feature = "layout-detection"))]
+    pub(crate) fn stub() -> Self {
+        struct StubSession {
+            input_names: Vec<String>,
+        }
+        impl InferenceSession for StubSession {
+            fn run(
+                &self,
+                _inputs: Vec<(String, InferenceTensor)>,
+            ) -> Result<Vec<(String, InferenceTensor)>, crate::inference::InferenceError> {
+                Ok(vec![(
+                    "output".to_string(),
+                    ndarray::arr1(&[1.0f32, 0.0]).into_dyn().into(),
+                )])
+            }
+
+            fn input_names(&self) -> &[String] {
+                &self.input_names
+            }
+        }
+        Self {
+            session: Box::new(StubSession {
+                input_names: vec!["x".to_string()],
+            }),
+            input_name: "x".to_string(),
+        }
+    }
+
     /// Load the table classifier ONNX model from a file path.
     ///
     /// The session (with its `GraphOptimizationLevel::All` config, thread budget,

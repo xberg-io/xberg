@@ -328,7 +328,6 @@ fn extract_table(
         name: spec.name,
         table: Table {
             cells,
-            markdown,
             page_number: 0,
             columns: Some(column_names),
             ..Default::default()

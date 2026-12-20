@@ -714,7 +714,7 @@ async fn test_paddle_ocr_keeps_embedded_image_retry_text_beside_its_table() {
 
         assert_eq!(result.tables.len(), 1, "the retry must find exactly one table");
         let table_render = if is_markdown {
-            result.tables[0].markdown.clone()
+            xberg::table_to_markdown(&result.tables[0])
         } else {
             result.tables[0]
                 .cells
@@ -840,7 +840,7 @@ async fn test_paddle_ocr_keeps_an_embedded_image_retry_table_that_holds_all_of_i
             result.content
         );
         let expected = if is_markdown {
-            result.tables[0].markdown.clone()
+            xberg::table_to_markdown(&result.tables[0])
         } else {
             result.tables[0]
                 .cells

@@ -532,13 +532,11 @@ fn test_merge_table_bounding_boxes_attaches_bbox_matching_detection_order() {
     let mut tables = vec![
         Table {
             cells: vec![vec!["A".to_string()]],
-            markdown: "| A |\n|---|".to_string(),
             page_number: 1,
             ..Default::default()
         },
         Table {
             cells: vec![vec!["B".to_string()]],
-            markdown: "| B |\n|---|".to_string(),
             page_number: 1,
             ..Default::default()
         },

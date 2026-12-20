@@ -23,6 +23,8 @@ use super::super::column_retry;
 // Each import carries the gate its module declaration has in `extractors/pdf/ocr/mod.rs`:
 // `page_ocr` also compiles on the `ocr-pipeline`-only legs, where the `ocr`-gated helpers are
 // absent, so a single gate here would name modules that do not exist there. ~keep
+#[cfg(feature = "pdf")]
+use super::super::half_turn;
 #[cfg(all(
     feature = "ocr",
     feature = "pdf",
@@ -118,10 +120,6 @@ pub(super) struct PageOcrContext<'a> {
         not(target_arch = "wasm32")
     ))]
     tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    force_khmer_retry: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    forced_khmer_supplements: ahash::AHashMap<usize, String>,
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
     #[cfg(feature = "pdf")]
@@ -183,6 +181,10 @@ pub(super) struct PageOcrContext<'a> {
     detached_page_scales: Vec<Option<(f32, f32)>>,
     #[cfg(feature = "pdf")]
     paragraph_rasters: Vec<Option<(u32, u32)>>,
+    /// Per page, whether the backend read its text in a raster turned half a turn from the page's
+    /// (see `half_turn`).
+    #[cfg(feature = "pdf")]
+    half_turned_pages: Vec<bool>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
     pages_text_claimed_by_tables: Vec<bool>,

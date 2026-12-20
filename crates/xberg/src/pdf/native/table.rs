@@ -416,15 +416,14 @@ fn append_tagged_tables(
         {
             continue;
         }
-        let (cells, markdown, grid) = convert_extracted_table(&extracted);
-        if markdown.trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
+        let (cells, grid) = convert_extracted_table(&extracted);
+        if table_to_markdown(&cells).trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
             continue;
         }
         tables.push(NativeTable {
             complete_leading_header: complete_leading_header(&extracted),
             table: Table {
                 cells,
-                markdown,
                 page_number,
                 bounding_box,
                 ..Default::default()
@@ -526,13 +525,12 @@ fn append_extracted_table(
     if region_key(page_number, bounding_box).is_some_and(|region| context.owned_regions.contains(&region)) {
         return;
     }
-    let (cells, markdown, grid) = convert_extracted_table(&extracted_table);
-    if markdown.trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
+    let (cells, grid) = convert_extracted_table(&extracted_table);
+    if table_to_markdown(&cells).trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
         return;
     }
     let table = Table {
         cells,
-        markdown,
         page_number,
         bounding_box,
         ..Default::default()
@@ -1820,11 +1818,10 @@ fn reconstruct_ruled_band_table(
         has_header,
         ..Default::default()
     };
-    let markdown = crate::table_to_markdown(&table);
-    if markdown.trim().is_empty() {
+    if crate::table_to_markdown(&table).trim().is_empty() {
         return None;
     }
-    Some((Table { markdown, ..table }, grid))
+    Some((table, grid))
 }
 
 /// Build the row/column grid for a rejoined ruled table.
@@ -2094,10 +2091,8 @@ fn reconstruct_label_heavy_financial_region(
         return None;
     }
 
-    let markdown = table_to_markdown(&grid);
     let table = Table {
         cells: grid,
-        markdown,
         page_number,
         bounding_box: region_bounding_box(region, page_height),
         ..Default::default()
@@ -2301,7 +2296,6 @@ fn stitch_label_heavy_financial_sections(sections: Vec<Table>, page_number: u32)
         }
     }
     Table {
-        markdown: table_to_markdown(&rows),
         cells: rows,
         page_number,
         bounding_box,
@@ -2759,7 +2753,6 @@ fn normalize_wrapped_financial_side_table(table: &mut Table) {
 
     preserve_repeated_issuer_rows(&mut rows);
     table.cells = rows;
-    table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
 }
 
 /// Splits an unpunctuated legal-entity prefix only when the next row repeats `Series`.
@@ -4279,6 +4272,17 @@ fn reconstruct_region_grid(
     // have silently switched the repair off rather than reporting anything (#688).
     let (mut grid, mut column_positions) =
         crate::table_core::reconstruct_table_with_columns(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
+    let ledger_columns = grid.iter().map(Vec::len).max().unwrap_or(0);
+    let ledger = grid.len() >= 2
+        && crate::pdf::table_reconstruct::exclusive_value_pair_fills(&grid[0], &grid[1..], ledger_columns) > 0;
+    if ledger {
+        let (ledger_grid, ledger_positions) =
+            crate::table_core::reconstruct_table_with_columns_for_ledger(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
+        if !ledger_grid.is_empty() && ledger_grid.len() == grid.len() {
+            grid = ledger_grid;
+            column_positions = ledger_positions;
+        }
+    }
     // Takes `column_positions` by &mut so a successful repair drops the merged boundary from
     // BOTH: the repair collapses two grid columns into one, and a stale extra position would
     // leave `grid` one column narrower than `column_positions` for every consumer below —
@@ -4378,7 +4382,6 @@ fn admit_region_grid(
 
     Ok(Table {
         cells: cleaned,
-        markdown,
         page_number,
         bounding_box,
         ..Default::default()
@@ -4427,7 +4430,6 @@ fn reconstruct_definition_grid(
     Some((
         Table {
             cells: cleaned,
-            markdown,
             page_number,
             bounding_box: region_bounding_box(region, page_height),
             ..Default::default()
@@ -4993,7 +4995,7 @@ fn complete_leading_header(table: &xberg_native_pdf::structure::table_extractor:
 /// [`cell_text_in_reading_order`]) when span data is available.
 fn convert_extracted_table(
     table: &xberg_native_pdf::structure::table_extractor::Table,
-) -> (Vec<Vec<String>>, String, Option<crate::types::TableGrid>) {
+) -> (Vec<Vec<String>>, Option<crate::types::TableGrid>) {
     use crate::extraction::grid_flatten::{
         MAX_COL_SPAN, MAX_ROW_SPAN, SpanCell, flatten_spanned_rows, resolve_span_grid,
     };
@@ -5054,8 +5056,7 @@ fn convert_extracted_table(
         .map(|row| row.into_iter().map(|(cell, _)| cell).collect())
         .collect();
     let cells = flatten_spanned_rows(&rows);
-    let markdown = crate::pdf::table_reconstruct::table_to_markdown(&cells);
-    (cells, markdown, grid)
+    (cells, grid)
 }
 
 #[cfg(test)]
@@ -5196,7 +5197,7 @@ mod tests {
             bbox: None,
             ..Default::default()
         };
-        let (cells, markdown, grid) = convert_extracted_table(&table);
+        let (cells, grid) = convert_extracted_table(&table);
         let grid = grid.unwrap();
         assert_eq!(
             cells,
@@ -5205,6 +5206,7 @@ mod tests {
         assert_eq!(grid.cells[0].col_span, 2);
         assert_eq!((grid.cells[2].col, grid.cells[2].row_span), (0, 2));
         assert_eq!((grid.cells[5].row, grid.cells[5].col), (2, 1));
+        let markdown = crate::pdf::table_reconstruct::table_to_markdown(&cells);
         assert_eq!(markdown.matches("Label").count(), 1);
         assert!(markdown.contains("Group \\| A"));
     }
@@ -5268,10 +5270,11 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, markdown, _) = convert_extracted_table(&table);
+        let (cells, _) = convert_extracted_table(&table);
         assert_eq!(cells.len(), 2);
         assert_eq!(cells[0], vec!["Name", "Age"]);
         assert_eq!(cells[1], vec!["Alice", "30"]);
+        let markdown = crate::pdf::table_reconstruct::table_to_markdown(&cells);
         assert!(markdown.contains("| Name | Age |"));
         assert!(markdown.contains("| --- | --- |"));
         assert!(markdown.contains("| Alice | 30 |"));
@@ -5314,9 +5317,9 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, markdown, _) = convert_extracted_table(&table);
+        let (cells, _) = convert_extracted_table(&table);
         assert_eq!(cells.len(), 2);
-        assert!(markdown.contains("| --- |"));
+        assert!(crate::pdf::table_reconstruct::table_to_markdown(&cells).contains("| --- |"));
     }
 
     #[test]
@@ -5331,9 +5334,9 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, markdown, _) = convert_extracted_table(&table);
+        let (cells, _) = convert_extracted_table(&table);
         assert!(cells.is_empty());
-        assert!(markdown.is_empty());
+        assert!(crate::pdf::table_reconstruct::table_to_markdown(&cells).is_empty());
     }
 
     /// Build a synthetic TextSpan for position-order tests.
@@ -6139,7 +6142,6 @@ mod tests {
             ],
         ];
         Table {
-            markdown: crate::pdf::table_reconstruct::table_to_markdown(&cells),
             cells,
             ..Default::default()
         }
@@ -6148,7 +6150,6 @@ mod tests {
     fn wrapped_financial_overflow_side(prefix: &str) -> Table {
         let mut table = wrapped_financial_side(prefix);
         table.cells[0][WRAPPED_FINANCIAL_PAR_COLUMN] = "Series 2X, 3.30%".to_string();
-        table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
         table
     }
 
@@ -6179,16 +6180,17 @@ mod tests {
             left.cells.iter().all(|row| row.len() == CANONICAL_FINANCIAL_COLUMNS),
             "normalization must emit the semantic three-column grid"
         );
+        let markdown = crate::table_to_markdown(&left);
         assert!(
-            left.markdown
+            markdown
                 .lines()
                 .filter(|line| line.starts_with('|'))
                 .all(|line| line.matches('|').count() == CANONICAL_FINANCIAL_COLUMNS + 1),
             "every markdown row and separator must contain three cells"
         );
-        assert!(left.markdown.starts_with("| Description | Amount | Value |"));
-        assert!(left.markdown.contains("| Cayman Alpha Series 2024-A |  |  |"));
-        assert!(left.markdown.contains("| 500 | 500,639 |"));
+        assert!(markdown.starts_with("| Description | Amount | Value |"));
+        assert!(markdown.contains("| Cayman Alpha Series 2024-A |  |  |"));
+        assert!(markdown.contains("| 500 | 500,639 |"));
     }
 
     #[test]
@@ -6196,14 +6198,19 @@ mod tests {
         let left = wrapped_financial_side("Cayman");
         let mut right = wrapped_financial_overflow_side("Ireland");
         right.cells[0] = ["Security", "Instrument", "Par", "Value"].map(str::to_string).to_vec();
-        right.markdown = crate::pdf::table_reconstruct::table_to_markdown(&right.cells);
 
         let (normalized_left, normalized_right) = normalize_side_by_side_financial_tables(left.clone(), right.clone());
 
         assert_eq!(normalized_left.cells, left.cells);
-        assert_eq!(normalized_left.markdown, left.markdown);
+        assert_eq!(
+            crate::table_to_markdown(&normalized_left),
+            crate::table_to_markdown(&left)
+        );
         assert_eq!(normalized_right.cells, right.cells);
-        assert_eq!(normalized_right.markdown, right.markdown);
+        assert_eq!(
+            crate::table_to_markdown(&normalized_right),
+            crate::table_to_markdown(&right)
+        );
     }
 
     #[test]
@@ -6214,9 +6221,15 @@ mod tests {
         let (normalized_left, normalized_right) = normalize_side_by_side_financial_tables(left.clone(), right.clone());
 
         assert_eq!(normalized_left.cells, left.cells);
-        assert_eq!(normalized_left.markdown, left.markdown);
+        assert_eq!(
+            crate::table_to_markdown(&normalized_left),
+            crate::table_to_markdown(&left)
+        );
         assert_eq!(normalized_right.cells, right.cells);
-        assert_eq!(normalized_right.markdown, right.markdown);
+        assert_eq!(
+            crate::table_to_markdown(&normalized_right),
+            crate::table_to_markdown(&right)
+        );
     }
 
     #[test]
@@ -6234,7 +6247,6 @@ mod tests {
         .map(|row| row.into_iter().map(str::to_string).collect())
         .collect::<Vec<Vec<String>>>();
         let table = Table {
-            markdown: crate::pdf::table_reconstruct::table_to_markdown(&cells),
             cells,
             ..Default::default()
         };
@@ -6243,8 +6255,8 @@ mod tests {
 
         assert_eq!(left.cells, table.cells);
         assert_eq!(right.cells, table.cells);
-        assert_eq!(left.markdown, table.markdown);
-        assert_eq!(right.markdown, table.markdown);
+        assert_eq!(crate::table_to_markdown(&left), crate::table_to_markdown(&table));
+        assert_eq!(crate::table_to_markdown(&right), crate::table_to_markdown(&table));
     }
 
     #[test]
@@ -6259,13 +6271,11 @@ mod tests {
                 String::new(),
             ],
         );
-        left.markdown = crate::pdf::table_reconstruct::table_to_markdown(&left.cells);
         let mut right = wrapped_financial_overflow_side("Ireland");
         right.cells.insert(
             3,
             vec!["Voya CLO Ltd.".to_string(), String::new(), String::new(), String::new()],
         );
-        right.markdown = crate::pdf::table_reconstruct::table_to_markdown(&right.cells);
 
         let (left, right) = normalize_side_by_side_financial_tables(left, right);
 
@@ -6296,7 +6306,6 @@ mod tests {
             "250".to_string(),
             "250,639".to_string(),
         ]);
-        left.markdown = crate::pdf::table_reconstruct::table_to_markdown(&left.cells);
         let mut right = wrapped_financial_overflow_side("Ireland");
         right.cells[3][0] = "Voya CLO Ltd.".to_string();
         right.cells.push(vec![
@@ -6305,7 +6314,6 @@ mod tests {
             "250".to_string(),
             "250,639".to_string(),
         ]);
-        right.markdown = crate::pdf::table_reconstruct::table_to_markdown(&right.cells);
 
         let (left, right) = normalize_side_by_side_financial_tables(left, right);
 
@@ -6364,7 +6372,6 @@ mod tests {
         .map(|row| row.into_iter().map(str::to_string).collect())
         .collect::<Vec<Vec<String>>>();
         let table = Table {
-            markdown: crate::pdf::table_reconstruct::table_to_markdown(&cells),
             cells,
             ..Default::default()
         };
@@ -6373,8 +6380,8 @@ mod tests {
 
         assert_eq!(left.cells, table.cells);
         assert_eq!(right.cells, table.cells);
-        assert_eq!(left.markdown, table.markdown);
-        assert_eq!(right.markdown, table.markdown);
+        assert_eq!(crate::table_to_markdown(&left), crate::table_to_markdown(&table));
+        assert_eq!(crate::table_to_markdown(&right), crate::table_to_markdown(&table));
     }
 
     #[test]
@@ -6392,7 +6399,6 @@ mod tests {
         .map(|row| row.into_iter().map(str::to_string).collect())
         .collect::<Vec<Vec<String>>>();
         let table = Table {
-            markdown: crate::pdf::table_reconstruct::table_to_markdown(&cells),
             cells,
             ..Default::default()
         };
@@ -6401,8 +6407,8 @@ mod tests {
 
         assert_eq!(left.cells, table.cells);
         assert_eq!(right.cells, table.cells);
-        assert_eq!(left.markdown, table.markdown);
-        assert_eq!(right.markdown, table.markdown);
+        assert_eq!(crate::table_to_markdown(&left), crate::table_to_markdown(&table));
+        assert_eq!(crate::table_to_markdown(&right), crate::table_to_markdown(&table));
     }
 
     #[test]
@@ -6417,11 +6423,9 @@ mod tests {
                 String::new(),
             ],
         );
-        table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
 
         let mut right = table.clone();
         right.cells[0][WRAPPED_FINANCIAL_PAR_COLUMN] = "Series 2X, 3.30%".to_string();
-        right.markdown = crate::pdf::table_reconstruct::table_to_markdown(&right.cells);
         let (left, _) = normalize_side_by_side_financial_tables(table, right);
 
         assert_eq!(left.cells[1][0], "Cayman Alpha Series 2024-A");
@@ -6788,7 +6792,7 @@ mod tests {
         let (table, _) =
             reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules).expect("a ruled band of numeric rows");
 
-        assert_eq!(table.markdown, crate::table_to_markdown(&table));
+        assert!(!crate::table_to_markdown(&table).trim().is_empty());
     }
 
     #[test]
@@ -6975,7 +6979,7 @@ mod tests {
                 "ruled bounds={:?} / {:?}; equal markdown={}",
                 left.table.bounding_box,
                 right.table.bounding_box,
-                left.table.markdown == right.table.markdown
+                crate::table_to_markdown(&left.table) == crate::table_to_markdown(&right.table)
             );
         }
         eprintln!(
@@ -7108,12 +7112,12 @@ mod tests {
         for t in &tables {
             assert!(t.cells.len() >= 2, "table has fewer than 2 rows: {t:?}");
             assert!(t.cells.iter().any(|r| r.len() >= 2), "no row has 2+ columns: {t:?}");
-            assert!(!t.markdown.trim().is_empty(), "markdown is empty: {t:?}");
+            let markdown = crate::table_to_markdown(t);
+            assert!(!markdown.trim().is_empty(), "markdown is empty: {t:?}");
             assert!(t.page_number >= 1, "page_number must be 1-indexed: {t:?}");
             assert!(
-                t.markdown.contains("| --- |") || t.markdown.contains("|---|"),
-                "table markdown is missing the header separator row: {:?}",
-                t.markdown
+                markdown.contains("| --- |") || markdown.contains("|---|"),
+                "table markdown is missing the header separator row: {markdown:?}"
             );
             if let Some(bbox) = &t.bounding_box {
                 assert!(
@@ -7158,12 +7162,10 @@ mod tests {
             "{:?}",
             table.cells[0]
         );
+        let markdown = crate::table_to_markdown(table);
         assert!(
-            table
-                .markdown
-                .contains("| icorr (A/cm2) | Polarization resistance (Ω) |"),
-            "{}",
-            table.markdown
+            markdown.contains("| icorr (A/cm2) | Polarization resistance (Ω) |"),
+            "{markdown}"
         );
         assert!(
             table.cells[1..]
@@ -7213,10 +7215,10 @@ mod tests {
             "Reconciliation of funded status",
             "Amounts recognized in the Consolidated Balance Sheets consist of:",
         ] {
+            let markdown = crate::table_to_markdown(table);
             assert!(
-                table.markdown.contains(anchor),
-                "missing ACN section anchor: {anchor}\n{}",
-                table.markdown
+                markdown.contains(anchor),
+                "missing ACN section anchor: {anchor}\n{markdown}"
             );
         }
 
@@ -7841,7 +7843,7 @@ mod tests {
 
         assert_eq!(table.cells.len(), 7);
         assert!(table.cells.iter().all(|row| row.len() == 7));
-        assert!(!table.markdown.trim().is_empty());
+        assert!(!crate::table_to_markdown(&table).trim().is_empty());
     }
 
     fn alternating_numeric_tracks(
@@ -8413,7 +8415,10 @@ mod tests {
             ],
         );
         assert_eq!(table.page_number, 1);
-        assert!(!table.markdown.trim().is_empty(), "must produce non-empty markdown");
+        assert!(
+            !crate::table_to_markdown(table).trim().is_empty(),
+            "must produce non-empty markdown"
+        );
         assert_eq!(
             warnings.len(),
             0,
@@ -8637,7 +8642,7 @@ mod tests {
     }
 
     fn gh1760_table_texts(tables: &[Table]) -> Vec<String> {
-        tables.iter().map(|table| table.markdown.clone()).collect()
+        tables.iter().map(crate::table_to_markdown).collect()
     }
 
     fn gh1760_carries_band_text(table: &Table) -> bool {

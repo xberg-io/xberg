@@ -114,7 +114,7 @@ document = output.results[0]
 ## Table Extraction
 
 ```python
-from xberg import ExtractInput, ExtractionConfig, OcrConfig, TesseractConfig, extract
+from xberg import ExtractInput, ExtractionConfig, OcrConfig, TesseractConfig, extract, table_to_markdown
 
 config = ExtractionConfig(
     ocr=OcrConfig(
@@ -129,7 +129,7 @@ output = await extract(ExtractInput(kind="uri", uri="invoice.pdf"), config)
 document = output.results[0]
 
 for table in document.tables:
-    print(table.markdown)
+    print(table_to_markdown(table))
     print(table.cells)
 ```
 
@@ -165,8 +165,8 @@ config = ExtractionConfig(
     ),
     ocr_mode="auto",
     chunking=ChunkingConfig(
-        max_chars=1000,
-        max_overlap=200,
+        max_size=1000,
+        overlap=200,
     ),
     images=ImageExtractionConfig(
         extract_images=True,
@@ -268,8 +268,8 @@ from xberg import ExtractInput, ExtractionConfig, ChunkingConfig, extract
 
 config = ExtractionConfig(
     chunking=ChunkingConfig(
-        max_chars=1000,
-        max_overlap=200,
+        max_size=1000,
+        overlap=200,
     )
 )
 
@@ -319,7 +319,7 @@ print(document.content)
 
 - `ExtractionResult` – Envelope with `results`, `errors`, and `summary`.
 - `ExtractedDocument` – Per-document item at `output.results[0]` with `content`, `metadata`, `tables`, and chunks.
-- `Table` – Table with `cells`, `markdown`, and `page_number`.
+- `Table` – Table with `cells`, `has_header`, `cell_annotations`, and `page_number`.
 - `Metadata` – Typed document metadata.
 
 ### Exceptions
@@ -449,7 +449,7 @@ Use streaming or enable chunking:
 
 ```python
 config = ExtractionConfig(
-    chunking=ChunkingConfig(max_chars=1000)
+    chunking=ChunkingConfig(max_size=1000)
 )
 ```
 

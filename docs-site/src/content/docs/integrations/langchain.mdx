@@ -122,7 +122,7 @@ path and page span, so downstream retrieval preserves document structure.
 from langchain_xberg import XbergLoader
 from xberg import ChunkingConfig, ExtractionConfig
 
-config = ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+config = ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
 docs = XbergLoader(file_path="report.pdf", config=config).load()
 
 print(docs[0].metadata["chunk_index"], docs[0].metadata["heading_path"])
@@ -138,7 +138,7 @@ import { XbergLoader } from "@xberg-io/langchain-xberg";
 
 const loader = new XbergLoader({
   filePath: "report.pdf",
-  config: { chunking: { max_chars: 1000, max_overlap: 200 } },
+  config: { chunking: { max_size: 1000, overlap: 200 } },
 });
 const docs = await loader.load();
 

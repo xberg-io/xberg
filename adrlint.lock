@@ -115,3 +115,8 @@ blake3 = "51781db5ac38b96a681ce8ede20f37dfe7d4bd9666c45b66c5ac5ca3605a5658"
 number = 32
 status = "accepted"
 blake3 = "a6a8d2e76a78fd08e0bdf14322790c2bf19bc6e5c34db70551fe33373feb9fa6"
+
+[adrs."adrs/0035-expose-typed-per-page-coordinate-frames.md"]
+number = 35
+status = "accepted"
+blake3 = "63ae312a4aaaa5f058479de373172358314210583503683d791819b4e56d718a"

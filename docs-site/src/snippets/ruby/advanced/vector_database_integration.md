@@ -7,7 +7,7 @@ class VectorDatabaseIntegration
   def extract_and_vectorize(document_path, document_id)
     config = Xberg::ExtractionConfig.new(
       chunking: Xberg::ChunkingConfig.new(
-        max_characters: 512,
+        max_size: 512,
         overlap: 50,
         embedding: Xberg::EmbeddingConfig.new(
           model: Xberg::EmbeddingModelType.new(

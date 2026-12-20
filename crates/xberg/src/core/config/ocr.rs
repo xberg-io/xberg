@@ -1365,10 +1365,14 @@ pub struct OcrConfig {
     /// Tesseract backend prefers these bytes over its compile-time-bundled
     /// English data.
     ///
+    /// Values are `bytes::Bytes`, so cloning a config or a map entry does not copy
+    /// the model data.
+    ///
     /// Skipped by serde to keep config files small — supply via the typed API
     /// at runtime.
     #[serde(skip)]
-    pub tessdata_bytes: Option<std::collections::HashMap<String, Vec<u8>>>,
+    #[cfg_attr(alef, alef(skip))]
+    pub tessdata_bytes: Option<std::collections::HashMap<String, bytes::Bytes>>,
 
     /// Runtime override for tessdata directory path.
     ///
@@ -2629,6 +2633,27 @@ paddle_ocr_config = { enable_table_detection = true }
         assert_eq!(ocr.paddle_ocr_settings.unwrap().model_tier, "server");
         let stage = &ocr.pipeline.unwrap().stages[0];
         assert!(stage.paddle_ocr_settings.as_ref().unwrap().enable_table_detection);
+    }
+
+    #[test]
+    fn tessdata_bytes_is_serde_skipped_and_clones_share_the_model_buffer() {
+        let model = bytes::Bytes::from_static(&[1, 2, 3]);
+        let config = OcrConfig {
+            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), model.clone())])),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.tessdata_bytes.as_ref().unwrap()["eng"].as_ptr(),
+            model.as_ptr(),
+            "cloning a Bytes entry must not copy the model"
+        );
+        let written = serde_json::to_value(&config).expect("serialize OCR config");
+        assert!(
+            written.get("tessdata_bytes").is_none(),
+            "serde must skip tessdata_bytes"
+        );
+        let parsed: OcrConfig = serde_json::from_value(written).expect("read OCR config");
+        assert!(parsed.tessdata_bytes.is_none());
     }
 
     #[test]

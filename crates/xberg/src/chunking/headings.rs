@@ -319,6 +319,32 @@ mod tests {
         assert_eq!(path(&build_foreign_heading_map(md), 2), ["Beta", "Gamma"]);
     }
 
+    /// A page that starts exactly at the end of a heading line did not start inside that
+    /// line, so a chunk starting inside it still sees the heading (#4359).
+    #[test]
+    fn should_keep_a_heading_when_the_next_page_starts_at_its_line_end() {
+        let md = "# Alpha\n\nbody";
+        let map = build_heading_map(md);
+        let line_end = map.ends[0];
+        let inside = md.find("Alpha").expect("heading text");
+        let pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: line_end,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: line_end,
+                byte_end: md.len(),
+                page_number: 2,
+            },
+        ];
+
+        let context = resolve(inside, &map, Some(&pages)).expect("heading context");
+        let path: Vec<String> = context.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(path, ["Alpha"]);
+    }
+
     /// With a heading source apart from the chunked text, its heading offsets and ends belong to
     /// another rendering, so a heading from a previous page stays out of a later page (#1289)
     /// even when its end in that rendering lies past the page start.
@@ -343,7 +369,7 @@ mod tests {
         ];
         let source = "# A heading line that runs on far beyond the end of the first page\n\nBody.";
         let config = ChunkingConfig {
-            max_characters: 25,
+            max_size: 25,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -410,7 +436,7 @@ mod tests {
         use crate::core::config::processing::{ChunkerType, ChunkingConfig};
 
         let config = ChunkingConfig {
-            max_characters: 30,
+            max_size: 30,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -554,7 +580,7 @@ mod tests {
         let plain_pages = pages_at(&[at(plain, "Title"), at(plain, "Things")], plain.len());
         let markdown_pages = pages_at(&[at(markdown, "Title"), at(markdown, "Things")], markdown.len());
         let config = ChunkingConfig {
-            max_characters: 400,
+            max_size: 400,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -864,7 +890,7 @@ mod tests {
 
         let md = heading_dense_markdown(400);
         let config = ChunkingConfig {
-            max_characters: 300,
+            max_size: 300,
             overlap: 50,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()

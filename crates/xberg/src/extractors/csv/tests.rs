@@ -278,12 +278,15 @@ fn a_headerless_csv_table_reports_no_header_and_renders_like_its_markdown() {
     let table = &headerless.tables[0];
     assert!(!table.has_header);
     assert_eq!(table.columns, None);
-    assert_eq!(crate::table_to_markdown(table), table.markdown);
+    assert_eq!(
+        crate::table_to_markdown(table),
+        "|  |  |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+    );
 
     let headed = extract_csv_document(b"a,b\n1,2\n", "text/csv", &config).unwrap();
     let table = &headed.tables[0];
     assert!(table.has_header);
-    assert_eq!(crate::table_to_markdown(table), table.markdown);
+    assert_eq!(crate::table_to_markdown(table), "| a | b |\n| --- | --- |\n| 1 | 2 |\n");
 }
 
 #[test]
@@ -485,7 +488,7 @@ async fn should_escape_a_pipe_in_the_table_markdown() {
         .expect("CSV extraction should succeed");
 
     assert_eq!(
-        result.tables[0].markdown,
+        crate::table_to_markdown(&result.tables[0]),
         "| Name | Note |\n| --- | --- |\n| Alice | a \\| b |\n"
     );
     assert!(
@@ -517,7 +520,7 @@ async fn should_keep_a_cell_with_an_embedded_newline_on_one_table_row() {
         .expect("CSV extraction should succeed");
 
     assert_eq!(
-        result.tables[0].markdown,
+        crate::table_to_markdown(&result.tables[0]),
         "| Name | Note |\n| --- | --- |\n| Alice | line one<br>line two |\n"
     );
     assert!(result.processing_warnings.is_empty());
@@ -603,8 +606,7 @@ async fn should_enforce_rectangular_cells_on_the_extractor_path_gh2296() {
     assert_eq!(accepted.tables.len(), 1);
     assert_eq!(accepted.tables[0].cells.len(), 3);
     assert_eq!(accepted.tables[0].cells, [vec!["a", "b", "c"], vec!["x"], vec!["y"]]);
-    let column_boundaries: Vec<_> = accepted.tables[0]
-        .markdown
+    let column_boundaries: Vec<_> = crate::table_to_markdown(&accepted.tables[0])
         .lines()
         .map(|line| line.matches('|').count())
         .collect();
@@ -631,7 +633,10 @@ async fn should_keep_the_table_and_its_element_text_for_a_large_input() {
     let direct = extract_csv_document(input.as_bytes(), "text/csv", &config).unwrap();
 
     assert_eq!(extracted.tables[0].cells, direct.tables[0].cells);
-    assert_eq!(extracted.tables[0].markdown, direct.tables[0].markdown);
+    assert_eq!(
+        crate::table_to_markdown(&extracted.tables[0]),
+        crate::table_to_markdown(&direct.tables[0])
+    );
     let table_text = &extracted.elements.last().unwrap().text;
     assert!(table_text.starts_with("id name score\n1 name 1 "), "{table_text}");
     assert!(table_text.ends_with('\n'));
@@ -679,7 +684,10 @@ async fn csv_from_a_path_matches_the_in_memory_extraction() {
 
     assert_eq!(from_path.tables.len(), from_bytes.tables.len());
     assert_eq!(from_path.tables[0].cells, from_bytes.tables[0].cells);
-    assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
+    assert_eq!(
+        crate::table_to_markdown(&from_path.tables[0]),
+        crate::table_to_markdown(&from_bytes.tables[0])
+    );
     assert_eq!(
         crate::rendering::render_markdown(&from_path),
         crate::rendering::render_markdown(&from_bytes)

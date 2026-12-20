@@ -70,7 +70,7 @@ fn prepend_overlap(group_text: &str, prev_tail: &str, overlap: usize, ceiling: u
 /// * `segments` – ordered text segments (subslices of `source_text`).
 /// * `boundaries` – parallel bool slice; `true` at index `i` means segment `i`
 ///   starts a new topic group.
-/// * `max_characters` – maximum characters per output chunk.
+/// * `max_size` – maximum characters per output chunk.
 /// * `overlap` – number of characters from the tail of the previous group to
 ///   prepend to the next group's first chunk.
 ///
@@ -81,7 +81,7 @@ pub(crate) fn merge_segments(
     source_text: &str,
     segments: &[Segment<'_>],
     boundaries: &[bool],
-    max_characters: usize,
+    max_size: usize,
     overlap: usize,
 ) -> Vec<MergedChunk> {
     if segments.is_empty() {
@@ -115,9 +115,9 @@ pub(crate) fn merge_segments(
 
         let group_text = &source_text[group_byte_start..group_byte_end];
 
-        if group_text.chars().count() <= max_characters {
+        if group_text.chars().count() <= max_size {
             let text = match (overlap > 0, &prev_group_tail) {
-                (true, Some(prev_tail)) => prepend_overlap(group_text, prev_tail, overlap, max_characters),
+                (true, Some(prev_tail)) => prepend_overlap(group_text, prev_tail, overlap, max_size),
                 _ => group_text.to_string(),
             };
 
@@ -127,7 +127,7 @@ pub(crate) fn merge_segments(
                 byte_end: group_byte_end,
             });
         } else {
-            let splitter = TextSplitter::new(max_characters);
+            let splitter = TextSplitter::new(max_size);
             let group_origin = group_text.as_ptr() as usize;
 
             for chunk_text in splitter.chunks(group_text) {
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn single_segment_exceeds_max_characters() {
+    fn single_segment_exceeds_max_size() {
         let big = "word ".repeat(200);
         let trimmed = big.trim_end();
         let segments = [Segment {

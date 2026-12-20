@@ -801,6 +801,13 @@ mod tests {
         );
     }
 
+    /// A name no renderer has reports no capabilities, which the pipeline reads as plain defaults.
+    #[test]
+    fn capabilities_of_an_unregistered_renderer_is_none() {
+        let registry = RendererRegistry::new();
+        assert_eq!(registry.capabilities("not-registered"), None);
+    }
+
     /// Markdown, HTML, DOCX, PDF and plain output count as keeping picture words whatever the
     /// image element renders as. Every other built-in renderer declares what its output does
     /// keep of a paragraph and of a picture with OCR text.

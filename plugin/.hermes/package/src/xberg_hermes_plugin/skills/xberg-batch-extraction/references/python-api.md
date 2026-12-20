@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:9250a30997ec851cbb228ddcfd1f538e81e843f81e488e5f3d927ba94af93e4f
-Source-Hash: blake3:30a67b98b7c9b965c75ca50268fd2c943b18153b2ade9eba5b6de7548029c00b
+Content-Hash: blake3:7dd1757be404af918def653cc593e03a6adf78f27012717323530a9e17271f4e
+Source-Hash: blake3:4db34620c5abb2cd35138cba0380c02363aaa64720d9c0ebf77bd90b44c5d359
 Schema-Version: v1
 -->
 
@@ -416,7 +416,7 @@ Configuration for extracting images **from** documents.
 | `content`             | str                            | Main extracted text in the configured `output_format`.            |
 | `mime_type`           | str                            | MIME type of the source document.                                 |
 | `metadata`            | Metadata                       | Document metadata (flat — format-specific fields at the top level). |
-| `tables`              | list[Table]                    | Extracted tables (each with `cells` and `markdown`).              |
+| `tables`              | list[Table]                    | Extracted tables (each with `cells`; render with `table_to_markdown`). |
 | `detected_languages`  | list[str] \| None              | Detected ISO 639-1 codes (if language detection enabled).         |
 | `chunks`              | list[Chunk] \| None            | Text chunks (if chunking enabled).                               |
 | `images`              | list[ExtractedImage] \| None   | Extracted images (if enabled).                                   |
@@ -475,10 +475,12 @@ if metadata.authors:
 ### Tables
 
 ```python
+from xberg import table_to_markdown
+
 result = await extract(ExtractInput(uri="document.pdf"), ExtractionConfig())
 for table in result.results[0].tables:
     print(f"Table with {len(table.cells)} rows")
-    print(table.markdown)
+    print(table_to_markdown(table))
     for row in table.cells:
         print(row)
 ```

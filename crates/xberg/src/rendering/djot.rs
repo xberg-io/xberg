@@ -249,7 +249,7 @@ fn push_table(out: &mut String, doc: &InternalDocument, elem: &InternalElement, 
     let table_str = if !table.cells.is_empty() {
         render_cells_djot(&table.cells, elem.attributes.as_ref())
     } else {
-        table.markdown.clone()
+        crate::table_to_markdown(table)
     };
     if !table_str.trim().is_empty() {
         push_with_bq(out, &format!("{}\n", table_str), bq_depth);

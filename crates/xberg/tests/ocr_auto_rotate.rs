@@ -26,7 +26,7 @@ async fn should_extract_with_auto_rotate_without_crashing() {
     };
     let input = xberg::core::config::ExtractInput {
         kind: xberg::core::config::ExtractInputKind::Bytes,
-        bytes: Some(bytes),
+        bytes: Some(bytes.into()),
         mime_type: Some("image/png".to_string()),
         ..Default::default()
     };
@@ -346,6 +346,69 @@ fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
     assert_eq!(scan_270_text(None), "");
 }
 
+/// An upside-down letter-spaced scan: the orientation retry reads it turned, the read is re-read
+/// as one column like an upright one, and the paragraphs and Markdown structure are built where
+/// the text reads upright, so no row comes out right to left and no block bottom to top.
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+#[test]
+fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
+    const LEASE: &str = "pdf/evalmatch/scanned_lease_rotated_180.pdf";
+    const LEASE_LINES: [&str; 8] = [
+        "Landlord: Brazos Industrial Partners LP, Austin TX",
+        "Tenant: Lone Star Cold Chain Logistics LLC",
+        "Premises: Building C, Suite 400 (18,500 Rentable Sq Ft)",
+        "Lease Term: 60 Months commencing January 1, 2027",
+        "SECTION 3. BASE RENT SCHEDULE",
+        "Year 1 Monthly Base Rent: $14,250.00 due on the",
+        "Annual Escalation: 3.25 percent fixed on each anniversary.",
+        "Security Deposit Held: $28,500.00 (2 months base rent).",
+    ];
+    if helpers::skip_if_missing(LEASE)
+        || !in_orientation_test_process("implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order", true)
+    {
+        return;
+    }
+    let normalize = |text: &str| {
+        text.replace('\\', "")
+            .replace('|', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let bytes = std::fs::read(helpers::get_test_file_path(LEASE)).expect("read the corpus scan");
+    let config = xberg::ExtractionConfig {
+        use_cache: false,
+        output_format: xberg::OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let document =
+        helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).expect("PDF OCR succeeds");
+    assert!(document.metadata.ocr_used);
+    assert_eq!(
+        document.metadata.additional["psm"], "4",
+        "the split sparse read of the turned page must be replaced by the single-column read"
+    );
+    assert!(
+        document
+            .content
+            .lines()
+            .any(|line| line.trim() == "## SECTION 3. BASE RENT SCHEDULE"),
+        "the section heading must survive the upright structure pass:\n{}",
+        document.content
+    );
+    let text = document.content.lines().map(normalize).collect::<Vec<_>>().join("\n");
+    let mut from = 0;
+    for line in LEASE_LINES.map(normalize) {
+        let at = text[from..].find(&line).unwrap_or_else(|| {
+            panic!(
+                "{line:?} is not whole on one line after byte {from}:\n{}",
+                document.content
+            )
+        });
+        from += at + line.len();
+    }
+}
+
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
 fn implicit_pdf_ocr_recovers_the_complete_rotated_table() {
@@ -564,7 +627,7 @@ fn assert_detached_table(
     assert_eq!(table.cells.len(), 48);
     assert!(table.cells.iter().all(|row| row.len() == 8));
     assert_eq!(table.cells, direct.cells);
-    assert_eq!(table.markdown, direct.markdown);
+    assert_eq!(xberg::table_to_markdown(&table), xberg::table_to_markdown(&direct));
     // Plain output renders the recovered table as plain rows, not Markdown (#2903). ~keep
     let plain_rows = table
         .cells

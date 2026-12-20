@@ -5,15 +5,29 @@ repo=models--xberg-io--paddleocr-onnx-models
 revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
 file=v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx
 export XBERG_REQUIRE_MODELS=1
+export XBERG_REQUIRE_TEST_FIXTURES=1
 export XBERG_ORIENTATION_TEST_MODEL="${HF_HUB_CACHE:?Pinned model cache required}/${repo}/snapshots/${revision}/${file}"
 test -s "${XBERG_ORIENTATION_TEST_MODEL}"
+lease_fixture=test_documents/pdf/evalmatch/scanned_lease_rotated_180.pdf
+if [ ! -s "$lease_fixture" ]; then
+  echo "Missing required orientation fixture: $lease_fixture" >&2
+  exit 1
+fi
 
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+list=$(mktemp)
+trap 'rm -f "$log" "$list"' EXIT
+cargo test --locked -p xberg --no-default-features --features "${TRACT_FEATURES:?Tract-only features required}" \
+  --test ocr_auto_rotate -- implicit_ --list --color never >"$list"
+expected=$(grep -cE ': test$' "$list" || true)
+if [ "$expected" -eq 0 ]; then
+  echo "No implicit PDF orientation tests were listed" >&2
+  exit 1
+fi
 cargo test --locked -p xberg --no-default-features --features "${TRACT_FEATURES:?Tract-only features required}" \
   --test ocr_auto_rotate -- implicit_ --color never 2>&1 | tee "$log"
-if ! grep -qF 'test result: ok. 7 passed; 0 failed; 0 ignored;' "$log"; then
-  echo "Expected seven executed PDF orientation tests" >&2
+if ! grep -qF "test result: ok. ${expected} passed; 0 failed; 0 ignored;" "$log"; then
+  echo "Expected ${expected} executed PDF orientation tests" >&2
   exit 1
 fi
 

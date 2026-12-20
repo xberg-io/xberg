@@ -176,7 +176,6 @@ fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
         builder.push_image(None, extracted, None, None);
     }

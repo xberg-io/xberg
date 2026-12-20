@@ -131,3 +131,51 @@ fn legacy_file_overrides_remain_strict_and_unchanged() {
     let encoded: Value = serde_json::to_value(ExtractInputWithOptions::new(input())).unwrap();
     assert!(encoded["input"].get("config").is_none());
 }
+
+#[test]
+fn extract_input_round_trips_layout_and_config() {
+    let mut item = input();
+    item.use_layout_for_markdown = Some(false);
+    item.config = Some(FileExtractionConfig {
+        enable_quality_processing: Some(false),
+        ..Default::default()
+    });
+
+    let encoded = serde_json::to_value(&item).unwrap();
+    assert_eq!(encoded.get("use_layout_for_markdown"), Some(&json!(false)));
+    assert!(encoded.get("config").is_some());
+
+    let decoded: ExtractInput = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.use_layout_for_markdown, Some(false));
+    assert!(
+        decoded
+            .config
+            .is_some_and(|config| config.enable_quality_processing == Some(false))
+    );
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn batch_json_accepts_layout_and_config_inside_v2_input() {
+    let config = xberg::ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let batch = json!([{
+        "input": {
+            "kind": "bytes",
+            "bytes": [102, 105],
+            "mime_type": "text/plain",
+            "use_layout_for_markdown": true,
+            "config": {"enable_quality_processing": false}
+        }
+    }])
+    .to_string();
+
+    let result = xberg::extract_batch_with_input_options_json(&batch, &config)
+        .await
+        .unwrap();
+    assert!(result.errors.is_empty());
+    assert_eq!(result.results.len(), 1);
+    assert_eq!(result.results[0].content.trim(), "fi");
+}

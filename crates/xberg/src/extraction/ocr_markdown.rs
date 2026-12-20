@@ -328,10 +328,8 @@ pub(crate) fn extract_gfm_tables(text: &str) -> Vec<crate::types::Table> {
                 in_table = false;
                 if !rows.is_empty() {
                     let cells = std::mem::take(&mut rows);
-                    let markdown = crate::rendering::common::render_table_markdown(&cells);
                     tables.push(crate::types::Table {
                         cells,
-                        markdown,
                         page_number: 1,
                         ..Default::default()
                     });

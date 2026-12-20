@@ -5,6 +5,8 @@
     not(target_arch = "wasm32")
 ))]
 
+use std::sync::Mutex;
+
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionMethod, extract as extract_public};
 
 const TALL_JPEG: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
@@ -18,9 +20,18 @@ const SHORT: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/s
 const ORACLE: &str = include_str!("../../../fixtures/repros/tall-scan-strips/expected.txt");
 const STRIP_WARNING: &str = "source-image strips.";
 
+/// The extraction configs pin Tesseract to one recognition session for the whole process, so
+/// overlapping test extractions would queue inside that limit and count the wait toward the
+/// per-extraction timeout. Run one extraction at a time and do the waiting outside it.
+fn acquire_ocr_slot() -> std::sync::MutexGuard<'static, ()> {
+    static OCR_SLOT: Mutex<()> = Mutex::new(());
+    OCR_SLOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn extraction_config() -> ExtractionConfig {
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
+        "output_format": "plain",
         "ocr": {"backend": "tesseract", "language": ["eng"]},
         "pages": {"extract_pages": true},
         "concurrency": {"max_threads": 1},
@@ -33,6 +44,7 @@ fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn extract_mime(bytes: &[u8], mime: &str, config: &ExtractionConfig) -> ExtractedDocument {
+    let _slot = acquire_ocr_slot();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -289,6 +301,7 @@ fn tall_gray_jpeg_keeps_the_existing_refusal_for_forced_or_very_low_budget_ocr()
         .build()
         .unwrap();
     for config in [forced, low] {
+        let _slot = acquire_ocr_slot();
         let input = ExtractInput::from_bytes(TALL_JPEG.to_vec(), "application/pdf", None);
         let error = runtime
             .block_on(extract_public(input, &config))
@@ -314,13 +327,23 @@ fn tall_gray_jpeg_djot_keeps_the_typed_refusal_and_reports_retry_noise() {
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "output_format": "djot",
-        "ocr": {"backend": "tesseract", "language": ["eng"]},
+        "ocr": {
+            "backend": "tesseract",
+            "language": ["eng"],
+            // The segmented retry returns a fragmented read whose short-word ratio sits below
+            // the default noise threshold, so judge this fixture against a tighter noise bound.
+            "quality_thresholds": {
+                "min_words_for_ocr_output_check": 10,
+                "max_ocr_output_fragmented_word_ratio": 0.2,
+            },
+        },
     }))
     .expect("Djot configuration that bypasses the strip recovery");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
+    let _slot = acquire_ocr_slot();
     let outcome = runtime.block_on(extract_public(
         ExtractInput::from_bytes(TALL_JPEG.to_vec(), "application/pdf", None),
         &config,
@@ -636,6 +659,7 @@ fn markdown_output_with_an_uncertifiable_jpeg_keeps_the_typed_render_refusal() {
         .enable_all()
         .build()
         .unwrap();
+    let _slot = acquire_ocr_slot();
     let error = runtime
         .block_on(extract_public(
             ExtractInput::from_bytes(below_floor, "application/pdf", None),

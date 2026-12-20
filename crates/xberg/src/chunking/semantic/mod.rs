@@ -306,7 +306,7 @@ fn warn_if_fallback_path(config: &ChunkingConfig) {
 ///
 /// When an embedding preset is configured, use its `chunk_size` so chunks fit
 /// in the model's context window. Otherwise honor the caller's configured
-/// `max_characters`.
+/// `max_size`.
 fn resolve_ceiling(config: &ChunkingConfig) -> usize {
     #[cfg(feature = "embeddings")]
     if let Some(ref emb) = config.embedding
@@ -315,7 +315,7 @@ fn resolve_ceiling(config: &ChunkingConfig) -> usize {
     {
         return size;
     }
-    config.max_characters
+    config.max_size
 }
 
 #[cfg(test)]
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn chunk_semantic_empty_text() {
         let config = ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn chunk_semantic_short_text() {
         let config = ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -355,7 +355,7 @@ mod tests {
     fn chunk_semantic_multi_paragraph_merges() {
         let text = "First paragraph about cats.\n\nSecond paragraph about cats.\n\nThird paragraph about cats.";
         let config = ChunkingConfig {
-            max_characters: 2000,
+            max_size: 2000,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -372,7 +372,7 @@ mod tests {
         let results_body = "The results show improvements. ".repeat(10);
         let text = format!("INTRODUCTION\n\n{intro_body}\n\nMETHODOLOGY\n\n{method_body}\n\nRESULTS\n\n{results_body}");
         let config = ChunkingConfig {
-            max_characters: 2000,
+            max_size: 2000,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -390,7 +390,7 @@ mod tests {
     fn chunk_semantic_markdown_uses_markdown_splitter() {
         let text = "# Introduction\n\nThis is the intro paragraph.\n\n## Details\n\nMore detail here.";
         let config = ChunkingConfig {
-            max_characters: 2000,
+            max_size: 2000,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -414,7 +414,7 @@ mod tests {
         let body_b = "Beta paragraph content. ".repeat(15);
         let text = format!("SECTION ONE\n\n{body_a}\n\nSECTION TWO\n\n{body_b}");
         let config = ChunkingConfig {
-            max_characters: 2000,
+            max_size: 2000,
             overlap: 10,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -434,22 +434,22 @@ mod tests {
     }
 
     #[test]
-    fn max_characters_caps_oversized_headerless_text() {
+    fn max_size_caps_oversized_headerless_text() {
         let text = "word ".repeat(1500);
         let max = 1000;
         let config = ChunkingConfig {
-            max_characters: max,
+            max_size: max,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
             ..Default::default()
         };
         let result = chunk_semantic(&text, &config, None).unwrap();
-        assert!(result.chunks.len() >= 2, "should split at max_characters, got 1 chunk");
+        assert!(result.chunks.len() >= 2, "should split at max_size, got 1 chunk");
         for (i, chunk) in result.chunks.iter().enumerate() {
             assert!(
                 chunk.content.chars().count() <= max,
-                "chunk {} exceeds max_characters: {} > {}",
+                "chunk {} exceeds max_size: {} > {}",
                 i,
                 chunk.content.chars().count(),
                 max
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn max_characters_controls_fallback_chunk_size() {
+    fn max_size_controls_fallback_chunk_size() {
         let sample = format!(
             "{}{}{}",
             "Solar panel efficiency improves. ".repeat(200),
@@ -468,7 +468,7 @@ mod tests {
 
         let run = |max: usize| {
             let config = ChunkingConfig {
-                max_characters: max,
+                max_size: max,
                 overlap: 0,
                 trim: true,
                 chunker_type: ChunkerType::Semantic,
@@ -482,7 +482,7 @@ mod tests {
 
         assert!(
             small.chunks.len() > large.chunks.len(),
-            "smaller max_characters must yield more chunks: small={}, large={}",
+            "smaller max_size must yield more chunks: small={}, large={}",
             small.chunks.len(),
             large.chunks.len()
         );
@@ -640,7 +640,7 @@ mod tests {
 
         let text = "one two three four five";
         let config = ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,
@@ -669,7 +669,7 @@ mod tests {
     fn chunk_semantic_propagates_invalid_page_boundary_error_instead_of_dropping_provenance() {
         let text = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet.";
         let config = ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,

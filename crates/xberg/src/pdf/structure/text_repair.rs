@@ -609,7 +609,7 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
                 if !welds_a_witnessed_word
                     && (!is_function_word_before_i_or_l(left_word, right_word)
                         || is_witnessed_word(&joined, word_witnesses)
-                        || *not_english.get_or_insert_with(|| is_not_english(text, word_witnesses)))
+                        || *not_english.get_or_insert_with(|| is_not_english(text)))
                 {
                     result.push(ch);
                     chars.next();
@@ -631,19 +631,62 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     }
 }
 
-/// Lowercase function words of Spanish, Portuguese and Italian that English text does not use. `of` and `if` before
-/// an `i`- or `l`-word are English function words, so the rule that keeps them apart holds only for
-/// English: a text that carries one of these words is not English, and its `of icina` is `oficina`. ~keep
-const NON_ENGLISH_FUNCTION_WORDS: [&str; 10] = ["la", "del", "los", "una", "que", "para", "il", "della", "das", "uma"];
-
-/// Whether `text` or the document's word witnesses hold a [`NON_ENGLISH_FUNCTION_WORDS`] entry.
-fn is_not_english(text: &str, word_witnesses: &WordWitnesses) -> bool {
-    NON_ENGLISH_FUNCTION_WORDS
+/// Whether `text` reads as a language other than English.
+///
+/// `of` and `if` before an `i`- or `l`-word are English function words, so the rule that keeps
+/// them apart holds only for English; a text whose own words match another language's stopwords
+/// more often than English's has a decomposed ligature there ("la of icina" -> "la oficina").
+/// The two words of a ligature-space candidate are left out of the vote: one of them is the
+/// split `f`/`i`/`l` half itself, and counting it would misread the repair as evidence. Words are
+/// compared as written, so title-case place names (`Los Angeles`) do not vote for another
+/// language. The document's lower-cased word witnesses are deliberately not consulted: a witness
+/// is any word used anywhere in the document, and `Los` or `IL` elsewhere must not switch the rule
+/// off for an English segment. ~keep
+fn is_not_english(text: &str) -> bool {
+    let tokens = stopword_tokens(text);
+    if tokens.is_empty() {
+        return false;
+    }
+    let stopwords = &*crate::stopwords::STOPWORDS;
+    let hits = |words: &ahash::AHashSet<String>| tokens.iter().filter(|token| words.contains(**token)).count();
+    let english_hits = stopwords.get("en").map(|words| hits(words)).unwrap_or(0);
+    stopwords
         .iter()
-        .any(|word| word_witnesses.contains(*word))
-        || text
-            .split(|c: char| !c.is_alphabetic())
-            .any(|word| NON_ENGLISH_FUNCTION_WORDS.contains(&word))
+        .any(|(language, words)| language != "en" && hits(words) > english_hits)
+}
+
+/// The alphabetic words of `text` that do not belong to an `f`-space-i/l/f ligature-space
+/// candidate, in order. The slices borrow from `text`.
+fn stopword_tokens(text: &str) -> Vec<&str> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (index, ch) in text.char_indices() {
+        if ch.is_alphabetic() {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            spans.push((begin, index));
+        }
+    }
+    if let Some(begin) = start {
+        spans.push((begin, text.len()));
+    }
+    let mut in_candidate = vec![false; spans.len()];
+    for (index, window) in spans.windows(2).enumerate() {
+        let (left_start, left_end) = window[0];
+        let (right_start, right_end) = window[1];
+        let left = &text[left_start..left_end];
+        let right = &text[right_start..right_end];
+        if left.ends_with('f') && &text[left_end..right_start] == " " && right.starts_with(['i', 'l', 'f']) {
+            in_candidate[index] = true;
+            in_candidate[index + 1] = true;
+        }
+    }
+    spans
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !in_candidate[*index])
+        .map(|(_, (begin, end))| &text[begin..end])
+        .collect()
 }
 
 /// "of" and "if" are the commonest words ending in `f`, so a short document that uses one only once
@@ -1261,6 +1304,30 @@ mod tests {
         for kept in ["the of inbound call", "60% of inbound PDFs if late", "of lines"] {
             assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
         }
+    }
+
+    /// A place name that starts like a Spanish function word must not switch the English rule off:
+    /// the document's lower-cased word witnesses are not read by the language check.
+    #[test]
+    fn english_document_that_names_los_angeles_keeps_of_inbound() {
+        let witnesses: WordWitnesses = ["los", "angeles", "call"].into_iter().map(str::to_string).collect();
+        assert_eq!(
+            repair_ligature_spaces("the of inbound call", &witnesses),
+            "the of inbound call"
+        );
+    }
+
+    #[test]
+    fn decomposed_fi_welds_without_a_listed_word() {
+        let witnesses = WordWitnesses::default();
+        assert_eq!(
+            repair_ligature_spaces("to jest of icjalny dokument", &witnesses),
+            "to jest oficjalny dokument"
+        );
+        assert_eq!(
+            repair_ligature_spaces("el of icial firma el acta", &witnesses),
+            "el oficial firma el acta"
+        );
     }
 
     /// A decomposed `fi` splits Spanish `oficina` into `of icina`; the joined word attested

@@ -605,7 +605,7 @@ fn surfaces_agree(read: &ExtractedDocument, from: &str) -> Option<usize> {
     let mut in_tables = 0usize;
     for table in &read.tables {
         let cells: usize = table.cells.iter().flatten().map(|cell| count_token(cell, from)).sum();
-        if count_token(&table.markdown, from) != cells {
+        if count_token(&crate::table_to_markdown(table), from) != cells {
             return None;
         }
         in_tables += cells;
@@ -621,7 +621,7 @@ fn surfaces_agree(read: &ExtractedDocument, from: &str) -> Option<usize> {
         }
         for table in &document.tables {
             let cells: usize = table.cells.iter().flatten().map(|cell| count_token(cell, from)).sum();
-            if count_token(&table.markdown, from) != cells {
+            if count_token(&crate::table_to_markdown(table), from) != cells {
                 return None;
             }
         }
@@ -640,7 +640,6 @@ fn correct(read: &mut ExtractedDocument, from: &str, to: &str) -> bool {
         replace_token(&mut element.text, from, to);
     }
     for table in &mut read.tables {
-        replace_token(&mut table.markdown, from, to);
         for cell in table
             .cells
             .iter_mut()
@@ -658,7 +657,6 @@ fn correct(read: &mut ExtractedDocument, from: &str, to: &str) -> bool {
             replace_token(&mut element.text, from, to);
         }
         for table in &mut document.tables {
-            replace_token(&mut table.markdown, from, to);
             for cell in table.cells.iter_mut().flatten() {
                 replace_token(cell, from, to);
             }

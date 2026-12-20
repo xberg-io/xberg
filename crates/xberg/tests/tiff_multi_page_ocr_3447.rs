@@ -327,7 +327,7 @@ fn chunks_report_the_frame_pages_they_span() {
     let tiff = multi_page_tiff(3);
     let mut config = ocr_config(None);
     config.chunking = Some(xberg::core::config::ChunkingConfig {
-        max_characters: 40,
+        max_size: 40,
         overlap: 0,
         ..Default::default()
     });

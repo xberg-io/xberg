@@ -148,13 +148,11 @@ fn cell_annotations_reach_the_table_and_its_page_copy_with_cells_left_plain() {
         &[],
         None,
         Some(1),
-        None,
     );
     let result = derive_extraction_result(builder.build(), false, OutputFormat::Markdown);
 
     assert_eq!(result.tables[0].cells, [["x2", "y"]]);
     assert_eq!(result.tables[0].cell_annotations.len(), 1);
-    assert_eq!(crate::table_to_markdown(&result.tables[0]), result.tables[0].markdown);
     let pages = result.pages.expect("a page of the table element");
     assert_eq!(pages[0].tables[0].cell_annotations, result.tables[0].cell_annotations);
 }
@@ -234,10 +232,6 @@ fn stored_markdown_follows_the_header_decision_a_retained_grid_makes() {
     let mut builder = InternalDocumentBuilder::new("html");
     let element = builder.push_table(
         Table {
-            markdown: crate::table_to_markdown(&Table {
-                cells: cells.clone(),
-                ..Default::default()
-            }),
             cells,
             ..Default::default()
         },
@@ -253,5 +247,4 @@ fn stored_markdown_follows_the_header_decision_a_retained_grid_makes() {
 
     let table = &result.tables[0];
     assert!(!table.has_header, "row 0 holds no header cell");
-    assert_eq!(crate::table_to_markdown(table), table.markdown);
 }

@@ -1736,11 +1736,11 @@ async fn extract_uri_input(input: ExtractInput, config: &ExtractionConfig, index
 }
 
 async fn resolve_owned_bytes_mime(
-    bytes: Vec<u8>,
+    bytes: impl Into<bytes::Bytes>,
     mime_type: Option<String>,
     filename: Option<String>,
     config: &ExtractionConfig,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
     crate::core::mime::resolve_owned_bytes_mime(bytes, filename, mime_type, config.mime_detection_policy).await
 }
 

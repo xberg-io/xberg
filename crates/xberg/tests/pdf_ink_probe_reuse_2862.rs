@@ -112,7 +112,6 @@ impl OcrBackend for Counted {
                     vec!["Day".into(), "Meeting".into()],
                     vec![day.into(), "Committee".into()],
                 ],
-                markdown: format!("| Day | Meeting |\n| --- | --- |\n| {day} | Committee |"),
                 page_number: 1,
                 ..Default::default()
             });

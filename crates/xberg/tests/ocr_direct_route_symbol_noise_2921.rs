@@ -91,7 +91,6 @@ fn real_page() -> String {
 fn table() -> Table {
     Table {
         cells: vec![vec!["a".into(), "b".into()], vec!["1".into(), "2".into()]],
-        markdown: "| a | b |\n|---|---|\n| 1 | 2 |".into(),
         page_number: 1,
         ..Default::default()
     }
