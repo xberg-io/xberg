@@ -104,15 +104,18 @@ pub(super) fn capture(
 
 pub(super) async fn verify_paint(
     candidate: Option<(CaptionRewrite, CaptionPaintProof)>,
-    raster: std::sync::Arc<Vec<u8>>,
+    raster: crate::extractors::image::OcrPage,
     retained: usize,
     limits: SecurityLimits,
     cancel: Option<crate::cancellation::CancellationToken>,
 ) -> Option<CaptionRewrite> {
     let (rewrite, proof) = candidate?;
-    let retained = retained.checked_add(raster.capacity())?;
+    let retained = retained.checked_add(raster.held_bytes())?;
     match tokio::task::spawn_blocking(move || {
-        !cancel.is_some_and(|token| token.is_cancelled()) && proof.certify(&raster, rewrite.frame, retained, &limits)
+        !cancel.is_some_and(|token| token.is_cancelled())
+            && raster
+                .encoded()
+                .is_ok_and(|encoded| proof.certify(&encoded, rewrite.frame, retained, &limits))
     })
     .await
     {

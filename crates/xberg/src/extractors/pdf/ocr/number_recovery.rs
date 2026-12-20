@@ -83,7 +83,7 @@ pub(super) struct PageSource<'a> {
     pub(super) document: std::sync::Arc<PdfDocument>,
     pub(super) index: usize,
     pub(super) layer: &'a str,
-    pub(super) raster: std::sync::Arc<Vec<u8>>,
+    pub(super) raster: super::rendering::PageSource,
     pub(super) dimensions: (u32, u32),
     pub(super) metadata: &'a crate::types::Metadata,
 }
@@ -287,7 +287,7 @@ fn cancelled(config: &ExtractionConfig) -> bool {
 struct Verification {
     document: std::sync::Arc<PdfDocument>,
     index: usize,
-    raster: std::sync::Arc<Vec<u8>>,
+    raster: super::rendering::PageSource,
     directory: String,
     config: ExtractionConfig,
     run: std::sync::Arc<Run>,
@@ -318,6 +318,8 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
     let Some(allowance) = run.budget.reserve_work(&config) else {
         return Ok(None);
     };
+    // The page is encoded only now, once every earlier gate has let this page's proof run. ~keep
+    let raster = raster.png()?;
     let mut limits = proof_limits(&config);
     limits.max_content_size = allowance;
     let mut bounded = config.clone();

@@ -443,11 +443,16 @@ pub(super) async fn retry(
     {
         options.insert(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION.into(), dpi.into());
     }
+    // A raster's pixels are the source the backend already charges; only encoded bytes are extra. ~keep
+    let held = match &bytes {
+        super::super::rendering::PageSource::Png(png) => png.len(),
+        super::super::rendering::PageSource::Raster(_) => 0,
+    };
     let (original, effective) =
-        crate::extractors::image::reserve_retained_ocr_raster(backend, (original.clone(), effective), bytes.len())?;
-    let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+        crate::extractors::image::reserve_retained_ocr_raster(backend, (original.clone(), effective), held)?;
+    let result = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
         backend,
-        bytes,
+        bytes.ocr_page(),
         &original,
         &effective,
         crate::extractors::image::SparseRetryPolicy {

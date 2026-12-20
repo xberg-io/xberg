@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::pdf::ocr::rendering::PageSource as PageSourceTest;
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::prelude::*;
 
@@ -120,7 +121,7 @@ fn exercise_source_page<'a>(
                     document: Arc::clone(document),
                     index,
                     layer: "ប០ប",
-                    raster,
+                    raster: PageSourceTest::Png(raster),
                     dimensions,
                     metadata: &metadata
                 },
@@ -193,7 +194,7 @@ fn should_prepare_numeric_source_on_a_blocking_worker() {
                 document: Arc::clone(&document),
                 index: 0,
                 layer: "ប០ប",
-                raster,
+                raster: PageSourceTest::Png(raster),
                 dimensions: (decoded.width(), decoded.height()),
                 metadata: &metadata,
             },
@@ -437,7 +438,7 @@ async fn should_warn_without_a_model_even_when_accepted_geometry_is_unavailable(
                 document: document.clone(),
                 index: 0,
                 layer: "ប០ប",
-                raster: raster.clone(),
+                raster: PageSourceTest::Png(raster.clone()),
                 dimensions: (decoded.width(), decoded.height()),
                 metadata: &metadata,
             }),
@@ -852,7 +853,7 @@ fn should_recover_the_second_page_after_an_early_unsupported_source_decline() {
                         document: document.clone(),
                         index: 1,
                         layer: "ប០ប",
-                        raster: raster.clone(),
+                        raster: PageSourceTest::Png(raster.clone()),
                         dimensions: (decoded.width(), decoded.height()),
                         metadata: &metadata
                     },
@@ -1272,7 +1273,7 @@ fn should_recover_the_third_page_after_two_late_source_declines() {
                         document: document.clone(),
                         index: 2,
                         layer: "ប០ប",
-                        raster: raster.clone(),
+                        raster: PageSourceTest::Png(raster.clone()),
                         dimensions: (decoded.width(), decoded.height()),
                         metadata: &metadata
                     },

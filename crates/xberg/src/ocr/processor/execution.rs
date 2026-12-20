@@ -3813,7 +3813,17 @@ impl OcrRequest<'_> {
                                     .map(image::DynamicImage::into_rgb8)
                             }
                             OcrSource::Rgb(raw) => {
-                                image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec())
+                                // The working copy is admitted beside the held raster before it exists. ~keep
+                                let live = u64::try_from(raw.pixels.len()).unwrap_or(u64::MAX);
+                                crate::extraction::image_decode::validate_image_live_bytes(
+                                    raw.width,
+                                    raw.height,
+                                    live,
+                                    live,
+                                    &self.security_limits,
+                                )
+                                .ok()
+                                .and_then(|()| image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec()))
                             }
                         })
                         .as_ref()
@@ -4477,7 +4487,8 @@ fn process_source_resolved(
     policy: ImageOcrPolicy,
     request: ModelRequest,
 ) -> Result<OcrExtractionResult, OcrError> {
-    let image_hash = image_bytes.cache_hash();
+    // Hashing a page reads every byte of it, so it is done only when a result can be cached. ~keep
+    let image_hash = config.use_cache.then(|| image_bytes.cache_hash()).unwrap_or_default();
 
     // Share one resolved model revision between cached output and its native handle. ~keep
     let models = if policy.requires_provisioned_models() {

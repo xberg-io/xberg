@@ -852,7 +852,7 @@ impl PageOcrContext<'_> {
                 draw_failed: false,
             }
         } else {
-            page_needs_xobject_fallback(&ocr_result.content, encoded_batch[offset].1.as_slice(), security_limits)
+            page_source_needs_xobject_fallback(&ocr_result.content, &encoded_batch[offset].1, security_limits)
         };
         if xobject_trigger.needs_fallback {
             // The layout-detection route hands in pre-rendered `images`, which leaves
@@ -1052,7 +1052,7 @@ impl PageOcrContext<'_> {
                     document,
                     index: document_page_idx,
                     layer,
-                    raster: Arc::clone(&encoded_batch[offset].1),
+                    raster: encoded_batch[offset].1.clone(),
                     dimensions: (encoded_batch[offset].2, encoded_batch[offset].3),
                     metadata: &ocr_result.metadata,
                 }),
@@ -1130,11 +1130,11 @@ impl PageOcrContext<'_> {
                         security_limits,
                     )?
                 } else {
-                    let png_data = &encoded_batch[offset].1;
+                    let png_data = encoded_batch[offset].1.png()?;
                     let default_security_limits = crate::extractors::security::SecurityLimits::default();
                     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
                     crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(
-                        png_data,
+                        &png_data,
                         security_limits,
                     )
                     .map_err(|e| crate::XbergError::Parsing {
@@ -1415,7 +1415,7 @@ impl PageOcrContext<'_> {
 
             if capture_rasters {
                 let (_, png_arc, w, h) = &encoded_batch[offset];
-                let png_bytes = bytes::Bytes::copy_from_slice(png_arc.as_ref());
+                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
                 captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
             }
             let dict_invalid_word_ratio = ocr_result
@@ -1749,7 +1749,7 @@ impl PageOcrContext<'_> {
         let _ = page_idx;
         if capture_rasters {
             let (_, png_arc, w, h) = &encoded_batch[offset];
-            let png_bytes = bytes::Bytes::copy_from_slice(png_arc.as_ref());
+            let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
             captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
         }
         let dict_invalid_word_ratio = ocr_result

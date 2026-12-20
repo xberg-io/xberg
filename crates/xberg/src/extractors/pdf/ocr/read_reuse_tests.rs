@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 use super::*;
 use crate::cancellation::CancellationToken;
+use crate::extractors::image::OcrPage;
 use crate::plugins::{OcrBackendType, Plugin};
 
 struct Fake {
@@ -173,7 +174,7 @@ async fn run(reuse: &Arc<ProbeReads>, call: Call<'_>) -> crate::Result<Extracted
     };
     let engine = Arc::clone(call.reader);
     let config = call.effective.clone();
-    let recognize = move |bytes: Arc<Vec<u8>>| async move { engine.process_image(bytes.as_slice(), &config).await };
+    let recognize = move |page: OcrPage| async move { engine.process_image(page.encoded()?.as_ref(), &config).await };
     read(Some(reuse), identity, Arc::clone(call.bytes), call.cancel, recognize).await
 }
 
