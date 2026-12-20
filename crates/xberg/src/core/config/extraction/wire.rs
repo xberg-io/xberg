@@ -7,7 +7,7 @@
 //! `include_data_base64` switch as an ignored key. Adding a field to a config without adding
 //! it here fails to compile: the conversions below name every field.
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
 use super::super::acceleration::AccelerationConfig;
 use super::super::content_filter::ContentFilterConfig;
@@ -31,7 +31,7 @@ use crate::{Result, XbergError};
 /// Deserialization shape for [`ImageExtractionConfig`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ImageExtractionConfigWire {
+pub(super) struct ImageExtractionConfigWire {
     #[serde(default = "default_true")]
     extract_images: bool,
     #[serde(default)]
@@ -67,12 +67,10 @@ struct ImageExtractionConfigWire {
     _legacy_include_data_base64: Option<bool>,
 }
 
-impl<'de> Deserialize<'de> for ImageExtractionConfig {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = ImageExtractionConfigWire::deserialize(deserializer)?;
+impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
+    type Error = XbergError;
+
+    fn try_from(wire: ImageExtractionConfigWire) -> Result<Self> {
         Ok(Self {
             extract_images: wire.extract_images,
             target_dpi: wire.target_dpi,

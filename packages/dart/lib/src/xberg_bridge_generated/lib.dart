@@ -494,6 +494,10 @@ Future<UrlExtractionConfig> createUrlExtractionConfigFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreateUrlExtractionConfigFromJson(json: json);
 
+Future<ImageExtractionConfig> createImageExtractionConfigFromJson({
+  required String json,
+}) => RustLib.instance.api.crateCreateImageExtractionConfigFromJson(json: json);
+
 Future<TokenReductionOptions> createTokenReductionOptionsFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreateTokenReductionOptionsFromJson(json: json);
