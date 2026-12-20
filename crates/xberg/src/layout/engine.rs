@@ -150,8 +150,12 @@ pub struct LayoutEngine {
 impl LayoutEngine {
     #[cfg(feature = "layout-detection")]
     #[allow(dead_code)]
+    /// Whether this engine was built for `config`. The thread budget is compared only when its
+    /// sessions own their threads; on the shared ONNX Runtime pool an engine is reusable at any budget.
     pub(crate) fn matches_config(&self, config: &LayoutEngineConfig, thread_budget: usize) -> bool {
-        self.config == *config && self.thread_budget == thread_budget.max(1)
+        self.config == *config
+            && crate::ort_discovery::session_threads_key(self.thread_budget)
+                == crate::ort_discovery::session_threads_key(thread_budget)
     }
 
     /// Display name of the loaded detection model, for diagnostics and tests.

@@ -119,13 +119,9 @@ pub(super) fn session_builder(
     with_eps: bool,
 ) -> Result<SessionBuilder, OrtSessionError> {
     let mut builder = Session::builder(crate::ort_discovery::ort_environment()?)?
-        .with_intra_threads(thread_budget)
-        .map_err(|e| ort::Error::new(e.message()))?
-        .with_inter_threads(1)
-        .map_err(|e| ort::Error::new(e.message()))?
         .with_device_allocated_initializers()
         .map_err(|e| ort::Error::new(e.message()))?;
-    builder = crate::ort_discovery::without_spinning(builder)?;
+    builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
     #[cfg(all(test, feature = "layout-detection"))]
     if let Some(path) = super::recording::profile_prefix() {
         builder = builder
