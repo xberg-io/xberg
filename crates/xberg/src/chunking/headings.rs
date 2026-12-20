@@ -128,14 +128,22 @@ impl<'a> HeadingAlignment<'a> {
             while !self.markdown.is_char_boundary(to) {
                 to -= 1;
             }
-            if let Some(found) = self.markdown.get(from..to).and_then(|window| window.find(lead)) {
-                let at = from + found;
-                if at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES {
-                    // Past the anchor's first character: a repeated first line is the next
-                    // occurrence, not this one again.
-                    self.cursor = at + self.markdown[at..].chars().next().map_or(0, char::len_utf8);
-                    return at;
-                }
+            // Take the occurrence closest to the estimate: the line may already appear earlier,
+            // as a heading repeated from the prose or an image alt, and the first match in the
+            // window would anchor the chunk before its own heading (#4684).
+            let nearest = self
+                .markdown
+                .get(from..to)
+                .into_iter()
+                .flat_map(|window| window.match_indices(lead))
+                .map(|(found, _)| from + found)
+                .filter(|&at| at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES)
+                .min_by_key(|&at| at.abs_diff(estimate));
+            if let Some(at) = nearest {
+                // Past the anchor's first character: a repeated first line is the next
+                // occurrence, not this one again.
+                self.cursor = at + self.markdown[at..].chars().next().map_or(0, char::len_utf8);
+                return at;
             }
         }
         estimate
@@ -564,6 +572,24 @@ mod tests {
             .map(|(at, _)| alignment.markdown_offset(at, "Same heading line\n\nbody"))
             .collect();
         assert_eq!(mapped, wanted);
+    }
+
+    /// A chunk opening at a heading resolves that heading even when its line appears earlier in
+    /// the document, as when the heading repeats the opening paragraph or follows an image alt
+    /// (#4684).
+    #[test]
+    fn should_anchor_a_repeated_heading_line_to_its_own_occurrence() {
+        let heading = "Applied Logistic Regression Second Edition Book And Solutions Manual Set";
+        let markdown = format!("Download Ebook {heading}\n\n# {heading}\n\nbody");
+        let plain = format!("Download Ebook {heading}\n\n{heading}\n\nbody");
+        let mut alignment = HeadingAlignment::new(plain.len(), None, &markdown, None).expect("no pages");
+        let plain_start = plain.find(&format!("\n\n{heading}\n\n")).expect("heading") + 2;
+        let mapped = alignment.markdown_offset(plain_start, heading);
+        let markdown_start = markdown.find(&format!("# {heading}")).expect("heading");
+        assert_eq!(mapped, markdown_start + 2);
+        let context = resolve_heading_context(mapped, &build_heading_map(&markdown), None).expect("heading context");
+        let path: Vec<String> = context.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(path, [heading]);
     }
 
     /// A page located by its heading's text starts behind the `## ` marker, so the heading's own
