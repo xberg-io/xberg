@@ -13,7 +13,7 @@ RSpec.describe Xberg::ExtractInputWithOptions do
 
   it "passes an integer page limit to the extractor" do
     options = described_class.new(input: input, pdf_page_limit: 2)
-    config = Xberg::ExtractionConfig.new(disable_ocr: true, use_cache: false)
+    config = Xberg::ExtractionConfig.new(ocr_mode: { 'mode' => 'disabled' }, use_cache: false)
     result = Xberg.extract_batch_with_input_options([options], config)
     expect(result.errors).to be_empty
     expect(result.results.first.content).to include("First page body")
