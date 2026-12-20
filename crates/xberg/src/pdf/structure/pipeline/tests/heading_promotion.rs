@@ -1828,6 +1828,155 @@ fn segments_to_paragraphs_joins_a_column_that_runs_on_4499() {
     );
 }
 
+/// #4499: a right-hand paragraph that starts level with a line of the left column is kept apart from
+/// that column. The reading order then lists the next left-hand line after it, and that line opens in
+/// lowercase. The continuation merge must not join the two: `specified-` and `control` would weld into
+/// one word (arxiv 2403.01333 p. 4), though the text runs on in the right column.
+#[test]
+fn a_right_column_paragraph_is_not_joined_to_the_left_line_listed_after_it_4499() {
+    let page = vec![
+        left_line(
+            "feedback gain that guarantees the response for a",
+            COLUMN_JOIN_FULL,
+            151.0,
+        ),
+        left_line(
+            "given the limit, with maximum noise, and minimum",
+            COLUMN_JOIN_FULL,
+            140.0,
+        ),
+        column_seg(
+            "feedback controller is able to achieve the user specified-",
+            307.0,
+            COLUMN_JOIN_FULL,
+            140.0,
+        ),
+        left_line(
+            "control magnitude and rate, is given by the following convex",
+            COLUMN_JOIN_FULL,
+            129.0,
+        ),
+        left_line("optimization problem,", 100.0, 118.0),
+        column_seg(
+            "performance in terms of the closed-loop systems",
+            307.0,
+            COLUMN_JOIN_FULL,
+            129.0,
+        ),
+        column_seg("norms of the plant", 307.0, 90.0, 118.0),
+    ];
+    let texts: Vec<String> = segments_to_paragraphs(page, &[], &[], &TextRepairWitnesses::default())
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+
+    assert!(
+        texts
+            .iter()
+            .all(|text| !(text.contains("specified-") && text.contains("control magnitude"))),
+        "no paragraph holds both lines, got {texts:?}"
+    );
+}
+
+/// #4499: an icon glyph set in the left column beside a right-hand paragraph is read back into that
+/// column, but it opens in no lowercase letter, so the merge has nothing to weld. The sentence of the
+/// right-hand column stays one paragraph across the glyph (redp5110, p. 3).
+#[test]
+fn an_icon_glyph_read_back_into_the_left_column_does_not_split_the_right_paragraph_4499() {
+    let page = vec![
+        left_line(
+            "feedback gain that guarantees the response for a",
+            COLUMN_JOIN_FULL,
+            151.0,
+        ),
+        left_line(
+            "given the limit, with maximum noise, and minimum",
+            COLUMN_JOIN_FULL,
+            140.0,
+        ),
+        column_seg(
+            "we are the experts in the old route and the Center of",
+            307.0,
+            COLUMN_JOIN_FULL,
+            140.0,
+        ),
+        left_line("\u{e0a1}", 8.0, 129.0),
+        column_seg(
+            "Excellence can help you achieve the new route and",
+            307.0,
+            COLUMN_JOIN_FULL,
+            129.0,
+        ),
+        column_seg("exceed your requirements", 307.0, 90.0, 118.0),
+    ];
+    let texts: Vec<String> = segments_to_paragraphs(page, &[], &[], &TextRepairWitnesses::default())
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("Center of") && text.contains("Excellence can help")),
+        "the sentence stays in one paragraph across the glyph, got {texts:?}"
+    );
+}
+
+/// #4499: a block of three lines whose first line stops short of the corridor is a list, though the
+/// line next to the last one runs to the corridor. Every wrapped line of the block is tested.
+#[test]
+fn a_short_first_line_of_a_block_declines_the_join_though_the_next_one_is_full() {
+    let (joined, texts) = left_column_joins_right(
+        vec![
+            left_line("harbor meadow lantern orchard compass", 170.0, 140.0),
+            left_line(
+                "granite willow ferry quarry timber lantern harbor",
+                COLUMN_JOIN_FULL,
+                129.0,
+            ),
+            left_line("anchor bridge cellar", 100.0, 118.0),
+        ],
+        140.0,
+    );
+
+    assert!(!joined, "the short first line keeps the columns apart, got {texts:?}");
+}
+
+/// #4499: a last line of digits is not a column of icon glyphs. A column of figures under a list
+/// holds a digit, so the join is tested, and the list above it declines.
+#[test]
+fn a_last_line_of_digits_does_not_abstain_from_the_join_test() {
+    let (joined, texts) = left_column_joins_right(
+        vec![
+            left_line("harbor meadow lantern orchard compass thimble", COLUMN_JOIN_FULL, 140.0),
+            left_line("granite willow ferry quarry timber", 150.0, 129.0),
+            left_line("2023", 30.0, 118.0),
+        ],
+        140.0,
+    );
+
+    assert!(!joined, "the digits do not abstain, got {texts:?}");
+}
+
+/// #4499: the block is read from the line of the last line `prev`, not from another line on its
+/// baseline. A note that stands on that baseline in another horizontal extent, listed after a line of
+/// another row, is no part of the block.
+#[test]
+fn a_line_on_the_baseline_in_another_extent_does_not_start_the_block() {
+    let left = [
+        left_line("harbor meadow lantern orchard compass", 170.0, 129.0),
+        left_line("anchor bridge cellar", 100.0, 118.0),
+        left_line("quay", 40.0, 107.0),
+        column_seg("margin", 200.0, 50.0, 118.0),
+    ];
+    let line = &right_column(140.0)[0];
+
+    assert!(
+        !column_join::carries_on_across_corridor(&left, &left[1], line, 289.0),
+        "the block of the last line holds the short first line"
+    );
+}
+
 #[test]
 fn should_honor_header_and_footer_flags_independently_for_geometric_page_numbers() {
     let cases = [(false, false), (true, false), (false, true), (true, true)];

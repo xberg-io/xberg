@@ -260,6 +260,22 @@ fn should_keep_an_exponent_before_a_subscript_that_starts_after_it() {
     assert_eq!(runs, [("n".to_string(), Superscript), ("C".to_string(), Subscript)]);
 }
 
+/// #4499: a tail 10pt or more to the right of a stack, on the baseline of the stack, is beside it and
+/// does not start a font size above it. It is a paragraph of its own and joins the stack only by the
+/// continuation merge, which a column break the line grouper made keeps apart.
+#[test]
+fn a_tail_ten_points_right_of_a_stack_on_its_baseline_is_a_paragraph_of_its_own() {
+    let segments = vec![
+        stack_seg("E", 100.0, 8.67, 11.96, 100.0),
+        stack_seg("n", 109.37, 5.14, 7.97, 104.34),
+        stack_seg("C", 114.31, 4.98, 9.96, 97.01),
+        stack_seg("tail", 130.0, 20.0, 11.96, 100.0),
+    ];
+    let paragraphs = segments_to_paragraphs(segments, &[], &[], &TextRepairWitnesses::default());
+
+    assert_eq!(paragraphs.len(), 2, "the tail stands beside the stack");
+}
+
 #[test]
 fn isolated_folio_header_preserves_heading_and_adjacent_prose() {
     let mut folio = seg_at("1116", 60.0, 691.0, 11.0, false);

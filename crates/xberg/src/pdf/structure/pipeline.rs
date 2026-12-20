@@ -3425,7 +3425,7 @@ fn blocks_to_paragraphs_with_column_breaks(
             // Only the column to the right can carry on the sentence: a line read back into a column
             // on the left follows from the order of the blocks, not from the text. A paragraph that
             // stops at the foot of the left column carries on only when the right column starts
-            // higher than that foot and the wrapped lines of the paragraph ran out of room. A list
+            // higher than that foot and no wrapped line of the paragraph stopped short. A list
             // of words, set beside another (#2323, #4499), a side note and a cell of a diagram do
             // not, and the two stay apart. The continuation merge keeps the break: it would
             // otherwise join the two again. ~keep
@@ -3435,7 +3435,16 @@ fn blocks_to_paragraphs_with_column_breaks(
                 && column_corridor.is_some_and(|(corridor_left, _)| {
                     column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
                 });
-            if open_in_next_column && !runs_on_across_corridor {
+            // The merge also keeps apart a line of lowercase text read back into the left column. The
+            // grouper broke there, and the merge would join that opener onto an unfinished right-hand
+            // paragraph, welding `specified-` and `control` into one word (#4499). A read-back line
+            // that opens in no lowercase letter, such as an icon glyph set beside the paragraph,
+            // is no such opener: the merge stays free to join across it.
+            // A break whose key is no paragraph boundary keeps nothing apart, so recording one for
+            // a join that stands is harmless, and no test tells the two apart. ~keep
+            let read_back_into_left = corridor_sides.is_some_and(|(_, onto_left)| onto_left)
+                && super::paragraphs::text_starts_lowercase(&line.text);
+            if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;

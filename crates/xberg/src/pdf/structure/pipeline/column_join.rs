@@ -50,7 +50,7 @@ fn printed_lines<'a>(segments: impl Iterator<Item = &'a SegmentData>) -> Vec<Pri
 ///   `prev`, or a few points off, is beside it: a side note, a cell of a diagram, an entry of an index.
 /// - No wrapped line of the block that `prev` ends stopped short of the left column's edge. A wrapped
 ///   line of running text runs out of room before the next word; a list of words set in lines of its
-///   own does not.
+///   own does not. A block of one line, a tail alone, has no wrapped line: the rise decides.
 ///
 /// A `prev` with no letter or digit, a column of icon glyphs, tells neither: the join stands. ~keep
 pub(super) fn carries_on_across_corridor(
