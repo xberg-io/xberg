@@ -136,7 +136,10 @@ UNSEGMENTED_MARKS = "ー\u3099\u309a\uff70"
 
 def is_unsegmented(word: str) -> bool:
     """Whether a token is a run of an unsegmented script (Chinese, Japanese, Thai, Lao, Khmer, Myanmar, Tibetan)."""
-    return any(unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) for c in word) and all(
+    return any(
+        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) and unicodedata.category(c).startswith("L")
+        for c in word
+    ) and all(
         unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS)
         or c in UNSEGMENTED_MARKS
         or unicodedata.category(c).startswith("M")
@@ -161,7 +164,9 @@ def is_noise(word: str) -> bool:
         for c in re.sub(r"(?<=\w)['’-](?=\w)", "", word)
     ):
         return True
-    if re.search(r"(.)\1\1", word.lower()) or any(x.islower() and y.isupper() for x, y in zip(word, word[1:], strict=False)):
+    if re.search(r"(.)\1\1", word.lower()) or any(
+        x.islower() and y.isupper() for x, y in zip(word, word[1:], strict=False)
+    ):
         return True
     letters = sum(c.isalpha() for c in word)
     if letters == 0 or (letters == 1 and is_latin(word)):
@@ -478,15 +483,28 @@ def same_word(lost: str, gained: str) -> bool:
 
 
 def matched_gain(lost: dict[str, int], gained: dict[str, int]) -> int:
-    """The counted tokens of `gained` that stand for a counted lost token, each token paired at most once."""
+    """The counted tokens of `gained` that stand for a counted lost token, each token paired at most once.
+
+    The pairing is a maximum bipartite matching over the `same_word` pairs, so a lost token that could take two gained
+    tokens never starves another lost token of its only partner.
+    """
     free = sorted(w for w in gained if counted_weight(w))
-    credit = 0
-    for w in sorted(w for w in lost if counted_weight(w)):
-        match = next((g for g in free if same_word(w, g)), None)
-        if match:
-            free.remove(match)
-            credit += min(counted_weight(w), counted_weight(match))
-    return credit
+    lost_words = sorted(w for w in lost if counted_weight(w))
+    partner: dict[str, str] = {}
+
+    def augment(w: str, seen: set[str]) -> bool:
+        for g in free:
+            if g in seen or not same_word(w, g):
+                continue
+            seen.add(g)
+            if g not in partner or augment(partner[g], seen):
+                partner[g] = w
+                return True
+        return False
+
+    for w in lost_words:
+        augment(w, set())
+    return sum(min(counted_weight(w), counted_weight(g)) for g, w in partner.items())
 
 
 def regression_row(

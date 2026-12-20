@@ -1981,6 +1981,18 @@ class NoiseTests(unittest.TestCase):
             built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Invoiced": 1})
         assert (built["lost_counted"], built["gained_counted"]) == (2, 1)
 
+    def test_should_credit_every_lost_word_a_matching_can_pair_not_the_first_free_one(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 9}}
+            lost = {"Commer": 1, "Commercial": 1}
+            built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Commercialx": 1, "Commes": 1})
+        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (2, 2, False)
+
+    def test_should_not_take_a_detached_thai_tone_mark_for_a_word(self) -> None:
+        assert not CORPUS.is_unsegmented("\u0e48")
+        assert CORPUS.is_noise("\u0e48")
+        assert CORPUS.is_unsegmented("ไทย\u0e48")
+
     def test_should_relate_words_by_affix_or_two_edits_only(self) -> None:
         pairs = [("Commer", "Commercial"), ("mercial", "Commercial"), ("Totals", "Totaled"), ("Invoice", "Totals")]
         assert [CORPUS.same_word(a, b) for a, b in pairs] == [True, True, True, False]

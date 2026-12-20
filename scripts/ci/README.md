@@ -174,10 +174,11 @@ Latin, so a lost page in any language files:
 
 - A number is real, of any length. The summary line shows how many of the real words are numbers, as `(N numbers)`.
 - A run of Chinese, Japanese (with the prolonged sound mark), Thai, Lao, Khmer, Myanmar or Tibetan text is real at any
-  length. The tokenizer keeps the combining marks of Thai, Indic, Arabic and Hebrew text inside the token.
+  length, but only a run that holds at least one letter of the script: a detached combining mark (a lone Thai tone mark)
+  is noise. The tokenizer keeps the combining marks of Thai, Indic, Arabic and Hebrew text inside the token.
 - Any other token is noise when it mixes letters with digits or underscores, repeats a character three times in a row,
   changes from lower to upper case inside the word (`hOrnai`) or mixes case beyond a capital first letter (`COn`), or
-  is a single letter.
+  is a single Latin letter (a single letter of another script is a word).
 - A Latin token of 2 or 3 letters is also noise unless `zipf_frequency(token.lower(), language) >= 4.0` for one of
   `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`. Every longer Latin token, and every token of another script, is real.
 
@@ -198,13 +199,19 @@ a run of an unsegmented script counts 1 for each 4 characters. Noise never count
 
 A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
 tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Commer` against
-`Commercial`), so a gained token offsets a lost one only when it plausibly is the same word (a prefix or suffix of it, or
-two edits apart), pair by pair. Other documents get no credit.
+`Commercial`), so a gained token offsets a lost one only when it plausibly is the same word, pair by pair (a maximum matching, so each token is used once). Two tokens match when
+one is a prefix or suffix of the other and the shorter holds at least 3 characters, or when they are at most two edits
+apart and the shorter holds at least 4 characters. These limits mean a shorter OCR loss (for example `Rate` read as
+`Ratify`) gets no credit and can still file. Other documents get no credit.
 
 A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
 it recovered; a group whose documents all fall under the filter stays open and makes no recovered claim. A document that does not read, times out or is removed is filed as before. The check itself fails on every
 lost word. The tokenizer keeps combining marks inside tokens, so a reference from before this change differs for Thai,
 Indic, Arabic and Hebrew documents: rebaseline once.
+
+Rebaselining replaces the reference. The next complete report closes every open group tied to the old reference as
+`not_planned` (the keep-open behaviour above holds only while the reference is unchanged), and the new reference may
+already include the losses of those groups. Record the unresolved regression details of open issues before rebaselining.
 
 ## Features
 

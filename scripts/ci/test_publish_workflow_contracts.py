@@ -2402,6 +2402,14 @@ def test_mcp_registry_publish_follows_the_npm_proxy_and_never_runs_on_dry_runs()
     wait = block.index("bash scripts/release/wait_npm_packages.sh")
     assert wait < block.index("name: Check the registry for this version")
     assert wait < block.index("./mcp-publisher publish server.json")
+    wait_step = next(
+        step
+        for step in workflow_job(WORKFLOW, "publish-mcp-registry")["steps"]
+        if "wait_npm_packages.sh" in step.get("run", "")
+    )
+    assert "if" not in wait_step, "a condition could skip the wait"
+    assert "continue-on-error" not in wait_step
+    assert "||" not in wait_step["run"], "the wait must not be suppressed"
 
 
 def test_macos_elixir_nif_archive_stages_notices_and_runs_load_smoke() -> None:
