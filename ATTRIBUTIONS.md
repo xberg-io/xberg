@@ -371,6 +371,17 @@ Patched copy of `sysinfo` used through a Cargo path override:
 
 ---
 
+## model2vec-rs (vendored)
+
+Trimmed copy of `model2vec-rs` 0.6.0, vendored as the `xberg-model2vec` crate behind the `static-embeddings` feature:
+
+- **Source**: <https://github.com/MinishLab/model2vec-rs> v0.6.0 (crates.io)
+- **License**: MIT, Copyright (c) 2025 The Minish Lab (`vendored/model2vec-rs/LICENSE`, byte-identical to `LICENSE` in the upstream crate)
+- **Location**: `vendored/model2vec-rs/`
+- **Modifications**: ported to `tokenizers` 0.23 and `safetensors` 0.8 (regex backend `fancy-regex` without `esaxx_fast`); Hugging Face Hub loading, CLI and benches removed; details and removal condition in `vendored/model2vec-rs/XBERG-PATCH.md`
+
+---
+
 ## tesseract-rs
 
 Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xberg-tesseract` crate:

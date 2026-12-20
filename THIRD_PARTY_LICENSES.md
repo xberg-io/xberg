@@ -10213,7 +10213,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.21.0
+Applies to: fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.21.0
 
 ### T-3c6921f3dfec
 
@@ -14951,7 +14951,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: model2vec-rs 0.6.0
+Applies to: xberg-model2vec 2.0.0 (vendored model2vec-rs 0.6.0)
 
 ### T-6919f1acec82
 
@@ -28376,7 +28376,7 @@ Source: `LICENSE`. Applies to 16 entries.
    limitations under the License.
 ```
 
-Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.5.3, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.21.4, tokenizers 0.23.2, ureq 3.6.0, zune-core 0.5.4, zune-jpeg 0.5.15
+Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.23.2, ureq 3.6.0, zune-core 0.5.4, zune-jpeg 0.5.15
 
 ### T-c76f740d1521
 
