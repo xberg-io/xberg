@@ -5,7 +5,6 @@
 //! - Token reduction
 //! - Language detection
 
-use bytes::Bytes;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::types::ExtractedDocument;
@@ -770,6 +769,7 @@ fn default_confidence() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
 
     #[test]
     fn test_image_extraction_config_default_booleans() {
