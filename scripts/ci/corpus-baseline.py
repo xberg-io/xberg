@@ -161,7 +161,7 @@ def is_noise(word: str) -> bool:
         for c in re.sub(r"(?<=\w)['’-](?=\w)", "", word)
     ):
         return True
-    if re.search(r"(.)\1\1", word.lower()) or any(x.islower() and y.isupper() for x, y in zip(word, word[1:])):
+    if re.search(r"(.)\1\1", word.lower()) or any(x.islower() and y.isupper() for x, y in zip(word, word[1:], strict=False)):
         return True
     letters = sum(c.isalpha() for c in word)
     if letters == 0 or (letters == 1 and is_latin(word)):
