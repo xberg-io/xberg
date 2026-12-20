@@ -83,7 +83,9 @@ async fn stock_read(
     };
     let engine = Arc::clone(&stock.backend);
     read(Some(reuse), identity, Arc::clone(pixels), None, |bytes| async move {
-        engine.process_image_owned(bytes, config).await
+        engine
+            .process_image_owned(crate::plugins::shared_image_bytes(&bytes), config)
+            .await
     })
     .await
 }
@@ -180,7 +182,7 @@ async fn stock_raw_read_of_a_text_raster_matches_an_uncached_final_read() {
     );
     let independent = stock
         .backend
-        .process_image_owned(Arc::clone(&pixels), &final_config)
+        .process_image_owned(crate::plugins::shared_image_bytes(&pixels), &final_config)
         .await
         .unwrap();
     assert_eq!(read_counter::reads(NORMALIZATION_CASE), 2, "the control read runs");

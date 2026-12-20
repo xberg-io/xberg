@@ -41,8 +41,92 @@
 use crate::cache::MutexExt;
 use crate::content::graphics_state::{GraphicsState, Matrix};
 use crate::elements::{LineCap, LineJoin, PathContent, PathOperation, path_operations_bbox};
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::layout::Color;
+
+/// Active clipping region in page space for [`PathExtractor`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ClipRegion {
+    /// No clipping path active.
+    Unclipped,
+    /// Intersected bounding box of all active clipping paths.
+    Rect(Rect),
+    /// Disjoint clipping paths produced an empty region; nothing is visible.
+    Empty,
+}
+
+impl ClipRegion {
+    fn intersect_with(self, clip: Rect) -> Self {
+        // A clip that encloses no area hides everything painted after it. ~keep
+        if !(clip.width > 0.0 && clip.height > 0.0) {
+            return Self::Empty;
+        }
+        match self {
+            Self::Unclipped => Self::Rect(clip),
+            Self::Rect(existing) => match clip_bbox(existing, clip) {
+                Some(rect) => Self::Rect(rect),
+                None => Self::Empty,
+            },
+            Self::Empty => Self::Empty,
+        }
+    }
+
+    fn key_bits(self) -> Option<Option<[u32; 4]>> {
+        match self {
+            Self::Unclipped => None,
+            Self::Empty => Some(None),
+            Self::Rect(r) => Some(Some([
+                r.x.to_bits(),
+                r.y.to_bits(),
+                r.width.to_bits(),
+                r.height.to_bits(),
+            ])),
+        }
+    }
+}
+
+/// Rendered bbox grown for miter spikes. The miter limit is not tracked, so a mitered stroke is
+/// tested at the PDF default limit of 10; keeping a path that just misses is safe, dropping a
+/// visible one is not.
+fn miter_reach_bbox(path: &PathContent) -> Rect {
+    let rendered = path.rendered_bbox();
+    let segments = path
+        .operations
+        .iter()
+        .filter(|op| matches!(op, PathOperation::LineTo(..) | PathOperation::CurveTo(..)))
+        .count();
+    let has_join = segments > 1
+        || path
+            .operations
+            .iter()
+            .any(|op| matches!(op, PathOperation::Rectangle(..) | PathOperation::ClosePath));
+    if path.line_join != LineJoin::Miter || !has_join {
+        return rendered;
+    }
+    let grow = path.stroke_width * 0.5 * 9.0;
+    Rect::new(
+        rendered.x - grow,
+        rendered.y - grow,
+        rendered.width + 2.0 * grow,
+        rendered.height + 2.0 * grow,
+    )
+}
+
+/// Intersect `bbox` with `clip`, preserving zero-width/zero-height lines that lie on or inside
+/// `clip` while rejecting positive-area rectangles that only touch at an edge.
+fn clip_bbox(bbox: Rect, clip: Rect) -> Option<Rect> {
+    let x0 = bbox.left().max(clip.left());
+    let y0 = bbox.top().max(clip.top());
+    let x1 = bbox.right().min(clip.right());
+    let y1 = bbox.bottom().min(clip.bottom());
+    if x1 < x0 || y1 < y0 {
+        return None;
+    }
+    if (bbox.width > 0.0 && x1 == x0) || (bbox.height > 0.0 && y1 == y0) {
+        return None;
+    }
+    Some(Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
 
 /// Lightweight graphics state for path extraction. The dash array is empty (no allocation)
 /// for solid lines, so q/Q save/restore allocates only while a dash is active.
@@ -178,6 +262,7 @@ struct FormPathKey {
     dash: Vec<u32>,
     dash_phase: u32,
     layer: Option<String>,
+    clip_region: Option<Option<[u32; 4]>>,
 }
 
 /// Path extractor for accumulating path operations from content streams.
@@ -223,6 +308,12 @@ pub struct PathExtractor {
     current_dash: (Vec<f32>, f32),
     /// Current transformation matrix for coordinate transformation
     ctm: Matrix,
+    /// Active clipping region stack in page space (saved/restored by `q`/`Q`).
+    clip_stack: Vec<ClipRegion>,
+    /// Stack length below which `Q` must not pop: the frame of the Form XObject being drawn.
+    clip_floor: usize,
+    /// Clipping path bbox queued by `W`/`W*`, applied after the next painting operator (§8.5.4).
+    pending_clip: Option<Rect>,
     /// Page resources for XObject resolution
     resources: Option<std::sync::Arc<crate::object::Object>>,
     /// Stack of XObjects being processed to detect cycles
@@ -277,6 +368,9 @@ impl PathExtractor {
             current_line_join: LineJoin::Miter,
             current_dash: (Vec::new(), 0.0),
             ctm: Matrix::identity(),
+            clip_stack: vec![ClipRegion::Unclipped],
+            clip_floor: 1,
+            pending_clip: None,
             resources: None,
             xobject_processing_stack: Vec::new(),
             processed_xobjects: std::collections::HashMap::new(),
@@ -566,6 +660,7 @@ impl PathExtractor {
             dash: self.current_dash.0.iter().map(|length| length.to_bits()).collect(),
             dash_phase: self.current_dash.1.to_bits(),
             layer: self.current_layer(),
+            clip_region: self.active_clip().key_bits(),
         }
     }
 
@@ -656,6 +751,45 @@ impl PathExtractor {
         let (r, g, b) = state.fill_color_rgb;
         self.current_fill_color = Some(Color::new(r, g, b));
         self.current_dash = state.dash.clone();
+    }
+
+    fn active_clip(&self) -> ClipRegion {
+        *self.clip_stack.last().expect("clip stack is never empty")
+    }
+
+    pub(crate) fn save_clip(&mut self) {
+        self.clip_stack.push(self.active_clip());
+    }
+
+    pub(crate) fn restore_clip(&mut self) {
+        if self.clip_stack.len() > self.clip_floor {
+            self.clip_stack.pop();
+        }
+        self.pending_clip = None;
+    }
+
+    /// Open the clip frame of a Form XObject. A `Q` inside the Form cannot pop below it, and
+    /// [`Self::leave_form_clip`] drops whatever `q` the Form left unbalanced.
+    pub(crate) fn enter_form_clip(&mut self) -> (usize, usize) {
+        let saved = (self.clip_stack.len(), self.clip_floor);
+        self.save_clip();
+        self.clip_floor = self.clip_stack.len();
+        saved
+    }
+
+    pub(crate) fn leave_form_clip(&mut self, (depth, floor): (usize, usize)) {
+        self.clip_stack.truncate(depth.max(1));
+        self.clip_floor = floor;
+        self.pending_clip = None;
+    }
+
+    fn commit_pending_clip(&mut self) {
+        if let Some(clip_rect) = self.pending_clip.take() {
+            let next = self.active_clip().intersect_with(clip_rect);
+            if let Some(slot) = self.clip_stack.last_mut() {
+                *slot = next;
+            }
+        }
     }
 
     /// Set the line dash pattern (`d` operator); an empty array restores a solid line.
@@ -817,6 +951,7 @@ impl PathExtractor {
     ///
     /// Used primarily with clipping paths.
     pub fn end_path(&mut self) {
+        self.commit_pending_clip();
         self.current_operations.clear();
         self.current_point = None;
         self.subpath_start = None;
@@ -824,14 +959,20 @@ impl PathExtractor {
 
     /// Set clipping path using non-zero winding rule (W operator).
     pub fn clip_non_zero(&mut self) {
-        // Clipping doesn't paint the path, just sets the clipping region
-        // The path is still available for subsequent painting
-        // We don't extract clipping paths as separate content ~keep
+        self.apply_clip();
     }
 
     /// Set clipping path using even-odd rule (W* operator).
     pub fn clip_even_odd(&mut self) {
-        // Same as clip_non_zero - clipping doesn't create visible content ~keep
+        self.apply_clip();
+    }
+
+    fn apply_clip(&mut self) {
+        if self.current_operations.is_empty() {
+            return;
+        }
+        // ISO 32000 §8.5.4: W/W* takes effect after the next path-painting operator. ~keep
+        self.pending_clip = Some(path_operations_bbox(&self.current_operations));
     }
 
     /// Transform a point using the current CTM.
@@ -842,6 +983,7 @@ impl PathExtractor {
     /// Finalize the current path and add it to the extracted paths.
     fn finalize_path(&mut self, stroke: bool, fill: bool, _rule: FillRule) {
         if self.current_operations.is_empty() {
+            self.commit_pending_clip();
             return;
         }
         self.painted += 1;
@@ -850,9 +992,14 @@ impl PathExtractor {
             return;
         }
 
-        let bbox = path_operations_bbox(&self.current_operations);
+        let active_clip = self.active_clip();
+        if active_clip == ClipRegion::Empty {
+            self.end_path();
+            return;
+        }
 
-        let mut path = PathContent::new(bbox);
+        let raw_bbox = path_operations_bbox(&self.current_operations);
+        let mut path = PathContent::new(raw_bbox);
         path.operations = std::mem::take(&mut self.current_operations);
 
         if stroke && self.current_stroke_alpha > 0.0 {
@@ -878,11 +1025,28 @@ impl PathExtractor {
             path.fill_color = None;
         }
 
+        if let ClipRegion::Rect(clip) = active_clip {
+            // Fall back to `rendered_bbox()` only when a stroke's centerline misses `clip`
+            // but its stroke width reaches into it, preserving the visible clipped strip. ~keep
+            let clipped = clip_bbox(raw_bbox, clip).or_else(|| {
+                if !path.has_stroke() {
+                    return None;
+                }
+                clip_bbox(path.rendered_bbox(), clip).or_else(|| clip_bbox(miter_reach_bbox(&path), clip))
+            });
+            let Some(bbox) = clipped else {
+                self.end_path();
+                return;
+            };
+            path.bbox = bbox;
+        }
+
         // Attach the active Optional Content Group (PDF "layer") name, if
         // the path was emitted inside a `BDC /OC … EMC` region. ~keep
         path.layer = self.current_layer();
 
         self.paths.push(path);
+        self.commit_pending_clip();
 
         self.current_point = None;
         self.subpath_start = None;

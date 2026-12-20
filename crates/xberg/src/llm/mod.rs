@@ -8,6 +8,8 @@ pub mod client;
 #[cfg(feature = "liter-llm")]
 pub mod prompts;
 #[cfg(feature = "liter-llm")]
+pub(crate) mod provider_failure;
+#[cfg(feature = "liter-llm")]
 pub mod region_extractor;
 #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
 pub(crate) mod rerank;

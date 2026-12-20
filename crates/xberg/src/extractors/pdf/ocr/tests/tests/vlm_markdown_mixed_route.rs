@@ -126,7 +126,7 @@ async fn whole_document_vlm_read_renders_its_markdown_structure() {
     let _restore = RestoreBuiltin;
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "vlm".into(),
             ..Default::default()
@@ -236,8 +236,11 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
                 Ok(vlm_markdown_read(image))
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -265,7 +268,6 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -338,8 +340,11 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
             }
             Ok(vlm_markdown_read(image))
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -367,7 +372,6 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -448,8 +452,11 @@ impl OcrBackend for ReadThenRetryBackend {
             Ok((self.retry)(image))
         }
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 
@@ -543,7 +550,6 @@ async fn batched_route_output(
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -721,8 +727,11 @@ impl OcrBackend for TwoPageBackend {
             Ok(vlm_short_markdown_read(image))
         }
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 

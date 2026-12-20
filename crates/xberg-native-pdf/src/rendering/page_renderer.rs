@@ -96,7 +96,8 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
 use region_snapshot::{
-    PaintSnapshot, PixelRect, RgbaSnapshot, clip_paint_bounds, image_paint_bounds, path_paint_bounds,
+    PixelRect, RegionSnapshot, RgbaSnapshot, SpotMirror, clip_paint_bounds, form_paint_bounds, image_paint_bounds,
+    path_paint_bounds,
 };
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
@@ -270,6 +271,7 @@ impl RenderedImage {
 /// Page renderer that converts PDF pages to raster images.
 pub struct PageRenderer {
     options: RenderOptions,
+    pub(super) canvas_limits: Option<(u32, u64)>,
     source_image_budget: Option<image_budget::ImageBudget>,
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
@@ -388,6 +390,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     smask_form_renders: usize,
     /// Take whole-page group snapshots, the control the narrowed ones are compared against.
     #[cfg(test)]
@@ -500,16 +504,16 @@ struct PaintModulatorContext<'a> {
 /// This is the cadence shared by the combo path ops (`B`/`b`/`B*`/`b*`),
 /// text-showing (`Tj`/`'`/`"`/`TJ`), `Do`, and `sh`. ~keep
 struct GroupPathSnapshot {
-    alpha: Vec<u8>,
+    alpha: RegionSnapshot<1>,
     source: [f32; 4],
     _workspace: knockout_resources::Reservation,
 }
 
 struct PaintModulatorSnapshots {
     process_path: Option<GroupPathSnapshot>,
-    cmyk_compose: Option<PaintSnapshot>,
-    overprint: Option<PaintSnapshot>,
-    spot: Option<PaintSnapshot>,
+    cmyk_compose: Option<RgbaSnapshot>,
+    overprint: Option<RgbaSnapshot>,
+    spot: Option<SpotMirror>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -517,22 +521,56 @@ struct PaintModulatorSnapshots {
 /// `PageRenderer::apply_sidecar_paint_modulators`. This is the cadence
 /// shared by the plain stroke (`S`) and fill (`f`/`F`) path ops. Unlike
 /// `PaintModulatorSnapshots`, it additionally mirrors the CMYK and RGB
-/// sidecar planes and always runs the (possibly-empty-snapshot) spot
+/// sidecar planes and always runs the coverage-driven spot
 /// mirror. ~keep
 struct SidecarPaintModulatorSnapshots {
-    cmyk_compose: Option<PaintSnapshot>,
-    overprint: Option<PaintSnapshot>,
-    cmyk_sidecar: Option<PaintSnapshot>,
-    rgb_sidecar: Option<PaintSnapshot>,
+    cmyk_compose: Option<RgbaSnapshot>,
+    overprint: Option<RgbaSnapshot>,
+    cmyk_sidecar: Option<RgbaSnapshot>,
+    rgb_sidecar: Option<RgbaSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
 struct PaintMaskSnapshots {
     rgba: RgbaSnapshot,
-    spots: Option<Vec<u8>>,
-    process: Option<Vec<u8>>,
+    spots: Option<RegionSnapshot<1>>,
+    process: Option<RgbaSnapshot>,
     shape: Option<KnockoutShape>,
     _workspace: Option<knockout_resources::Reservation>,
+}
+
+/// Blend each plane stacked in `dest` against its pre-paint `snapshot`, weighted per pixel by
+/// `mask_alpha`.
+///
+/// Outside the snapshot the paint left the pixel as it was, and `m * p + (1 - m) * p` rounds back
+/// to `p` for a finite `m`, so only the snapshot's pixels and non-finite mask values (a NaN blend
+/// stores 0) can change it.
+fn blend_region<const CHANNELS: usize>(dest: &mut [u8], snapshot: &RegionSnapshot<CHANNELS>, mask_alpha: &[f32]) {
+    let pixel_count = mask_alpha.len();
+    let blend = |painted: u8, backed: u8, m: f32| {
+        (m * f32::from(painted) + (1.0 - m) * f32::from(backed))
+            .clamp(0.0, 255.0)
+            .round() as u8
+    };
+    if mask_alpha.iter().any(|m| !m.is_finite()) {
+        for (pixel, bytes) in dest.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
+            let m = mask_alpha[pixel % pixel_count];
+            if !m.is_finite() && !snapshot.holds(pixel) {
+                for byte in bytes {
+                    *byte = blend(*byte, *byte, m);
+                }
+            }
+        }
+    }
+    for (first, backed_row) in snapshot.rows() {
+        for (offset, backed) in backed_row.as_chunks::<CHANNELS>().0.iter().enumerate() {
+            let pixel = first + offset;
+            let m = mask_alpha[pixel % pixel_count];
+            for (painted, &backed) in dest[pixel * CHANNELS..(pixel + 1) * CHANNELS].iter_mut().zip(backed) {
+                *painted = blend(*painted, backed, m);
+            }
+        }
+    }
 }
 
 /// Colour resolved from an `/ICCBased` colour-space array's stream `/N`
@@ -784,6 +822,16 @@ impl PageRenderer {
         *admitted_dpi = dpi;
         let scale = scale_at_dpi(dpi);
         let (width, height) = dimensions_at_dpi(dpi);
+        if let Some((max_edge, max_pixels)) = self.canvas_limits
+            && (width == 0
+                || height == 0
+                || width.max(height) > max_edge
+                || u64::from(width) * u64::from(height) > max_pixels)
+        {
+            return Err(Error::InvalidPdf(
+                "PDF raster exceeds the canvas geometry limits".into(),
+            ));
+        }
 
         let mut pixmap =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("Failed to create pixmap".to_string()))?;
@@ -815,7 +863,7 @@ impl PageRenderer {
             .map_or(0, |sidecar| sidecar.cmyk().len() + sidecar.spot_state().len());
         self.knockout_resources.canvas(pixmap.data().len() + retained_sidecar);
 
-        let content_data = doc.cached_page_content(page_num)?;
+        let content_data = doc.get_page_content_shared(page_num)?;
 
         let operators = match parse_content_stream(&content_data) {
             Ok(ops) => ops,
@@ -1141,13 +1189,18 @@ impl PageRenderer {
             self.apply_cmyk_compose_after_paint(pixmap, &snap, ctx.gs, ctx.doc, ctx.fill_side);
         }
         if let (Some(path), Some(coverage)) = (snapshots.process_path, coverage) {
-            self.compose_group_process_path(coverage, path.alpha.into_iter(), path.source, ctx.gs, ctx.fill_side);
+            let alpha = (0..coverage.len()).map(|pixel| path.alpha.pixel(pixel)[0]);
+            self.compose_group_process_path(coverage, alpha, path.source, ctx.gs, ctx.fill_side);
         }
         if let Some(snap) = snapshots.overprint {
             self.apply_overprint_after_paint(pixmap, &snap, ctx.gs, ctx.doc, ctx.fill_side);
         }
-        if let Some(snap) = snapshots.spot {
-            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, Some(&snap), coverage, ctx.gs, ctx.fill_side);
+        if let Some(mirror) = snapshots.spot {
+            let before = match &mirror {
+                SpotMirror::Coverage => None,
+                SpotMirror::Diff(before) => Some(before),
+            };
+            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, before, coverage, ctx.gs, ctx.fill_side);
         }
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
@@ -2405,26 +2458,7 @@ impl PageRenderer {
         } else {
             None
         };
-        let form_matrix = if let Some(Object::Array(arr)) = dict.get("Matrix") {
-            let get_f32 = |i: usize| -> f32 {
-                match arr.get(i) {
-                    Some(Object::Real(v)) => *v as f32,
-                    Some(Object::Integer(v)) => *v as f32,
-                    _ => {
-                        if i == 0 || i == 3 {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                }
-            };
-            Transform::from_row(get_f32(0), get_f32(1), get_f32(2), get_f32(3), get_f32(4), get_f32(5))
-        } else {
-            Transform::identity()
-        };
-
-        let combined_transform = parent_transform.pre_concat(form_matrix);
+        let combined_transform = parent_transform.pre_concat(form_matrix(dict));
 
         let is_transparency_group = dict
             .get("Group")
@@ -2602,7 +2636,7 @@ impl PageRenderer {
             // here and holds just those.
             let mask_backdrop = masked_group.then(|| {
                 let bounds = region_snapshot::group_change_bounds(pixmap, &group_pixmap, source_isolated);
-                self.group_snapshot(pixmap, bounds)
+                self.rgba_snapshot(pixmap, bounds)
             });
             if let Some(parent) = &parent_lanes {
                 parent.composite(self, pixmap, &group_pixmap, invocation, source_isolated);
@@ -2621,11 +2655,13 @@ impl PageRenderer {
                 return Err(error);
             }
             if let (Some(snapshot), Some(context)) = (mask_backdrop.as_ref(), invocation) {
+                let dims = self.cmyk_sidecar.as_ref().map_or((0, 0), CmykSidecar::dims);
+                let (spots, process) = parent_lanes.map(|parent| parent.into_snapshots(dims)).unzip();
                 let masked = self.apply_smask_with_cmyk(
                     pixmap,
                     snapshot,
-                    parent_lanes.as_ref().map(|parent| parent.spots.as_slice()),
-                    parent_lanes.as_ref().map(|parent| parent.cmyk.as_slice()),
+                    spots.as_ref(),
+                    process.as_ref(),
                     context.gs,
                     doc,
                     page_num,
@@ -3193,8 +3229,8 @@ impl PageRenderer {
         let applied = self.apply_smask_with_cmyk(
             pixmap,
             &mask.rgba,
-            mask.spots.as_deref(),
-            mask.process.as_deref(),
+            mask.spots.as_ref(),
+            mask.process.as_ref(),
             ctx.gs,
             ctx.doc,
             ctx.page_num,
@@ -3211,8 +3247,8 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         snapshot: &RgbaSnapshot,
-        spot_snapshot: Option<&[u8]>,
-        cmyk_snapshot: Option<&[u8]>,
+        spot_snapshot: Option<&RegionSnapshot<1>>,
+        cmyk_snapshot: Option<&RgbaSnapshot>,
         gs: &GraphicsState,
         doc: &PdfDocument,
         page_num: usize,
@@ -3253,13 +3289,13 @@ impl PageRenderer {
         );
         self.smask_depth -= 1;
         if !matches!(&result, Ok(true)) {
-            snapshot.restore(pixmap);
+            snapshot.restore(pixmap.data_mut());
             if let Some(sidecar) = self.cmyk_sidecar.as_mut() {
                 if let Some(parent) = spot_snapshot {
-                    sidecar.restore_spot_state(parent);
+                    parent.restore(sidecar.spot_state_mut());
                 }
                 if let Some(parent) = cmyk_snapshot {
-                    sidecar.restore_cmyk(parent);
+                    parent.restore(sidecar.cmyk_mut());
                 }
             }
         }
@@ -3270,8 +3306,8 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         snapshot: &RgbaSnapshot,
-        spot_snapshot: Option<&[u8]>,
-        cmyk_snapshot: Option<&[u8]>,
+        spot_snapshot: Option<&RegionSnapshot<1>>,
+        cmyk_snapshot: Option<&RgbaSnapshot>,
         smask: &crate::content::graphics_state::SoftMaskForm,
         doc: &PdfDocument,
         page_num: usize,
@@ -3325,7 +3361,7 @@ impl PageRenderer {
             None => {
                 // Allocation failed — restore the snapshot to avoid
                 // emitting an unmasked paint. ~keep
-                snapshot.restore(pixmap);
+                snapshot.restore(pixmap.data_mut());
                 return Ok(false);
             }
         };
@@ -3337,7 +3373,7 @@ impl PageRenderer {
         let form_obj = match doc.load_object_shared(smask.form_ref) {
             Ok(o) => o,
             Err(_) => {
-                snapshot.restore(pixmap);
+                snapshot.restore(pixmap.data_mut());
                 return Ok(false);
             }
         };
@@ -3351,7 +3387,7 @@ impl PageRenderer {
                 (dict.clone(), data)
             }
             _ => {
-                snapshot.restore(pixmap);
+                snapshot.restore(pixmap.data_mut());
                 return Ok(false);
             }
         };
@@ -3531,82 +3567,26 @@ impl PageRenderer {
 
     /// Blend the painted pixmap, CMYK plane and spot planes against their pre-paint snapshots,
     /// weighted per pixel by `mask_alpha`: `dest = m * painted + (1 - m) * snapshot`.
+    ///
+    /// The soft mask's alpha modulates the spot lanes as it modulates the process channels: a single
+    /// (shape, opacity) per pixel applies to every lane class (§11.7.3). ~keep
     fn blend_mask_alpha(
         &mut self,
         pixmap: &mut Pixmap,
         snapshot: &RgbaSnapshot,
-        spot_snapshot: Option<&[u8]>,
-        cmyk_snapshot: Option<&[u8]>,
+        spot_snapshot: Option<&RegionSnapshot<1>>,
+        cmyk_snapshot: Option<&RgbaSnapshot>,
         mask_alpha: &[f32],
     ) {
-        let pixel_count = pixmap.data().len() / 4;
-        let dest = pixmap.data_mut();
-        // Outside the snapshot the paint left the pixel as it was, and `m * p + (1 - m) * p`
-        // rounds back to `p` for a finite `m`, so only the snapshot's pixels and non-finite mask
-        // values (a NaN blend stores 0) can change it.
-        for (px, &m) in mask_alpha.iter().enumerate().take(pixel_count) {
-            if !m.is_finite() && !snapshot.holds(px) {
-                let off = px * 4;
-                for c in 0..4 {
-                    let painted = dest[off + c] as f32;
-                    let blended = m * painted + (1.0 - m) * painted;
-                    dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
-                }
-            }
+        blend_region(pixmap.data_mut(), snapshot, mask_alpha);
+        let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
+            return;
+        };
+        if let Some(parent) = cmyk_snapshot {
+            blend_region(sidecar.cmyk_mut(), parent, mask_alpha);
         }
-        for (first, backed_row) in snapshot.rows() {
-            for (offset, backed) in backed_row.as_chunks::<4>().0.iter().enumerate() {
-                let px = first + offset;
-                let Some(&m) = mask_alpha.get(px) else {
-                    break;
-                };
-                let off = px * 4;
-                let inv_m = 1.0 - m;
-                for c in 0..4 {
-                    let painted = dest[off + c] as f32;
-                    let blended = m * painted + inv_m * f32::from(backed[c]);
-                    dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
-                }
-            }
-        }
-
-        if let (Some(parent), Some(sidecar)) = (cmyk_snapshot, self.cmyk_sidecar.as_mut()) {
-            for (index, (value, parent)) in sidecar.cmyk_mut().iter_mut().zip(parent).enumerate() {
-                let alpha = mask_alpha[index / 4];
-                *value = (alpha * f32::from(*value) + (1.0 - alpha) * f32::from(*parent)).round() as u8;
-            }
-        }
-
-        // Spot lanes: apply the same SMask alpha attenuation to every
-        // spot plane against its pre-mirror snapshot. Per §11.7.3, the
-        // soft mask's alpha modulates the spot lane the same way it
-        // modulates process channels — a single (shape, opacity) per
-        // pixel applies to every lane class. Skipping this step (or
-        // applying the SMask only to the pixmap) leaves the spot lanes
-        // composed at α=1 while the visible pixmap is attenuated, so
-        // the press plate output would over-deposit ink relative to
-        // the visible composite by exactly the SMask attenuation
-        // factor. ~keep
-        if let (Some(pre_spots), Some(sidecar)) = (spot_snapshot, self.cmyk_sidecar.as_mut()) {
-            let spots = sidecar.spot_state_mut();
-            // The snapshot length tracks the page's spot plane count.
-            // If the sidecar's plane count changed mid-paint (it
-            // doesn't — fixed at page setup) the comparison would be
-            // unsafe; debug-assert it stays in sync. ~keep
-            debug_assert_eq!(spots.len(), pre_spots.len());
-            let plane_size = pixel_count;
-            let plane_count = spots.len() / plane_size;
-            for plane_idx in 0..plane_count {
-                let base = plane_idx * plane_size;
-                for px in 0..plane_size {
-                    let m = mask_alpha[px];
-                    let inv_m = 1.0 - m;
-                    let post = spots[base + px] as f32;
-                    let pre = pre_spots[base + px] as f32;
-                    let blended = m * post + inv_m * pre;
-                    spots[base + px] = blended.clamp(0.0, 255.0).round() as u8;
-                }
-            }
+        if let Some(parent) = spot_snapshot {
+            blend_region(sidecar.spot_state_mut(), parent, mask_alpha);
         }
     }
 
@@ -6736,16 +6716,31 @@ fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask
     }
 }
 
-/// Rasterises a form's `/BBox` (in its own space, under `transform`) as a clip mask.
-///
-/// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
-/// would erase the form) or a box that cannot be rasterised.
-fn form_bbox_clip(
-    dict: &HashMap<String, Object>,
-    doc: &PdfDocument,
-    pixmap: &Pixmap,
-    transform: Transform,
-) -> Option<tiny_skia::Mask> {
+/// A form's `/Matrix`, the identity when it has none.
+fn form_matrix(dict: &HashMap<String, Object>) -> Transform {
+    if let Some(Object::Array(arr)) = dict.get("Matrix") {
+        let get_f32 = |i: usize| -> f32 {
+            match arr.get(i) {
+                Some(Object::Real(v)) => *v as f32,
+                Some(Object::Integer(v)) => *v as f32,
+                _ => {
+                    if i == 0 || i == 3 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+            }
+        };
+        Transform::from_row(get_f32(0), get_f32(1), get_f32(2), get_f32(3), get_f32(4), get_f32(5))
+    } else {
+        Transform::identity()
+    }
+}
+
+/// A form's `/BBox` in its own space, grown by half a device pixel under `transform`; `None` when
+/// there is no box or it has no extent.
+fn form_bbox_rect(dict: &HashMap<String, Object>, doc: &PdfDocument, transform: Transform) -> Option<tiny_skia::Rect> {
     let Ok(Object::Array(arr)) = doc.resolve_object(dict.get("BBox")?) else {
         return None;
     };
@@ -6779,7 +6774,20 @@ fn form_bbox_clip(
         rect.bottom() + inflate_y,
     )
     .unwrap_or(rect);
+    Some(rect)
+}
 
+/// Rasterises a form's `/BBox` (in its own space, under `transform`) as a clip mask.
+///
+/// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
+/// would erase the form) or a box that cannot be rasterised.
+fn form_bbox_clip(
+    dict: &HashMap<String, Object>,
+    doc: &PdfDocument,
+    pixmap: &Pixmap,
+    transform: Transform,
+) -> Option<tiny_skia::Mask> {
+    let rect = form_bbox_rect(dict, doc, transform)?;
     let mut builder = PathBuilder::new();
     builder.push_rect(rect);
     let path = builder.finish()?;

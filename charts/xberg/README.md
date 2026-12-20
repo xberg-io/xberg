@@ -2,21 +2,21 @@
 
 Deploy the [Xberg](https://github.com/xberg-io/xberg) document-intelligence server
 (HTTP API + MCP) on Kubernetes. Extract text, tables, metadata, and structured data
-from PDFs, Office documents, images, and 112 formats, with optional OCR.
+from PDFs, Office documents, images, and 115 formats, with optional OCR.
 
 The chart is published as an OCI artifact to GHCR.
 
 ## Install
 
 ```bash
-helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 1.6.0
+helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0
 ```
 
 Override values inline or with a file:
 
 ```bash
 helm install xberg oci://ghcr.io/xberg-io/charts/xberg \
-  --version 1.6.0 \
+  --version 2.0.0 \
   --set service.type=LoadBalancer \
   --set cache.size=5Gi
 ```

@@ -3,7 +3,7 @@
 mod helpers;
 
 use sha2::{Digest, Sha256};
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -31,7 +31,6 @@ fn automatic_english_ocr_preserves_known_native_khmer_even_when_mapping_is_parti
             tessdata_path: Some(models.path().into()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     };
 
@@ -60,11 +59,11 @@ fn assert_preserves_mapped_occurrences(source: &[u8], mapped: usize, config: &Ex
         result
     };
     let native = run(&ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config.clone()
     });
     let forced = run(&ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..config.clone()
     });
     let automatic = run(config);

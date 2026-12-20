@@ -1,3 +1,5 @@
+#![allow(deprecated)] // some cases cover the deprecated `ExtractionConfig::cancel_token`
+
 use xberg::ExtractionConfig;
 use xberg::cancellation::CancellationToken;
 #[cfg(feature = "tokio-runtime")]
@@ -72,4 +74,122 @@ async fn pre_cancelled_batch_returns_cancelled_error() {
         matches!(result, Err(XbergError::Cancelled)),
         "a pre-cancelled batch must return XbergError::Cancelled, got {result:?}"
     );
+}
+
+/// Every entry point that takes `ExtractOptions`, or a request that carries a token, stops on a
+/// cancelled one. The configuration holds no token, so an entry point that drops the options succeeds.
+#[cfg(feature = "tokio-runtime")]
+mod per_call {
+    use xberg::cancellation::{CancellationToken, ExtractOptions};
+    use xberg::engine::Engine;
+    use xberg::{ExtractInput, ExtractInputWithOptions, ExtractionConfig, XbergError};
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
+
+    fn cancelled() -> ExtractOptions {
+        ExtractOptions::new().with_cancel(cancelled_token())
+    }
+
+    fn input() -> ExtractInput {
+        ExtractInput::from_bytes(b"cancel me".to_vec(), "text/plain", None)
+    }
+
+    fn with_input_options() -> ExtractInputWithOptions {
+        ExtractInputWithOptions::new(input())
+    }
+
+    fn assert_cancelled<T: std::fmt::Debug>(entry_point: &str, result: xberg::Result<T>) {
+        assert!(
+            matches!(result, Err(XbergError::Cancelled)),
+            "{entry_point}: expected Cancelled, got {result:?}"
+        );
+    }
+
+    /// One test per entry point, so a dropped token names the call that dropped it.
+    macro_rules! entry_point {
+        ($name:ident, |$engine:ident, $config:ident, $options:ident| $call:expr) => {
+            #[tokio::test]
+            async fn $name() {
+                let $engine = &Engine::new_default();
+                let $config = &ExtractionConfig::default();
+                let $options = &cancelled();
+                assert_cancelled(stringify!($name), $call.await);
+            }
+        };
+    }
+
+    entry_point!(extract_with_options, |_e, c, o| xberg::extract_with_options(
+        input(),
+        c,
+        o
+    ));
+    entry_point!(
+        extract_batch_with_options,
+        |_e, c, o| xberg::extract_batch_with_options(vec![input()], c, o)
+    );
+    entry_point!(extract_with_input_options_and_call_options, |_e, c, o| {
+        xberg::extract_with_input_options_and_call_options(with_input_options(), c, o)
+    });
+    entry_point!(extract_batch_with_input_options_and_call_options, |_e, c, o| {
+        xberg::extract_batch_with_input_options_and_call_options(vec![with_input_options()], c, o)
+    });
+    entry_point!(extract_batch_with_input_options_json_and_call_options, |_e, c, o| {
+        let json = r#"[{"input":{"kind":"bytes","bytes":[97],"mime_type":"text/plain"}}]"#;
+        xberg::extract_batch_with_input_options_json_and_call_options(json, c, o)
+    });
+    entry_point!(engine_extract_with_options, |e, c, o| e.extract_with_options(
+        input(),
+        c,
+        o
+    ));
+    entry_point!(engine_extract_batch_with_options, |e, c, o| e
+        .extract_batch_with_options(vec![input()], c, o));
+    entry_point!(engine_extract_batch_with_input_options_and_call_options, |e, c, o| {
+        e.extract_batch_with_input_options_and_call_options(vec![with_input_options()], c, o)
+    });
+
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    fn pdf() -> ExtractInput {
+        ExtractInput::from_bytes(b"%PDF-1.7".to_vec(), "application/pdf", None)
+    }
+
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    entry_point!(extract_with_layout_pages_and_call_options, |_e, c, o| {
+        xberg::extract_with_layout_pages_and_call_options(pdf(), c, vec![1], o)
+    });
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    entry_point!(engine_extract_with_layout_pages_and_call_options, |e, c, o| {
+        e.extract_with_layout_pages_and_call_options(pdf(), c, vec![1], o)
+    });
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    entry_point!(engine_extract_with_layout_region_text_and_call_options, |e, c, o| {
+        e.extract_with_layout_region_text_and_call_options(pdf(), c, vec![1], o)
+    });
+
+    #[cfg(feature = "redaction")]
+    entry_point!(extract_with_external_redaction_and_call_options, |_e, c, o| {
+        xberg::extract_with_external_redaction_and_call_options(input(), c, "[]", None, None, o)
+    });
+    #[cfg(feature = "redaction")]
+    entry_point!(engine_extract_with_external_redaction_and_call_options, |e, c, o| {
+        e.extract_with_external_redaction_and_call_options(
+            input(),
+            c,
+            Vec::new(),
+            xberg::RedactionOffsetEncoding::UnicodeCodePoints,
+            None,
+            o,
+        )
+    });
+    #[cfg(feature = "pdf")]
+    entry_point!(split_and_extract_with_options, |_e, _c, o| {
+        async {
+            let split = xberg::SplitConfig::default();
+            xberg::split_and_extract_with_options(b"%PDF-1.7", &split, o).await
+        }
+    });
 }

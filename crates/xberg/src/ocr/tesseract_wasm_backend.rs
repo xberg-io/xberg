@@ -174,9 +174,12 @@ impl OcrBackend for TesseractWasmBackend {
         OcrBackendType::Tesseract
     }
 
-    /// The WASM Tesseract backend reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            // The WASM Tesseract backend reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling stays on the trait's `RequiresUpright` default, matching the native backend. ~keep

@@ -8,7 +8,7 @@ use xberg::types::TesseractConfig;
 
 fn config() -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ocr: Some(OcrConfig {

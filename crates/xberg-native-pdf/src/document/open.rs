@@ -22,6 +22,9 @@ const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
 pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
+/// Upper bound on the filters one stream may name; real PDFs chain two or three.
+const MAX_STREAM_FILTERS: usize = 32;
+
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
     ///
@@ -527,6 +530,8 @@ impl PdfDocument {
         obj_ref: ObjectRef,
         byte_limit: usize,
     ) -> Result<Vec<u8>> {
+        let direct_filters = self.resolve_indirect_filters(stream_obj)?;
+        let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
         let resolved_stream = match stream_obj {
             Object::Stream { dict, data } => {
                 if let Some(params) = dict.get("DecodeParms")
@@ -551,6 +556,65 @@ impl PdfDocument {
             false,
             Some(byte_limit),
         )
+    }
+
+    /// `None` when `/Filter` is already direct, or is a reference to an object that is no name,
+    /// array or null; otherwise a copy of the stream with the references in that entry resolved.
+    /// The filter decoders read names only and treat a reference as no filter, which hands the
+    /// encoded bytes on as if they were the content.
+    fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
+        let Object::Stream { dict, data } = stream_obj else {
+            return Ok(None);
+        };
+        let Some(entry) = dict.get("Filter") else {
+            return Ok(None);
+        };
+        // The target is read in place: a reference to a huge array must fail the cap without being
+        // copied, and a direct array is only copied once it is known to fit. ~keep
+        let target;
+        let named: &Object = match entry {
+            Object::Reference(reference) => {
+                target = self.load_object_shared(*reference)?;
+                &target
+            }
+            Object::Array(filters) if filters.iter().any(|filter| filter.as_reference().is_some()) => entry,
+            _ => return Ok(None),
+        };
+        let filter = match named {
+            Object::Name(_) | Object::Null => named.clone(),
+            Object::Array(filters) => {
+                if filters.len() > MAX_STREAM_FILTERS {
+                    return Err(Error::Decode(format!(
+                        "stream names {} filters, more than the {MAX_STREAM_FILTERS} allowed",
+                        filters.len()
+                    )));
+                }
+                let mut resolved = Vec::with_capacity(filters.len());
+                for member in filters {
+                    let Some(reference) = member.as_reference() else {
+                        resolved.push(member.clone());
+                        continue;
+                    };
+                    let member = match self.load_object_shared(reference) {
+                        Ok(member) => member,
+                        Err(Error::ObjectNotFound(..)) => Arc::new(Object::Null),
+                        Err(error) => return Err(error),
+                    };
+                    if !matches!(member.as_ref(), Object::Name(_) | Object::Null) {
+                        return Err(Error::Decode("invalid indirect filter entry".into()));
+                    }
+                    resolved.push(member.as_ref().clone());
+                }
+                Object::Array(resolved)
+            }
+            _ => return Ok(None),
+        };
+        let mut dict = dict.clone();
+        dict.insert("Filter".into(), filter);
+        Ok(Some(Object::Stream {
+            dict,
+            data: data.clone(),
+        }))
     }
 
     /// `None` when the stream's first filter is not `/Crypt`; otherwise whether its parameters name `/Identity`.
@@ -639,6 +703,9 @@ impl PdfDocument {
         if matches!(stream_obj, Object::Null) {
             return Ok(Vec::new());
         }
+
+        let direct_filters = self.resolve_indirect_filters(stream_obj)?;
+        let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
 
         // Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm)
         // and cross-reference streams (/Type /XRef) shall NOT be encrypted.

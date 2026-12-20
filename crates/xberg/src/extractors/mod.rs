@@ -138,6 +138,9 @@ pub mod shapefile;
 pub mod dxf;
 
 #[cfg(feature = "office")]
+pub mod ifc;
+
+#[cfg(feature = "office")]
 pub mod docx;
 
 #[cfg(feature = "office")]
@@ -202,6 +205,9 @@ pub mod docbook;
 #[cfg(feature = "xml")]
 pub mod gpx;
 
+#[cfg(feature = "xml")]
+pub mod gml;
+
 #[cfg(all(feature = "xml", feature = "archives"))]
 pub mod kmz;
 
@@ -263,6 +269,9 @@ pub use shapefile::{ShapefileBundleExtractor, ShpExtractor};
 
 #[cfg(feature = "office")]
 pub use dxf::DxfExtractor;
+
+#[cfg(feature = "office")]
+pub use ifc::IfcExtractor;
 
 #[cfg(feature = "office")]
 pub use doc::DocExtractor;
@@ -327,6 +336,9 @@ pub use docbook::DocbookExtractor;
 
 #[cfg(feature = "xml")]
 pub use gpx::GpxExtractor;
+
+#[cfg(feature = "xml")]
+pub use gml::GmlExtractor;
 
 #[cfg(all(feature = "xml", feature = "archives"))]
 pub use kmz::KmzExtractor;
@@ -400,6 +412,7 @@ pub(crate) fn register_default_extractors() -> Result<()> {
         registry.register_internal(Arc::new(JatsExtractor::new()))?;
         registry.register_internal(Arc::new(DocbookExtractor::new()))?;
         registry.register_internal(Arc::new(GpxExtractor::new()))?;
+        registry.register_internal(Arc::new(GmlExtractor::new()))?;
     }
 
     #[cfg(all(feature = "xml", feature = "archives"))]
@@ -487,6 +500,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal(Arc::new(ShpExtractor::new()))?;
     registry.register_internal(Arc::new(ShapefileBundleExtractor::new()))?;
     registry.register_internal(Arc::new(DxfExtractor::new()))?;
+    registry.register_internal(Arc::new(IfcExtractor::new()))?;
     Ok(())
 }
 
@@ -536,6 +550,7 @@ mod tests {
             assert_present("jats-extractor");
             assert_present("docbook-extractor");
             assert_present("gpx-extractor");
+            assert_present("gml-extractor");
         }
 
         #[cfg(all(feature = "xml", feature = "archives"))]
@@ -586,6 +601,7 @@ mod tests {
             assert_present("shp-extractor");
             assert_present("shapefile-bundle-extractor");
             assert_present("dxf-extractor");
+            assert_present("ifc-extractor");
             assert_present("doc-extractor");
             assert_present("docx-extractor");
             assert_present("ppt-extractor");

@@ -89,7 +89,7 @@ fn build_pdf(rotation: i32, rows: Rows, page_rotate: i32, order: &[usize]) -> Ve
 /// The extracted text as one normalized string per non-empty line.
 fn extracted_rows(pdf: &[u8]) -> Vec<String> {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         ..Default::default()

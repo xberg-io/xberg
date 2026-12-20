@@ -57,8 +57,11 @@ impl OcrBackend for LowConfidenceBackend {
     fn backend_type(&self) -> OcrBackendType {
         OcrBackendType::Custom
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
 }
 

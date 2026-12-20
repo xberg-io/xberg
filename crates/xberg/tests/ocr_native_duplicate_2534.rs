@@ -118,7 +118,7 @@ async fn automatic_ocr_returns_a_code_listing_page_once_and_keeps_its_repeated_l
     let (native, native_method) = pages_of(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -162,7 +162,7 @@ async fn automatic_ocr_returns_a_table_page_once_when_native_text_holds_every_wo
     let (native, _) = pages_of(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -193,7 +193,7 @@ async fn automatic_ocr_returns_a_table_page_once_when_a_cell_starts_with_a_pipe(
     let (native, _) = pages_of(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -227,7 +227,7 @@ async fn automatic_ocr_keeps_words_that_a_glued_native_token_hides_on_a_table_pa
     let (native, _) = pages_of(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -258,7 +258,7 @@ async fn automatic_ocr_returns_a_neighbouring_clean_table_page_once() {
     let (native, _) = pages_of(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -289,7 +289,7 @@ async fn automatic_ocr_preserves_native_intel_table_page_1306_once() {
     let (native, _) = pages_of_excerpt(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
         2,
@@ -316,7 +316,7 @@ async fn automatic_ocr_returns_a_page_once_when_its_underscores_hang_below_their
         let (native, _) = pages_of(
             &bytes,
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..config.clone()
             },
         )
@@ -346,7 +346,7 @@ async fn automatic_ocr_returns_a_table_page_once_when_tesseract_places_words_in_
         let (native, _) = pages_of_excerpt(
             &bytes,
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..config.clone()
             },
             2,

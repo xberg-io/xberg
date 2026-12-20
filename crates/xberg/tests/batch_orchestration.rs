@@ -263,7 +263,6 @@ fn test_ocr_repeat_extraction_matches_the_first() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };

@@ -14,6 +14,56 @@ pub struct TextBlock {
     pub font_size: f32,
 }
 
+/// Least angle, in degrees, between an oblique segment and the nearest quarter turn.
+pub(crate) const OBLIQUE_MIN_DEGREES: f32 = 10.0;
+
+/// The page-space `(left, bottom, right, top)` of a rectangle given in the upright frame of text
+/// turned by `rotation_degrees`: the inverse of [`SegmentData::upright_origin`].
+pub(crate) fn upright_rect_to_page(rect: (f32, f32, f32, f32), rotation_degrees: f32) -> (f32, f32, f32, f32) {
+    let (left, bottom, right, top) = rect;
+    let (sin, cos) = rotation_degrees.to_radians().sin_cos();
+    [(left, bottom), (right, bottom), (left, top), (right, top)]
+        .into_iter()
+        .map(|(advance, cross)| (advance * cos - cross * sin, advance * sin + cross * cos))
+        .fold(
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+            |(l, b, r, t), (x, y)| (l.min(x), b.min(y), r.max(x), t.max(y)),
+        )
+}
+
+/// [`upright_rect_to_page`] for a bounding box. A negated angle maps a page box into the upright frame.
+pub(crate) fn turn_box(bbox: &crate::types::BoundingBox, rotation_degrees: f32) -> crate::types::BoundingBox {
+    let rect = (bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32);
+    let (left, bottom, right, top) = upright_rect_to_page(rect, rotation_degrees);
+    crate::types::BoundingBox {
+        x0: f64::from(left),
+        y0: f64::from(bottom),
+        x1: f64::from(right),
+        y1: f64::from(top),
+    }
+}
+
+/// The rotation more than half of `rotations` share, or `None` when they are mostly upright (zero)
+/// or no one rotation holds a majority.
+pub(crate) fn majority_rotation(rotations: impl IntoIterator<Item = f32>) -> Option<f32> {
+    let mut total = 0usize;
+    let mut turned: Vec<(f32, usize)> = Vec::new();
+    for rotation in rotations {
+        total += 1;
+        if rotation.abs() <= f32::EPSILON {
+            continue;
+        }
+        match turned.iter_mut().find(|(degrees, _)| *degrees == rotation) {
+            Some((_, count)) => *count += 1,
+            None => turned.push((rotation, 1)),
+        }
+    }
+    turned
+        .into_iter()
+        .find(|(_, count)| count * 2 > total)
+        .map(|(degrees, _)| degrees)
+}
+
 /// Text segment data extracted from PDF.
 ///
 /// Backend-agnostic: populated by either the xberg_native_pdf or another extractor.
@@ -103,6 +153,14 @@ impl SegmentData {
         self.rotation_degrees.abs() <= f32::EPSILON
     }
 
+    /// Whether the segment runs at an angle no text axis takes: at least
+    /// [`OBLIQUE_MIN_DEGREES`] from every quarter turn. A skewed text layer stays within a few
+    /// degrees of its axis; a diagonal watermark sits near 45 degrees.
+    pub(crate) fn is_oblique(&self) -> bool {
+        let offset = self.rotation_degrees.rem_euclid(90.0);
+        (OBLIQUE_MIN_DEGREES..=90.0 - OBLIQUE_MIN_DEGREES).contains(&offset)
+    }
+
     /// Whether two segments share a reading frame.
     pub(crate) fn has_same_rotation(&self, other: &Self) -> bool {
         (self.rotation_degrees - other.rotation_degrees).abs() <= f32::EPSILON
@@ -118,6 +176,21 @@ impl SegmentData {
         }
         let (sin, cos) = (-self.rotation_degrees).to_radians().sin_cos();
         (self.x * cos - self.y * sin, self.x * sin + self.y * cos)
+    }
+
+    /// The `(left, bottom, right, top)` rectangle the segment covers on the page.
+    ///
+    /// `x`/`y` are page-space, but a turned segment's `width` runs along its baseline and its
+    /// `height` across it, so `x + width` is not its right edge.
+    pub(crate) fn page_rect(&self) -> (f32, f32, f32, f32) {
+        if self.is_unrotated() {
+            return (self.x, self.y, self.x + self.width, self.y + self.height);
+        }
+        let (advance, cross) = self.upright_origin();
+        crate::pdf::hierarchy::upright_rect_to_page(
+            (advance, cross, advance + self.width, cross + self.height),
+            self.rotation_degrees,
+        )
     }
 
     /// `(start, end)` along this segment's reading direction.
@@ -142,6 +215,22 @@ impl SegmentData {
     }
 }
 
+/// Whether the page's oblique segments lie over its text rather than being its text: there is
+/// oblique text, and counted in characters it does not reach the rest. Such an overlay, a diagonal
+/// watermark, shares no coordinate with the page's words and takes no part in table analysis. ~keep
+pub(crate) fn has_oblique_overlay(segments: &[SegmentData]) -> bool {
+    let (mut oblique, mut other) = (0_usize, 0_usize);
+    for segment in segments {
+        let chars = segment.text.chars().filter(|c| !c.is_whitespace()).count();
+        if segment.is_oblique() {
+            oblique += chars;
+        } else {
+            other += chars;
+        }
+    }
+    oblique > 0 && oblique < other
+}
+
 #[cfg(test)]
 mod tests {
     use super::SegmentData;
@@ -164,6 +253,29 @@ mod tests {
             heading_text: None,
             ink_extent: None,
         }
+    }
+
+    #[test]
+    fn should_call_only_angles_away_from_every_quarter_turn_oblique() {
+        for rotation in [10.0, 45.0, -45.0, 135.0, 260.0] {
+            assert!(segment(rotation).is_oblique(), "{rotation}");
+        }
+        for rotation in [0.0, 9.0, 90.0, -90.0, 99.0, 180.0, f32::NAN] {
+            assert!(!segment(rotation).is_oblique(), "{rotation}");
+        }
+    }
+
+    #[test]
+    fn should_see_an_oblique_overlay_only_when_the_other_text_outweighs_it() {
+        let text = |rotation, text: &str| SegmentData {
+            text: text.to_string(),
+            ..segment(rotation)
+        };
+
+        assert!(super::has_oblique_overlay(&[text(0.0, "abc"), text(45.0, "ab")]));
+        assert!(!super::has_oblique_overlay(&[text(0.0, "ab"), text(45.0, "ab")]));
+        assert!(!super::has_oblique_overlay(&[text(45.0, "abc")]));
+        assert!(!super::has_oblique_overlay(&[text(0.0, "abc"), text(90.0, "a")]));
     }
 
     #[test]

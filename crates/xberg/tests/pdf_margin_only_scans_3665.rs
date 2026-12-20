@@ -8,7 +8,7 @@
 ))]
 
 use sha2::{Digest, Sha256};
-use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
+use xberg::{ExtractInput, ExtractionConfig, OcrConfig, PageConfig};
 
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
 const MARKED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/marked.pdf");
@@ -39,7 +39,6 @@ async fn read(pdf: &[u8]) -> xberg::ExtractedDocument {
     let output = xberg::extract(
         ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
         &ExtractionConfig {
-            ocr_strategy: OcrStrategy::Auto,
             use_cache: false,
             pages: Some(PageConfig {
                 extract_pages: true,

@@ -99,7 +99,10 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize) {
         ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
         ElementKind::Heading { level } => {
             let hashes = "#".repeat(level as usize);
-            let text = render_djot_heading_text(&elem.text, &elem.annotations);
+            let mut text = render_djot_heading_text(&elem.text, &elem.annotations);
+            if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
+                text = format!("{} {text}", escape_djot_label(label));
+            }
             format!("{} {}\n\n", hashes, text)
         }
         ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth),
@@ -786,6 +789,25 @@ fn render_djot_annotated(text: &str, annotations: &[crate::types::document_struc
         Cow::Borrowed(_) => inline,
         Cow::Owned(escaped) => escaped,
     }
+}
+
+/// A source label as literal text: a `*%1*` numbering format is not emphasis.
+fn escape_djot_label(label: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    let mut dot_run = 0usize;
+    for ch in label.chars() {
+        // A line break would end the heading line.
+        let ch = if matches!(ch, '\r' | '\n') { ' ' } else { ch };
+        // Three literal dots read as an ellipsis, so every third dot of a run is escaped.
+        let dot = ch == '.';
+        dot_run = if dot { dot_run + 1 } else { 0 };
+        if matches!(ch, '\\' | '`' | '*' | '_' | '~' | '^' | '[' | ']' | '{' | '}' | '<') || (dot && dot_run == 3) {
+            escaped.push('\\');
+            dot_run = 0;
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 /// Render the text of a title, heading or slide title. These sit after their `#` marks, so the

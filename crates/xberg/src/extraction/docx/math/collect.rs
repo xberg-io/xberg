@@ -196,7 +196,9 @@ fn collect_run(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) -> Resul
         buf.clear();
     }
 
-    Ok(MathNode::Run(text))
+    // A newline in math text is a space. Kept, it would split the equation where a table cell's
+    // newlines become line breaks.
+    Ok(MathNode::Run(text.replace(['\r', '\n'], " ")))
 }
 
 /// Collect an m:sSup (superscript) element.

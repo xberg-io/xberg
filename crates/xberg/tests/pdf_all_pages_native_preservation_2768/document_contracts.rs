@@ -94,7 +94,7 @@ async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_origina
     let native = read(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -159,7 +159,7 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
     let native = read(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -177,12 +177,12 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
     let forced = read(
         &bytes,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         },
     )
     .await;
-    config.force_ocr_pages = Some(vec![2]);
+    config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![2] };
     let actual = read(&bytes, &config).await;
     assert_eq!(actual.extraction_method, Some(ExtractionMethod::Mixed));
     assert_retained_tables(&actual, &native, &forced);

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use xberg::core::config::{DEFAULT_SCANNED_MIN_CONFIDENCE, ExtractInput, ExtractionConfig, OcrStrategy};
+use xberg::core::config::{DEFAULT_SCANNED_MIN_CONFIDENCE, ExtractInput, ExtractionConfig};
 use xberg::types::FormatMetadata;
 
 /// Detection reads through the extraction cache otherwise, so a stale entry could hide a fresh failure.
@@ -150,7 +150,7 @@ async fn min_confidence_controls_which_pages_are_reported() {
     assert_eq!(default_pages.as_deref(), Some(&[1_u32][..]));
 
     let strict = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.9 },
+        ocr_mode: xberg::OcrMode::ScannedPages { min_confidence: 0.9 },
         use_cache: false,
         ..Default::default()
     };
@@ -183,13 +183,16 @@ async fn truncated_pdf_does_not_panic_during_detection() {
     }
 }
 
-/// `ScannedPages` with `disable_ocr` is rejected at both entry points.
+/// `ScannedPages` with OCR switched off through `ocr.enabled = false` is rejected at both entry points.
 #[tokio::test]
-async fn scanned_pages_with_disable_ocr_is_rejected() {
+async fn scanned_pages_with_disabled_ocr_is_rejected() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr: Some(xberg::OcrConfig {
+            enabled: false,
+            ..Default::default()
+        }),
         use_cache: false,
-        ocr_strategy: OcrStrategy::ScannedPages {
+        ocr_mode: xberg::OcrMode::ScannedPages {
             min_confidence: DEFAULT_SCANNED_MIN_CONFIDENCE,
         },
         ..Default::default()
@@ -206,13 +209,13 @@ async fn scanned_pages_with_disable_ocr_is_rejected() {
     .await;
     assert!(
         from_uri.as_ref().is_err() || !from_uri.as_ref().unwrap().errors.is_empty(),
-        "the URI entry point must reject ocr_strategy=scanned_pages with disable_ocr"
+        "the URI entry point must reject ocr_mode=scanned_pages with OCR disabled"
     );
 
     let bytes = std::fs::read(corpus("pdf_scanned/nougat_004_scanned.pdf")).expect("read fixture");
     let from_bytes = xberg::extract(ExtractInput::from_bytes(bytes, "application/pdf", None), &config).await;
     assert!(
         from_bytes.as_ref().is_err() || !from_bytes.as_ref().unwrap().errors.is_empty(),
-        "the bytes entry point must reject ocr_strategy=scanned_pages with disable_ocr"
+        "the bytes entry point must reject ocr_mode=scanned_pages with OCR disabled"
     );
 }

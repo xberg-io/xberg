@@ -287,8 +287,11 @@ mod collected_reads {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-            crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                ..Default::default()
+            }
         }
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
             let scripted = &self.reads[self.next.fetch_add(1, Ordering::SeqCst)];

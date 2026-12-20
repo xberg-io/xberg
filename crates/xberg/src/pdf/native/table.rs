@@ -1142,22 +1142,9 @@ pub(crate) fn extract_tables_heuristic(
         );
         let mut page_tables: Vec<(Table, Option<crate::types::TableGrid>, bool)> = page_tables;
 
-        // GH#1358: a page with a rotated run whose frame needed lifting (see
-        // `table_reconstruct::page_has_lifted_rotation_frame`) produces
-        // `HocrWord`s whose left/top live in that run's advance/cross axes,
-        // not real page-space x/y. `region_bounding_box`'s page_height-only
-        // inversion is exact for the unrotated identity mapping but for a
-        // lifted frame back-projects to a rectangle in no real coordinate
-        // system — comparing that against real `SegmentData::x`/`y` in
-        // `filter_segments_by_table_bboxes` could delete unrelated prose it
-        // spuriously overlaps. Drop the bounding box rather than trust a
-        // fabricated one; the table's cell content is unaffected, and
-        // downstream page assignment and dedup are bbox-agnostic.
-        if lifted_frame {
-            for (table, _, _) in &mut page_tables {
-                table.bounding_box = None;
-            }
-        } else {
+        // The boxes of turned or lifted words are not page boxes yet, so stitching, which
+        // compares boxes across tables, waits for a page without a lifted frame. ~keep
+        if !lifted_frame {
             let rows: Vec<(Table, (Option<crate::types::TableGrid>, bool))> = page_tables
                 .into_iter()
                 .map(|(table, grid, complete_table)| (table, (grid, complete_table)))
@@ -1167,7 +1154,14 @@ pub(crate) fn extract_tables_heuristic(
                 .map(|(table, (grid, complete_table))| (table, grid, complete_table))
                 .collect();
         }
-        for (table, grid, complete_table) in page_tables {
+        for (mut table, grid, complete_table) in page_tables {
+            // A box computed from turned words is in their upright frame: map it back to the
+            // page. A lifted frame's box that cannot be mapped names no page area, and
+            // `filter_segments_by_table_bboxes` could delete unrelated prose with it (GH#1358). ~keep
+            table.bounding_box = table.bounding_box.and_then(|frame| {
+                crate::pdf::table_reconstruct::turned_table_page_box(segments, page_height, &frame)
+                    .or((!lifted_frame).then_some(frame))
+            });
             tables.push(table);
             grids.push(grid);
             completed.push(complete_table);
@@ -1818,21 +1812,19 @@ fn reconstruct_ruled_band_table(
     }
     let columns_header = has_header.then(|| cells[0].clone());
     let grid = ruled_band_grid(&cells, has_header)?;
-    let markdown = table_to_markdown(&cells);
+    let table = Table {
+        cells,
+        page_number,
+        bounding_box: region_bounding_box(region, page_height),
+        columns: columns_header,
+        has_header,
+        ..Default::default()
+    };
+    let markdown = crate::table_to_markdown(&table);
     if markdown.trim().is_empty() {
         return None;
     }
-    Some((
-        Table {
-            cells,
-            markdown,
-            page_number,
-            bounding_box: region_bounding_box(region, page_height),
-            columns: columns_header,
-            ..Default::default()
-        },
-        grid,
-    ))
+    Some((Table { markdown, ..table }, grid))
 }
 
 /// Build the row/column grid for a rejoined ruled table.
@@ -6765,6 +6757,41 @@ mod tests {
     }
 
     #[test]
+    fn ruled_band_without_a_header_row_reports_no_header() {
+        let mut region = Vec::new();
+        for row in 0..5 {
+            region.push(make_word(&format!("{}", row * 2 + 1), 40, 120 + row * 20, 12));
+            region.push(make_word(&format!("{}", row * 2 + 2), 120, 120 + row * 20, 12));
+        }
+        let rules = vec![synthetic_band_rule(30.0, 160.0, 110.0, 300.0)];
+        let (table, _) =
+            reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules).expect("a ruled band of data rows only");
+
+        assert_eq!(table.columns, None);
+        assert!(!table.has_header, "a first row of data is not a header");
+        let markdown = crate::table_to_markdown(&table);
+        let first_line = markdown.lines().next().expect("rendered table");
+        assert!(
+            !first_line.contains('1'),
+            "the first data row must not render as the header: {markdown}"
+        );
+    }
+
+    #[test]
+    fn ruled_band_stored_markdown_agrees_with_the_header_flag() {
+        let mut region = Vec::new();
+        for row in 0..5 {
+            region.push(make_word(&format!("{}", row * 2 + 1), 40, 120 + row * 20, 12));
+            region.push(make_word(&format!("{}", row * 2 + 2), 120, 120 + row * 20, 12));
+        }
+        let rules = vec![synthetic_band_rule(30.0, 160.0, 110.0, 300.0)];
+        let (table, _) =
+            reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules).expect("a ruled band of numeric rows");
+
+        assert_eq!(table.markdown, crate::table_to_markdown(&table));
+    }
+
+    #[test]
     fn header_cell_does_not_span_into_body_rows() {
         let cells = vec![
             vec!["Group".to_string(), "Value".to_string()],
@@ -9728,3 +9755,6 @@ mod region_gate_tests;
 
 #[cfg(test)]
 mod region_cap_page_tests;
+
+#[cfg(test)]
+mod oblique_overlay_tests;

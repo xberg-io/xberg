@@ -214,7 +214,7 @@ async fn automatic_all_pages_ocr_preserves_the_same_native_table_as_the_mixed_ro
     let tessdata = tempfile::tempdir().unwrap();
     let automatic = pinned_config(tessdata.path());
     let native = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..automatic.clone()
     };
     let mixed = excerpt(&[SOURCE_PAGE - 1, SOURCE_PAGE, SOURCE_PAGE + 1]);

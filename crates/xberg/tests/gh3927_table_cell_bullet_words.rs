@@ -25,7 +25,7 @@ fn extract_markdown() -> String {
         .join("tests/fixtures/pdf/regressions/table_cell/gh3927-table-cell-bullet.pdf");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {path:?}: {e}"));
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()

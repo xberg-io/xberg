@@ -148,7 +148,7 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
     let baseline = serde_json::json!({"ocr": {"enabled": true}});
     let mut config: crate::ExtractionConfig = serde_json::from_value(baseline.clone()).unwrap();
     assert!(super::automatic_page_acceptance_supported(&config));
-    config.force_ocr_pages = Some(Vec::new());
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: Vec::new() };
     config.ocr.as_mut().unwrap().tesseract_config = Some(crate::TesseractConfig::default());
     assert!(
         config
@@ -206,7 +206,9 @@ fn automatic_page_acceptance_excludes_non_plain_renderers() {
 fn automatic_page_acceptance_requires_page_uniform_native_preservation() {
     for overrides in [None, Some(Vec::new()), Some(vec![2]), Some(vec![37])] {
         let config = crate::ExtractionConfig {
-            force_ocr_pages: overrides.clone(),
+            ocr_mode: overrides
+                .clone()
+                .map_or(crate::OcrMode::Auto, |pages| crate::OcrMode::ForcePages { pages }),
             ocr: Some(crate::OcrConfig {
                 enabled: true,
                 ..Default::default()

@@ -1,5 +1,6 @@
 //! Table-related types for document extraction.
 
+use super::document_structure::TextAnnotation;
 use super::extraction::BoundingBox;
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Represents a table detected and extracted from a document (PDF, image, etc.).
 /// Tables are converted to both structured cell data and Markdown format.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)
@@ -84,14 +85,104 @@ pub struct Table {
     /// could be determined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Vec<String>>,
+
+    /// Whether the first row of `cells` can be a header row.
+    ///
+    /// `false` when the extractor proved the table has none (native-PDF, Org and Typst tables
+    /// without a header row, CSV without a detected header): Markdown then has an empty header row
+    /// and no cell is marked as a header. `true` does not by itself declare a header; `columns`
+    /// does. Absent in JSON from earlier releases, which reads as `true`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub has_header: bool,
+
+    /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
+    /// cells, for the cells that have one.
+    ///
+    /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
+    /// [`crate::table_to_markdown`] applies these on top of it. Entries are ordered by row and
+    /// column. ~keep
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_annotations: Vec<TableCellAnnotation>,
+}
+
+/// An inline annotation of a single table cell's text, located by grid position.
+///
+/// `annotation` holds byte offsets into `cells[row][col]`. See [`Table::cell_annotations`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct TableCellAnnotation {
+    /// Zero-indexed row of the annotated cell.
+    pub row: u32,
+    /// Zero-indexed column of the annotated cell.
+    pub col: u32,
+    /// The annotated byte range and its kind.
+    pub annotation: TextAnnotation,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            cells: Vec::new(),
+            markdown: String::new(),
+            page_number: 0,
+            bounding_box: None,
+            table_id: None,
+            cell_styles: Vec::new(),
+            columns: None,
+            has_header: true,
+            cell_annotations: Vec::new(),
+        }
+    }
+}
+
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized [`Table`] fields (`cells`, `has_header` and
+/// `cell_annotations`), so it returns the same text before and after a JSON round trip. Every row
+/// is padded to the widest row, and `|` and line breaks inside a cell are escaped. An empty grid
+/// renders as the empty string.
+///
+/// A table with `cell_annotations` is written by the document renderer, which also escapes
+/// Markdown punctuation in its cells, whatever `ExtractionConfig::escape_markdown` was.
+/// Annotations of other kinds than the ones [`Table::cell_annotations`] lists, and ranges that do
+/// not fit their cell, are not applied.
+pub fn table_to_markdown(table: &Table) -> String {
+    if table.cell_annotations.is_empty() {
+        crate::rendering::common::render_cells_markdown(&table.cells, table.has_header)
+    } else {
+        crate::rendering::table_math::render_annotated_table(table)
+    }
 }
 
 impl Table {
+    /// Drop the annotations of cells whose text differs from `before`: their byte ranges no
+    /// longer index it.
+    #[cfg(any(feature = "redaction", feature = "translation"))]
+    pub(crate) fn drop_stale_cell_annotations(&mut self, before: &[Vec<String>]) {
+        fn cell<'a>(grid: &'a [Vec<String>], record: &TableCellAnnotation) -> Option<&'a String> {
+            grid.get(record.row as usize)?.get(record.col as usize)
+        }
+        let cells = &self.cells;
+        self.cell_annotations
+            .retain(|record| cell(cells, record) == cell(before, record));
+    }
+
+    /// Whether the first row of `cells` is a declared header row: `has_header` does not rule
+    /// one out and `columns` names exactly that row.
     pub(crate) fn has_header_row(&self) -> bool {
         let (Some(columns), Some(first_row)) = (self.columns.as_ref(), self.cells.first()) else {
             return false;
         };
-        !columns.is_empty()
+        self.has_header
+            && !columns.is_empty()
             && first_row.len() == columns.len()
             && columns.iter().any(|column| !column.trim().is_empty())
             && first_row
@@ -146,6 +237,117 @@ fn default_span() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_owned()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn table_to_markdown_matches_the_stored_markdown_for_a_headed_table() {
+        let cells = grid(&[&["Name", "Note"], &["a|b", "line\nbreak"], &["short"]]);
+        let table = Table {
+            markdown: crate::rendering::common::render_table_markdown(&cells),
+            cells,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "| Name | Note |\n| --- | --- |\n| a\\|b | line<br>break |\n| short |  |\n"
+        );
+        assert_eq!(table_to_markdown(&table), table.markdown);
+    }
+
+    #[test]
+    fn headerless_table_renders_an_empty_header_row() {
+        let table = Table {
+            cells: grid(&[&["1", "2"], &["3", "4"]]),
+            has_header: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "|  |  |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+        );
+        assert_eq!(
+            table_to_markdown(&Table {
+                has_header: false,
+                ..Default::default()
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn table_without_has_header_key_reads_as_headed() {
+        let table: Table = serde_json::from_str(r#"{"cells":[["A"],["B"]],"markdown":"","page_number":1}"#).unwrap();
+        assert!(table.has_header);
+        assert_eq!(table_to_markdown(&table), "| A |\n| --- |\n| B |\n");
+        let headed = serde_json::to_value(&table).unwrap();
+        assert!(headed.get("has_header").is_none(), "{headed}");
+        let headerless = serde_json::to_value(Table {
+            has_header: false,
+            ..table
+        })
+        .unwrap();
+        assert_eq!(headerless["has_header"], false);
+    }
+
+    #[test]
+    fn has_header_false_overrides_columns_that_name_the_first_row() {
+        let table = Table {
+            cells: grid(&[&["A", "B"], &["1", "2"]]),
+            columns: Some(vec!["A".to_owned(), "B".to_owned()]),
+            has_header: false,
+            ..Default::default()
+        };
+        assert!(!table.has_header_row());
+    }
+
+    #[test]
+    fn table_to_markdown_applies_cell_annotations_to_plain_cells() {
+        let annotated = |has_header| Table {
+            cells: grid(&[&["x2", "H2O"], &["a|b", "plain"]]),
+            has_header,
+            cell_annotations: vec![
+                TableCellAnnotation {
+                    row: 0,
+                    col: 0,
+                    annotation: crate::types::builder::superscript(1, 2),
+                },
+                TableCellAnnotation {
+                    row: 0,
+                    col: 1,
+                    annotation: crate::types::builder::subscript(1, 2),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&annotated(true)),
+            "| x<sup>2</sup> | H<sub>2</sub>O |\n| --- | --- |\n| a\\|b | plain |\n"
+        );
+        assert_eq!(
+            table_to_markdown(&annotated(false)),
+            "|  |  |\n| --- | --- |\n| x<sup>2</sup> | H<sub>2</sub>O |\n| a\\|b | plain |\n"
+        );
+        let restored: Table = serde_json::from_str(&serde_json::to_string(&annotated(true)).unwrap()).unwrap();
+        assert_eq!(table_to_markdown(&restored), table_to_markdown(&annotated(true)));
+    }
+
+    #[test]
+    fn table_to_markdown_is_stable_across_a_json_round_trip() {
+        for has_header in [true, false] {
+            let table = Table {
+                cells: grid(&[&["A", "B|C"], &["d\ne", ""]]),
+                has_header,
+                ..Default::default()
+            };
+            let restored: Table = serde_json::from_str(&serde_json::to_string(&table).unwrap()).unwrap();
+            assert_eq!(table_to_markdown(&restored), table_to_markdown(&table));
+        }
+    }
 
     #[test]
     fn physical_header_requires_matching_nonblank_declared_cells() {

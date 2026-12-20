@@ -30,7 +30,7 @@ pub(super) fn audited_image_name(
     };
     let fonts = simple_font_resources(doc, page)?;
     let source = audit_hidden_text_image(&bytes, split, operator_limit, |font| fonts.contains_key(font))?;
-    (doc.get_page_content_data(page).ok()? == bytes).then_some(source)
+    (*doc.get_page_content_shared(page).ok()? == bytes).then_some(source)
 }
 
 fn decode_content_stream(content: &Object, output_limit: usize, byte_limit: usize) -> Option<Vec<u8>> {

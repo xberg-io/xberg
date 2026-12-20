@@ -68,7 +68,7 @@ async fn small_and_large_pdf_paths_preserve_native_text_and_page_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("source.pdf");
     let mut config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,
@@ -130,7 +130,7 @@ async fn assert_bytes_parity(
 async fn encrypted_pdf_path_matches_bytes_with_password() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pdf/encrypted_needs_password.pdf");
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         pdf_options: Some(PdfConfig {
             passwords: Some(vec!["secret".into()]),
@@ -167,7 +167,7 @@ async fn pdf_path_with_embedded_files_keeps_attachment_discovery() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     };
     let result = Box::pin(xberg::extract(ExtractInput::from_uri(path.to_str().unwrap()), &config))

@@ -225,6 +225,7 @@ fn build_csv_table_and_metadata(rows: FlatRows, delimiter: char) -> (Table, CsvM
         page_number: 1,
         bounding_box: None,
         columns,
+        has_header,
         ..Default::default()
     };
 

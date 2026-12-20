@@ -420,8 +420,8 @@ impl PageRenderer {
         let fill_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
         let fill_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true, bounds);
         let fill_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true, bounds);
-        let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, true)?;
-        let fill_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true, bounds);
+        let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, true, bounds)?;
+        let fill_spot_mirror = self.spot_paint_active(&gs_clone, true).then_some(SpotMirror::Coverage);
         // §11.7.3 + §11.3.3 require per-pixel
         // coverage on every lane. The path-Fill
         // helper uses `rasterise_fill_coverage`;
@@ -439,7 +439,7 @@ impl PageRenderer {
                 process_path,
                 cmyk_compose: fill_cmyk_compose_snap,
                 overprint: fill_overprint_snap,
-                spot: fill_spot_snap,
+                spot: fill_spot_mirror,
                 smask: fill_smask_snap,
             },
             fill_cmyk_coverage.as_deref(),
@@ -476,8 +476,8 @@ impl PageRenderer {
         let stroke_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
         let stroke_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false, bounds);
         let stroke_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false, bounds);
-        let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, false)?;
-        let stroke_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, false, bounds);
+        let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, false, bounds)?;
+        let stroke_spot_mirror = self.spot_paint_active(&gs_clone, false).then_some(SpotMirror::Coverage);
         let stroke_cmyk_coverage = self.rasterise_stroke_coverage(&path, transform, &gs_clone, clip);
         self.path_rasterizer
             .stroke_path_clipped(pixmap, &path, transform, render_gs, clip);
@@ -487,7 +487,7 @@ impl PageRenderer {
                 process_path,
                 cmyk_compose: stroke_cmyk_compose_snap,
                 overprint: stroke_overprint_snap,
-                spot: stroke_spot_snap,
+                spot: stroke_spot_mirror,
                 smask: stroke_smask_snap,
             },
             stroke_cmyk_coverage.as_deref(),

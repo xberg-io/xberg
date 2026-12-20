@@ -108,11 +108,11 @@ fn reporter_folio_keeps_the_exact_transcript_with_automatic_ocr() {
             false,
         ),
     ] {
-        config.disable_ocr = true;
+        config.ocr_mode = xberg::OcrMode::Disabled;
         let native = if incomplete { &native_incomplete } else { &expected };
         assert_folio(bytes, &config, native, ExtractionMethod::Native, label);
 
-        config.disable_ocr = false;
+        config.ocr_mode = xberg::OcrMode::Auto;
         let method = if incomplete {
             ExtractionMethod::Mixed
         } else {
@@ -172,7 +172,11 @@ fn assert_ocr_raster(raster: &xberg::types::ImagePreprocessingMetadata, label: &
 }
 
 fn assert_folio(bytes: &[u8], config: &ExtractionConfig, expected: &str, method: ExtractionMethod, label: &str) {
-    let mode = if config.disable_ocr { "native-only" } else { "Auto" };
+    let mode = if config.ocr_mode.is_disabled() {
+        "native-only"
+    } else {
+        "Auto"
+    };
     let result =
         helpers::extract_bytes_document_blocking(bytes, "application/pdf", config).expect("extract the public folio");
     assert_eq!(result.extraction_method, Some(method), "{label} {mode}");

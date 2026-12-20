@@ -369,7 +369,7 @@ async fn full_document_per_page_pipeline_errors_when_every_stage_fails() {
 
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (306.0, 792.0));
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     };
@@ -465,7 +465,7 @@ async fn full_document_per_page_pipeline_preserves_structured_partial_failure() 
     let result = super::super::super::super::run_ocr_with_layout(
         &bytes::Bytes::copy_from_slice(&pdf),
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         },
@@ -524,8 +524,11 @@ async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -574,7 +577,6 @@ async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -643,8 +645,11 @@ async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -690,7 +695,6 @@ async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -781,8 +785,11 @@ async fn mixed_direct_route_retains_overlapping_noise_signals_with_one_warning()
                 ..Default::default()
             })
         }
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Legibility { scale_max: 100.0 }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                ..Default::default()
+            }
         }
     }
 
@@ -915,8 +922,11 @@ async fn extract_with_ocr_for_page_surfaces_recognition_noise_verdict() {
                 ..Default::default()
             })
         }
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Uncalibrated
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Uncalibrated,
+                ..Default::default()
+            }
         }
     }
 
@@ -1039,8 +1049,11 @@ async fn extract_with_ocr_for_page_surfaces_backend_warnings_and_metadata() {
                 ..Default::default()
             })
         }
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Uncalibrated
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Uncalibrated,
+                ..Default::default()
+            }
         }
     }
 
@@ -1143,7 +1156,6 @@ async fn pipeline_recovers_default_backend_after_global_registry_cleared() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -1228,8 +1240,11 @@ async fn should_recover_blank_pipeline_page_and_warn_when_embedded_image_exists(
                 Ok(xobject_test_payload(RECOVERED_TEXT))
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1264,7 +1279,6 @@ async fn should_recover_blank_pipeline_page_and_warn_when_embedded_image_exists(
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -1366,8 +1380,11 @@ async fn should_not_warn_or_fabricate_content_when_blank_pipeline_page_has_no_em
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(ExtractedDocument::default())
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1397,7 +1414,6 @@ async fn should_not_warn_or_fabricate_content_when_blank_pipeline_page_has_no_em
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -1466,8 +1482,11 @@ async fn should_warn_when_pipeline_fallback_ocr_recovers_nothing() {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(ExtractedDocument::default())
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1497,7 +1516,6 @@ async fn should_warn_when_pipeline_fallback_ocr_recovers_nothing() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

@@ -1,4 +1,4 @@
-use crate::core::config::{ExtractionConfig, OcrStrategy, OutputFormat, VlmFallbackPolicy};
+use crate::core::config::{ExtractionConfig, OutputFormat, VlmFallbackPolicy};
 use crate::ocr::processor::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
 use crate::plugins::OcrBackend;
 use image::{GrayImage, ImageBuffer, Luma, Rgb, imageops};
@@ -50,7 +50,6 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
         || ocr.output_format.is_some()
         || ocr.element_config.is_some()
         || ocr.quality_thresholds.is_some()
-        || ocr.paddle_ocr_config.is_some()
         || ocr.paddle_ocr_settings.is_some()
         || ocr.auto_rotate == Some(true)
         || ocr.numeric_repair
@@ -70,7 +69,7 @@ fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.output_format == OutputFormat::Plain
-        && config.ocr_strategy == OcrStrategy::Auto
+        && !config.requests_scanned_pages()
         && !config.include_document_structure
         && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)
@@ -252,7 +251,8 @@ pub(super) fn has_visible_native_line(doc: &PdfDocument, layer: &str, byte_limit
         let Object::Stream { dict, .. } = doc.resolve_object(xobjects.as_dict()?.get(&image)?).ok()? else {
             return None;
         };
-        if dict.get("Subtype").and_then(Object::as_name) != Some("Image") || doc.get_page_content_data(0).ok()? != bytes
+        if dict.get("Subtype").and_then(Object::as_name) != Some("Image")
+            || *doc.get_page_content_shared(0).ok()? != bytes
         {
             return None;
         }

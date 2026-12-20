@@ -19,7 +19,7 @@ fn nist_key_expansion_page() -> xberg::ExtractedDocument {
         "exact source page identity"
     );
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

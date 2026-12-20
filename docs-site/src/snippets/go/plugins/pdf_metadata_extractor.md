@@ -30,7 +30,7 @@ func (processor *pdfMetadataObserver) EstimatedDurationMs(_ xberg.ExtractedDocum
 	return 1
 }
 func (processor *pdfMetadataObserver) Process(
-	result xberg.ExtractedDocument,
+	result *xberg.ExtractedDocument,
 	_ xberg.ExtractionConfig,
 ) error {
 	if result.Metadata != nil && result.Metadata.Title != nil {

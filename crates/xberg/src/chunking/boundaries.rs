@@ -119,6 +119,16 @@ impl<'a> PageIndex<'a> {
             .collect()
     }
 
+    /// Byte offset where a page begins strictly after `offset` and before `line_end`, if one does:
+    /// the page starts inside the line that holds `offset`.
+    pub(crate) fn page_start_inside(&self, offset: usize, line_end: usize) -> Option<usize> {
+        let next = self.boundaries.partition_point(|b| b.byte_start <= offset);
+        self.boundaries
+            .get(next)
+            .map(|b| b.byte_start)
+            .filter(|&start| start < line_end)
+    }
+
     /// Byte offset where the page containing `offset` begins.
     ///
     /// Falls back to the closest preceding boundary's start when `offset` falls strictly

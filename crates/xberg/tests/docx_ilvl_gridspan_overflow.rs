@@ -397,7 +397,8 @@ fn test_grid_span_two_leaves_covered_column_blank() {
     assert_eq!(
         table.cells,
         vec![
-            vec!["A".to_string(), "B".to_string()],
+            // The first row is one grid column short of the merged row, and is padded. ~keep
+            vec!["A".to_string(), "B".to_string(), String::new()],
             vec!["Merged".to_string(), String::new(), "C2".to_string()],
         ],
         "a normal gridSpan=2 cell must appear once, at its origin, with the covered column blank"

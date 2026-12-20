@@ -185,10 +185,16 @@ pub use extractor::{
     DocumentExtractor, InternalDocumentExtractor, clear_document_extractors, list_document_extractors,
     register_document_extractor, unregister_document_extractor,
 };
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) use ocr::shared_image_bytes;
 pub use ocr::{
-    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, PageOrientationHandling,
+    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling,
     clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for, list_ocr_backends,
-    ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend, unregister_ocr_backend,
+    ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend, replace_ocr_backend,
+    unregister_ocr_backend,
 };
 pub use processor::{
     PostProcessor, ProcessingStage, clear_post_processors, list_post_processors, register_post_processor,
@@ -196,7 +202,9 @@ pub use processor::{
 };
 pub(crate) use renderer::InternalRenderer;
 pub(crate) use renderer::ensure_renderers_initialized;
-pub use renderer::{Renderer, clear_renderers, list_renderers, register_renderer, unregister_renderer};
+pub use renderer::{
+    Renderer, RendererCapabilities, clear_renderers, list_renderers, register_renderer, unregister_renderer,
+};
 pub use reranker::{
     RerankerBackend, clear_reranker_backends, list_reranker_backends, register_reranker_backend,
     unregister_reranker_backend,
@@ -211,7 +219,7 @@ pub use validator::{Validator, clear_validators, list_validators, register_valid
 /// Re-exports for the OCR backend plugin type, used by alef-generated bindings.
 pub mod ocr_backend {
     pub use super::{
-        OcrBackend, OcrBackendCapabilities, clear_ocr_backends, list_ocr_backend_capabilities,
+        OcrBackend, OcrBackendCapabilities, OcrCapabilities, clear_ocr_backends, list_ocr_backend_capabilities,
         list_ocr_backend_capabilities_for, list_ocr_backends, ocr_backend_supports_language,
         ocr_backend_supports_language_for, register_ocr_backend, unregister_ocr_backend,
     };

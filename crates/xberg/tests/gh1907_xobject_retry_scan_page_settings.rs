@@ -161,7 +161,6 @@ fn whole_document_config(tesseract_config: Option<TesseractConfig>) -> Extractio
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -175,7 +174,7 @@ fn whole_document_config(tesseract_config: Option<TesseractConfig>) -> Extractio
             pipeline: Some(single_tesseract_stage),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()

@@ -48,7 +48,7 @@ fn audit_ocr_capabilities_from(
     let mut required_configs = configured_backend_configs(config, &expected, &registered);
     let implicit_tesseract = config.ocr.is_none() && expected.contains("tesseract");
     let unavailable_implicit_tesseract = config.ocr.is_none() && !expected.contains("tesseract");
-    let forced_ocr = config.force_ocr || config.force_ocr_pages.as_ref().is_some_and(|pages| !pages.is_empty());
+    let forced_ocr = config.requests_forced_ocr() || config.requests_ocr_pages();
     if implicit_tesseract || forced_ocr && config.ocr.is_none() {
         required_configs
             .entry("tesseract".to_string())
@@ -273,8 +273,7 @@ fn stage_backend_config(parent: &OcrConfig, stage: &OcrPipelineStage) -> OcrConf
     if let Some(tesseract) = stage.tesseract_config.as_ref() {
         config.tesseract_config = Some(tesseract.clone());
     }
-    if stage.paddle_ocr_config.is_some() || stage.paddle_ocr_settings.is_some() {
-        config.paddle_ocr_config = stage.paddle_ocr_config.clone();
+    if stage.paddle_ocr_settings.is_some() {
         config.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
     }
     config.vlm_config = stage.vlm_config.clone();
@@ -454,7 +453,7 @@ mod tests {
     #[test]
     fn disabled_ocr_enumerates_all_capabilities_as_skipped() {
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         let checks = audit_ocr_capabilities_from(
@@ -483,7 +482,6 @@ mod tests {
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: Some(serde_json::json!({"mode": "accurate"})),
@@ -546,7 +544,6 @@ mod tests {
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
                         tesseract_config: Some(Default::default()),
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: Some(
                             crate::paddle_ocr::PaddleOcrConfig::new("en").with_model_tier("server"),
                         ),
@@ -681,7 +678,6 @@ mod tests {
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -737,7 +733,6 @@ mod tests {
             priority,
             language: Some(vec![language.to_string()]),
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -779,7 +774,7 @@ mod tests {
     #[test]
     fn empty_force_pages_does_not_require_unavailable_tesseract() {
         let config = ExtractionConfig {
-            force_ocr_pages: Some(Vec::new()),
+            ocr_mode: crate::OcrMode::ForcePages { pages: Vec::new() },
             ..Default::default()
         };
         let checks = audit_ocr_capabilities_from(&config, &[], vec![]);
@@ -791,7 +786,7 @@ mod tests {
     fn force_controls_do_not_add_tesseract_to_explicit_custom_backend() {
         for config in [
             ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 ocr: Some(OcrConfig {
                     backend: "custom".to_string(),
                     ..Default::default()
@@ -799,7 +794,7 @@ mod tests {
                 ..Default::default()
             },
             ExtractionConfig {
-                force_ocr_pages: Some(vec![1]),
+                ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
                 ocr: Some(OcrConfig {
                     backend: "custom".to_string(),
                     ..Default::default()

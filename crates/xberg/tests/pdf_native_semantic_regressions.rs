@@ -46,7 +46,7 @@ fn extract(bytes: &[u8], format: OutputFormat, filter: Option<ContentFilterConfi
     let config = ExtractionConfig {
         output_format: format,
         include_document_structure: true,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         content_filter: filter,

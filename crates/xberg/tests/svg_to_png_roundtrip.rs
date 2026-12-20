@@ -48,7 +48,7 @@ fn config_with_output_format(output_format: ImageOutputFormat) -> ExtractionConf
             output_format,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }

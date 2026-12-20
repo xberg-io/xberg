@@ -59,7 +59,6 @@ fn tesseract_config(images: Option<ImageExtractionConfig>) -> ExtractionConfig {
             ..Default::default()
         }),
         images,
-        force_ocr: false,
         ..Default::default()
     }
 }
