@@ -42,6 +42,11 @@ pub fn adopt_environment(environment: &ort::environment::Environment) -> bool {
 
 static SHARED_THREAD_POOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether this crate adopted an environment backed by ONNX Runtime's shared global thread pool.
+pub fn shared_thread_pool_active() -> bool {
+    SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// [`adopt_environment`] for an environment built with ONNX Runtime's global thread pool.
 ///
 /// Sessions then compute on that pool, so this crate stops setting per-session thread counts and

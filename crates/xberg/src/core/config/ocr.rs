@@ -553,6 +553,9 @@ pub struct OcrPipelineStage {
     pub paddle_ocr_settings: Option<crate::paddle_ocr::PaddleOcrConfig>,
 
     /// VLM config override for this pipeline stage.
+    ///
+    /// When `None` and the stage backend is `vlm`, the stage inherits the parent
+    /// [`OcrConfig::vlm_config`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_config: Option<super::llm::LlmConfig>,
 
@@ -1570,7 +1573,13 @@ impl OcrConfig {
         if let Some(ref pipeline) = self.pipeline {
             for stage in &pipeline.stages {
                 validate_ocr_backend(&stage.backend)?;
-                crate::core::config_validation::validate_vlm_backend_config(&stage.backend, stage.vlm_config.as_ref())?;
+                // A VLM pipeline stage falls back to the parent `ocr.vlm_config` when it carries no
+                // override of its own, matching `OcrPipelineStage::vlm_config`'s documented override
+                // semantics.
+                crate::core::config_validation::validate_vlm_backend_config(
+                    &stage.backend,
+                    stage.vlm_config.as_ref().or(self.vlm_config.as_ref()),
+                )?;
                 if let Some(ref languages) = stage.language {
                     validate_languages(languages)?;
                 }
@@ -3028,6 +3037,45 @@ model_tier = "server"
             ..Default::default()
         };
         assert!(config.validate().is_ok());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_for_validation() {
+        let stage = OcrPipelineStage {
+            backend: "vlm".to_string(),
+            priority: 100,
+            language: None,
+            tesseract_config: None,
+            paddle_ocr_settings: None,
+            vlm_config: None,
+            backend_options: None,
+        };
+        let pipeline = OcrPipelineConfig {
+            stages: vec![OcrPipelineStage {
+                backend: stage.backend.clone(),
+                ..stage.clone()
+            }],
+            quality_thresholds: OcrQualityThresholds::default(),
+        };
+        let inherited = OcrConfig {
+            pipeline: Some(pipeline.clone()),
+            vlm_config: Some(super::super::llm::LlmConfig {
+                model: "openai/gpt-4o".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(
+            inherited.validate().is_ok(),
+            "a vlm pipeline stage without its own override reads the parent ocr.vlm_config"
+        );
+        let missing = OcrConfig {
+            pipeline: Some(pipeline),
+            ..Default::default()
+        };
+        let error = missing.validate().expect_err("no vlm_config anywhere must still fail");
+        assert!(error.to_string().contains("vlm_config"), "{error}");
     }
 
     #[test]

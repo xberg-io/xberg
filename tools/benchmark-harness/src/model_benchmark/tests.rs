@@ -31,6 +31,7 @@ fn measurement() -> DetectorMeasurement {
                         x2: 30.0,
                         y2: 40.0,
                     },
+                    quad: None,
                 },
                 LayoutDetection {
                     class_name: LayoutClass::Formula,
@@ -41,8 +42,10 @@ fn measurement() -> DetectorMeasurement {
                         x2: 70.0,
                         y2: 80.0,
                     },
+                    quad: None,
                 },
             ],
+            deformation: None,
         },
         2.0,
     )
@@ -230,6 +233,7 @@ fn should_keep_zero_detections_distinct_from_skipped_inference() {
             page_width: 100,
             page_height: 200,
             detections: Vec::new(),
+            deformation: None,
         },
         1.0,
     )

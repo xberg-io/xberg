@@ -379,7 +379,7 @@ fn a_long_first_record_is_read_with_a_warning() {
 
 #[test]
 fn arbitrary_bytes_in_a_valid_frame_never_panic() {
-    let sections = [b'S', b'G', b'D', b'P'];
+    let sections = *b"SGDP";
     for seed in 0u32..300 {
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
         let mut next = move || {

@@ -197,20 +197,21 @@ async fn a_small_pdf_file_is_read_onto_the_heap_and_extracts_like_memory() {
 fn the_native_engine_keeps_the_shared_source_it_was_given() {
     let shared = bytes::Bytes::from(padded_text_pdf(5_003));
 
-    let output = extract_native_blocking(
-        shared.clone(),
-        ExtractionConfig::default(),
+    let output = extract_native_blocking(NativeBlockingInput {
+        content: shared.clone(),
+        config: ExtractionConfig::default(),
         #[cfg(feature = "layout-detection")]
-        None,
+        layout_images: None,
         #[cfg(feature = "layout-detection")]
-        None,
+        layout_results: None,
         #[cfg(feature = "layout-detection")]
-        None,
+        layout_hints: None,
         #[cfg(feature = "layout-detection")]
-        None,
+        layout_acceleration_override: None,
         #[cfg(feature = "layout-detection")]
-        None,
-    )
+        region_text_layout: None,
+        preopened_native: None,
+    })
     .expect("the native extraction must succeed");
 
     assert_eq!(output.source.as_ptr(), shared.as_ptr());
