@@ -1192,7 +1192,7 @@ fn convert_docx_table(
 
 impl DocxExtractor {
     /// Extract a DOCX package held in shared bytes, which the parse tasks clone without copying.
-    async fn extract_shared(
+    async fn extract_owned(
         &self,
         content: Bytes,
         mime_type: &str,
@@ -1715,8 +1715,18 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         check_cancelled(config.cancel_token.as_ref())?;
-        self.extract_shared(Bytes::copy_from_slice(content), mime_type, config)
+        self.extract_owned(crate::core::io::owned_or_copy(None, content), mime_type, config)
             .await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        check_cancelled(config.cancel_token.as_ref())?;
+        self.extract_owned(content, mime_type, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1733,7 +1743,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let content = open_shared(path, config.cancel_token.as_ref()).await?;
-        self.extract_shared(content, mime_type, config).await
+        self.extract_owned(content, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

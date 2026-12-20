@@ -50,7 +50,7 @@ impl CsvExtractor {
         if content.len() >= INLINE_PARSE_LIMIT
             && let Some(runtime) = crate::core::runtime::current_global_runtime()
         {
-            let content = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+            let content = crate::core::io::owned_or_copy(owned, content);
             let mime_type = mime_type.to_string();
             let config = config.clone();
             return crate::core::runtime::run_blocking(&runtime, config.cancel_token.clone().as_ref(), move |_| {

@@ -62,6 +62,26 @@ impl RegisteredDocumentExtractor {
         self.internal.is_some()
     }
 
+    async fn extract_shared_inner(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        if self.layout_page_selection.is_some() {
+            // Explicit layout-page dispatch takes a borrowed slice.
+            return self.extract_content_inner(&content, mime_type, config).await;
+        }
+        if let Some(internal) = &self.internal {
+            return internal.extract_shared(content, mime_type, config).await;
+        }
+        let result = self
+            .extractor
+            .extract(ExtractInput::from_bytes(content, mime_type.to_string(), None), config)
+            .await?;
+        Ok(result.into())
+    }
+
     async fn extract_content_inner(
         &self,
         content: &[u8],
@@ -143,6 +163,15 @@ impl InternalDocumentExtractor for RegisteredDocumentExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         self.extract_content_inner(content, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_shared_inner(content, mime_type, config).await
     }
 
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {

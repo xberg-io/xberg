@@ -193,13 +193,38 @@ pub(crate) async fn extract_path_blocking(
     .map_err(|error| crate::XbergError::parsing(format!("Document extraction task failed: {error}")))?
 }
 
+/// Lengths of the payloads a bytes extractor copied for a blocking-task hop (tests only).
+///
+/// The shared-bytes route must not add to it; the copying route does.
+#[cfg(test)]
+pub(crate) static COPIED_PAYLOAD_LENS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Record that a payload of `len` bytes was copied for a hop. Compiles to nothing outside tests.
+#[inline]
+pub(crate) fn note_payload_copy(len: usize) {
+    #[cfg(test)]
+    COPIED_PAYLOAD_LENS.lock().unwrap().push(len);
+    #[cfg(not(test))]
+    let _ = len;
+}
+
+/// The caller's shared handle when it has one, otherwise a copy of the borrowed slice.
+#[cfg_attr(
+    not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
+    allow(dead_code, reason = "only the blocking-hop extractors call it")
+)]
+pub(crate) fn owned_or_copy(owned: Option<bytes::Bytes>, content: &[u8]) -> bytes::Bytes {
+    owned.unwrap_or_else(|| {
+        note_payload_copy(content.len());
+        bytes::Bytes::copy_from_slice(content)
+    })
+}
+
 /// Parse in-memory bytes with `parse`, on the blocking pool when the input is large.
 ///
 /// Inputs at or above [`crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES`] are copied and parsed off
 /// the async worker; smaller inputs, foreign runtimes, wasm32 and builds without `tokio-runtime`
 /// parse inline, so every path yields the same document.
-// Unused when no feature that routes a bytes extractor through it is enabled. ~keep
-#[allow(dead_code)]
 pub(crate) async fn extract_bytes_offloaded(
     content: &[u8],
     mime_type: &str,
@@ -209,6 +234,7 @@ pub(crate) async fn extract_bytes_offloaded(
     crate::core::runtime::offload_cpu(
         content.len(),
         || {
+            note_payload_copy(content.len());
             let (content, mime_type, config) = (content.to_vec(), mime_type.to_owned(), config.clone());
             move || parse(&content, &mime_type, &config)
         },
@@ -219,8 +245,6 @@ pub(crate) async fn extract_bytes_offloaded(
 
 /// [`extract_bytes_offloaded`] for a payload the caller holds as shared [`bytes::Bytes`]: the
 /// blocking task takes a handle on the buffer instead of a copy of it.
-// Unused when no feature that routes a bytes extractor through it is enabled. ~keep
-#[allow(dead_code)]
 pub(crate) async fn extract_shared_offloaded(
     content: bytes::Bytes,
     mime_type: &str,

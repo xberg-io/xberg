@@ -752,6 +752,7 @@ fn test_non_utf8_bom_is_stripped_once() {
     assert!(!decoded.starts_with('\u{FEFF}'), "{decoded:?}");
 }
 
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn test_extract_shared_matches_extract_content() {
     let mut csv = String::from("id,name\n");

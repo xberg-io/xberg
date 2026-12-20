@@ -490,7 +490,7 @@ impl ExcelExtractor {
         let ((workbook, read_warnings), table_headers) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
-                let content = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+                let content = crate::core::io::owned_or_copy(owned, content);
                 run_excel_read(&runtime, cancel, move || read(&content)).await?
             } else {
                 read(content)?

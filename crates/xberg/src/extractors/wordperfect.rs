@@ -849,7 +849,7 @@ impl WordPerfectExtractor {
         let doc = {
             #[cfg(feature = "tokio-runtime")]
             {
-                let content_owned = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+                let content_owned = crate::core::io::owned_or_copy(owned, content);
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();

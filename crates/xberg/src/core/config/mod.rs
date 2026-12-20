@@ -67,7 +67,7 @@ pub use llm::{
 #[allow(deprecated)]
 pub use ocr::{
     DEFAULT_SCANNED_MIN_CONFIDENCE, DEFAULT_TESSDATA_MODEL, OcrConfig, OcrMode, OcrPipelineConfig, OcrPipelineStage,
-    OcrQualityThresholds, OcrStrategy, TessdataModel, VlmFallbackPolicy,
+    OcrQualityThresholds, OcrStrategy, TessdataBytes, TessdataModel, VlmFallbackPolicy,
 };
 // Crate-internal only: the best-effort pipeline selection policy is derived from `OcrConfig`
 // and threaded through OCR internals, deliberately not part of the public/binding-facing API (#1341).

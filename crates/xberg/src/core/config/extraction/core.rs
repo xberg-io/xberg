@@ -1027,6 +1027,7 @@ impl ExtractionConfig {
     /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
     /// carries the pages, or a redaction pass counts its findings on them before they are dropped.
     /// An extractor that is not asked for them keeps one copy of each table, in the document.
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
         self.normalized()
             .pages
@@ -1035,12 +1036,18 @@ impl ExtractionConfig {
             || self.redaction_runs()
     }
 
-    #[cfg(feature = "redaction")]
+    #[cfg(all(
+        feature = "redaction",
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
     fn redaction_runs(&self) -> bool {
         self.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
     }
 
-    #[cfg(not(feature = "redaction"))]
+    #[cfg(all(
+        not(feature = "redaction"),
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
     fn redaction_runs(&self) -> bool {
         false
     }

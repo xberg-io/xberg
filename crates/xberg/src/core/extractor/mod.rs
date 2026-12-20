@@ -29,6 +29,9 @@ pub(crate) use file::extract_file;
 mod tessdata_model_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod shared_route_tests;
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::core::config::ExtractionConfig;

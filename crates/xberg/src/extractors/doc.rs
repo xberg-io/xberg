@@ -150,7 +150,7 @@ impl DocExtractor {
                 if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
                     return Err(crate::error::XbergError::Cancelled);
                 }
-                let content_owned = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+                let content_owned = crate::core::io::owned_or_copy(owned, content);
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
                     let _guard = span.entered();
