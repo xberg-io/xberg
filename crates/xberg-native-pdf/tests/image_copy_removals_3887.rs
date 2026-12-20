@@ -212,3 +212,123 @@ fn soft_mask_compositing_moves_the_raw_color_raster() {
         "composited pixels and alpha are byte-identical"
     );
 }
+
+#[test]
+fn gray_iccbased_png_encoding_does_not_allocate_rgb_raster() {
+    let width = 523u32;
+    let height = 401u32;
+    let pixels_len = (width * height) as usize;
+    let pixels: Vec<u8> = (0..pixels_len).map(|i| (i % 251) as u8).collect();
+    let expected = pixels.clone();
+    let image = PdfImage::new(
+        width,
+        height,
+        ColorSpace::ICCBased(1),
+        8,
+        ImageData::Raw {
+            pixels,
+            format: PixelFormat::Grayscale,
+        },
+    );
+    let ([rgb_allocations, _], png) = count_allocations([pixels_len * 3, usize::MAX], || {
+        image.to_png_bytes().expect("encode PNG")
+    });
+    assert_eq!(rgb_allocations, 0, "Gray ICCBased encodes L8 without widening to RGB");
+    assert_eq!(png[25], 0, "PNG IHDR colour type is grayscale");
+    let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+    assert_eq!(decoded.dimensions(), (width, height));
+    assert_eq!(decoded.as_raw(), &expected, "gray pixels stay byte-identical");
+}
+
+/// A page painting a 523 x 401 one-channel image through `color_space` and `function` (object 6).
+fn tinted_page(color_space: &str, function: &[u8], samples: &[u8]) -> PdfDocument {
+    let width = 523u32;
+    let height = 401u32;
+    let stream = |dict: &str, data: &[u8]| {
+        let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        body
+    };
+    let objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R \
+             /Resources << /XObject << /Im0 5 0 R >> >> >>"
+        )
+        .into_bytes(),
+        stream("", format!("q {width} 0 0 {height} 0 0 cm /Im0 Do Q").as_bytes()),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {width} /Height {height} \
+                 /BitsPerComponent 8 /ColorSpace {color_space}"
+            ),
+            samples,
+        ),
+        function.to_vec(),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    PdfDocument::from_bytes(pdf).expect("open synthetic PDF")
+}
+
+fn assert_neutral_tint_encodes_l8(color_space: &str, function: &[u8]) {
+    let width = 523u32;
+    let height = 401u32;
+    let len = (width * height) as usize;
+    let samples: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+    let doc = tinted_page(color_space, function, &samples);
+    let mut images = doc.extract_images(0).expect("extract images");
+    assert_eq!(images.len(), 1);
+    let image = images.remove(0);
+    assert!(image.paints_through_tints());
+    let ([rgb_allocations, _], png) =
+        count_allocations([len * 3, usize::MAX], || image.to_png_bytes().expect("encode PNG"));
+    assert_eq!(
+        rgb_allocations, 0,
+        "{color_space} encodes neutral tints as L8 without RGB"
+    );
+    assert_eq!(png[25], 0, "{color_space} PNG IHDR colour type is grayscale");
+    let decoded = image::load_from_memory(&png).expect("valid PNG").to_luma8();
+    let expected: Vec<u8> = samples.iter().map(|&sample| 255 - sample).collect();
+    assert_eq!(
+        decoded.as_raw(),
+        &expected,
+        "{color_space} keeps transformed tint values"
+    );
+}
+
+#[test]
+fn neutral_separation_png_encoding_does_not_allocate_rgb_raster() {
+    assert_neutral_tint_encodes_l8(
+        "[/Separation /Black /DeviceGray 6 0 R]",
+        b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>",
+    );
+}
+
+#[test]
+fn neutral_devicen_png_encoding_does_not_allocate_rgb_raster() {
+    assert_neutral_tint_encodes_l8(
+        "[/DeviceN [/Spot] /DeviceGray 6 0 R]",
+        b"<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 16 >>\nstream\n{ 1 exch sub }\nendstream",
+    );
+}

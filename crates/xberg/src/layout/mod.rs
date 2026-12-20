@@ -917,17 +917,27 @@ mod availability_tests {
         assert_eq!(**lease, 2);
     }
 
+    #[cfg(any(feature = "onnx-runtime", all(inference_ort, model_download, unix)))]
     #[test]
     fn configured_model_pool_is_shared_across_thread_budgets() {
-        // The key carries no thread budget, so a session built for one budget serves another
-        // (alternating single and batch requests no longer evict and rebuild it).
+        let name = "configured_model_pool_is_shared_across_thread_budgets";
+        if crate::ort_discovery::test_ort_environment(name).is_none() {
+            return;
+        }
+        // Under the shared ONNX Runtime pool the key carries no thread budget, so a session
+        // built for one budget serves another instead of evicting and rebuilding it.
         let cache = ModelCache::with_capacity(1);
-        let key = session_key(acceleration_key(0));
+        let stored = ModelSessionKey::new(acceleration_key(0), 1);
+        let lookup = ModelSessionKey::new(acceleration_key(0), 8);
+        assert!(
+            stored == lookup,
+            "sessions under the shared pool must share a key across thread budgets"
+        );
         drop(
             cache
                 .take_or_create(|| {
                     Ok::<_, ()>(ConfiguredModel {
-                        session_key: key.clone(),
+                        session_key: stored.clone(),
                         model: 1,
                     })
                 })
@@ -936,10 +946,10 @@ mod availability_tests {
 
         let lease = cache
             .take_or_create_matching(
-                |model| model.matches_session(&key),
+                |model| model.matches_session(&lookup),
                 || {
                     Ok::<_, ()>(ConfiguredModel {
-                        session_key: key.clone(),
+                        session_key: lookup.clone(),
                         model: 2,
                     })
                 },
@@ -947,6 +957,7 @@ mod availability_tests {
             )
             .unwrap();
 
+        assert!(lease.matches_session(&lookup));
         assert_eq!(**lease, 1, "the pooled session must be reused, not rebuilt");
     }
 }

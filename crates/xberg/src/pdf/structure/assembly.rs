@@ -8,7 +8,8 @@ use std::borrow::Cow;
 use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey};
 
 use super::lines::{
-    needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_need_space, segments_need_space,
+    crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap,
+    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
 use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
@@ -3059,7 +3060,7 @@ pub(super) fn extract_text_with_glyph_offset(
         let next_seg = &current_line.segments[*next_seg_idx];
 
         let mut separator = "";
-        match classify_line_break_hyphen(previous_word, next_word, hyphen_witnesses) {
+        match classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses) {
             WrapHyphen::Weld => {
                 text.pop();
                 clamp_annotations_to(&mut annotations, text.len());
@@ -3235,7 +3236,13 @@ fn join_line_texts_plain(
         let previous_segment = &lines[previous_idx].segments[previous_word.1];
         let next_segment = &lines[line_idx].segments[next_word.1];
 
-        match classify_line_break_hyphen(&previous_word.0, &next_word.0, hyphen_witnesses) {
+        match classify_line_break_hyphen(
+            &previous_word.0,
+            &next_word.0,
+            previous_segment,
+            next_segment,
+            hyphen_witnesses,
+        ) {
             WrapHyphen::Weld => {
                 result.pop();
             }
@@ -3255,14 +3262,36 @@ fn join_line_texts_plain(
 /// How the hyphen ending `prev` joins to `next`, by the shared [`classify_wrap`] policy.
 ///
 /// Asked only at a real line join; pieces of one line never reach this rule, so a suspended hyphen
-/// mid-line ("onderhouds- en") stays literal wherever its segments sit.
+/// mid-line ("onderhouds- en") stays literal wherever its segments sit. Paragraph grouping can
+/// split two style runs of one visual line into separate line records and the paragraph merge
+/// reunites them; those same-baseline joins keep a literal word hyphen only when the runs abut,
+/// so a visible gap or column break still gets normal spacing and paragraph splitting. A soft
+/// hyphen is not literal text and still falls through to `classify_wrap`.
 fn classify_line_break_hyphen(
     prev: &str,
     next: &str,
+    previous_segment: &crate::pdf::hierarchy::SegmentData,
+    next_segment: &crate::pdf::hierarchy::SegmentData,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> WrapHyphen {
-    if !prev.ends_with(super::pipeline::is_wrap_hyphen) {
+    let Some(hyphen) = prev
+        .chars()
+        .next_back()
+        .filter(|&character| super::pipeline::is_wrap_hyphen(character))
+    else {
         return WrapHyphen::NotApplicable;
+    };
+    if !crosses_visual_line_break(previous_segment, next_segment) && super::pipeline::is_word_hyphen(hyphen) {
+        let explicit_space =
+            previous_segment.text.ends_with(char::is_whitespace) || next_segment.text.starts_with(char::is_whitespace);
+        return if !explicit_space
+            && previous_segment.has_same_rotation(next_segment)
+            && same_line_segments_are_adjacent(previous_segment, next_segment)
+        {
+            WrapHyphen::KeepHyphen
+        } else {
+            WrapHyphen::NotApplicable
+        };
     }
     classify_wrap(prev, next, hyphen_witnesses)
 }
@@ -3302,7 +3331,7 @@ fn paragraphs_join_without_space(
     };
     let previous_seg = &previous_line.segments[previous_seg_idx];
     let next_seg = &next_line.segments[next_seg_idx];
-    match classify_line_break_hyphen(&previous_word, &next_word, hyphen_witnesses) {
+    match classify_line_break_hyphen(&previous_word, &next_word, previous_seg, next_seg, hyphen_witnesses) {
         WrapHyphen::Weld | WrapHyphen::KeepHyphen => true,
         WrapHyphen::NotApplicable => {
             let native_scripts: Vec<_> = previous_line
@@ -6654,6 +6683,193 @@ mod tests {
 
         let document = assemble_internal_document(vec![vec![para]], &[], None, &[], &Default::default());
         assert_eq!(paragraph_text(&document), "Zie de installatiehandleiding voor details");
+    }
+
+    // GH#4727: a hyphen before a bold run on the same visual line is text-layer content, not a
+    // wrapped word's discretionary hyphen. One line with the two runs keeps the hyphen and the
+    // bold run without inserting a space.
+    #[test]
+    fn a_hyphen_before_a_bold_run_on_one_line_stays_literal() {
+        let line = PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![plain_segment("Alt-"), bold_segment("return")],
+            baseline_y: Some(700.0),
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        };
+        let mut para = make_paragraph("", None);
+        para.lines = vec![line];
+
+        let (text, annotations) = extract_text_and_annotations(&para, &Default::default());
+        assert_eq!(text, "Alt-return");
+        let bold: Vec<&str> = annotations
+            .iter()
+            .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+            .map(|annotation| &text[annotation.start as usize..annotation.end as usize])
+            .collect();
+        assert_eq!(bold, ["return"]);
+    }
+
+    // The paragraph grouper splits a bold run of a wrapped line into a new paragraph. The #4697
+    // merge reunites the paragraphs, and the same-baseline line join must keep the hyphen as text
+    // rather than treating the split as a wrapped hyphen to weld.
+    #[test]
+    fn a_hyphen_before_a_bold_run_split_into_paragraphs_keeps_the_hyphen() {
+        let first = make_paragraph_at("Alt-", None, 660.0);
+        let bold = SegmentData {
+            baseline_y: 660.0,
+            ..bold_segment("return")
+        };
+        let mut second = make_paragraph_at("", None, 660.0);
+        second.lines[0].segments = vec![bold];
+
+        let document = assemble_internal_document(vec![vec![first, second]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(paragraphs.len(), 1, "a same-line bold run must not open a paragraph");
+        assert_eq!(paragraphs[0].text, "Alt-return");
+        let bold: Vec<&str> = paragraphs[0]
+            .annotations
+            .iter()
+            .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+            .map(|annotation| &paragraphs[0].text[annotation.start as usize..annotation.end as usize])
+            .collect();
+        assert_eq!(bold, ["return"]);
+    }
+
+    // `join_line_texts_plain` is the unannotated path (headings, list items, formulas). Two
+    // same-baseline line records carrying `Alt-` and `return` keep the hyphen and join without a
+    // space there too.
+    #[test]
+    fn a_hyphen_before_a_bold_run_joins_without_space_in_the_plain_join() {
+        let first = PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![SegmentData {
+                baseline_y: 660.0,
+                ..plain_segment("Alt-")
+            }],
+            baseline_y: Some(660.0),
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        };
+        let second = PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![SegmentData {
+                baseline_y: 660.0,
+                ..bold_segment("return")
+            }],
+            baseline_y: Some(660.0),
+            dominant_font_size: 12.0,
+            is_bold: true,
+            is_monospace: false,
+        };
+        assert_eq!(
+            join_line_texts_plain(&[first, second], &Default::default()),
+            "Alt-return"
+        );
+    }
+
+    fn same_baseline_line_with(text: &str, bold: bool, x: f32, width: f32) -> PdfLine {
+        let mut segment = SegmentData {
+            x,
+            width,
+            baseline_y: 660.0,
+            ..plain_segment(text)
+        };
+        segment.is_bold = bold;
+        PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![segment],
+            baseline_y: Some(660.0),
+            dominant_font_size: 12.0,
+            is_bold: bold,
+            is_monospace: false,
+        }
+    }
+
+    // GH#4727 review: the same-baseline hyphen literal only joins abutting runs. A visible
+    // horizontal gap between `Alt-` and bold `Return` still reads as a space and keeps the two
+    // paragraphs apart instead of fusing adjacent columns.
+    #[test]
+    fn a_hyphen_before_a_gapped_bold_return_keeps_the_space_and_paragraphs() {
+        let hyphen_line = same_baseline_line_with("Alt-", false, 72.0, 30.0);
+        let bold_line = same_baseline_line_with("Return", true, 105.0, 40.0);
+
+        let mut para = make_paragraph("", None);
+        para.lines = vec![hyphen_line.clone(), bold_line.clone()];
+        let (text, _) = extract_text_and_annotations(&para, &Default::default());
+        assert_eq!(text, "Alt- Return");
+
+        let left = paragraph_from_lines([hyphen_line]);
+        let right = paragraph_from_lines([bold_line]);
+        let document = assemble_internal_document(vec![vec![left, right]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            2,
+            "a visible horizontal gap must keep the paragraphs apart"
+        );
+        assert_eq!(paragraphs[0].text, "Alt-");
+        assert_eq!(paragraphs[1].text, "Return");
+    }
+
+    // A soft hyphen is discretionary, not literal text. On a same-baseline style split it still
+    // falls through to `classify_wrap` and welds the word.
+    #[test]
+    fn a_soft_hyphen_before_a_bold_run_falls_through_to_wrap() {
+        let first = same_baseline_line_with("approxi\u{00ad}", false, 72.0, 30.0);
+        let second = same_baseline_line_with("mately", true, 102.0, 30.0);
+
+        assert_eq!(
+            join_line_texts_plain(&[first.clone(), second.clone()], &Default::default()),
+            "approximately"
+        );
+        let mut para = make_paragraph("", None);
+        para.lines = vec![first, second];
+        let (text, _) = extract_text_and_annotations(&para, &Default::default());
+        assert_eq!(text, "approximately");
+    }
+
+    // Explicit whitespace at the same-baseline boundary outranks the literal hyphen join: the
+    // space stays, the hyphen stays, and the pieces are not welded or merged.
+    #[test]
+    fn a_hyphen_before_a_bold_run_with_explicit_space_keeps_the_space() {
+        let first = same_baseline_line_with("Alt- ", false, 72.0, 24.0);
+        let second = same_baseline_line_with("return", true, 96.0, 30.0);
+
+        assert_eq!(
+            join_line_texts_plain(&[first.clone(), second.clone()], &Default::default()),
+            "Alt- return"
+        );
+        let mut para = make_paragraph("", None);
+        para.lines = vec![first.clone(), second.clone()];
+        let (text, _) = extract_text_and_annotations(&para, &Default::default());
+        assert_eq!(text, "Alt- return");
+
+        let left = paragraph_from_lines([first]);
+        let right = paragraph_from_lines([second]);
+        let document = assemble_internal_document(vec![vec![left, right]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            2,
+            "explicit whitespace must keep the paragraphs apart"
+        );
+        assert_eq!(paragraphs[0].text, "Alt-");
+        assert_eq!(paragraphs[1].text, "return");
     }
 
     #[test]
