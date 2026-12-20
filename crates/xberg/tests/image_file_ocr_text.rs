@@ -40,14 +40,14 @@ impl Read {
         match self {
             Read::Words(words) => document.content = (*words).to_string(),
             Read::TableOnly(rows) => {
-                document.tables = vec![Table {
+                document.tables = vec![std::sync::Arc::new(Table {
                     cells: rows
                         .iter()
                         .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
                         .collect(),
                     page_number: 1,
                     ..Default::default()
-                }];
+                })];
             }
         }
         document

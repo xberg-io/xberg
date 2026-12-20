@@ -1086,7 +1086,8 @@ fn into_collected_xobject_read(
         tables: result
             .tables
             .into_iter()
-            .map(|mut table| {
+            .map(|table| {
+                let mut table = std::sync::Arc::unwrap_or_clone(table);
                 table.page_number = page_number;
                 table
             })

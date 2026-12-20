@@ -185,7 +185,7 @@ mod tests {
             true,
             crate::core::config::OutputFormat::Plain,
         );
-        result.tables = vec![backend_table(case)];
+        result.tables = vec![std::sync::Arc::new(backend_table(case))];
         result.formulas = vec![Formula {
             latex: "x^2".into(),
             bbox: Some(bbox(case.formula, case.scale)),

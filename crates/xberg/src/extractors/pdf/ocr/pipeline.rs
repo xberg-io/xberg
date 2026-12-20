@@ -10252,7 +10252,9 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
         }
     }
     for table in &mut result.tables {
-        if let Some(bbox) = table.bounding_box.as_mut() {
+        if table.bounding_box.is_some()
+            && let Some(bbox) = std::sync::Arc::make_mut(table).bounding_box.as_mut()
+        {
             undo_bbox(bbox);
         }
     }

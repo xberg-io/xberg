@@ -303,7 +303,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
         images: Some(vec![image]),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         pages: Some(vec![page]),
         internal_document: Some(document),
         ..Default::default()
@@ -342,7 +342,7 @@ fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
     };
     let mut result = ExtractedDocument {
         content: "h\u{e3}lf".into(),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         ..Default::default()
     };
 

@@ -766,6 +766,21 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_page_and_the_document_list_share_one_table_allocation() {
+        let cells = vec![vec!["Name".to_string()], vec!["A".to_string()]];
+        let workbook = make_workbook(vec![make_sheet("Sheet1", Some(cells.clone()))]);
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
+        let result =
+            crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
+        let pages = result.pages.expect("pages");
+        assert!(
+            Arc::ptr_eq(&pages[0].tables[0], &result.tables[0]),
+            "the page and the document share one grid"
+        );
+        assert_eq!(result.tables[0].cells, cells);
+    }
+
+    #[test]
     fn a_plain_sheet_page_starts_with_its_sheet_name() {
         let cells = |value: &str| Some(vec![vec!["Item".to_string(), value.to_string()]]);
         let workbook = make_workbook(vec![

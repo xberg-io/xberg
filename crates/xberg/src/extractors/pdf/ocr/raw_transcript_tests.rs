@@ -41,7 +41,7 @@ impl OcrBackend for LegacyBackend {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(ExtractedDocument {
             content: format!("{PROSE}\n\n{GFM}"),
-            tables: vec![backend_table()],
+            tables: vec![std::sync::Arc::new(backend_table())],
             ..Default::default()
         })
     }

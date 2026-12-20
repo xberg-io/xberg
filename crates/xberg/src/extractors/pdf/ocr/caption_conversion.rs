@@ -352,7 +352,7 @@ mod tests {
             ..Default::default()
         };
         let mut result = ExtractedDocument {
-            tables: vec![table],
+            tables: vec![std::sync::Arc::new(table)],
             ocr_elements: Some(elements),
             ..Default::default()
         };
@@ -460,11 +460,15 @@ mod tests {
     fn binds_only_to_the_selected_ocr_table_in_its_original_frame() {
         let (mut doc, proof, _) = document();
         let mut selected = ExtractedDocument {
-            tables: vec![doc.tables.remove(0)],
+            tables: vec![std::sync::Arc::new(doc.tables.remove(0))],
             ..Default::default()
         };
         assert!(proof.matches_selected(&selected));
-        selected.tables[0].bounding_box.as_mut().unwrap().y0 += 1.0;
+        std::sync::Arc::make_mut(&mut selected.tables[0])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y0 += 1.0;
         assert!(!proof.matches_selected(&selected));
     }
 

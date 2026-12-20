@@ -27192,7 +27192,7 @@ pub unsafe extern "C" fn xberg_extracted_document_tables_get(handle: AlefHandle,
                 set_last_error(1, "index out of range");
                 0
             }
-            Ok(Some(value)) => match insert_handle::<xberg::Table>(value) {
+            Ok(Some(value)) => match insert_handle::<xberg::Table>(std::sync::Arc::unwrap_or_clone(value)) {
                 Ok(handle) => handle,
                 Err(error) => {
                     set_handle_error(&error);

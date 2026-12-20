@@ -2203,7 +2203,11 @@ fn apply_identifier_recovery_transaction(
         .backend_metadata
         .insert("recovered_from".to_string(), serde_json::json!(source));
 
-    if update_recovery_tables(&mut updated.tables, source_core, evidence_core).is_err() {
+    if crate::types::tables::edit_tables(&mut updated.tables, |tables| {
+        update_recovery_tables(tables, source_core, evidence_core)
+    })
+    .is_err()
+    {
         return false;
     }
     if let Some(internal) = updated.ocr_internal_document.as_mut() {
@@ -4090,11 +4094,11 @@ impl ImageExtractor {
         // Only the GH#1789 repair below mutates these two, and it is gated on `ocr` + `pdf`,
         // so binding them `mut` under `ocr` alone is a dead `mut` on the ocr-without-pdf leg. ~keep
         #[cfg(all(feature = "ocr", feature = "pdf"))]
-        let mut ocr_tables = ocr_result.tables;
+        let mut ocr_tables = crate::types::tables::into_owned_tables(ocr_result.tables);
         #[cfg(all(feature = "ocr", feature = "pdf"))]
         let mut ocr_internal_document = ocr_result.ocr_internal_document;
         #[cfg(all(feature = "ocr", not(feature = "pdf")))]
-        let ocr_tables = ocr_result.tables;
+        let ocr_tables = crate::types::tables::into_owned_tables(ocr_result.tables);
         #[cfg(not(all(feature = "ocr", feature = "pdf")))]
         let ocr_internal_document = ocr_result.ocr_internal_document;
 
@@ -7172,11 +7176,11 @@ mod tests {
                     level: crate::types::OcrElementLevel::Word,
                     ..Default::default()
                 }]),
-                tables: vec![crate::types::Table {
+                tables: vec![std::sync::Arc::new(crate::types::Table {
                     cells: vec![vec!["(2-17),".to_string()]],
                     columns: Some(vec!["(2-17),".to_string()]),
                     ..Default::default()
-                }],
+                })],
                 ..Default::default()
             };
             selected.ocr_internal_document = Some(crate::types::internal::InternalDocument {
@@ -7185,7 +7189,7 @@ mod tests {
                     "code (2-17),",
                     0,
                 )],
-                tables: selected.tables.clone(),
+                tables: crate::types::tables::into_owned_tables(selected.tables.clone()),
                 ..Default::default()
             });
             let evidence = crate::types::OcrElement {

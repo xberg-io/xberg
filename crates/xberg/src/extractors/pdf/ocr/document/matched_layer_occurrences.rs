@@ -499,7 +499,7 @@ fn capture_repeated_identifiers(
     layer: &str,
     native: &ahash::AHashMap<&str, Vec<LineBox>>,
     words: &[LineAt],
-    tables: &[crate::types::Table],
+    tables: &[std::sync::Arc<crate::types::Table>],
 ) -> Vec<Vec<IdentifierRow>> {
     let counts = literal_counts(layer);
     let mut reads = ahash::AHashMap::<String, Vec<&LineAt>>::new();
@@ -571,10 +571,11 @@ fn is_register_anchor(token: &str) -> bool {
 fn bind_identifier_rows(
     token: &str,
     reads: &[&LineAt],
-    tables: &[crate::types::Table],
+    tables: &[impl std::borrow::Borrow<crate::types::Table>],
     words: &[LineAt],
 ) -> Option<Vec<IdentifierRow>> {
     let [table] = tables else { return None };
+    let table: &crate::types::Table = table.borrow();
     let key = identifier_key(token);
     let candidates: Vec<_> = table
         .cells
@@ -1014,12 +1015,13 @@ fn cell_row_key(cells: &[String]) -> String {
 }
 
 /// Match the table's serialized rows so that cell pipes and structural separators stay distinct.
-fn table_rows(
-    tables: &[crate::types::Table],
+fn table_rows<T: std::borrow::Borrow<crate::types::Table>>(
+    tables: &[T],
     in_points: impl Fn(crate::types::BoundingBox) -> crate::types::BoundingBox,
 ) -> ahash::AHashMap<String, Option<OutputRow>> {
     let mut rows = ahash::AHashMap::new();
     for table in tables {
+        let table: &crate::types::Table = table.borrow();
         let bbox = table.bounding_box.map(&in_points).map(line_box);
         let markdown = crate::rendering::common::render_table_markdown(&table.cells);
         for (index, (row, cells)) in markdown
