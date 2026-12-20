@@ -2381,7 +2381,10 @@ pub(crate) fn is_well_formed_borderless_table(
         );
         return false;
     }
-    if looks_like_numbered_reference_list(grid) || looks_like_bulleted_list(grid) {
+    if looks_like_numbered_reference_list(grid)
+        || looks_like_bulleted_list(grid)
+        || looks_like_side_by_side_bullet_columns(grid)
+    {
         tracing::debug!(
             target: "xberg::table_reconstruct",
             reason = "reference_or_bulleted_list",
@@ -2433,15 +2436,74 @@ fn looks_like_bulleted_list(grid: &[Vec<String>]) -> bool {
             .any(|cell| cell.chars().any(|character| character.is_ascii_digit()))
 }
 
-fn opens_bulleted_item(cell: &str) -> bool {
-    let mut chars = cell.chars();
-    let marker = chars.next();
-    let is_marker = marker.is_some_and(|character| {
-        crate::pdf::structure::is_bullet_glyph(character) || matches!(character, '-' | '\u{2013}' | '\u{2014}')
-    });
-    is_marker
-        && chars.next().is_some_and(char::is_whitespace)
-        && chars.as_str().trim_start().starts_with(char::is_alphabetic)
+/// Whether a cell opens with a bullet or dash list marker followed by a word. Repeated
+/// markers are one nested item: a sub-list sets `– – Sjögren` under its parent bullet. A
+/// marker touching a word (`-word`) is prose punctuation, not a list marker. ~keep
+pub(crate) fn opens_bulleted_item(cell: &str) -> bool {
+    let mut rest = cell.trim_start();
+    loop {
+        let Some(marker) = rest.chars().next() else {
+            return false;
+        };
+        let is_marker =
+            crate::pdf::structure::is_bullet_glyph(marker) || matches!(marker, '-' | '\u{2013}' | '\u{2014}');
+        if !is_marker {
+            return false;
+        }
+        let after = &rest[marker.len_utf8()..];
+        if after.starts_with(char::is_whitespace) {
+            rest = after.trim_start();
+            if rest.starts_with(char::is_alphabetic) {
+                return true;
+            }
+            continue;
+        }
+        if after.chars().next().is_some_and(|character| {
+            crate::pdf::structure::is_bullet_glyph(character) || matches!(character, '-' | '\u{2013}' | '\u{2014}')
+        }) {
+            rest = after;
+            continue;
+        }
+        return false;
+    }
+}
+
+/// Fewest filled cells a bullet-list column must carry before it counts as a list column.
+const BULLET_COLUMN_MIN_LINES: usize = 3;
+/// Share of a column's filled cells that must open a bulleted item, in percent.
+const BULLET_COLUMN_MIN_BULLET_PERCENT: usize = 50;
+
+/// Three or more columns of independent bullet lists set side by side: the columns of a table
+/// shape, but each list runs down its own column and row-wise cells merge unrelated items. A
+/// table that indents figures behind bullets is numeric and stays a table. ~keep
+fn looks_like_side_by_side_bullet_columns(grid: &[Vec<String>]) -> bool {
+    let rows: Vec<&Vec<String>> = grid
+        .iter()
+        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .collect();
+    if rows.len() < BULLETED_LIST_MIN_ROWS {
+        return false;
+    }
+    let columns = grid.iter().map(Vec::len).max().unwrap_or(0);
+    let bullet_columns = (0..columns)
+        .filter(|&column| {
+            let cells: Vec<&str> = rows
+                .iter()
+                .filter_map(|row| row.get(column))
+                .map(|cell| cell.trim())
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            let bullets = cells.iter().filter(|cell| opens_bulleted_item(cell)).count();
+            cells.len() >= BULLET_COLUMN_MIN_LINES
+                && bullets >= BULLET_COLUMN_MIN_LINES
+                && bullets * 100 >= cells.len() * BULLET_COLUMN_MIN_BULLET_PERCENT
+        })
+        .count();
+    bullet_columns >= 2
+        && !rows
+            .iter()
+            .flat_map(|row| row.iter())
+            .any(|cell| is_numeric_value_cell(cell.trim()))
 }
 
 /// Fewest rows, and smallest percentage of rows, that open a numbered bibliography entry
@@ -7824,6 +7886,18 @@ mod tests {
         region
     }
 
+    /// A clean three-column region for the side-by-side bullet columns of #4260.
+    fn gh4260_clean_three_column_region(rows: usize) -> Vec<HocrWord> {
+        let mut region = Vec::new();
+        for row in 0..rows {
+            let top = row as u32 * 40;
+            for (column, left) in [0u32, 120, 240].into_iter().enumerate() {
+                region.push(geometry_word(&format!("c{column}{row}"), left, top, 80));
+            }
+        }
+        region
+    }
+
     #[test]
     fn short_unruled_grid_without_numeric_cells_is_not_well_formed_gh1760() {
         let region = gh1760_clean_two_column_region(3);
@@ -7957,6 +8031,45 @@ mod tests {
         assert!(
             !looks_like_bulleted_list(&indented_ledger),
             "dash-indented row labels with figures are a table"
+        );
+    }
+
+    /// xberg-io/xberg#4260: page 7 of issue-71-duplicate-chars-2 sets three independent bullet
+    /// columns side by side. Row-wise cells are not a table; each column is a list.
+    #[test]
+    fn side_by_side_bullet_columns_are_not_a_table() {
+        let grid = grid_of(&[
+            &["• Myélome", "• Défaut sécrétion :", "• Uropathie obstructive"],
+            &["• Cystinose", "– – Sjögren, Lupus", "• Hyporéninisme et"],
+            &["• Acétazolamide", "– – Certaines", "hypoaldostéronisme (diabète)"],
+            &["• Ifosfamide", "hypercalciuries", "• IEC/ARA2, AINS"],
+            &["• Ténofovir", "– – Drépanocytose", "• Spironolactone, Amiloride"],
+            &["", "– – Formes héréditaires", "• Insuffisance surrénale"],
+            &["", "", "• Héparines"],
+            &["", "Déficit gradient :", "• Anticalcineurines"],
+            &["", "•", ""],
+            &["", "– – Amphotéricine B", "• Triméthoprime"],
+            &["", "", "• Pentamidine"],
+        ]);
+        assert!(
+            looks_like_side_by_side_bullet_columns(&grid),
+            "three columns of independent bullet items are lists, not a table"
+        );
+        let region = gh4260_clean_three_column_region(grid.len());
+        assert!(
+            !is_well_formed_borderless_table(&grid, &region, &[0, 120, 240], 0),
+            "the borderless gate must reject side-by-side bullet columns as a table"
+        );
+
+        let bulleted_values = grid_of(&[
+            &["• Alpha", "• Beta", "100"],
+            &["• Delta", "• Epsilon", "200"],
+            &["• Eta", "• Theta", "300"],
+            &["• Iota", "• Kappa", "400"],
+        ]);
+        assert!(
+            !looks_like_side_by_side_bullet_columns(&bulleted_values),
+            "a grid carrying numeric values stays a table"
         );
     }
 
