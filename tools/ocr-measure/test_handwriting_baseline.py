@@ -244,6 +244,18 @@ def test_should_read_one_hypothesis_per_crop_from_the_batch_envelope(
     assert [Path(path).name for path in record["argv"][-2:]] == ["0000.png", "0001.png"]  # noqa: S101
 
 
+def test_should_read_a_batch_that_omits_the_empty_errors_field(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`xberg batch` skips `errors` when every crop succeeded, so the job must default it to empty."""
+    envelope = {"results": [{"content": "the cat sat"}, {"content": "\u00e9t\u00e9"}]}
+    record = line_record(tmp_path, monkeypatch, envelope)
+    assert record["status"] == "ok"  # noqa: S101
+    assert record["failed_lines"] == []  # noqa: S101
+    assert record["line_hypotheses"] == ["the cat sat", "\u00e9t\u00e9"]  # noqa: S101
+
+
 @pytest.mark.parametrize(("failed", "expected"), [(0, [None, "read"]), (1, ["read", None])])
 def test_should_leave_a_gap_where_the_batch_reports_an_error(
     tmp_path: Path,
