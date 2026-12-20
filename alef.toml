@@ -1783,10 +1783,6 @@ exclude_functions = [
   "embed_multi_vector_async",
 ]
 
-[crates.node.extra_dependencies]
-# Required by alef-emitted #[serde_with::serde_as] attribute on HashMap<_, Vec<u8>>
-serde_with = "3"
-
 [[crates.node.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
