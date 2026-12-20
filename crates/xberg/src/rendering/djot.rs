@@ -10,8 +10,7 @@ use super::common::{
     FootnoteCollector, NestingKind, RenderState, annotated_math, annotation_display_text, annotation_type_label,
     decimal_ordinal, ensure_trailing_newline, finalize_output, get_admonition_kind, get_admonition_title, get_language,
     handle_container_end, is_body_element, is_container_end, normalize_inline_text, parse_metadata_entries,
-    push_with_bq, render_annotated_text_with_plain, render_nested_annotated_text, render_table_djot, safe_image_url,
-    safe_link_url, valid_math_annotation,
+    push_with_bq, render_nested_annotated_text, render_table_djot, safe_image_url, safe_link_url,
 };
 
 /// Render an `InternalDocument` to Djot markup.
@@ -831,8 +830,8 @@ fn render_djot_heading_text(text: &str, annotations: &[crate::types::document_st
 /// can only be the one it writes before each mark. ~keep
 fn opens_with_mark(text: &str, annotations: &[crate::types::document_structure::TextAnnotation]) -> bool {
     const MARK: char = '\0';
-    let probe = render_djot_inline_with(text, annotations, &|span, kind, normalize| {
-        let rendered = render_djot_span(span, kind, normalize);
+    let probe = render_djot_inline_with(text, annotations, &|span, kind| {
+        let rendered = render_djot_span(span, kind);
         if matches!(kind, AnnotationKind::Strikethrough | AnnotationKind::Highlight) {
             format!("{MARK}{rendered}")
         } else {
@@ -849,61 +848,45 @@ fn render_djot_inline(text: &str, annotations: &[crate::types::document_structur
 fn render_djot_inline_with(
     text: &str,
     annotations: &[crate::types::document_structure::TextAnnotation],
-    span_markup: &dyn Fn(&str, &AnnotationKind, bool) -> String,
+    span_markup: &dyn Fn(&str, &AnnotationKind) -> String,
 ) -> String {
-    if annotations
-        .iter()
-        .any(|annotation| valid_math_annotation(text, annotation))
-    {
-        return render_nested_annotated_text(
-            text,
-            annotations,
-            &|span, kind| {
-                if let Some((literal, display)) = annotated_math(span, kind) {
-                    Some(render_djot_math(literal, display))
-                } else if matches!(kind, AnnotationKind::Code) {
-                    Some(span_markup(span, kind, false))
-                } else {
-                    None
-                }
-            },
-            &|span, kind| span_markup(span, kind, false),
-            &|span| normalize_inline_text(span).into_owned(),
-        );
-    }
-    render_annotated_text_with_plain(
+    render_nested_annotated_text(
         text,
         annotations,
-        |span, kind| span_markup(span, kind, true),
-        |span| normalize_inline_text(span).into_owned(),
+        &|span, kind| {
+            if let Some((literal, display)) = annotated_math(span, kind) {
+                Some(render_djot_math(literal, display))
+            } else if matches!(kind, AnnotationKind::Code) {
+                Some(span_markup(span, kind))
+            } else {
+                None
+            }
+        },
+        &|span, kind| span_markup(span, kind),
+        &|span| normalize_inline_text(span).into_owned(),
     )
 }
 
-fn render_djot_span(span: &str, kind: &AnnotationKind, normalize: bool) -> String {
-    let normalized = if normalize {
-        normalize_inline_text(span)
-    } else {
-        std::borrow::Cow::Borrowed(span)
-    };
+fn render_djot_span(span: &str, kind: &AnnotationKind) -> String {
     match kind {
-        AnnotationKind::Bold => format!("*{}*", normalized),
-        AnnotationKind::Italic => format!("_{}_", normalized),
-        AnnotationKind::Code => format!("`{}`", span),
-        AnnotationKind::Strikethrough => format!("{{-{}-}}", normalized),
-        AnnotationKind::Underline => format!("[{}]{{.underline}}", normalized),
-        AnnotationKind::Subscript => format!("~{}~", normalized),
-        AnnotationKind::Superscript => format!("^{}^", normalized),
-        AnnotationKind::Highlight => format!("{{={}=}}", normalized),
-        AnnotationKind::Link { url, .. } if safe_link_url(url).is_none() => normalized.into_owned(),
+        AnnotationKind::Bold => format!("*{span}*"),
+        AnnotationKind::Italic => format!("_{span}_"),
+        AnnotationKind::Code => format!("`{span}`"),
+        AnnotationKind::Strikethrough => format!("{{-{span}-}}"),
+        AnnotationKind::Underline => format!("[{span}]{{.underline}}"),
+        AnnotationKind::Subscript => format!("~{span}~"),
+        AnnotationKind::Superscript => format!("^{span}^"),
+        AnnotationKind::Highlight => format!("{{={span}=}}"),
+        AnnotationKind::Link { url, .. } if safe_link_url(url).is_none() => span.to_string(),
         AnnotationKind::Link { url, title } => {
             if let Some(title) = title {
-                format!("[{}]({} \"{}\")", normalized, url, title)
+                format!("[{span}]({url} \"{title}\")")
             } else {
-                format!("[{}]({})", normalized, url)
+                format!("[{span}]({url})")
             }
         }
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
-            normalized.into_owned()
+            span.to_string()
         }
     }
 }

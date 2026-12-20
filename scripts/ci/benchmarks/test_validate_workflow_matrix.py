@@ -239,6 +239,18 @@ class TestWorkflowMatrixValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "validation gates must precede publication"):
             VALIDATOR.workflow_cells(mutated)
 
+    def test_docling_easyocr_prefetch_covers_the_chinese_ocr_cohort(self) -> None:
+        job = "\n".join(VALIDATOR.split_jobs(WORKFLOW)["bench-docling"])
+
+        assert "docling-easyocr-en-latin-ko-ja-ch_sim-v3" in job
+        assert '["ch_sim"]' in job
+        assert '["ch_sim", "en"]' in job
+
+    def test_liteparse_prewarm_covers_the_omnidocbench_ocr_languages(self) -> None:
+        job = "\n".join(VALIDATOR.split_jobs(WORKFLOW)["bench-liteparse"])
+
+        assert "for language in eng deu jpn_vert chi_sim chi_sim+eng; do" in job
+
     def test_tika_jar_is_downloaded_once_and_shared(self) -> None:
         jobs = VALIDATOR.split_jobs(WORKFLOW)
 
