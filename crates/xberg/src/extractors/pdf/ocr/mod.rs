@@ -160,6 +160,7 @@ pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_decimal_com
     all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")),
     all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32"))
 ))]
+#[allow(unused_imports)]
 pub(crate) use scoring::compute_quality_score;
 #[cfg(all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[allow(unused_imports)]

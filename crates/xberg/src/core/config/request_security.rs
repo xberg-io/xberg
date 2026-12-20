@@ -554,6 +554,19 @@ fn caller_llm_stages(config: &Value) -> Vec<(String, String, &'static [StageSele
                     format!("ocr.pipeline.stages[{index}].vlm_config"),
                     OCR_PIPELINE_STAGE_SELECTORS,
                 ));
+            } else if stage
+                .get("backend")
+                .and_then(Value::as_str)
+                .is_some_and(|backend| crate::plugins::registry::canonical_ocr_backend_name(backend) == "vlm")
+            {
+                // A vlm stage with `vlm_config: null` inherits the parent `ocr.vlm_config` when the
+                // pipeline runs. Treat it as an LLM stage so a caller cannot replace an operator's
+                // pipeline with such a stage to spend the operator's credentials.
+                stages.push((
+                    "/ocr/vlm_config".to_string(),
+                    "ocr.vlm_config".to_string(),
+                    OCR_PIPELINE_STAGE_SELECTORS,
+                ));
             }
         }
     }

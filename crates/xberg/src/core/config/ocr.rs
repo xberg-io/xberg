@@ -553,6 +553,9 @@ pub struct OcrPipelineStage {
     pub paddle_ocr_settings: Option<crate::paddle_ocr::PaddleOcrConfig>,
 
     /// VLM config override for this pipeline stage.
+    ///
+    /// When `None` and the stage backend is `vlm`, the stage inherits the parent
+    /// [`OcrConfig::vlm_config`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_config: Option<super::llm::LlmConfig>,
 

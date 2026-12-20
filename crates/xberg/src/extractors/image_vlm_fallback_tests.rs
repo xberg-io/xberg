@@ -13,8 +13,8 @@ use crate::core::config::{
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, OcrCapabilities, Plugin};
 use crate::types::{ExtractedDocument, Metadata};
 use std::io::Cursor;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 const DEGRADED_BACKEND: &str = "evalmatch-degraded-photo-test-backend";
 const VLM_TRANSCRIPTION: &str =
@@ -27,6 +27,7 @@ const DEGRADED_PHOTO_READ: &str = "Invoice Vendor Description Quantity Amount To
 
 struct DegradedPhotoBackend {
     calls: Arc<AtomicUsize>,
+    seen_vlm_configs: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl Plugin for DegradedPhotoBackend {
@@ -64,8 +65,12 @@ impl OcrBackend for DegradedPhotoBackend {
         }
     }
 
-    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+    async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.seen_vlm_configs
+            .lock()
+            .unwrap()
+            .push(config.vlm_config.as_ref().map(|llm| llm.model.clone()));
         let mut metadata = Metadata::default();
         metadata
             .additional
@@ -80,6 +85,7 @@ impl OcrBackend for DegradedPhotoBackend {
 
 struct MockVlmBackend {
     calls: Arc<AtomicUsize>,
+    seen_vlm_configs: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl Plugin for MockVlmBackend {
@@ -112,6 +118,10 @@ impl OcrBackend for MockVlmBackend {
 
     async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.seen_vlm_configs
+            .lock()
+            .unwrap()
+            .push(config.vlm_config.as_ref().map(|llm| llm.model.clone()));
         Ok(ExtractedDocument {
             content: VLM_TRANSCRIPTION.to_string(),
             detected_languages: Some(config.effective_languages()),
@@ -137,11 +147,16 @@ impl Drop for VlmBackendGuard {
     }
 }
 
-fn install_mock_vlm() -> (VlmBackendGuard, Arc<AtomicUsize>) {
+fn install_mock_vlm() -> (VlmBackendGuard, Arc<AtomicUsize>, Arc<Mutex<Vec<Option<String>>>>) {
     let _ = crate::plugins::unregister_ocr_backend("vlm");
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(MockVlmBackend { calls: calls.clone() })).unwrap();
-    (VlmBackendGuard, calls)
+    let seen_vlm_configs = Arc::new(Mutex::new(Vec::new()));
+    crate::plugins::register_ocr_backend(Arc::new(MockVlmBackend {
+        calls: calls.clone(),
+        seen_vlm_configs: seen_vlm_configs.clone(),
+    }))
+    .unwrap();
+    (VlmBackendGuard, calls, seen_vlm_configs)
 }
 
 fn degraded_photo_jpeg() -> Vec<u8> {
@@ -160,6 +175,7 @@ fn dummy_vlm_config() -> LlmConfig {
     }
 }
 
+#[cfg(feature = "candle-paddleocr-vl")]
 fn config_with_pipeline(pipeline: OcrPipelineConfig) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
@@ -201,7 +217,7 @@ fn default_config_does_not_synthesise_a_vlm_or_vlm_stage_pipeline_for_a_standalo
 #[tokio::test]
 #[serial_test::serial]
 async fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
-    let (_vlm_guard, vlm_calls) = install_mock_vlm();
+    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let jpeg = degraded_photo_jpeg();
     let config = ExtractionConfig {
         use_cache: false,
@@ -217,17 +233,23 @@ async fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
         0,
         "default config must not invoke VLM"
     );
-    assert!(!crate::rendering::render_markdown(&doc).contains("VLM_CANNED"));
+    assert!(
+        !crate::rendering::render_markdown(&doc).contains(VLM_TRANSCRIPTION),
+        "default config must not adopt a VLM transcription"
+    );
+    assert!(seen_vlm_configs.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 #[serial_test::serial]
 async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo() {
-    let (_vlm_guard, vlm_calls) = install_mock_vlm();
+    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
+    let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
     let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
     crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
         calls: primary_calls.clone(),
+        seen_vlm_configs: primary_vlm_configs.clone(),
     }))
     .unwrap();
     let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
@@ -266,6 +288,16 @@ async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_p
 
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM fallback must run");
+    assert_eq!(
+        seen_vlm_configs.lock().unwrap().as_slice(),
+        &[Some("openai/gpt-4o".to_string())],
+        "the VLM stage receives the configured LlmConfig"
+    );
+    assert_eq!(
+        primary_vlm_configs.lock().unwrap().as_slice(),
+        &[None],
+        "the primary classical stage must not receive the VLM config"
+    );
     let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("05.430.662/1768-25"), "{rendered}");
@@ -279,7 +311,7 @@ async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_p
 #[tokio::test]
 #[serial_test::serial]
 async fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() {
-    let (_vlm_guard, vlm_calls) = install_mock_vlm();
+    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
@@ -315,13 +347,172 @@ async fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_ph
         .expect("explicit VLM pipeline extraction");
 
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "explicit VLM stage must run");
+    assert_eq!(
+        seen_vlm_configs.lock().unwrap().as_slice(),
+        &[Some("openai/gpt-4o".to_string())],
+        "the inherited parent vlm_config reaches the VLM backend"
+    );
     let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
 
+#[tokio::test]
+#[serial_test::serial]
+async fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
+    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let primary_calls = Arc::new(AtomicUsize::new(0));
+    let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
+    let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
+    crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
+        calls: primary_calls.clone(),
+        seen_vlm_configs: primary_vlm_configs.clone(),
+    }))
+    .unwrap();
+    let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
+
+    let thresholds = OcrQualityThresholds::default();
+    assert!(
+        crate::extractors::pdf::ocr::compute_quality_score(DEGRADED_PHOTO_READ, &thresholds) * 0.7 + 0.38 * 0.3 >= 0.5,
+        "fixture must clear the configured threshold without the noise deferral"
+    );
+    assert!(crate::extractors::pdf::ocr::is_ocr_recognition_noise(
+        DEGRADED_PHOTO_READ,
+        &thresholds
+    ));
+
+    let config = ExtractionConfig {
+        use_cache: false,
+        output_format: OutputFormat::Markdown,
+        ocr: Some(OcrConfig {
+            vlm_config: Some(dummy_vlm_config()),
+            pipeline: Some(OcrPipelineConfig {
+                stages: vec![
+                    OcrPipelineStage {
+                        backend: DEGRADED_BACKEND.to_string(),
+                        priority: 100,
+                        language: None,
+                        tesseract_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    },
+                    OcrPipelineStage {
+                        backend: "vlm".to_string(),
+                        priority: 50,
+                        language: None,
+                        tesseract_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    },
+                ],
+                quality_thresholds: OcrQualityThresholds {
+                    pipeline_min_quality: 0.5,
+                    ..Default::default()
+                },
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    config.validate().expect("explicit pipeline with VLM stage is valid");
+
+    let jpeg = degraded_photo_jpeg();
+    let doc = ImageExtractor::new()
+        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
+        .await
+        .expect("explicit pipeline extraction");
+
+    assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM stage must run");
+    assert_eq!(
+        seen_vlm_configs.lock().unwrap().as_slice(),
+        &[Some("openai/gpt-4o".to_string())]
+    );
+    assert_eq!(primary_vlm_configs.lock().unwrap().as_slice(), &[None]);
+    let rendered = crate::rendering::render_markdown(&doc);
+    assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
+    assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
+    assert!(!rendered.contains("ae oe ee rs"), "{rendered}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
+    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let primary_calls = Arc::new(AtomicUsize::new(0));
+    let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
+    let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
+    crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
+        calls: primary_calls.clone(),
+        seen_vlm_configs: primary_vlm_configs.clone(),
+    }))
+    .unwrap();
+    let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
+
+    let config = ExtractionConfig {
+        use_cache: false,
+        output_format: OutputFormat::Markdown,
+        ocr: Some(OcrConfig {
+            vlm_config: Some(dummy_vlm_config()),
+            pipeline: Some(OcrPipelineConfig {
+                stages: vec![
+                    OcrPipelineStage {
+                        backend: DEGRADED_BACKEND.to_string(),
+                        priority: 100,
+                        language: None,
+                        tesseract_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    },
+                    OcrPipelineStage {
+                        backend: "vlm".to_string(),
+                        priority: 50,
+                        language: None,
+                        tesseract_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    },
+                ],
+                // A zero accept threshold would accept the discarded page's empty text if the
+                // deferral checked only a non-discarded verdict.
+                quality_thresholds: OcrQualityThresholds {
+                    pipeline_min_quality: 0.0,
+                    discard_suspected_ocr_noise: true,
+                    ..Default::default()
+                },
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    config.validate().expect("explicit pipeline with VLM stage is valid");
+
+    let jpeg = degraded_photo_jpeg();
+    let doc = ImageExtractor::new()
+        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
+        .await
+        .expect("explicit pipeline extraction");
+
+    assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM stage must run");
+    assert_eq!(
+        seen_vlm_configs.lock().unwrap().as_slice(),
+        &[Some("openai/gpt-4o".to_string())]
+    );
+    assert_eq!(primary_vlm_configs.lock().unwrap().as_slice(), &[None]);
+    let rendered = crate::rendering::render_markdown(&doc);
+    assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
+    assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
+}
+
+#[cfg(feature = "candle-paddleocr-vl")]
 struct CandleBackendGuard;
 
+#[cfg(feature = "candle-paddleocr-vl")]
 impl Drop for CandleBackendGuard {
     fn drop(&mut self) {
         let _ = crate::plugins::unregister_ocr_backend("candle-paddleocr-vl");
@@ -342,9 +533,11 @@ async fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo(
     crate::plugins::ensure_ocr_backends_initialized();
     let _ = crate::plugins::unregister_ocr_backend(CANDLE_BACKEND);
     let calls = Arc::new(AtomicUsize::new(0));
+    let seen_vlm_configs = Arc::new(Mutex::new(Vec::new()));
     crate::plugins::register_ocr_backend(Arc::new(MockNamedBackend {
         name: CANDLE_BACKEND,
         calls: calls.clone(),
+        seen_vlm_configs: seen_vlm_configs.clone(),
     }))
     .unwrap();
     let _guard = CandleBackendGuard;
@@ -370,16 +563,24 @@ async fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo(
         .await
         .expect("explicit candle-paddleocr-vl pipeline extraction");
     assert_eq!(calls.load(Ordering::SeqCst), 1, "candle-paddleocr-vl stage must run");
+    assert_eq!(
+        seen_vlm_configs.lock().unwrap().as_slice(),
+        &[None],
+        "a non-vlm candle stage must not inherit the parent vlm_config"
+    );
     let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
 
+#[cfg(feature = "candle-paddleocr-vl")]
 struct MockNamedBackend {
     name: &'static str,
     calls: Arc<AtomicUsize>,
+    seen_vlm_configs: Arc<Mutex<Vec<Option<String>>>>,
 }
 
+#[cfg(feature = "candle-paddleocr-vl")]
 impl Plugin for MockNamedBackend {
     fn name(&self) -> &str {
         self.name
@@ -398,6 +599,7 @@ impl Plugin for MockNamedBackend {
     }
 }
 
+#[cfg(feature = "candle-paddleocr-vl")]
 #[async_trait::async_trait]
 impl OcrBackend for MockNamedBackend {
     fn backend_type(&self) -> OcrBackendType {
@@ -408,8 +610,12 @@ impl OcrBackend for MockNamedBackend {
         true
     }
 
-    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+    async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.seen_vlm_configs
+            .lock()
+            .unwrap()
+            .push(config.vlm_config.as_ref().map(|llm| llm.model.clone()));
         Ok(ExtractedDocument {
             content: VLM_TRANSCRIPTION.to_string(),
             ..Default::default()

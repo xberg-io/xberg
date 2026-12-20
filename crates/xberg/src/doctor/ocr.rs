@@ -585,6 +585,82 @@ mod tests {
     }
 
     #[test]
+    fn pipeline_probe_inherits_parent_vlm_config_for_vlm_stage_only() {
+        let vlm_configs = Arc::new(Mutex::new(Vec::new()));
+        let other_configs = Arc::new(Mutex::new(Vec::new()));
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                vlm_config: Some(crate::core::config::LlmConfig {
+                    model: "parent/model".to_string(),
+                    ..Default::default()
+                }),
+                pipeline: Some(crate::core::config::OcrPipelineConfig {
+                    stages: vec![
+                        crate::core::config::OcrPipelineStage {
+                            backend: "vlm".to_string(),
+                            priority: 100,
+                            language: None,
+                            tesseract_config: None,
+                            paddle_ocr_settings: None,
+                            vlm_config: None,
+                            backend_options: None,
+                        },
+                        crate::core::config::OcrPipelineStage {
+                            backend: "recording".to_string(),
+                            priority: 50,
+                            language: None,
+                            tesseract_config: None,
+                            paddle_ocr_settings: None,
+                            vlm_config: None,
+                            backend_options: None,
+                        },
+                    ],
+                    quality_thresholds: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let checks = audit_ocr_capabilities_from(
+            &config,
+            &[],
+            vec![
+                (
+                    "vlm".to_string(),
+                    Arc::new(RecordingBackend {
+                        configs: vlm_configs.clone(),
+                    }) as Arc<dyn OcrBackend>,
+                ),
+                (
+                    "recording".to_string(),
+                    Arc::new(RecordingBackend {
+                        configs: other_configs.clone(),
+                    }) as Arc<dyn OcrBackend>,
+                ),
+            ],
+        );
+        assert!(
+            checks
+                .iter()
+                .all(|check| check.status == crate::doctor::ProbeStatus::Pass)
+        );
+        let vlm_configs = vlm_configs.lock().unwrap();
+        assert_eq!(vlm_configs.len(), 1);
+        assert_eq!(
+            vlm_configs[0].vlm_config.as_ref().map(|llm| llm.model.as_str()),
+            Some("parent/model"),
+            "a vlm pipeline stage without its own config inherits the parent"
+        );
+        let other_configs = other_configs.lock().unwrap();
+        assert_eq!(other_configs.len(), 1);
+        assert!(
+            other_configs[0].vlm_config.is_none(),
+            "a non-vlm stage must not receive the parent vlm_config"
+        );
+    }
+
+    #[test]
     fn low_quality_vlm_fallback_does_not_leak_vlm_config_into_primary_stage() {
         let ocr = OcrConfig {
             vlm_fallback: crate::core::config::VlmFallbackPolicy::OnLowQuality { quality_threshold: 0.6 },

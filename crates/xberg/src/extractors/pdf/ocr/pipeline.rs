@@ -9443,9 +9443,9 @@ async fn run_ocr_pipeline_stages(
                     "Pipeline: backend produced result"
                 );
 
-                // Plumbed to the accept decision for observability only (see
-                // `OcrPageNoiseVerdict`) -- the accept/reject outcome below must not change
-                // until a threshold is calibrated against real corpus data. ~keep
+                // Logged for observability and consulted below only on the standalone-image route
+                // to defer a suspected-noise local read to an explicitly configured later VLM stage;
+                // PDF page early acceptance keeps its calibrated stage selection. ~keep
                 for verdict in &stage_recognition_noise_verdicts {
                     tracing::debug!(
                         backend = %stage.backend,
@@ -9521,24 +9521,31 @@ async fn run_ocr_pipeline_stages(
                     .iter()
                     .skip(stage_position + 1)
                     .any(|later| crate::plugins::registry::ocr_backend_answers_in_markdown(&later.backend));
-                let noisy_standalone_read = inputs
+                let later_vlm_is_fallback = inputs
                     .page_ocr_hints
                     .as_ref()
                     .is_some_and(|hints| hints.standalone_image)
                     && later_vlm_stage
-                    && !crate::plugins::registry::ocr_backend_answers_in_markdown(&stage.backend)
-                    && stage_recognition_noise_verdicts
-                        .iter()
-                        .any(|verdict| !verdict.discarded && (verdict.low_confidence || verdict.fragmented_noise));
-                if noisy_standalone_read {
+                    && !crate::plugins::registry::ocr_backend_answers_in_markdown(&stage.backend);
+                // Defer low-confidence/fragmented reads whatever the noise verdict's `discarded`
+                // flag says, and defer an empty local read too: a discarded page's text is empty,
+                // so without this a zero quality threshold would satisfy the gate and return it
+                // instead of trying the configured VLM stage.
+                let defer_standalone_read = later_vlm_is_fallback
+                    && (text.trim().is_empty()
+                        || stage_recognition_noise_verdicts
+                            .iter()
+                            .any(|verdict| verdict.low_confidence || verdict.fragmented_noise));
+                if defer_standalone_read {
                     tracing::debug!(
                         backend = %stage.backend,
                         score,
                         threshold = pipeline.quality_thresholds.pipeline_min_quality,
-                        "Pipeline: deferring a suspected-noise standalone image read to the later VLM stage"
+                        empty = text.trim().is_empty(),
+                        "Pipeline: deferring a suspected-noise or empty standalone image read to the later VLM stage"
                     );
                 }
-                if (score >= pipeline.quality_thresholds.pipeline_min_quality && !noisy_standalone_read)
+                if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
                     || (skip_automatic_paddle && !sparse_trial)
                 {
                     let (text, stage_page_texts, stage_doc) = with_run_layers_first(
