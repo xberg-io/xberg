@@ -73,7 +73,7 @@ pub(super) fn candidates(
             // shares between the pages. ~keep
             // A layer that paints nothing is judged first by the hidden-layer probe; the band rule reads
             // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
-            let scan = !outlined && raster.has_prose_picture(doc, index);
+            let scan = !outlined && !stroked && raster.has_prose_picture(doc, index);
             let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
             (outlined || stroked || scan).then_some((page, margin_only || hidden, hidden))
         })
@@ -1210,6 +1210,13 @@ mod tests {
             "0 360 612 100 re W",
         ] {
             assert_eq!(rows_after(&format!("q {clip} n")), None, "clip `{clip}`");
+        }
+    }
+
+    #[test]
+    fn a_clip_rectangle_with_missing_operands_hides_none_of_the_rows() {
+        for clip in ["0 0 50 re W n", "0 0 50 re W* n"] {
+            assert_eq!(rows_after(clip), Some(3), "clip `{clip}`");
         }
     }
 
