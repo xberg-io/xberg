@@ -80,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **api:** current Open WebUI's Docling engine works against Xberg: `POST /v1/convert/file/async` queues conversions on the existing async job store, `GET /v1/status/poll/{task_id}` reports Docling-compatible task status, and `GET /v1/result/{task_id}` returns the result as `document.md_content` with `status`. When `XBERG_API_TOKEN` is set, `X-Api-Key` is accepted as an equivalent credential header on every protected route (#4442).
 - **ocr:** `ImagePreprocessingConfig::skip_upscale` keeps a raster below `target_dpi` at its own resolution and reports its real source DPI to Tesseract instead of upscaling it; rasters above `target_dpi` and the dimension clamp still resize. Defaults to `false`; on a 96 DPI scan skipping the upscale raised character error rate from 1.16% to 2.56% (#3791).
 - **pdf:** Rust `ExtractionConfig::render_admission_hook` runs before automatic mixed PDF OCR page rasterization with each page's planned width and height; returning `RenderAdmissionDecision::Skip` leaves the page unrendered and un-OCR'd, and an unset hook keeps existing behavior (#3791).
 - **pdf:** `xberg::pdf::render::pdf_page_proven_source_dpi` and `PdfRenderSession::page_proven_source_dpi` expose the placement-proven source DPI of a scan page so callers can render it at its own resolution (#3791).
@@ -155,6 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** native-page TATR table-structure inference recognizes table pages concurrently on up to two pooled sessions, bounded by the thread budget and the shared ONNX Runtime pool, preserving page order, warnings and cancellation (#3853).
 - **ocr:** PaddleOCR's `det_limit_side_len` now defaults to `4096` (builder values are clamped to `64..=4096` as a memory bound), so a page up to 4096 px on its long side is detected at native resolution instead of being shrunk to 1024 px (#4259).
 - **Breaking (config):** `ExtractionConfig::output_format` defaults to `Markdown` instead of `Plain`; `OutputFormat::default()` and the deserialization default follow, so a config or request that omits `output_format` returns Markdown content. Set `Plain` explicitly to keep raw text; a plugin `ExtractedDocument` with no `metadata.output_format` is still returned verbatim (#4264).
 - **Breaking (config):** `OcrConfig::tessdata_bytes` holds `bytes::Bytes` values instead of `Vec<u8>`, so cloning a config or map entry does not copy the model bytes. Serde still skips the field, and configuration files keep their 1.x JSON shape (#4264).
@@ -298,6 +300,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **redaction:** national phone forms no longer redact the tail of hyphenated ISBN and DOI numbers, decimals, exponent tails, single-digit table lists or year/page ranges, including any four-digit-year date shape, while real North American and mixed dot/space international numbers keep their whole span (#4680).
 - **redaction:** driver-licence and VAT detection now uses only rules with a public specification: driver-licence sources are cited for GB, ES, IE, FR and BR, the unsourced BR check digits and Polish slash-layout detector are removed, BG VAT keeps the sourced nine-digit EIK and ten-digit EGN forms, and LV VAT follows the Register of Natural Persons personal-code format and the OECD legal-entity shape without an unpublished check digit (#4682).
+- **pdf:** embedded-image OCR flattens a transparent picture onto a contrasting background only when its visible pixels are one flat colour shaped only by its alpha; any other transparent picture is handed to the OCR backend as stored, restoring words that compositing changed, while `images.output_format = jpeg` keeps flattening as before (#4716).
+- **chunking:** plain-output Markdown chunks that open at a heading whose line repeats earlier text, such as the opening paragraph or an image alt, keep that heading in `heading_path` and `heading_context` instead of an empty or shortened path (#4684).
 - **docx:** Djot output keeps the italic of a bold-italic run in a paragraph with overlapping formatting, writing `*_text_*` instead of losing the emphasis; Markdown and HTML output is unchanged (#4712).
 - **pdf:** paragraph text is built line by line and lines are joined from the last and first word, so hyphen welds, CJK joins, line-break spaces and raised note-number gaps no longer depend on which paragraph holds a line, and moving a paragraph break leaves the words unchanged (#4666).
 - **pdf:** a middle-dot ellipsis (`· · ·`) in a subscripted formula row such as `a21 a22 · · · a2n` stays in its paragraph instead of splitting into a middle-dot list item, keeping all dots in plain and Markdown output (#4676).

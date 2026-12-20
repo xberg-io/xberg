@@ -46,6 +46,9 @@ use utoipa::OpenApi;
         crate::api::handlers::version_handler,
         crate::api::openweb::openweb_external_handler,
         crate::api::openweb::openweb_docling_handler,
+        crate::api::openweb::openweb_docling_async_handler,
+        crate::api::openweb::openweb_docling_status_handler,
+        crate::api::openweb::openweb_docling_result_handler,
     ),
     components(
         schemas(
@@ -137,6 +140,8 @@ use utoipa::OpenApi;
             crate::api::types::OpenWebDocumentMetadata,
             crate::api::types::DoclingCompatResponse,
             crate::api::types::DoclingCompatDocument,
+            crate::api::types::DoclingCompatError,
+            crate::api::types::DoclingTaskStatusResponse,
             // Second-order nested schemas: reachable only through fields on the
             // "transitive closure" types above (`Metadata::pages`/`::format`,
             // `PageContent::layout_regions`/`::hierarchy`, `ExtractedImage::qr_codes`,
@@ -510,6 +515,78 @@ mod tests {
                 "{path} {method}'s 415 response must reference exactly ErrorResponse"
             );
         }
+    }
+
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_document_docling_async_endpoints_in_openapi() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
+        let paths = &document["paths"];
+
+        let mut accepted_refs = Vec::new();
+        collect_refs(
+            &paths["/v1/convert/file/async"]["post"]["responses"]["200"],
+            &mut accepted_refs,
+        );
+        assert_eq!(
+            accepted_refs,
+            vec!["#/components/schemas/DoclingTaskStatusResponse"],
+            "POST /v1/convert/file/async must return DoclingTaskStatusResponse"
+        );
+
+        for (operation, path) in [
+            ("post", "/v1/convert/file/async"),
+            ("get", "/v1/status/poll/{task_id}"),
+            ("get", "/v1/result/{task_id}"),
+        ] {
+            let responses = &paths[path][operation]["responses"];
+            let mut server_error_refs = Vec::new();
+            collect_refs(&responses["500"], &mut server_error_refs);
+            assert_eq!(
+                server_error_refs,
+                vec!["#/components/schemas/ErrorResponse"],
+                "{operation} {path} must declare its 500 ErrorResponse"
+            );
+        }
+
+        for path in ["/v1/status/poll/{task_id}", "/v1/result/{task_id}"] {
+            let mut not_found_refs = Vec::new();
+            collect_refs(&paths[path]["get"]["responses"]["404"], &mut not_found_refs);
+            assert_eq!(
+                not_found_refs,
+                vec!["#/components/schemas/ErrorResponse"],
+                "GET {path} must declare its 404 ErrorResponse"
+            );
+        }
+
+        let result_refs = &paths["/v1/result/{task_id}"]["get"]["responses"]["200"];
+        let mut result_schema_refs = Vec::new();
+        collect_refs(result_refs, &mut result_schema_refs);
+        assert_eq!(
+            result_schema_refs,
+            vec!["#/components/schemas/DoclingCompatResponse"],
+            "GET /v1/result/{{task_id}} must return the unified DoclingCompatResponse shape"
+        );
+
+        let schemas = document["components"]["schemas"]
+            .as_object()
+            .expect("document must have component schemas");
+        let result_schema = &schemas["DoclingCompatResponse"];
+        assert!(
+            result_schema["properties"]["errors"].is_object(),
+            "DoclingCompatResponse must expose the optional errors collection"
+        );
+        assert!(
+            result_schema["required"]
+                .as_array()
+                .is_none_or(|required| !required.iter().any(|field| field == "errors")),
+            "DoclingCompatResponse.errors must be optional in the schema"
+        );
+        assert!(
+            schemas.contains_key("DoclingCompatError"),
+            "DoclingCompatError must be a defined schema"
+        );
     }
 
     #[test]
