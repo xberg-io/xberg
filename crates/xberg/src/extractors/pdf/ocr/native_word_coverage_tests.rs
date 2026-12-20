@@ -1289,3 +1289,31 @@ call puts",
         assert!(placed(&rotated, &read).is_empty());
     }
 }
+
+#[test]
+fn two_word_boxes_coincide_from_half_of_their_union() {
+    let boxed = |left: f32, right: f32| LineBox {
+        left,
+        top: 0.0,
+        right,
+        bottom: 10.0,
+    };
+    assert!(boxes_coincide(&boxed(0.0, 10.0), &boxed(0.0, 10.0)), "the same box");
+    assert!(
+        boxes_coincide(&boxed(0.0, 10.0), &boxed(2.0, 12.0)),
+        "overlap 8 of union 12"
+    );
+    assert!(
+        boxes_coincide(&boxed(0.0, 10.0), &boxed(5.0, 10.0)),
+        "half of the union is the boundary"
+    );
+    assert!(
+        !boxes_coincide(&boxed(0.0, 10.0), &boxed(5.5, 10.0)),
+        "a box inside the other, just under half"
+    );
+    assert!(
+        !boxes_coincide(&boxed(0.0, 10.0), &boxed(6.0, 16.0)),
+        "overlap 4 of union 16"
+    );
+    assert!(!boxes_coincide(&boxed(0.0, 10.0), &boxed(20.0, 30.0)), "boxes apart");
+}

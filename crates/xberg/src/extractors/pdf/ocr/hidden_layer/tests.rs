@@ -538,6 +538,17 @@ fn a_layer_yields_to_ocr_only_when_nearly_disjoint_from_it() {
 }
 
 #[test]
+fn a_layer_is_a_transcript_of_the_picture_from_two_fifths_of_its_words_on_the_read() {
+    use super::layer_judgement::layer_is_transcript_of_picture as transcript;
+
+    assert!(transcript(Some(0.4)), "two fifths is the boundary and counts");
+    assert!(transcript(Some(1.0)), "every word on the read");
+    assert!(!transcript(Some(0.39)), "just under the boundary");
+    assert!(!transcript(Some(0.0)), "no word on the read");
+    assert!(!transcript(None), "an unknown share proves nothing");
+}
+
+#[test]
 fn disjointness_compares_normalized_words_of_a_layer_with_enough_words() {
     use super::layer_judgement::ocr_supersedes_disjoint_layer as supersedes;
 

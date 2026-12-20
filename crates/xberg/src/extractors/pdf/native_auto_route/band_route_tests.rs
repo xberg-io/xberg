@@ -420,3 +420,46 @@ async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
     assert_eq!(READS.load(Ordering::SeqCst), 1, "one page image is read");
     assert!(read.contains(HEADER), "{read:?}");
 }
+
+/// The probe judges the hidden-layer pages that the quality gate leaves alone, and not the pages the
+/// OCR fallback reads. The registered stand-in is never probed, so the list the route hands on is what
+/// shows which pages the probe received.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_probe_receives_the_hidden_layer_pages_the_quality_gate_does_not_read() {
+    let decision = |fallback: bool, failing_pages: Vec<u32>, whole_doc_failure: bool| ocr::OcrFallbackDecision {
+        stats: Default::default(),
+        avg_non_whitespace: 0.0,
+        avg_alnum: 0.0,
+        fallback,
+        failing_pages,
+        whole_doc_failure,
+    };
+    let selected = decision(true, vec![2], false);
+    let whole = decision(true, vec![2], true);
+    let accepted = decision(false, vec![], false);
+    let judged = |decision: ocr::OcrFallbackDecision| async move {
+        on_route!(&[] as &[u32], |route| {
+            route.outlined_ocr_pages.hidden_layer = vec![1, 2, 3];
+            judge_hidden_layers_first(&mut route, BAND, &decision)
+                .await
+                .expect("the judgement runs")
+                .judged
+        })
+    };
+    assert_eq!(
+        judged(selected).await,
+        vec![1, 3],
+        "the selected page is left to the fallback"
+    );
+    assert_eq!(
+        judged(whole).await,
+        Vec::<u32>::new(),
+        "a whole-document fallback reads every page"
+    );
+    assert_eq!(
+        judged(accepted).await,
+        vec![1, 2, 3],
+        "an accepted document is probed page by page"
+    );
+}
