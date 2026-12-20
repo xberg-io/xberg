@@ -194,26 +194,30 @@ words, then numbers. `findings.json` keeps both counts for each document.
 
 A document that lost words is filed, or kept in a group, only when it lost at least 1 counted token (`counted_weight`,
 `MIN_COUNTED_LOSS`). Each distinct lost token counts once, so a word lost 40 times is one token. A real token counts 1;
-a run of an unsegmented script counts 1 for each 4 characters. Noise never counts, so a document that lost only `Pe`,
+a run of an unsegmented script counts `max(1, length // 4)`, so even a short run counts 1. Noise never counts, so a document that lost only `Pe`,
 `3h`, `rrr` or `w_N` opens and grows no issue, though `findings.json` keeps them.
 
 A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
 tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Commer` against
 `Commercial`), so a gained token offsets a lost one only when it plausibly is the same word, pair by pair (a maximum matching, so each token is used once). Two tokens match when
-one is a prefix or suffix of the other and the shorter holds at least 3 characters, or when they are at most two edits
-apart and the shorter holds at least 4 characters. These limits mean a shorter OCR loss (for example `Rate` read as
+one is a prefix or suffix of the other and the shorter holds at least 3 letters, or when they are at most two edits
+apart and the shorter holds at least 4 letters (combining marks are not letters). These limits mean a shorter OCR loss (for example `Rate` read as
 `Ratify`) gets no credit and can still file. The matching does a bounded amount of work (`MAX_MATCH_WORK` comparisons and edges); past that bound, or if it fails, the document gets no credit and its loss files, so the shard is never lost to it. Other documents get no credit.
 
 A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
 it recovered; a group whose documents all fall under the filter stays open and makes no recovered claim. A document that does not read, times out or is removed is filed as before. The check itself fails on every
 lost word. The tokenizer keeps combining marks inside tokens, so a reference from before this change differs for Thai,
-Indic, Arabic and Hebrew documents: rebaseline once.
+Indic, Arabic and Hebrew documents.
 
 Rebaselining replaces the reference. The next complete report closes every open group tied to the old reference as
 `not_planned` (the keep-open behaviour above holds only while the reference is unchanged), and the new reference may
 already include the losses of those groups. Record the unresolved regression details of open issues before rebaselining.
-The reference does not record which tokenizer built it, so do not roll this checker back after a rebaseline: the
-older tokenizer splits on combining marks and would report the difference as lost words. Rebaseline again after a rollback.
+A reference records the tokenizer that built it (`# tokenizer N` in `manifest.tsv`, `TOKENIZER_VERSION` in the script).
+`run` refuses a reference with another number, or with none, and fails with a message to rebaseline, so a changed
+tokenizer, a rollback included, never reports its token differences as lost words. A reference written before the line
+existed is refused too: there is no safe migration, because the old tokens cannot be told from the new ones. The first
+run after this change fails until one manual run with `rebaseline` replaces the reference. Raise `TOKENIZER_VERSION`
+whenever a change alters what a token is.
 
 ## Features
 

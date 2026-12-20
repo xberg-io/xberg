@@ -82,6 +82,11 @@ WORD_MARKS = "".join(
     if unicodedata.category(chr(c)).startswith("M")
 )
 WORD = re.compile(rf"[\w{WORD_MARKS}\u3099\u309a\u30fc\uff70]+", re.UNICODE)
+# The tokenizer that built a reference. A manifest records it in a `# tokenizer N` line, and `run` refuses a reference
+# with another number or none (a reference from before the line existed), because tokens of two tokenizers differ for
+# text that did not change. Raise it whenever `WORD` or the normalisation changes what a token is. ~keep
+TOKENIZER_VERSION = 2
+TOKENIZER_LINE = re.compile(r"# tokenizer (\d+)")
 HERE = Path(__file__).resolve().parent
 # the repository root comes from this file's path, so the default ledger is found from any working directory
 DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv")
@@ -365,12 +370,31 @@ def load_manifest(folder: Path) -> dict[str, Record]:
     return man
 
 
+def tokenizer_of(manifest: Path) -> int | None:
+    """The tokenizer version a manifest records; none for a manifest written before the line existed."""
+    for line in manifest.read_text(encoding="utf-8").split("\n"):
+        if m := TOKENIZER_LINE.fullmatch(line):
+            return int(m[1])
+    return None
+
+
 def load_reference(folder: Path | None) -> dict[str, Record] | None:
-    """The manifest of the reference; none when no reference folder exists. A folder without a manifest is an error."""
+    """The manifest of the reference; none when no reference folder exists. A folder without a manifest is an error.
+
+    A reference built by another tokenizer, or by one that did not record its version, is refused: its tokens differ
+    from this run's for unchanged text, so the comparison would report losses that are no loss.
+    """
     if not folder or not folder.exists():
         return None
     if not (folder / "manifest.tsv").exists():
         sys.exit(f"the reference folder {folder} has no manifest.tsv; it is not the lists of an earlier run")
+    built = tokenizer_of(folder / "manifest.tsv")
+    if built != TOKENIZER_VERSION:
+        sys.exit(
+            f"the reference {folder} was built by tokenizer {built if built is not None else 'unrecorded'}, "
+            f"this checker uses tokenizer {TOKENIZER_VERSION}; its words are not comparable. "
+            "Run the workflow with `rebaseline` to replace the reference."
+        )
     return load_manifest(folder)
 
 
@@ -420,7 +444,11 @@ def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin:
     The header holds the rows of this manifest and the documents of the whole corpus, so `merge` can check the parts.
     """
     (out / "words").mkdir(parents=True, exist_ok=True)
-    rows = [f"# test_documents {pin}", "# words: NFC, \\w+, no case folding; noise 1 = stable core"]
+    rows = [
+        f"# tokenizer {TOKENIZER_VERSION}",
+        f"# test_documents {pin}",
+        "# words: NFC, \\w+, no case folding; noise 1 = stable core",
+    ]
     rows += [f"# documents {len(files)}", f"# universe {universe_size}"]
     noisy = 0
     for f in files:
@@ -497,9 +525,10 @@ def same_word(lost: str, gained: str) -> bool:
     """
     a, b = lost.lower(), gained.lower()
     short, long = sorted((a, b), key=len)
-    if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
+    letters = sum(c.isalpha() for c in short)  # a combining mark is no letter, so marks never reach a minimum
+    if letters >= 3 and (long.startswith(short) or long.endswith(short)):
         return True
-    return len(short) >= 4 and within_two_edits(a, b)
+    return letters >= 4 and within_two_edits(a, b)
 
 
 def matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int | None = None) -> int:
@@ -810,6 +839,8 @@ def cmd_merge(a: argparse.Namespace) -> int:
     pin = "unknown"
     sizes: set[int] = set()
     for part in a.parts:
+        if (built := tokenizer_of(part / "manifest.tsv")) != TOKENIZER_VERSION:
+            sys.exit(f"{part}: built by tokenizer {built}, this checker uses tokenizer {TOKENIZER_VERSION}")
         header: dict[str, int] = {}
         part_rows = []
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
@@ -836,6 +867,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     head = [
         f"# commit {a.commit}",
+        f"# tokenizer {TOKENIZER_VERSION}",
         f"# test_documents {pin}",
         "# words: NFC, \\w+, no case folding; noise 1 = stable core",
     ]

@@ -2076,6 +2076,10 @@ class NoiseTests(unittest.TestCase):
         assert [CORPUS.same_word(a, b) for a, b in pairs] == [True, True, True, False]
         assert [CORPUS.same_word(a, b) for a, b in [("ab", "abc"), ("Rate", "Ratify")]] == [False, False]
 
+    def test_should_count_letters_not_combining_marks_toward_the_ocr_match_minimums(self) -> None:
+        assert not CORPUS.same_word("\u0628\u064e\u0650\u062a\u0627\u0628", "\u0628\u064e\u0650")
+        assert CORPUS.same_word("\u0628\u062a\u0627\u0628", "\u0628\u062a\u0627")
+
     def test_should_keep_hebrew_maqaf_and_thai_or_indic_symbols_out_of_words(self) -> None:
         assert list(CORPUS.words_of("אל־הבית")) == ["אל", "הבית"]
         assert list(CORPUS.words_of("שָׁלוֹם")) == ["שָׁלוֹם"]

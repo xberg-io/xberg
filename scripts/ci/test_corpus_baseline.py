@@ -584,6 +584,28 @@ class ReferenceTests(CheckCase):
             p.name for p in (self.ref / "words").rglob("*.tsv")
         )
 
+    def test_should_record_the_tokenizer_version_in_a_reference_and_in_a_merge(self) -> None:
+        assert (self.ref / "manifest.tsv").read_text().splitlines().count("# tokenizer 2") == 1
+        merged = self.tmp / "merged-version"
+        assert run("merge", "--out", str(merged), "--commit", "abc123", str(self.ref))[0] == 0
+        assert (merged / "manifest.tsv").read_text().splitlines()[:2] == ["# commit abc123", "# tokenizer 2"]
+
+    def test_should_refuse_a_reference_of_another_tokenizer_or_of_none_and_name_the_rebaseline(self) -> None:
+        manifest = self.ref / "manifest.tsv"
+        text = manifest.read_text()
+        for label, changed in (
+            ("unrecorded", text.replace("# tokenizer 2\n", "")),
+            ("1", text.replace("er 2", "er 1")),
+        ):
+            manifest.write_text(changed)
+            done = self.cli_full(self.tmp / f"refused-{label}", "--reference", str(self.ref))
+            want = f"was built by tokenizer {label}, this checker uses tokenizer 2"
+            assert (done.returncode, want in done.stderr, "`rebaseline`" in done.stderr) == (1, True, True)
+            assert not (self.tmp / f"refused-{label}" / "findings.json").exists()
+            assert run("merge", "--out", str(self.tmp / f"m-{label}"), "--commit", "c", str(self.ref))[0] == 1
+        manifest.write_text(text)
+        assert self.cli(self.tmp / "accepted", "--reference", str(self.ref))[0] == 0
+
     def test_should_fail_the_nightly_flow_on_a_planted_lost_word_and_pass_without_it(self) -> None:
         # the nightly flow with a fake extractor: two shards write, merge joins them, two shards check against the merge
         for i in range(2):
@@ -871,7 +893,7 @@ class MergeTests(unittest.TestCase):
         """A shard's lists: the header declares `declared` rows (default: all) and `universe` documents."""
         folder = self.tmp / name
         (folder / "words").mkdir(parents=True)
-        header = "# test_documents pin1\n"
+        header = "# tokenizer 2\n# test_documents pin1\n"
         header += f"# documents {len(docs) if declared is None else declared}\n" if count else ""
         header += "" if universe is None else f"# universe {universe}\n"
         (folder / "manifest.tsv").write_text(header + "".join(f"{doc}\tok\t1\t0\t0\t3\n" for doc in docs))
@@ -919,7 +941,7 @@ class MergeTests(unittest.TestCase):
         assert code == 0
         assert [r.split("\t")[0] for r in rows if not r.startswith("#")] == ["a.txt", "m.txt", "z.txt"]
         assert len(list((tmp / "m" / "words").glob("*.tsv"))) == 3
-        assert rows[:2] == ["# commit c0ffee", "# test_documents pin1"]
+        assert rows[:3] == ["# commit c0ffee", "# tokenizer 2", "# test_documents pin1"]
 
     def test_should_keep_the_seventh_cell_of_a_row_when_it_merges_the_parts(self) -> None:
         part = self.part("p0", ["a.txt", "b.txt"], universe=2)
