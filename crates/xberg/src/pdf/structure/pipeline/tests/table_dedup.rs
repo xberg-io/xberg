@@ -677,6 +677,25 @@ fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
     }
 }
 
+/// A turned heading whose words are only the digits of a cell inside the table box is kept, while
+/// a copy of the cell's printed time is still dropped.
+#[test]
+fn should_keep_a_turned_digit_only_heading_that_matches_a_cell_time_as_digits() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 200.0, 200.0),
+        &[&["2:42", "238 St"], &["1,914", "19.14"]],
+    ))
+    .expect("box");
+    let turned = |text: &str| rotated_seg(text, 100.0, 150.0, 30.0, 90.0);
+    let filtered = filter_segments_by_table_bboxes(
+        vec![turned("242"), turned("2:42"), turned("1914"), turned("1,914")],
+        std::slice::from_ref(&table),
+    );
+    let kept: Vec<&str> = filtered.iter().map(|segment| segment.text.as_str()).collect();
+    assert_eq!(kept, ["242", "1914"]);
+}
+
 /// The TeX of `(−1+2αF)` spells a hyphen where the cell prints a minus sign: a formula's words are
 /// compared by their glyphs, so the table still carries it.
 #[test]
