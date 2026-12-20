@@ -176,8 +176,8 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
-    max_chars: 1000,
-    max_overlap: 200
+    max_size: 1000,
+    overlap: 200
   )
 )
 

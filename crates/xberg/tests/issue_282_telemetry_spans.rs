@@ -275,7 +275,7 @@ fn batch_extraction_should_emit_a_batch_span_and_one_item_span_per_input() {
 fn chunking_stage_span_should_be_emitted_when_chunking_is_configured() {
     let config = ExtractionConfig {
         chunking: Some(xberg::ChunkingConfig {
-            max_characters: 8,
+            max_size: 8,
             overlap: 0,
             ..Default::default()
         }),

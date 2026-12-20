@@ -343,7 +343,7 @@ mod tests {
         ];
         let source = "# A heading line that runs on far beyond the end of the first page\n\nBody.";
         let config = ChunkingConfig {
-            max_characters: 25,
+            max_size: 25,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -410,7 +410,7 @@ mod tests {
         use crate::core::config::processing::{ChunkerType, ChunkingConfig};
 
         let config = ChunkingConfig {
-            max_characters: 30,
+            max_size: 30,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -554,7 +554,7 @@ mod tests {
         let plain_pages = pages_at(&[at(plain, "Title"), at(plain, "Things")], plain.len());
         let markdown_pages = pages_at(&[at(markdown, "Title"), at(markdown, "Things")], markdown.len());
         let config = ChunkingConfig {
-            max_characters: 400,
+            max_size: 400,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
@@ -864,7 +864,7 @@ mod tests {
 
         let md = heading_dense_markdown(400);
         let config = ChunkingConfig {
-            max_characters: 300,
+            max_size: 300,
             overlap: 50,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()

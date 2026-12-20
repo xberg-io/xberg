@@ -98,7 +98,7 @@ impl ApiExtractInput {
 impl ResolvedApiExtractInput {
     fn into_core_input(self) -> ExtractInputWithOptions {
         let Self { input, config } = self;
-        let (input, use_layout_for_markdown, pdf_page_limit) = match input {
+        let (input, pdf_page_limit) = match input {
             ApiExtractInput::Bytes {
                 data,
                 mime_type,
@@ -109,9 +109,9 @@ impl ResolvedApiExtractInput {
             } => (
                 ExtractInput {
                     config,
-                    ..ExtractInput::from_bytes(data.to_vec(), mime_type, file_name)
+                    use_layout_for_markdown,
+                    ..ExtractInput::from_bytes(data, mime_type, file_name)
                 },
-                use_layout_for_markdown,
                 pdf_page_limit,
             ),
             ApiExtractInput::Uri {
@@ -126,14 +126,13 @@ impl ResolvedApiExtractInput {
                     uri: Some(uri),
                     mime_type,
                     config,
+                    use_layout_for_markdown,
                     ..Default::default()
                 },
-                use_layout_for_markdown,
                 pdf_page_limit,
             ),
         };
         let mut options = ExtractInputWithOptions::new(input);
-        options.use_layout_for_markdown = use_layout_for_markdown;
         options.pdf_page_limit = pdf_page_limit;
         options
     }

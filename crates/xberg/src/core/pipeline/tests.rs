@@ -882,7 +882,7 @@ async fn test_pipeline_with_chunking() {
     );
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1001,7 +1001,7 @@ async fn test_pipeline_with_all_features() {
     let config = ExtractionConfig {
         enable_quality_processing: true,
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1545,7 +1545,7 @@ async fn test_middle_postprocessors_run_after_explicit_chunking() {
     let doc = make_doc(&"chunk me ".repeat(100), "text/plain");
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 80,
+            max_size: 80,
             overlap: 0,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1668,7 +1668,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
         }),
         redaction: Some(RedactionConfig::default()),
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             ..Default::default()
         }),
@@ -2280,7 +2280,7 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             ..Default::default()
         }),
         ..Default::default()
@@ -2321,7 +2321,7 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,

@@ -1,7 +1,7 @@
 #[test]
 fn test_chunk_empty_boundaries() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -20,7 +20,7 @@ fn test_chunk_empty_boundaries() {
 #[test]
 fn test_chunk_spanning_multiple_pages() {
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 5,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -57,7 +57,7 @@ fn test_chunk_spanning_multiple_pages() {
 #[test]
 fn test_chunk_text_with_invalid_boundary_range() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -81,7 +81,7 @@ fn test_chunk_text_with_invalid_boundary_range() {
 #[test]
 fn test_chunk_text_with_unsorted_boundaries() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -112,7 +112,7 @@ fn test_chunk_text_with_unsorted_boundaries() {
 #[test]
 fn test_chunk_text_with_overlapping_boundaries() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -143,7 +143,7 @@ fn test_chunk_text_with_overlapping_boundaries() {
 #[test]
 fn test_chunk_with_pages_basic() {
     let config = ChunkingConfig {
-        max_characters: 25,
+        max_size: 25,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -179,7 +179,7 @@ fn test_chunk_with_pages_basic() {
 #[test]
 fn test_chunk_with_pages_single_page_chunk() {
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -202,7 +202,7 @@ fn test_chunk_with_pages_single_page_chunk() {
 #[test]
 fn test_chunk_with_pages_no_overlap() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 0,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -236,7 +236,7 @@ fn test_chunk_with_pages_no_overlap() {
 #[test]
 fn test_chunk_metadata_page_range_accuracy() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -290,7 +290,7 @@ fn test_issue_439_chunk_page_metadata_many_pages() {
     }
 
     let config = ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap: 50,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -363,7 +363,7 @@ fn test_issue_439_chunk_byte_offsets_match_text_position() {
     ];
 
     let config = ChunkingConfig {
-        max_characters: 80,
+        max_size: 80,
         overlap: 20,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -396,7 +396,7 @@ fn test_issue_439_chunk_byte_offsets_match_text_position() {
 #[test]
 fn test_chunk_page_range_boundary_edge_cases() {
     let config = ChunkingConfig {
-        max_characters: 10,
+        max_size: 10,
         overlap: 2,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -448,7 +448,7 @@ fn make_large_table(rows: usize) -> String {
 fn table_repeat_header_prepends_to_continuation_chunks() {
     let markdown = make_large_table(40);
     let config = ChunkingConfig {
-        max_characters: 300,
+        max_size: 300,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -479,7 +479,7 @@ fn table_repeat_header_prepends_to_continuation_chunks() {
 fn table_split_mode_default_leaves_continuation_chunks_without_header() {
     let markdown = make_large_table(40);
     let config = ChunkingConfig {
-        max_characters: 300,
+        max_size: 300,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -508,7 +508,7 @@ fn table_repeat_header_two_split_tables_each_get_own_header() {
     let markdown = format!("{table1}{separator}{table2}");
 
     let config = ChunkingConfig {
-        max_characters: 300,
+        max_size: 300,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -548,7 +548,7 @@ fn table_repeat_header_two_split_tables_each_get_own_header() {
 fn table_repeat_header_text_chunker_is_unaffected() {
     let markdown = make_large_table(40);
     let config = ChunkingConfig {
-        max_characters: 300,
+        max_size: 300,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -563,7 +563,7 @@ fn table_repeat_header_text_chunker_is_unaffected() {
 fn table_repeat_header_single_chunk_table_unchanged() {
     let markdown = "| Col1 | Col2 |\n|------|------|\n| A    | B    |\n| C    | D    |\n";
     let config = ChunkingConfig {
-        max_characters: 5000,
+        max_size: 5000,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -583,7 +583,7 @@ fn table_repeat_header_single_chunk_table_unchanged() {
 fn table_repeat_header_with_overlap_prepends_header_to_continuation_chunks() {
     let markdown = make_large_table(40);
     let config = ChunkingConfig {
-        max_characters: 300,
+        max_size: 300,
         overlap: 50,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -618,7 +618,7 @@ fn table_repeat_header_oversized_header_does_not_panic() {
     let rows: String = (0..20).map(|_| format!("{row}\n")).collect::<String>();
     let markdown = format!("{wide_cols}\n{separator}\n{rows}");
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -638,7 +638,7 @@ fn table_repeat_header_oversized_header_does_not_panic() {
 fn table_repeat_header_single_dash_data_cell_not_misidentified_as_separator() {
     let markdown = "| Item | Status |\n|------|--------|\n| foo  | - |\n| bar  | done |\n| baz  | :- |\n";
     let config = ChunkingConfig {
-        max_characters: 5000,
+        max_size: 5000,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -674,7 +674,7 @@ fn table_repeat_header_crlf_input_header_uses_crlf_line_endings() {
     let markdown = format!("{header}{data_rows}");
 
     let config = ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -719,7 +719,7 @@ fn table_repeat_header_alignment_separators_are_detected_correctly() {
     let markdown = format!("{header}{data_rows}");
 
     let config = ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -757,7 +757,7 @@ fn assert_every_table_chunk_has_header(separator_line: &str, overlap: usize) {
         "| Television | Radio |\n{separator_line}\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
     );
     let config = ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -806,7 +806,7 @@ fn table_repeat_header_long_row_keeps_header_on_all_continuation_chunks() {
         "Text before the table.\n\n| Television | Radio |\n| --- | --- |\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
     );
     let config = ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -889,7 +889,7 @@ fn test_token_count_populated_from_registered_tokenizer_backend() {
     register_tokenizer_backend(Arc::new(WordCountTokenizer)).unwrap();
 
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -912,7 +912,7 @@ fn test_token_count_populated_from_registered_tokenizer_backend() {
 
 /// Regression test for #3291: a tokenizer backend that adds special tokens to every
 /// counted text reports more tokens than the text has bytes. Every chunk, counted
-/// with that backend, must still fit `max_characters`.
+/// with that backend, must still fit `max_size`.
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_tokenizer_backend_with_special_tokens_keeps_chunks_within_budget() {
@@ -970,7 +970,7 @@ fn test_tokenizer_backend_with_special_tokens_keeps_chunks_within_budget() {
 
         for chunker_type in [ChunkerType::Text, ChunkerType::Markdown] {
             let config = ChunkingConfig {
-                max_characters: MAX_TOKENS,
+                max_size: MAX_TOKENS,
                 overlap: 8,
                 trim: true,
                 chunker_type,
@@ -1031,7 +1031,7 @@ fn test_chunk_reclassified_after_heading_context_resolved() {
     // chunk's own content never starts with '#' (which would otherwise trip the
     // higher-priority `is_heading` rule instead of exercising `is_schedule`).
     let config = ChunkingConfig {
-        max_characters: body.len(),
+        max_size: body.len(),
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -1080,7 +1080,7 @@ fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
 
     let text = "The quick brown fox jumps over the lazy dog. ".repeat(40);
     let config = ChunkingConfig {
-        max_characters: 25,
+        max_size: 25,
         overlap: 3,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -1093,7 +1093,7 @@ fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
     let result = chunk_text(&text, &config, None).unwrap();
     assert!(result.chunks.len() > 3, "text must split into several chunks");
 
-    let owned_config = ChunkConfig::new(ChunkCapacity::new(config.max_characters))
+    let owned_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
         .with_sizer((*tokenizer).clone())
         .with_overlap(config.overlap)
         .unwrap()
@@ -1146,7 +1146,7 @@ mod token_sizes {
 
     fn config(name: &str, chunker_type: ChunkerType, trim: bool, overlap: usize, max: usize) -> ChunkingConfig {
         ChunkingConfig {
-            max_characters: max,
+            max_size: max,
             overlap,
             trim,
             chunker_type,
@@ -1225,7 +1225,7 @@ mod token_sizes {
             let cfg = config(name, chunker_type, true, 3, 8);
 
             backend.calls.store(0, Ordering::SeqCst);
-            let chunk_config = build_chunk_config(cfg.max_characters, cfg.overlap, cfg.trim)
+            let chunk_config = build_chunk_config(cfg.max_size, cfg.overlap, cfg.trim)
                 .unwrap()
                 .with_sizer(TokenizerBackendSizer(backend.clone()));
             let split = split_with_config(PROSE, &chunker_type, chunk_config);
@@ -1518,7 +1518,7 @@ mod table_header_injection {
         }
 
         let config = ChunkingConfig {
-            max_characters: 30,
+            max_size: 30,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -1540,7 +1540,7 @@ mod table_header_injection {
         let rows: String = (0..6).map(|i| format!("| row{i} | v{i} |\n")).collect();
         let source = format!("{HEADER}{rows}");
         let config = ChunkingConfig {
-            max_characters: 8,
+            max_size: 8,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -1591,7 +1591,7 @@ mod table_header_injection {
             "{HEADER}| one | two |\n| three | four |\n| five | six |\n\nClosing remarks follow the table and are long enough to stand alone."
         );
         let config = ChunkingConfig {
-            max_characters: 12,
+            max_size: 12,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -1651,7 +1651,7 @@ mod table_header_injection {
         let long_row = vec!["news"; 60].join(" ");
         let markdown = format!("{HEADER}| {long_row} | last |\n\nText after the table.");
         let config = ChunkingConfig {
-            max_characters: 20,
+            max_size: 20,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,

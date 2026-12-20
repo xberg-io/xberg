@@ -7187,7 +7187,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: OCR_TEXT.chars().count() + 1,
+            max_size: OCR_TEXT.chars().count() + 1,
             overlap: 0,
             ..Default::default()
         }),
@@ -7286,7 +7286,7 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: OCR_TEXT.chars().count() + 1,
+            max_size: OCR_TEXT.chars().count() + 1,
             overlap: 0,
             ..Default::default()
         }),

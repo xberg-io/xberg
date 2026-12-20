@@ -253,7 +253,11 @@ async fn attempt(
         observations: Arc::clone(&observations),
     }))?;
     let registration = Registration;
-    let response = extract(ExtractInput::from_bytes(source, mime, None), &config(output, redact)).await;
+    let response = extract(
+        ExtractInput::from_bytes(source.to_vec(), mime, None),
+        &config(output, redact),
+    )
+    .await;
     drop(registration);
     let rows = observations.lock().unwrap();
     assert_eq!(rows.len(), 1, "one actual Middle-stage mutation must run");
@@ -304,7 +308,7 @@ async fn route_case(edit: Edit, output: OutputFormat, docx: bool) {
     let source = if docx { source_docx().await } else { SOURCE.to_vec() };
     let mime = if docx { MIME_DOCX } else { "text/html" };
     let baseline = extract(
-        ExtractInput::from_bytes(source.as_slice(), mime, None),
+        ExtractInput::from_bytes(source.as_slice().to_vec(), mime, None),
         &config(output.clone(), false),
     )
     .await

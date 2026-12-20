@@ -28,7 +28,7 @@ fn chunks_from_multi_page_pdf_all_have_page_metadata() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             ..Default::default()
         }),
@@ -74,7 +74,7 @@ fn chunks_from_multi_page_pdf_have_monotonic_page_numbers() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             ..Default::default()
         }),
@@ -120,7 +120,7 @@ fn chunks_from_single_page_pdf_are_not_null() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             ..Default::default()
         }),

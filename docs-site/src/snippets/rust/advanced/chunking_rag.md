@@ -5,7 +5,7 @@ use xberg::{extract, ExtractionConfig, ExtractInput, ChunkingConfig, EmbeddingCo
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             embedding: Some(EmbeddingConfig {
                 model: EmbeddingModelType::Preset { name: "balanced".to_string() },

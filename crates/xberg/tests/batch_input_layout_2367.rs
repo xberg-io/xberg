@@ -196,6 +196,32 @@ async fn real_batch_resolves_layout_options_from_true_base() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn extract_input_layout_and_config_reach_batch_extraction() {
+    let registered = Registered::new(false);
+    let config = config(false);
+    let mut enabled = ExtractInput::from_bytes(b"enabled".to_vec(), "text/plain", None);
+    enabled.use_layout_for_markdown = Some(true);
+    let mut overridden = ExtractInput::from_bytes(b"overridden".to_vec(), "text/plain", None);
+    overridden.config = Some(FileExtractionConfig {
+        enable_quality_processing: Some(true),
+        ..Default::default()
+    });
+
+    let output = xberg::extract_batch(vec![enabled, overridden], &config).await.unwrap();
+    assert_output(&output, &["enabled", "overridden"]);
+    let receipts = registered.receipts();
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|row| (row.identity.as_str(), row.before, row.quality))
+            .collect::<Vec<_>>(),
+        [("enabled", true, false), ("overridden", false, true)]
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn omitted_options_inherit_default_false_without_affecting_legacy_inputs() {
     let registered = Registered::new(false);
     let config = config(false);

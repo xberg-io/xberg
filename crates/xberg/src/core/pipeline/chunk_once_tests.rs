@@ -70,7 +70,7 @@ fn long_doc() -> InternalDocument {
 fn chunking_config() -> ExtractionConfig {
     ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 80,
+            max_size: 80,
             overlap: 0,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -396,7 +396,7 @@ mod vector_count {
         let mut config = embedding_config();
         let chunking = config.chunking.as_mut().unwrap();
         chunking.chunker_type = crate::ChunkerType::Semantic;
-        chunking.max_characters = 1000;
+        chunking.max_size = 1000;
         chunking.embedding.as_mut().unwrap().model = crate::EmbeddingModelType::Plugin {
             name: "chunk-once-topic".to_string(),
         };

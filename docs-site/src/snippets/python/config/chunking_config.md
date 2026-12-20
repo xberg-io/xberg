@@ -5,7 +5,7 @@ from xberg import ExtractInput, ExtractionConfig, ChunkingConfig, extract
 async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         chunking=ChunkingConfig(
-            max_characters=1000,
+            max_size=1000,
             overlap=200,
         )
     )
@@ -26,7 +26,7 @@ async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         chunking=ChunkingConfig(
             chunker_type="markdown",
-            max_characters=500,
+            max_size=500,
             overlap=50,
             sizing=ChunkSizing.tokenizer(model="Xenova/gpt-4o"),
         )

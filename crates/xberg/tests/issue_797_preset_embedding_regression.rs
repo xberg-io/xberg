@@ -49,7 +49,7 @@ mod preset_no_embedding {
     async fn test_no_preset_no_embedding_produces_no_embeddings() {
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 50,
+                max_size: 50,
                 overlap: 10,
                 preset: None,
                 embedding: None,

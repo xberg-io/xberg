@@ -165,8 +165,8 @@ config = ExtractionConfig(
     ),
     ocr_mode="auto",
     chunking=ChunkingConfig(
-        max_chars=1000,
-        max_overlap=200,
+        max_size=1000,
+        overlap=200,
     ),
     images=ImageExtractionConfig(
         extract_images=True,
@@ -268,8 +268,8 @@ from xberg import ExtractInput, ExtractionConfig, ChunkingConfig, extract
 
 config = ExtractionConfig(
     chunking=ChunkingConfig(
-        max_chars=1000,
-        max_overlap=200,
+        max_size=1000,
+        overlap=200,
     )
 )
 
@@ -449,7 +449,7 @@ Use streaming or enable chunking:
 
 ```python
 config = ExtractionConfig(
-    chunking=ChunkingConfig(max_chars=1000)
+    chunking=ChunkingConfig(max_size=1000)
 )
 ```
 

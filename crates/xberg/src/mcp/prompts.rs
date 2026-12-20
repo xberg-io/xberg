@@ -163,7 +163,7 @@ where
                 PromptArgument::new("chunker_type")
                     .with_description("Chunker strategy: 'text' (default), 'markdown', 'yaml', or 'semantic'")
                     .with_required(false),
-                PromptArgument::new("max_characters")
+                PromptArgument::new("max_size")
                     .with_description("Maximum characters per chunk (default: 2000)")
                     .with_required(false),
             ]),
@@ -191,10 +191,10 @@ where
                     .and_then(|v| v.as_str())
                     .unwrap_or("text")
                     .to_string();
-                let max_characters = context
+                let max_size = context
                     .arguments
                     .as_ref()
-                    .and_then(|a| a.get("max_characters"))
+                    .and_then(|a| a.get("max_size"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("2000")
                     .to_string();
@@ -203,7 +203,7 @@ where
                     format!(
                         "Index {path} for semantic search:\n\
                          1. Call extract with input={{\"kind\":\"uri\",\"uri\":\"{path}\"}}.\n\
-                         2. Pass config={{\"chunking\":{{\"chunker_type\":\"{chunker_type}\",\"max_characters\":{max_characters}}},\"embedding\":{{\"model\":{{\"type\":\"preset\",\"name\":\"{preset}\"}}}}}}.\n\
+                         2. Pass config={{\"chunking\":{{\"chunker_type\":\"{chunker_type}\",\"max_size\":{max_size}}},\"embedding\":{{\"model\":{{\"type\":\"preset\",\"name\":\"{preset}\"}}}}}}.\n\
                          3. Store output.results[*].chunks and each chunk embedding in your vector store."
                     ),
                 )])

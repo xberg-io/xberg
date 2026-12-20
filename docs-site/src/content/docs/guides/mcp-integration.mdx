@@ -173,7 +173,7 @@ The server registers three guided-workflow prompts, discoverable via `list_promp
 
 - `extract_document` — build an `extract` call for a document. Arguments: `path` (required), `output_format` (`json` default, or `toon`).
 - `extract_with_ocr` — extract with explicit OCR configuration. Arguments: `path` (required), `languages` (comma-separated ISO 639 codes, e.g. `eng,deu`), `force_ocr` (`true` to force OCR even when native text exists).
-- `semantic_search` — prepare a document for semantic search. Arguments: `path` (required), `preset` (`speed`, `balanced` default, or `quality`), `chunker_type` (`text` default, `markdown`, `yaml`, or `semantic`), `max_characters` (default `2000`).
+- `semantic_search` — prepare a document for semantic search. Arguments: `path` (required), `preset` (`speed`, `balanced` default, or `quality`), `chunker_type` (`text` default, `markdown`, `yaml`, or `semantic`), `max_size` (default `2000`).
 
 ---
 

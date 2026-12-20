@@ -2881,7 +2881,7 @@ mod issue_213_chunk_offset_ordering_tests {
         let config = ExtractionConfig {
             output_format: OutputFormat::Plain,
             chunking: Some(ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: ChunkerType::Text,
@@ -3001,7 +3001,7 @@ mod time_limit_vector_tests {
             cancel_token: Some(token.clone()),
             chunking: Some(ChunkingConfig {
                 embedding: embedding.then(EmbeddingConfig::default),
-                max_characters: 321,
+                max_size: 321,
                 ..ChunkingConfig::default()
             }),
             ..ExtractionConfig::default()
@@ -3020,7 +3020,7 @@ mod time_limit_vector_tests {
 
         let chunking = trimmed.chunking.expect("chunking stays");
         assert!(chunking.embedding.is_none());
-        assert_eq!(chunking.max_characters, 321, "the chunk shape is unchanged");
+        assert_eq!(chunking.max_size, 321, "the chunk shape is unchanged");
     }
 
     #[test]
@@ -3044,7 +3044,7 @@ mod time_limit_vector_tests {
     }
 
     /// Dropping the embedding changes how a semantic chunker places its boundaries (it falls back to
-    /// structural boundaries under the `max_characters` ceiling); chunks must still come out.
+    /// structural boundaries under the `max_size` ceiling); chunks must still come out.
     #[cfg(feature = "chunking")]
     #[test]
     fn a_semantic_chunker_still_produces_chunks_without_vectors_after_a_time_limit_stop() {
@@ -3054,7 +3054,7 @@ mod time_limit_vector_tests {
         let mut config = config_with(&token, true);
         if let Some(chunking) = config.chunking.as_mut() {
             chunking.chunker_type = crate::chunking::ChunkerType::Semantic;
-            chunking.max_characters = 120;
+            chunking.max_size = 120;
             chunking.overlap = 0;
         }
         let (trimmed, _) = config_without_chunk_vectors_after_time_limit(&config).expect("embeddings are dropped");
@@ -3069,10 +3069,7 @@ mod time_limit_vector_tests {
         features::execute_chunking(&mut result, &trimmed, None).expect("chunking must succeed");
 
         let chunks = result.chunks.expect("chunks are produced without vectors");
-        assert!(
-            chunks.len() > 1,
-            "the text exceeds max_characters, so it splits: {chunks:?}"
-        );
+        assert!(chunks.len() > 1, "the text exceeds max_size, so it splits: {chunks:?}");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
         assert!(chunks.iter().all(|chunk| chunk.content.chars().count() <= 120));
     }

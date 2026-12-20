@@ -373,7 +373,7 @@ fn classify_code_chunk(node_types: &[String]) -> crate::types::extraction::Chunk
 /// disregards, restricted to those the caller set away from their default value.
 ///
 /// Tree-sitter code-aware chunking always bypasses the general-purpose splitter,
-/// so `max_characters`/`overlap`/`chunker_type`/`trim`
+/// so `max_size`/`overlap`/`chunker_type`/`trim`
 /// are *always* ignored in that path — but warning about that unconditionally
 /// would fire on every code-chunked document, including the common case where
 /// the caller never touched chunking config and is relying on defaults. That's
@@ -384,8 +384,8 @@ fn overridden_code_chunk_settings(config: &crate::core::config::ChunkingConfig) 
     let default = crate::core::config::ChunkingConfig::default();
     let mut overridden = Vec::new();
 
-    if config.max_characters != default.max_characters {
-        overridden.push("max_characters");
+    if config.max_size != default.max_size {
+        overridden.push("max_size");
     }
     if config.overlap != default.overlap {
         overridden.push("overlap");
@@ -659,7 +659,7 @@ fn execute_chunking_with_memo(
             let resolved_config = chunking_config.resolve_preset();
 
             // Tree-sitter code-aware chunking bypasses the general-purpose splitter
-            // entirely, so max_characters/overlap/chunker_type/trim are silently
+            // entirely, so max_size/overlap/chunker_type/trim are silently
             // ignored. Surface that (#260) — but
             // only when the caller actually moved one of those settings away from its
             // default; warning on every code-chunked document (the common case, where
@@ -1166,7 +1166,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 60,
+                max_size: 60,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1218,7 +1218,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1252,7 +1252,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1290,7 +1290,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 50,
+                max_size: 50,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1635,7 +1635,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1686,7 +1686,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1744,7 +1744,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Djot,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1854,7 +1854,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1898,7 +1898,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Html,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1936,7 +1936,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Html,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1978,7 +1978,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Djot,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2015,7 +2015,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2057,7 +2057,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2169,7 +2169,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -2283,7 +2283,7 @@ mod tests {
     fn semantic_chunker_fallback_pushes_processing_warning() {
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 500,
+                max_size: 500,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Semantic,
@@ -2318,7 +2318,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -2365,7 +2365,7 @@ mod tests {
 
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2410,7 +2410,7 @@ mod tests {
 
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2465,7 +2465,7 @@ mod tests {
     }
 
     /// Regression test for #260: tree-sitter code-aware chunking silently bypasses the
-    /// user's `max_characters`/`overlap`/`chunker_type`/`trim`
+    /// user's `max_size`/`overlap`/`chunker_type`/`trim`
     /// with no indication anything was overridden. When the caller has actually moved
     /// settings away from their defaults, the exact overridden names must be surfaced.
     #[cfg(feature = "tree-sitter")]
@@ -2473,7 +2473,7 @@ mod tests {
     fn code_chunking_override_pushes_processing_warning_naming_overridden_settings() {
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 5,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2499,7 +2499,7 @@ mod tests {
         assert_eq!(warning.source, "chunking");
         assert_eq!(
             warning.message,
-            "max_characters/overlap were ignored: tree-sitter code intelligence produced \
+            "max_size/overlap were ignored: tree-sitter code intelligence produced \
              structural (function/class) chunks instead of honoring the configured chunker",
             "warning must name exactly the settings the caller overrode (trim=true and \
              chunker_type=Text are both defaults here, so must not be listed)"
@@ -2726,7 +2726,7 @@ mod tests {
         crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer { name, fail_on })).unwrap();
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 60,
+                max_size: 60,
                 overlap: 0,
                 chunker_type,
                 sizing: crate::core::config::ChunkSizing::Tokenizer {
@@ -2841,7 +2841,7 @@ mod tests {
             .unwrap();
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 60,
+                max_size: 60,
                 overlap: 0,
                 sizing: crate::core::config::ChunkSizing::Tokenizer {
                     model: "switch-tokenizer".to_string(),

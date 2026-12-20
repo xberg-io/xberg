@@ -27,9 +27,12 @@ async fn extract_headings(redact: bool) -> ExtractedDocument {
         }),
         ..Default::default()
     };
-    let mut batch = extract(ExtractInput::from_bytes(HTML.as_bytes(), "text/html", None), &config)
-        .await
-        .expect("public HTML extraction");
+    let mut batch = extract(
+        ExtractInput::from_bytes(HTML.as_bytes().to_vec(), "text/html", None),
+        &config,
+    )
+    .await
+    .expect("public HTML extraction");
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     assert_eq!(batch.results.len(), 1);
     batch.results.remove(0)

@@ -45,11 +45,11 @@ fn openweb_config_with(
 }
 
 async fn resolve_openweb_bytes(
-    data: Vec<u8>,
+    data: Bytes,
     mime_type: String,
     filename: Option<String>,
     config: &crate::core::config::ExtractionConfig,
-) -> Result<(Vec<u8>, String), ApiError> {
+) -> Result<(Bytes, String), ApiError> {
     crate::core::mime::resolve_owned_bytes_mime(data, filename, Some(mime_type), config.mime_detection_policy)
         .await
         .map_err(ApiError::from)
@@ -118,7 +118,7 @@ pub(crate) async fn openweb_external_handler(
         config.output_format = crate::core::config::OutputFormat::Markdown;
     }
 
-    let (data, mime_type) = resolve_openweb_bytes(body.to_vec(), mime_type, filename_hint, &config).await?;
+    let (data, mime_type) = resolve_openweb_bytes(body, mime_type, filename_hint, &config).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
     let request = ExtractionRequest::bytes(data, mime_type, config).with_cancel(cancel_on_drop.token());
     let mut svc = state
@@ -211,7 +211,7 @@ pub(crate) async fn openweb_docling_handler(
 /// The two pieces a Docling-compatible multipart request can carry: the uploaded file
 /// (bytes, MIME type, filename) and the per-request configuration as a JSON string.
 struct DoclingFormParts {
-    file_data: Option<(Vec<u8>, String, Option<String>)>,
+    file_data: Option<(Bytes, String, Option<String>)>,
     config_json: Option<String>,
 }
 
@@ -220,7 +220,7 @@ async fn collect_docling_form_parts(
     mut multipart: axum::extract::Multipart,
     default_config: &crate::core::config::ExtractionConfig,
 ) -> Result<DoclingFormParts, ApiError> {
-    let mut file_data: Option<(Vec<u8>, String, Option<String>)> = None;
+    let mut file_data: Option<(Bytes, String, Option<String>)> = None;
     let mut config_json: Option<String> = None;
     let mut flat_config = serde_json::Map::new();
 
@@ -251,7 +251,7 @@ async fn collect_docling_form_parts(
                     .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
 
                 let mime_type = content_type.unwrap_or_else(|| crate::core::mime::OCTET_STREAM_MIME_TYPE.to_string());
-                file_data = Some((data.to_vec(), mime_type, file_name));
+                file_data = Some((data, mime_type, file_name));
             }
             // A client that sends the whole config as one JSON blob: the /extract field name
             // "config", or the "parameters" label.

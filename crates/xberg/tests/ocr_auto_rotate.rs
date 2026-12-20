@@ -26,7 +26,7 @@ async fn should_extract_with_auto_rotate_without_crashing() {
     };
     let input = xberg::core::config::ExtractInput {
         kind: xberg::core::config::ExtractInputKind::Bytes,
-        bytes: Some(bytes),
+        bytes: Some(bytes.into()),
         mime_type: Some("image/png".to_string()),
         ..Default::default()
     };

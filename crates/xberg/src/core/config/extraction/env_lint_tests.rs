@@ -168,13 +168,13 @@ fn should_validate_chunk_size_against_existing_overlap_before_override() {
         .expect_err("existing overlap is validated first");
     assert_eq!(
         validation_message(error),
-        format!("max_overlap ({}) must be less than max_chars (1)", defaults.overlap)
+        format!("overlap ({}) must be less than max_size (1)", defaults.overlap)
     );
     assert_eq!(config.ocr.expect("earlier override is retained").language, ["fra"]);
     let chunking = config.chunking.expect("parent is created before validation");
     assert_eq!(
-        (chunking.max_characters, chunking.overlap),
-        (defaults.max_characters, defaults.overlap)
+        (chunking.max_size, chunking.overlap),
+        (defaults.max_size, defaults.overlap)
     );
 }
 

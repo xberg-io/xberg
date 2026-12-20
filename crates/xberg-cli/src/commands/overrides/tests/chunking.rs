@@ -17,7 +17,7 @@ fn test_chunking_enabled_defaults() {
     };
     overrides.apply(&mut config);
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 1000);
+    assert_eq!(chunking.max_size, 1000);
     assert_eq!(chunking.overlap, 200);
 }
 
@@ -33,7 +33,7 @@ fn test_chunking_custom_size() {
     };
     overrides.apply(&mut config);
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 500);
+    assert_eq!(chunking.max_size, 500);
     assert_eq!(chunking.overlap, 50);
 }
 
@@ -67,7 +67,7 @@ fn should_keep_config_json_chunking_siblings_when_chunk_flags_are_also_given() {
     let chunking = config
         .chunking
         .expect("--chunk true must leave a chunking config in place");
-    assert_eq!(chunking.max_characters, 512);
+    assert_eq!(chunking.max_size, 512);
     assert_eq!(
         chunking.chunker_type,
         xberg::ChunkerType::Markdown,
@@ -93,7 +93,7 @@ fn should_let_chunk_size_flag_win_over_config_json_max_chars() {
     let chunking = config
         .chunking
         .expect("--chunk true must leave a chunking config in place");
-    assert_eq!(chunking.max_characters, 512);
+    assert_eq!(chunking.max_size, 512);
 }
 
 /// Regression test for the field-drop shape #654 describes, structurally identical to the
@@ -118,7 +118,7 @@ fn test_chunk_size_flag_materialises_chunking_without_chunk_true_flag() {
     let chunking = config
         .chunking
         .expect("--chunk-size must materialise a chunking config even without --chunk true");
-    assert_eq!(chunking.max_characters, 512);
+    assert_eq!(chunking.max_size, 512);
 }
 
 /// Same defect, `--chunk-overlap` alone.
@@ -216,7 +216,7 @@ fn test_validate_overlap_exceeds_size() {
 fn test_chunk_overlap_clamped_on_existing_config() {
     let mut config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 800,
+            max_size: 800,
             overlap: 100,
             ..Default::default()
         }),
@@ -229,7 +229,7 @@ fn test_chunk_overlap_clamped_on_existing_config() {
     overrides.apply(&mut config);
     let chunking = config.chunking.unwrap();
     assert_eq!(chunking.overlap, 800 / 4);
-    assert_eq!(chunking.max_characters, 800);
+    assert_eq!(chunking.max_size, 800);
 }
 
 #[cfg(any(feature = "core-cli", feature = "analysis"))]
@@ -237,7 +237,7 @@ fn test_chunk_overlap_clamped_on_existing_config() {
 fn test_chunk_overlap_valid_on_existing_config() {
     let mut config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 800,
+            max_size: 800,
             overlap: 100,
             ..Default::default()
         }),
@@ -250,7 +250,7 @@ fn test_chunk_overlap_valid_on_existing_config() {
     overrides.apply(&mut config);
     let chunking = config.chunking.unwrap();
     assert_eq!(chunking.overlap, 200);
-    assert_eq!(chunking.max_characters, 800);
+    assert_eq!(chunking.max_size, 800);
 }
 
 #[cfg(all(
