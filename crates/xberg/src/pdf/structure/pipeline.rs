@@ -3266,7 +3266,9 @@ fn blocks_to_paragraphs(
                 next.has_same_rotation(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
+            let whole_visual_line = visual_line_texts.of_segment(line_idx);
             let is_list = starts_new_line
+                && !super::list_marker::opens_middle_dot_ellipsis(whole_visual_line)
                 && (looks_like_list_item(&line.text) || (has_same_line_follower && is_bare_list_marker(&line.text)));
             // A numbered section heading always begins a new element. Without this
             // term a run of same-size, same-weight, evenly-spaced headings
@@ -5096,6 +5098,7 @@ fn finalize_paragraph(
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
         && !is_marker_past_next_line(lines)
+        && !super::list_marker::opens_middle_dot_ellipsis(trimmed)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -5335,6 +5338,9 @@ fn list_marker_is_spaced(text: &str) -> bool {
 pub(crate) fn looks_like_list_item(text: &str) -> bool {
     let t = text.trim_start();
 
+    if super::list_marker::opens_middle_dot_ellipsis(t) {
+        return false;
+    }
     if t.starts_with(super::list_marker::BULLET_GLYPHS) {
         return true;
     }
