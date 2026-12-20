@@ -155,7 +155,7 @@ fn build_paddle_extraction_config_with_quality_profile(
 
     xberg::ExtractionConfig {
         output_format: xberg::core::config::OutputFormat::Markdown,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(xberg::core::config::OcrConfig {
             backend: "paddleocr".to_string(),
             language: vec!["eng".to_string()],
@@ -188,7 +188,7 @@ fn build_sceptre_extraction_config(
 ) -> xberg::ExtractionConfig {
     xberg::ExtractionConfig {
         output_format: xberg::core::config::OutputFormat::Markdown,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(xberg::core::config::OcrConfig {
             backend: "sceptre".to_string(),
             language: vec!["eng".to_string()],
@@ -205,7 +205,7 @@ fn build_sceptre_extraction_config(
 fn build_tesseract_extraction_config(psm: i32) -> xberg::ExtractionConfig {
     xberg::ExtractionConfig {
         output_format: xberg::core::config::OutputFormat::Markdown,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(xberg::core::config::OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
@@ -287,7 +287,7 @@ fn tesseract_inline_config(
     auto_rotate: bool,
 ) -> xberg::ExtractionConfig {
     xberg::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(xberg::core::config::OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
@@ -438,7 +438,7 @@ fn native_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
 fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> xberg::ExtractionConfig {
     match pipeline {
         Pipeline::CandleTrocr => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-trocr".to_string(),
                 language: vec!["eng".to_string()],
@@ -447,7 +447,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandlePaddleocrVl => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-paddleocr-vl".to_string(),
                 language: vec!["eng".to_string()],
@@ -456,7 +456,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandleGlmOcr => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-glm-ocr".to_string(),
                 language: vec!["en".to_string()],
@@ -465,7 +465,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandleGlmOcrLayout => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-glm-ocr".to_string(),
                 language: vec!["en".to_string()],
@@ -475,7 +475,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandleGlmOcrLayoutChart => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-glm-ocr".to_string(),
                 language: vec!["en".to_string()],
@@ -488,7 +488,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandleDeepseekOcr => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-deepseek-ocr".to_string(),
                 language: vec!["en".to_string()],
@@ -497,7 +497,7 @@ fn candle_pipeline_config(pipeline: Pipeline, base: xberg::ExtractionConfig) -> 
             ..base
         },
         Pipeline::CandlePaddleocrVl15 => xberg::ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ocr: Some(xberg::core::config::OcrConfig {
                 backend: "candle-paddleocr-vl".to_string(),
                 language: vec!["en".to_string()],

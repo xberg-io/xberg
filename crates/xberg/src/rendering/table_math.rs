@@ -33,17 +33,18 @@ pub(crate) struct EncodedCellAnnotations {
 
 impl EncodedCellAnnotations {
     /// The table's Markdown with these equations and scripts, as the renderer writes them.
+    #[cfg(test)]
     pub(crate) fn render_markdown(&self, cells: &[Vec<String>]) -> String {
-        self.render_markdown_escaped(cells, true)
+        self.render_markdown_escaped(cells, true, true)
     }
 
     /// [`Self::render_markdown`] with `escape_markdown` as the document renderer applies it.
-    fn render_markdown_escaped(&self, cells: &[Vec<String>], escape_markdown: bool) -> String {
+    fn render_markdown_escaped(&self, cells: &[Vec<String>], has_header: bool, escape_markdown: bool) -> String {
         if self.math.is_none() && self.scripts.is_none() {
-            return super::common::render_table_markdown(cells);
+            return super::common::render_cells_markdown(cells, has_header);
         }
         let mut builder = InternalDocumentBuilder::new("docx");
-        let element = builder.push_annotated_table(cells, self.clone(), &[], None, None, Some(String::new()));
+        let element = builder.push_annotated_table(cells, self.clone(), &[], None, None);
         // The plain table writer keeps a cell's line break as `<br>`; the AST writer only with this. ~keep
         if cells.iter().flatten().any(|cell| cell.contains('\n')) {
             builder.merge_attribute(
@@ -54,6 +55,9 @@ impl EncodedCellAnnotations {
         }
         let mut doc = builder.build();
         doc.escape_markdown = escape_markdown;
+        for table in &mut doc.tables {
+            table.has_header = has_header;
+        }
         super::render_markdown(&doc)
     }
 
@@ -72,37 +76,63 @@ impl EncodedCellAnnotations {
     }
 }
 
-/// Write the Markdown of each table whose cell annotations had it rendered with the default
-/// escaping again without it, when `doc.escape_markdown` is off, so `tables[].markdown` follows
-/// the configuration as the content does. A table whose Markdown is not that rendering (one the
-/// extractor wrote itself) keeps it. ~keep
-pub(crate) fn follow_markdown_escaping(doc: &mut crate::types::internal::InternalDocument) {
-    if doc.escape_markdown {
-        return;
-    }
+/// Publish each table element's cell equations and scripts as `Table::cell_annotations`, leaving
+/// `cells` as plain text. A table without such an element keeps what it has. ~keep
+pub(crate) fn publish_cell_annotations(doc: &mut crate::types::internal::InternalDocument) {
     for element in &doc.elements {
         let crate::types::internal::ElementKind::Table { table_index } = element.kind else {
             continue;
         };
-        let Some(attributes) = element.attributes.as_ref() else {
-            continue;
-        };
-        let annotations = EncodedCellAnnotations {
-            math: attributes.get(TABLE_CELL_MATH_ATTRIBUTE).cloned(),
-            scripts: attributes
-                .get(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
-                .cloned(),
-        };
-        if annotations.math.is_none() && annotations.scripts.is_none() {
-            continue;
-        }
         let Some(table) = doc.tables.get_mut(table_index as usize) else {
             continue;
         };
-        if table.markdown == annotations.render_markdown(&table.cells) {
-            table.markdown = annotations.render_markdown_escaped(&table.cells, false);
+        let attributes = element.attributes.as_ref();
+        let mut annotations = read_annotations(attributes, &table.cells);
+        for (cell, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
+            annotations.entry(cell).or_default().extend(scripts);
+        }
+        if annotations.is_empty() {
+            continue;
+        }
+        let mut annotations: Vec<_> = annotations.into_iter().collect();
+        annotations.sort_unstable_by_key(|(position, _)| *position);
+        table.cell_annotations = annotations
+            .into_iter()
+            .flat_map(|((row, col), in_cell)| {
+                in_cell
+                    .into_iter()
+                    .map(move |annotation| crate::types::TableCellAnnotation {
+                        row: row as u32,
+                        col: col as u32,
+                        annotation,
+                    })
+            })
+            .collect();
+    }
+}
+
+/// [`crate::table_to_markdown`] for a table with `cell_annotations`, written as the document
+/// renderer writes it.
+pub(crate) fn render_annotated_table(table: &crate::types::Table) -> String {
+    let mut math = Vec::new();
+    let mut scripts = Vec::new();
+    for record in &table.cell_annotations {
+        let (row, col) = (record.row as usize, record.col as usize);
+        let annotation = record.annotation.clone();
+        if annotation.kind.math_display().is_some() {
+            math.push(CellMathAnnotation { row, col, annotation });
+        } else {
+            scripts.push(super::table_scripts::CellScriptAnnotation { row, col, annotation });
         }
     }
+    let encoded = EncodedCellAnnotations {
+        math: (!math.is_empty())
+            .then(|| serde_json::to_string(&math).expect("table math annotations contain only serializable values")),
+        scripts: (!scripts.is_empty()).then(|| {
+            serde_json::to_string(&scripts).expect("table script annotations contain only serializable values")
+        }),
+    };
+    encoded.render_markdown_escaped(&table.cells, table.has_header, true)
 }
 
 /// Split a cell grid into its texts and their encoded equation provenance and script annotations.
@@ -189,12 +219,44 @@ mod tests {
     }
 
     #[test]
+    fn annotated_cells_stay_plain_and_render_like_the_stored_markdown() {
+        let text = "É $cash$ $\\alpha$";
+        let start = "É $cash$ ".len();
+        let (cells, encoded) = encoded_inline_cell(text, start..text.len());
+        let (_, scripts) = split_cell_grid(vec![vec![(
+            "x2".to_string(),
+            Vec::new(),
+            vec![crate::types::builder::superscript(1, 2)],
+        )]]);
+        let rows = vec![
+            vec![cells[0][0].clone(), "G|H\nI*J".to_string()],
+            vec!["x2".to_string(), "y".to_string()],
+        ];
+        let scripts = scripts.scripts.expect("a script").replace("\"row\":0", "\"row\":1");
+        let annotations = EncodedCellAnnotations {
+            math: Some(encoded),
+            scripts: Some(scripts),
+        };
+        let stored = annotations.render_markdown(&rows);
+        let mut builder = InternalDocumentBuilder::new("docx");
+        builder.push_annotated_table(&rows, annotations, &[], None, None);
+        let mut document = builder.build();
+        publish_cell_annotations(&mut document);
+        let table = &document.tables[0];
+        assert_eq!(table.cells, rows, "cells stay plain");
+        let positions: Vec<_> = table.cell_annotations.iter().map(|a| (a.row, a.col)).collect();
+        assert_eq!(positions, [(0, 0), (1, 0)]);
+        assert!(stored.contains("x<sup>2</sup>"), "{stored}");
+        assert_eq!(crate::table_to_markdown(table), stored);
+    }
+
+    #[test]
     fn should_create_math_nodes_only_from_provenance_gh2256() {
         let text = "É $cash$ $\\alpha$";
         let start = "É $cash$ ".len();
         let (cells, encoded) = encoded_inline_cell(text, start..text.len());
         let mut builder = InternalDocumentBuilder::new("docx");
-        builder.push_annotated_table(&cells, math_only(encoded), &[], None, None, None);
+        builder.push_annotated_table(&cells, math_only(encoded), &[], None, None);
         let document = builder.build();
         let arena = comrak::Arena::new();
         let ast = super::super::comrak_bridge::build_comrak_ast(&document, &arena);
@@ -237,7 +299,6 @@ mod tests {
             ],
             math_only(encoded),
             &[],
-            None,
             None,
             None,
         );
@@ -311,5 +372,16 @@ mod tests {
             EncodedCellAnnotations::default().render_markdown(&cells),
             super::super::common::render_table_markdown(&cells)
         );
+    }
+
+    #[test]
+    fn plain_cells_without_a_header_render_every_row_as_body() {
+        let cells = vec![
+            vec!["a".to_string(), "b".to_string()],
+            vec!["c".to_string(), "d".to_string()],
+        ];
+        let rendered = EncodedCellAnnotations::default().render_markdown_escaped(&cells, false, true);
+        assert_eq!(rendered, super::super::common::render_cells_markdown(&cells, false));
+        assert_ne!(rendered, EncodedCellAnnotations::default().render_markdown(&cells));
     }
 }

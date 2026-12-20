@@ -5,7 +5,7 @@ version = 1
 ai_rulez_version = '5.18.0'
 scope = 'all'
 outputs_pinned = true
-tree = 'sha256:00e88fe86039c63c75f6a4940c5911972776b8da2d3091ea4c59d949d0e3caef'
+tree = 'sha256:23a4c8ae0984b936c610aeae932f3d2de33f71d60984ba4d8339929e89b56ec3'
 
 [[item]]
 kind = 'command'
@@ -23,7 +23,7 @@ digest = 'sha256:5f8f6a9e4b3eaf59645ba3311129405c69668df0a423c43024296a455e1b057
 kind = 'skill'
 id = 'xberg'
 path = 'skills/xberg'
-digest = 'sha256:5ef4396041ec2cbff859a0b88d087af340f3dc57063e5b197185d11ce8de4fe0'
+digest = 'sha256:ea0e30565571202c437d7a6fd0f179bb0874b49cd4242c0b969e901b195de67c'
 
 [[item]]
 kind = 'skill'
@@ -47,7 +47,7 @@ digest = 'sha256:e3b0194adf3c0df2e55ab1e417d09e6fdf6f5a2d2a84a4f485fca5a5deb0d14
 kind = 'skill'
 id = 'xberg-extracting-tables'
 path = 'skills/xberg-extracting-tables'
-digest = 'sha256:f96b5b4e79064c12c18207cf0889a55ffb1a51a1c6518820f3a6905f6f348d36'
+digest = 'sha256:1f21dbc29556e50d99e950bfd1b2ca4de1fd2a836c5aa7c22768b30028475686'
 
 [[item]]
 kind = 'skill'

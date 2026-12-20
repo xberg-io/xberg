@@ -287,7 +287,6 @@ fn test_cluster_tiles_groups_adjacent_similar_tiles() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -313,7 +312,6 @@ fn test_cluster_tiles_groups_adjacent_similar_tiles() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
     ];
 
@@ -346,7 +344,6 @@ fn test_cluster_tiles_keeps_singletons_unclustered() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     }];
 
     cluster_tiles(&mut images);
@@ -382,7 +379,6 @@ fn test_cluster_tiles_separates_distant_tiles() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -408,7 +404,6 @@ fn test_cluster_tiles_separates_distant_tiles() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
     ];
 
@@ -440,7 +435,6 @@ fn test_cluster_tiles_separates_dissimilar_kinds() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -461,7 +455,6 @@ fn test_cluster_tiles_separates_dissimilar_kinds() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
     ];
 
@@ -493,7 +486,6 @@ fn test_cluster_tiles_falls_back_when_bounding_boxes_missing() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -514,7 +506,6 @@ fn test_cluster_tiles_falls_back_when_bounding_boxes_missing() {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         },
     ];
 
@@ -627,7 +618,6 @@ fn test_cluster_tiles_is_deterministic() {
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             },
             ExtractedImage {
                 data: bytes::Bytes::new(),
@@ -648,7 +638,6 @@ fn test_cluster_tiles_is_deterministic() {
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             },
         ]
     };
@@ -708,7 +697,6 @@ fn test_cluster_tiles_isolates_clusters_per_page() {
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             });
         }
     }

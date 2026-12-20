@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from llama_index.core.readers.base import BasePydanticReader
 from llama_index.readers.xberg import XbergReader
+from xberg import Table, table_to_markdown
 from llama_index.readers.xberg._utils import build_metadata, generate_doc_id
 
 from tests.conftest import (
@@ -49,11 +50,11 @@ def test_to_dict_without_config() -> None:
 
 
 def test_to_dict_with_config() -> None:
-    reader = XbergReader(extraction_config={"output_format": "markdown", "force_ocr": True})
+    reader = XbergReader(extraction_config={"output_format": "markdown", "ocr_mode": {"mode": "force"}})
     d = reader.to_dict()
     assert isinstance(d["extraction_config"], dict)
     assert d["extraction_config"]["output_format"] == "markdown"
-    assert d["extraction_config"]["force_ocr"] is True
+    assert d["extraction_config"]["ocr_mode"] == {"mode": "force"}
 
 
 def test_from_dict_round_trip() -> None:
@@ -67,8 +68,8 @@ def test_from_dict_round_trip() -> None:
 
 
 def test_accepts_dict_as_extraction_config() -> None:
-    reader = XbergReader(extraction_config={"output_format": "markdown", "force_ocr": True})
-    assert reader.extraction_config == {"output_format": "markdown", "force_ocr": True}
+    reader = XbergReader(extraction_config={"output_format": "markdown", "ocr_mode": {"mode": "force"}})
+    assert reader.extraction_config == {"output_format": "markdown", "ocr_mode": {"mode": "force"}}
 
 
 def test_rejects_invalid_extraction_config() -> None:
@@ -533,7 +534,7 @@ def test_images_base64_encoded(mock_extract: AsyncMock) -> None:
 
 @patch("llama_index.readers.xberg.base.extract", new_callable=AsyncMock)
 def test_table_appended_when_not_inlined(mock_extract: AsyncMock) -> None:
-    table = SimpleNamespace(markdown="| A | B |\n|---|---|\n| 1 | 2 |")
+    table = Table(cells=[["A", "B"], ["1", "2"]], page_number=1)
     mock_extract.return_value = make_result([make_document(content="Main text", tables=[table])])
     text = XbergReader().load_data(Path("/tmp/test.pdf"))[0].text
     assert "| A | B |" in text
@@ -542,8 +543,8 @@ def test_table_appended_when_not_inlined(mock_extract: AsyncMock) -> None:
 
 @patch("llama_index.readers.xberg.base.extract", new_callable=AsyncMock)
 def test_table_not_duplicated_when_inlined(mock_extract: AsyncMock) -> None:
-    table_md = "| A | B |\n|---|---|\n| 1 | 2 |"
-    table = SimpleNamespace(markdown=table_md)
+    table = Table(cells=[["A", "B"], ["1", "2"]], page_number=1)
+    table_md = table_to_markdown(table)
     document = make_document(content=f"Text before\n\n{table_md}\n\nText after", tables=[table])
     mock_extract.return_value = make_result([document])
     assert XbergReader().load_data(Path("/tmp/test.pdf"))[0].text.count("| A | B |") == 1

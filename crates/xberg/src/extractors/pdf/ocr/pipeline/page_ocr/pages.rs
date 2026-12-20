@@ -93,10 +93,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             mut preprocessing_render_dpi,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -154,6 +150,8 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -307,7 +305,7 @@ impl PageOcrContext<'_> {
                 &ocr_result,
                 (encoded_batch[offset].2, encoded_batch[offset].3),
                 &base_ocr_config.effective_thresholds(),
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
             )
         {
             return Err(sparse_glyph_read::declined());
@@ -396,15 +394,6 @@ impl PageOcrContext<'_> {
         }
 
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        if force_khmer_retry
-            && let Some(serde_json::Value::String(text)) = ocr_result
-                .metadata
-                .additional
-                .remove(crate::ocr::processor::script_retry::KHMER_SUPPLEMENT_KEY)
-        {
-            forced_khmer_supplements.insert(page_idx, text);
-        }
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         if can_retry_orientation && reads.upright_correction[offset].0 == 0 {
             let coverage_layer = page_ocr_hints
                 .as_ref()
@@ -475,7 +464,6 @@ impl PageOcrContext<'_> {
         if reads.upright_correction[offset].0 == 0
             && !tall_source_used
             && !pages_with_recovered_xobject_payload[page_idx]
-            && !forced_khmer_supplements.contains_key(&page_idx)
             && !has_layout_detections
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
             && let Some(pdf) = detached_page
@@ -515,12 +503,11 @@ impl PageOcrContext<'_> {
                 max_working_bytes: super::hidden_layer::preview_byte_limit(config),
                 cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
             };
-            let additions = if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            let additions = if !config.requests_scanned_pages()
                 && config
                     .pdf_options
                     .as_ref()
                     .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
-                && !forced_khmer_supplements.contains_key(&page_idx)
                 && super::layer_token_recovery::is_english_read(&ocr_result)
             {
                 super::layer_token_recovery::plan_minority_khmer(pdf, document_page_idx, &ocr_result, &limits)
@@ -578,6 +565,10 @@ impl PageOcrContext<'_> {
                 && !ocr_result.tables.is_empty()
                 && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata)
                     .is_some_and(|angle| angle != 0);
+            half_turned_pages[page_idx] = super::half_turn::reads_turned(
+                correction_degrees,
+                super::document::resolved_ocr_correction_degrees(&ocr_result.metadata),
+            );
             undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height);
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             if let Some(scan) = stored_scan {
@@ -671,7 +662,7 @@ impl PageOcrContext<'_> {
             let frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                 PublicOcrOutputFrame::PdfPage {
                     raster: (width, height),
-                    points: page_dimensions_pt(pdf, page_idx),
+                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
                 }
             } else if xobject_document.is_some() {
                 // ~keep A detached stage has no PDF bytes/lazy render state, but its
@@ -684,7 +675,7 @@ impl PageOcrContext<'_> {
             } else if let Some(points) = layout_page_points {
                 PublicOcrOutputFrame::PdfPage {
                     raster: (width, height),
-                    points,
+                    page_box: PageBoxPt::from_size(points),
                 }
             } else {
                 PublicOcrOutputFrame::ImagePixels
@@ -745,11 +736,13 @@ impl PageOcrContext<'_> {
             detached_mixed_frame::scale_tables_into_render(&mut backend_tables, processed, render);
         }
         #[cfg(feature = "pdf")]
-        if let Some((page_width_pt, page_height_pt)) = lazy_pdf_render_state
-            .as_ref()
-            .map(|(doc, _, _)| page_dimensions_pt(doc, page_idx))
-            .or(layout_page_points)
-        {
+        let table_page_box = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
+            Some(PageBoxPt::from_pdf(pdf, page_idx))
+        } else {
+            layout_page_points.map(PageBoxPt::from_size)
+        };
+        #[cfg(feature = "pdf")]
+        if let Some(page_box) = table_page_box {
             // ~keep A backend table's rect is in the pixel space the backend OCR'd, which
             // preprocessing may have resized away from the render raster -- Tesseract
             // normalizes to `target_dpi` by default. Passing the render dims here scaled
@@ -758,14 +751,7 @@ impl PageOcrContext<'_> {
             // (xberg-io/xberg#1813).
             let (table_px_width, table_px_height) =
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
-            rescale_ocr_bboxes_to_page_points(
-                None,
-                &mut backend_tables,
-                table_px_width,
-                table_px_height,
-                page_width_pt,
-                page_height_pt,
-            );
+            rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
         collected_tables.append(&mut backend_tables);
 
@@ -774,7 +760,6 @@ impl PageOcrContext<'_> {
             || !reads.paint_frames[offset]
             || tall_source_used
             || pages_with_recovered_xobject_payload[page_idx]
-            || forced_khmer_supplements.contains_key(&page_idx)
         {
             background_noise.remove(&page_idx);
         }
@@ -783,7 +768,6 @@ impl PageOcrContext<'_> {
         if reads.paint_frames[offset]
             && !tall_source_used
             && !pages_with_recovered_xobject_payload[page_idx]
-            && !forced_khmer_supplements.contains_key(&page_idx)
             && ocr_result.tables.is_empty()
             && let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref()
             && let Some(planned) = paint_work.probe_page(|work| {
@@ -1189,7 +1173,7 @@ impl PageOcrContext<'_> {
             let table_frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                 RecognizedTableFrame::PdfPage {
                     raster: (ocr_render_width, ocr_render_height),
-                    points: page_dimensions_pt(pdf, page_idx),
+                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
                 }
             } else if xobject_document.is_some() {
                 RecognizedTableFrame::DetachedPdfRaster {
@@ -1198,7 +1182,7 @@ impl PageOcrContext<'_> {
             } else if let Some(points) = layout_page_points {
                 RecognizedTableFrame::PdfPage {
                     raster: (ocr_render_width, ocr_render_height),
-                    points,
+                    page_box: PageBoxPt::from_size(points),
                 }
             } else {
                 RecognizedTableFrame::ImagePixels
@@ -1273,22 +1257,41 @@ impl PageOcrContext<'_> {
                     ordered_early = true;
                     Some(order)
                 };
-                let mut paragraphs = assemble_ocr_page_paragraphs(
-                    ocr_doc,
-                    ocr_layout_height,
-                    ocr_scaled_detection.as_ref(),
-                    points_per_pixel,
-                    page_rotation_degrees,
-                    #[cfg(all(
-                        feature = "ocr",
-                        feature = "layout-detection",
-                        feature = "tokio-runtime",
-                        not(target_arch = "wasm32")
-                    ))]
-                    Some(&mut order_lines),
-                    #[cfg(all(feature = "ocr", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
-                    None,
-                );
+                let mut assemble = |doc: &crate::types::internal::InternalDocument| {
+                    assemble_ocr_page_paragraphs(
+                        doc,
+                        ocr_layout_height,
+                        ocr_scaled_detection.as_ref(),
+                        points_per_pixel,
+                        page_rotation_degrees,
+                        #[cfg(all(
+                            feature = "ocr",
+                            feature = "layout-detection",
+                            feature = "tokio-runtime",
+                            not(target_arch = "wasm32")
+                        ))]
+                        Some(&mut order_lines),
+                        #[cfg(all(feature = "ocr", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+                        None,
+                    )
+                };
+                // Layout regions and column orders are placed in the page raster, so a page with
+                // either keeps it. ~keep
+                #[cfg(feature = "pdf")]
+                let turned_frame = (half_turned_pages[page_idx] && ocr_scaled_detection.is_none())
+                    .then_some((ocr_layout_width, ocr_layout_height));
+                #[cfg(all(
+                    feature = "pdf",
+                    feature = "ocr",
+                    feature = "layout-detection",
+                    feature = "tokio-runtime",
+                    not(target_arch = "wasm32")
+                ))]
+                let turned_frame = turned_frame.filter(|_| column_order.is_none());
+                #[cfg(feature = "pdf")]
+                let mut paragraphs = super::half_turn::paragraphs_read_upright(ocr_doc, turned_frame, assemble);
+                #[cfg(not(feature = "pdf"))]
+                let mut paragraphs = assemble(ocr_doc);
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -1537,10 +1540,6 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 tall_ordered_primary,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                forced_khmer_supplements,
                 preprocessing_render_dpi,
                 capture_rasters,
                 #[cfg(feature = "pdf")]
@@ -1598,6 +1597,8 @@ impl PageOcrContext<'_> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,
@@ -1709,8 +1710,17 @@ impl PageOcrContext<'_> {
             // `ocr_doc`'s bbox AND ocr_geometry are both still raw OCR raster pixels here
             // (same pure-OCR-route reasoning as `assemble_ocr_page_paragraphs` above).
             let font_size_scale = crate::pdf::structure::adapters::OcrFontSizeScale::uniform(points_per_pixel);
-            let mut paragraphs =
-                crate::pdf::structure::adapters::ocr_doc_to_paragraphs(ocr_doc, ocr_layout_height, font_size_scale);
+            let assemble = |doc: &crate::types::internal::InternalDocument| {
+                crate::pdf::structure::adapters::ocr_doc_to_paragraphs(doc, ocr_layout_height, font_size_scale)
+            };
+            #[cfg(feature = "pdf")]
+            let mut paragraphs = super::half_turn::paragraphs_read_upright(
+                ocr_doc,
+                half_turned_pages[page_idx].then_some(raster_px),
+                assemble,
+            );
+            #[cfg(not(feature = "pdf"))]
+            let mut paragraphs = assemble(ocr_doc);
             apply_ocr_layout_content_filter(&mut paragraphs, config);
             #[cfg(feature = "pdf")]
             {
@@ -1865,10 +1875,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            forced_khmer_supplements,
             preprocessing_render_dpi,
             capture_rasters,
             #[cfg(feature = "pdf")]
@@ -1926,6 +1932,8 @@ impl PageOcrContext<'_> {
             detached_page_scales,
             #[cfg(feature = "pdf")]
             paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            half_turned_pages,
             public_ocr_pages,
             ocr_page_heights,
             pages_text_claimed_by_tables,

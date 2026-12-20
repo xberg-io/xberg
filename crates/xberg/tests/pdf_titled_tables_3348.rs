@@ -35,7 +35,7 @@ fn extract(fixture: &[u8]) -> ExtractedDocument {
     let mut pdf = Vec::new();
     GzDecoder::new(fixture).read_to_end(&mut pdf).unwrap();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         ..Default::default()
@@ -70,7 +70,12 @@ fn stacked_titled_tables_split_into_four_tables() {
         document.content
     );
     for (table, (title, expected_rows)) in document.tables.iter().zip(titles.iter().zip(rows)) {
-        assert_eq!(table.cells.len(), expected_rows, "{title}: {}", table.markdown);
+        assert_eq!(
+            table.cells.len(),
+            expected_rows,
+            "{title}: {}",
+            xberg::table_to_markdown(table)
+        );
         let header = &table.cells[0];
         assert_eq!(column(header, 0), *title, "each table opens with its own title");
         assert!(
@@ -138,10 +143,10 @@ fn side_by_side_titled_tables_split_into_three_tables() {
         "Plan F 9743F",
     ];
     for (table, title) in document.tables.iter().zip(titles) {
-        assert_eq!(table.cells.len(), 11, "{title}: {}", table.markdown);
+        assert_eq!(table.cells.len(), 11, "{title}: {}", xberg::table_to_markdown(table));
         assert_eq!(column(&table.cells[0], 0), title);
         assert!(is_full_width_row(&table.cells[0]));
-        assert_eq!(table.cells[1], header, "{title}: {}", table.markdown);
+        assert_eq!(table.cells[1], header, "{title}: {}", xberg::table_to_markdown(table));
         assert_eq!(column(&table.cells[2], 0), "65");
         assert_eq!(column(&table.cells[2], 1), "Annual");
     }
@@ -162,7 +167,7 @@ fn a_spanning_row_inside_a_body_does_not_split_the_table() {
             document.content
         );
     };
-    assert_eq!(table.cells.len(), 7, "{}", table.markdown);
+    assert_eq!(table.cells.len(), 7, "{}", xberg::table_to_markdown(table));
     assert_eq!(column(&table.cells[0], 0), "Factor Schedule");
     assert_eq!(column(&table.cells[4], 0), "Subtotal");
     assert!(is_full_width_row(&table.cells[4]));
@@ -179,7 +184,7 @@ fn a_repeated_header_band_does_not_split_the_table() {
             document.content
         );
     };
-    assert_eq!(table.cells.len(), 7, "{}", table.markdown);
+    assert_eq!(table.cells.len(), 7, "{}", xberg::table_to_markdown(table));
     assert_eq!(column(&table.cells[0], 0), "Factor Schedule");
     assert_eq!(table.cells[1], ["Product", "One", "Two", "Three"]);
     assert_eq!(table.cells[4], ["Product", "One", "Two", "Three"]);

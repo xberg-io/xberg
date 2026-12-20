@@ -149,17 +149,18 @@ impl OrientationRetry {
         Ok(has_evidence)
     }
 
+    /// `configs` are the caller's OCR config and the one the primary read used.
     pub(super) async fn after_ocr(
         &self,
         backend: &Arc<dyn OcrBackend>,
         raster: Arc<Vec<u8>>,
-        config: &OcrConfig,
+        configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
         recovery: RecognitionRecovery,
     ) -> crate::Result<ExtractedDocument> {
         let mut result = self
-            .after_ocr_unscrubbed(backend, raster, config, original, cancel, recovery)
+            .after_ocr_unscrubbed(backend, raster, configs, original, cancel, recovery)
             .await?;
         result
             .metadata
@@ -176,16 +177,17 @@ impl OrientationRetry {
         &self,
         backend: &Arc<dyn OcrBackend>,
         raster: Arc<Vec<u8>>,
-        config: &OcrConfig,
+        configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
         recovery: RecognitionRecovery,
     ) -> crate::Result<ExtractedDocument> {
+        let config = configs.1;
         let original = original?;
         check_cancelled(cancel)?;
         if self.recognition_config.is_some() {
             let result = self
-                .after_recognition(backend, raster, config, original, cancel, recovery)
+                .after_recognition(backend, raster, configs, original, cancel, recovery)
                 .await?;
             check_cancelled(cancel)?;
             // ~keep The words captured for recognition give way to this read's own element
@@ -198,7 +200,7 @@ impl OrientationRetry {
         #[cfg(auto_rotate)]
         {
             let mut result = self
-                .after_implicit(backend, raster, config, original, cancel, false)
+                .after_implicit(backend, raster, configs, original, cancel, false)
                 .await?;
             check_cancelled(cancel)?;
             if config.element_config.is_none() {
@@ -222,11 +224,13 @@ impl OrientationRetry {
         cancel: Option<&CancellationToken>,
     ) -> crate::Result<ExtractedDocument> {
         check_cancelled(cancel)?;
+        // The mixed route's read config already names its segmentation, so no implicit-read retry
+        // is attributed to it. ~keep
         let result = self
             .after_recognition(
                 backend,
                 raster,
-                config,
+                (config, config),
                 original?,
                 cancel,
                 RecognitionRecovery::ProseOnly,
@@ -241,12 +245,12 @@ impl OrientationRetry {
         &self,
         backend: &Arc<dyn OcrBackend>,
         raster: Arc<Vec<u8>>,
-        config: &OcrConfig,
+        (caller_config, config): (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
         tables_only: bool,
     ) -> crate::Result<ExtractedDocument> {
-        let confidence = backend.confidence_semantics();
+        let confidence = backend.capabilities().confidence_semantics;
         let empty = original.content.trim().is_empty();
         if !original.tables.is_empty()
             || !original.formulas.is_empty()
@@ -269,20 +273,33 @@ impl OrientationRetry {
         }
 
         let (rotated_config, row_threshold) = implicit_config(config);
+        // The turned page is read as an upright primary read is: a sparse read that cut its lines
+        // apart is read again as one column. ~keep
+        let read = async {
+            match backend
+                .process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config)
+                .await
+            {
+                Ok(read) => {
+                    crate::extractors::image::retry_split_sparse_lines(
+                        backend,
+                        raster,
+                        (caller_config, &rotated_config),
+                        cancel,
+                        read,
+                    )
+                    .await
+                }
+                failed => failed,
+            }
+        };
         #[cfg(feature = "pdf")]
         let retry = {
             use crate::ocr::tesseract_backend::orientation_evidence::{CAPTURE, Capture};
-            CAPTURE
-                .scope(
-                    Capture::TwoTableCandidate,
-                    backend.process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config),
-                )
-                .await
+            CAPTURE.scope(Capture::TwoTableCandidate, read).await
         };
         #[cfg(not(feature = "pdf"))]
-        let retry = backend
-            .process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config)
-            .await;
+        let retry = read.await;
         check_cancelled(cancel)?;
         // A mixed page needs OSD for prose, but still uses the existing classifier table proof. ~keep
         if tables_only && retry.as_ref().is_ok_and(|candidate| candidate.tables.is_empty()) {
@@ -333,12 +350,13 @@ impl OrientationRetry {
         &self,
         backend: &Arc<dyn OcrBackend>,
         raster: Arc<Vec<u8>>,
-        config: &OcrConfig,
+        configs: (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
         recovery: RecognitionRecovery,
     ) -> crate::Result<ExtractedDocument> {
-        let confidence = backend.confidence_semantics();
+        let config = configs.1;
+        let confidence = backend.capabilities().confidence_semantics;
         if !recognition::plain_primary(&original)
             || !recognition::within_certificate_limits(&original)
             || !self.noise(&original, confidence).low_confidence
@@ -367,7 +385,7 @@ impl OrientationRetry {
                     .after_implicit(
                         backend,
                         raster,
-                        config,
+                        configs,
                         original,
                         cancel,
                         matches!(recovery, RecognitionRecovery::MixedPage { .. }),
@@ -470,7 +488,7 @@ impl OrientationRetry {
                 original,
                 candidate,
                 &self.thresholds,
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
                 config,
                 witness,
             )),
@@ -652,9 +670,10 @@ fn complete_table_text(
     matches: impl Fn(&[Vec<String>], &[OcrElement], BoundingBox, f64) -> bool,
 ) -> Option<String> {
     let (table, bbox, _) = single_table(result)?;
+    let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
-        || (table.markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
+        || (markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
     {
         return None;
     }
@@ -1037,15 +1056,12 @@ mod tests {
         assert!(retry.accepts(&candidate, confidence, 0.5));
 
         let mut markdown_table = candidate.clone();
-        markdown_table.tables[0].markdown =
-            "| Cash 100 | 31,290 |\n| --- | --- |\n| Rent 107 | 77,078 |\n| Fuel 114 | 71,433 |".into();
-        markdown_table.content = markdown_table.tables[0].markdown.clone();
+        markdown_table.content = crate::table_to_markdown(&markdown_table.tables[0]);
         assert!(retry.accepts(&markdown_table, confidence, 0.5));
 
         let mut substituted = markdown_table.clone();
         substituted.tables[0].cells[0][1] = "31,299".into();
-        substituted.tables[0].markdown = substituted.tables[0].markdown.replace("31,290", "31,299");
-        substituted.content = substituted.tables[0].markdown.clone();
+        substituted.content = crate::table_to_markdown(&substituted.tables[0]);
         assert!(
             !retry.accepts(&substituted, confidence, 0.5),
             "rendered markup cannot vouch for its own cells"
@@ -1201,8 +1217,11 @@ mod tests {
             true
         }
 
-        fn confidence_semantics(&self) -> ConfidenceSemantics {
-            ConfidenceSemantics::Legibility { scale_max: 100.0 }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                ..Default::default()
+            }
         }
 
         async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
@@ -1282,7 +1301,7 @@ mod tests {
             .after_ocr(
                 &backend,
                 Arc::new(png_with_one_red_corner()),
-                &ocr,
+                (&ocr, &ocr),
                 Ok(primary),
                 None,
                 RecognitionRecovery::Table,
@@ -1317,7 +1336,7 @@ mod tests {
             .after_ocr(
                 &backend,
                 Arc::new(png_with_one_red_corner()),
-                &ocr,
+                (&ocr, &ocr),
                 Ok(inverted_primary()),
                 None,
                 RecognitionRecovery::Table,
@@ -1395,7 +1414,7 @@ mod tests {
                 .after_ocr(
                     &backend,
                     Arc::new(png_with_one_red_corner()),
-                    read_config,
+                    (read_config, read_config),
                     Ok(inverted_primary()),
                     None,
                     RecognitionRecovery::Table,

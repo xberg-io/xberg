@@ -281,16 +281,17 @@ interface ExtractedDocument {
 ```typescript
 interface Table {
   cells: string[][]; // 2D array (rows × columns)
-  markdown: string;
   pageNumber: number; // 1-indexed
 }
 ```
 
 ```typescript
+import { tableToMarkdown } from "@xberg-io/xberg";
+
 const output = await extract({ kind: "uri", uri: "document.pdf" });
 output.results[0].tables?.forEach((table) => {
   console.log(`Table with ${table.cells?.length ?? 0} rows`);
-  console.log(table.markdown);
+  console.log(tableToMarkdown(table));
 });
 ```
 
@@ -475,4 +476,4 @@ console.log(listSupportedFormats());
 
 ## Supported Document Formats
 
-Xberg supports 112 formats across 146 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.
+Xberg supports 115 formats across 150 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.

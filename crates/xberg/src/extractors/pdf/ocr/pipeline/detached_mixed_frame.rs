@@ -290,6 +290,7 @@ mod tests {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(supports(&config, Some(1)));
@@ -306,6 +307,7 @@ mod tests {
     fn default_plain_detached_mixed_read_also_owns_its_frames() {
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(!config.include_document_structure);
@@ -327,6 +329,7 @@ mod tests {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(supports(&config, Some(1)));
@@ -351,6 +354,7 @@ mod tests {
         let config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             images: Some(Default::default()),
             ..Default::default()
         };

@@ -178,8 +178,7 @@ pub(super) fn strip_page(page: &mut PageContent) -> usize {
         }
     }
     for table in &mut page.tables {
-        if table.markdown.contains(is_lost_glyph)
-            || table.cells.iter().flatten().any(|c| c.contains(is_lost_glyph))
+        if table.cells.iter().flatten().any(|c| c.contains(is_lost_glyph))
             || table.columns.iter().flatten().any(|c| c.contains(is_lost_glyph))
         {
             removed += strip_table(std::sync::Arc::make_mut(table));
@@ -188,10 +187,9 @@ pub(super) fn strip_page(page: &mut PageContent) -> usize {
     removed
 }
 
-/// Remove every marker from the cells and the Markdown of a table.
+/// Remove every marker from the cells of a table.
 pub(super) fn strip_table(table: &mut Table) -> usize {
-    let mut removed = table.markdown.matches(is_lost_glyph).count();
-    table.markdown = without_markers(&table.markdown);
+    let mut removed = 0;
     for cell in table
         .cells
         .iter_mut()
@@ -398,19 +396,18 @@ mod tests {
     }
 
     #[test]
-    fn strip_table_cleans_cells_and_markdown() {
+    fn strip_table_cleans_cells_and_columns() {
         let mut table = Table {
             cells: vec![vec![format!("a{MARK}"), "b".to_string()]],
-            markdown: format!("| a{MARK} | b |"),
             columns: Some(vec![format!("a{MARK}"), "b".into()]),
             page_number: 1,
             bounding_box: None,
             ..Table::default()
         };
 
-        assert_eq!(strip_table(&mut table), 3);
+        assert_eq!(strip_table(&mut table), 2);
         assert_eq!(table.cells[0][0], "a");
-        assert_eq!(table.markdown, "| a | b |");
+        assert_eq!(crate::table_to_markdown(&table), "| a | b |\n| --- | --- |\n");
         assert_eq!(table.columns.unwrap(), ["a", "b"]);
     }
 
@@ -422,7 +419,7 @@ mod tests {
             ..ExtractionConfig::default()
         };
         let switched_off = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..ExtractionConfig::default()
         };
 

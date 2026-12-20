@@ -78,7 +78,6 @@ fn fixture() -> (Vec<SegmentData>, TableSources, Table) {
     };
     let table = Table {
         cells: vec![vec!["0.6 0.4".into()]],
-        markdown: "|0.6 0.4|".into(),
         page_number: 1,
         bounding_box: Some(BoundingBox {
             x0: 440.0,
@@ -129,7 +128,6 @@ fn exact_native_cell_runs_own_right_members_without_borrowing_equal_left_tick() 
             &source,
             Table {
                 cells: source.cells.clone(),
-                markdown: source.markdown.clone(),
                 page_number: source.page,
                 bounding_box: Some(BoundingBox {
                     x0: 440.0,
@@ -220,7 +218,7 @@ fn changed_emitted_identity_cannot_authorize_source_removal() {
         match mutation {
             0 => table.page_number = 2,
             1 => table.cells[0][0] = "0.6".into(),
-            2 => table.markdown.clear(),
+            2 => table.has_header = false,
             _ => table.bounding_box.as_mut().unwrap().x0 += 1.0,
         }
         assert!(owned(segments, &source, table).is_empty());
@@ -284,9 +282,8 @@ fn source_limits_abstain_without_selecting_partial_proofs() {
 #[test]
 fn source_capture_refuses_unbounded_metadata_or_native_run_lists() {
     let (_, _, mut table) = fixture();
-    table.markdown = "x".repeat(MAX_TABLE_TEXT_BYTES + 1);
+    table.cells = vec![vec!["x".repeat(MAX_TABLE_TEXT_BYTES + 1)]];
     assert!(table_text_size(&table).is_none());
-    table.markdown.clear();
     table.cells = vec![vec![String::new(); MAX_TABLE_CELLS + 1]];
     assert!(table_text_size(&table).is_none());
     let mut native = NativeTable {
@@ -443,7 +440,6 @@ fn recovered_line_certifies_complete_split_words_and_rejects_changed_boundaries(
     let lines = recovered_cell_lines(&cell, text).expect("exact original words in the emitted line");
     let (_, mut source, mut table) = fixture();
     table.cells = vec![vec![text.into()]];
-    table.markdown = format!("| {text} |");
     table.bounding_box = Some(BoundingBox {
         x0: 10.,
         y0: 90.,
@@ -452,7 +448,7 @@ fn recovered_line_certifies_complete_split_words_and_rejects_changed_boundaries(
     });
     source.bbox = table_bounds(table.bounding_box).unwrap();
     source.cells = table.cells.clone();
-    source.markdown = table.markdown.clone();
+    source.markdown = crate::table_to_markdown(&table);
     source.members.clear();
     source.recovered_lines = lines;
     let exact = vec![glyph("T", 20., 100., 5.), glyph("echnology Limited", 25., 100., 75.)];
@@ -507,8 +503,9 @@ fn redistributed_spans_require_unique_complete_source_and_table_ownership() {
     assert!(projected(respaced, &[&source], std::slice::from_ref(&table)).is_empty());
 
     let (_, mut other, mut competing) = fixture();
-    competing.markdown.push(' ');
-    other.markdown.clone_from(&competing.markdown);
+    competing.cells[0][0].push(' ');
+    other.cells = competing.cells.clone();
+    other.markdown = crate::table_to_markdown(&competing);
     other.members.clear();
     other.redistributed.clone_from(&source.redistributed);
     assert!(projected(segments, &[&source, &other], &[table, competing]).is_empty());
@@ -525,8 +522,9 @@ fn ordinary_table_claims_conflict_with_redistribution_only_across_owners() {
     let group = vec![shared, other];
 
     let (_, mut redistributing, mut competing) = fixture();
-    competing.markdown.push(' ');
-    redistributing.markdown.clone_from(&competing.markdown);
+    competing.cells[0][0].push(' ');
+    redistributing.cells = competing.cells.clone();
+    redistributing.markdown = crate::table_to_markdown(&competing);
     redistributing.members.clear();
     redistributing.redistributed.push(group.clone());
     let projected = project(

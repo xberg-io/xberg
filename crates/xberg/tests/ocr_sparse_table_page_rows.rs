@@ -115,13 +115,11 @@ fn implicit_sparse_plain_page_uses_the_same_table_rows_as_the_document() {
 fn standalone_pipeline_keeps_table_bounds_in_recognition_pixels() {
     use xberg::core::config::{OcrPipelineConfig, OcrPipelineStage};
 
-    #[expect(deprecated, reason = "OcrPipelineStage still requires the legacy PaddleOCR field")]
     let stage = OcrPipelineStage {
         backend: "tesseract".into(),
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,

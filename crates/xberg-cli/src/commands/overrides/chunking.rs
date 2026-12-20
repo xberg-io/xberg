@@ -79,15 +79,15 @@ impl ExtractionOverrides {
             return;
         };
 
-        if let Some(max_characters) = self.chunk_size {
-            chunking.max_characters = max_characters;
+        if let Some(max_size) = self.chunk_size {
+            chunking.max_size = max_size;
         }
         if let Some(overlap) = self.chunk_overlap {
             chunking.overlap = overlap;
         }
 
-        if chunking.overlap >= chunking.max_characters {
-            chunking.overlap = chunking.max_characters / 4;
+        if chunking.overlap >= chunking.max_size {
+            chunking.overlap = chunking.max_size / 4;
         }
 
         #[cfg(feature = "chunking-tokenizers")]

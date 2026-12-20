@@ -25,7 +25,6 @@ function makeTable(overrides: Partial<Table> = {}): Table {
       ["A", "B"],
       ["1", "2"],
     ],
-    markdown: "| A | B |\n|---|---|\n| 1 | 2 |",
     pageNumber: 1,
     ...overrides,
   };
@@ -119,12 +118,12 @@ describe("assembleContent", () => {
   });
 
   it("should_append_table_markdown_unconditionally", () => {
-    const content = assembleContent("Text", [makeTable({ markdown: "| T1 |" }), makeTable({ markdown: "| T2 |" })]);
-    expect(content).toBe("Text\n\n| T1 |\n\n| T2 |");
+    const content = assembleContent("Text", [makeTable({ cells: [["T1"]] }), makeTable({ cells: [["T2"]] })]);
+    expect(content).toBe("Text\n\n| T1 |\n| --- |\n\n| T2 |\n| --- |");
   });
 
   it("should_ignore_tables_without_markdown", () => {
-    expect(assembleContent("Text", [makeTable({ markdown: "" })])).toBe("Text");
+    expect(assembleContent("Text", [makeTable({ cells: [] })])).toBe("Text");
   });
 });
 
@@ -171,7 +170,6 @@ describe("buildMetadata", () => {
             ["A", "B"],
             ["1", "2"],
           ],
-          markdown: "| A | B |",
           pageNumber: 1,
         }),
       ],
@@ -249,7 +247,14 @@ describe("documentToDocuments split precedence", () => {
   it("should_append_tables_to_whole_doc_content", () => {
     const doc = makeDoc({
       content: "Main text",
-      tables: [makeTable({ markdown: "| Col1 | Col2 |\n|---|---|\n| A | B |" })],
+      tables: [
+        makeTable({
+          cells: [
+            ["Col1", "Col2"],
+            ["A", "B"],
+          ],
+        }),
+      ],
     });
     const docs = documentToDocuments(doc, "doc.pdf", WHOLE_DOC);
     expect(docs[0].pageContent).toContain("Main text");
@@ -275,7 +280,7 @@ describe("per-page metadata", () => {
 
   it("should_append_page_tables_to_page_content", () => {
     const doc = makeDoc({
-      pages: [makePage(1, "Text", { tables: [makeTable({ markdown: "| X |\n|---|\n| Y |" })], isBlank: false })],
+      pages: [makePage(1, "Text", { tables: [makeTable({ cells: [["X"], ["Y"]] })], isBlank: false })],
       counts: { pages: 1, tables: 0, images: 0 },
     });
 

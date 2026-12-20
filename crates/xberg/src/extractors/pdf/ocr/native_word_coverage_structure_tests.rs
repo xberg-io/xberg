@@ -5,7 +5,6 @@ fn operand_table_page() -> InternalDocument {
     let mut doc = super::super::document::flat_ocr_page_document("Instruction Encoding");
     let index = doc.push_table(crate::types::Table {
         cells: vec![vec!["Operand".into(), "1".into()]],
-        markdown: "| Operand | 1 |".into(),
         page_number: 1,
         ..Default::default()
     });
@@ -39,7 +38,6 @@ fn certified_read_may_retain_native_words_omitted_by_table_structure() {
     ));
     doc.elements.clear();
     doc.tables[0].cells = vec![vec![String::new()]];
-    doc.tables[0].markdown = "| |".into();
     assert!(!uses_only_certified_tesseract_text_and_tables(&doc, CERTIFIED_READ));
 }
 
@@ -142,7 +140,6 @@ mod type0_structure {
     fn with_table(mut doc: InternalDocument) -> InternalDocument {
         let table_index = doc.push_table(crate::types::Table {
             cells: vec![vec!["Crates".into(), "42".into()]],
-            markdown: "| Crates | 42 |".into(),
             page_number: PAGE,
             ..Default::default()
         });
@@ -183,14 +180,6 @@ mod type0_structure {
     }
 
     #[test]
-    fn an_ocr_table_without_markdown_still_prevents_native_replacement() {
-        let mut doc = with_table(text_page());
-        doc.tables[0].markdown.clear();
-        assert!(!structured(&doc));
-        assert!(!loss_page_yields(&doc, &[PAGE]));
-    }
-
-    #[test]
     fn single_page_type0_keeps_cell_only_tables_absent_from_the_structure() {
         let doc = with_list(text_page());
         let read = "The orchard harvest includes apples Crates";
@@ -200,7 +189,6 @@ mod type0_structure {
             ..Default::default()
         };
         assert!(doc.tables.is_empty());
-        assert!(sidecar.markdown.is_empty());
         assert!(!super::super::super::document::plain_ocr_page_can_yield_to_native(
             &doc, read
         ));

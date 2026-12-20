@@ -1,5 +1,5 @@
 ---
-description: Extract text, tables, metadata, and images from 112 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
+description: Extract text, tables, metadata, and images from 115 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
 license: MIT
 metadata:
     author: xberg-io
@@ -10,14 +10,14 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:c094e11eb108f8f9a1e202ca44c19a73d1e9d5bbec9b2c2faec57778e67d2055
-Source-Hash: blake3:b425257798c91c1bd373e80d75d0152c8ec86f08319ad92e5a8515a09f4d5cba
+Content-Hash: blake3:2a350670878a2dd70c2f478e0ce68e3b8707e2ee222a6e5b3278b03345ecbf58
+Source-Hash: blake3:84c24d8a08bb7a8e02ac8eb41caff3aa7b2f2a2f46e129d5cf28752251b97b22
 Schema-Version: v1
 -->
 
 # Xberg Document Extraction
 
-Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 112 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
+Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 115 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
 
 Use this skill when writing code that:
 
@@ -299,7 +299,7 @@ config = ExtractionConfig(force_ocr=True)  # OCR even if text is extractable
 | Text content | `content`              | `content`             | `content`               | Extracted text (str/String)                   |
 | MIME type    | `mime_type`            | `mimeType`            | `mime_type`             | Input document MIME type                      |
 | Metadata     | `metadata`             | `metadata`            | `metadata`              | Document metadata (flat mapping)              |
-| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells + markdown        |
+| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells (render with `table_to_markdown`)        |
 | Languages    | `detected_languages`   | `detectedLanguages`   | `detected_languages`    | Detected languages (if enabled)               |
 | Chunks       | `chunks`               | `chunks`              | `chunks`                | Text chunks (if chunking enabled)             |
 | Images       | `images`               | `images`             | `images`                | Extracted images (if enabled)                 |

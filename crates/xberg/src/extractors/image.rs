@@ -640,7 +640,6 @@ fn push_cached_layout_region(
         builder.push_table(
             crate::types::Table {
                 cells: recognized.cells.clone(),
-                markdown: recognized.markdown.clone(),
                 page_number: 1,
                 bounding_box: Some(crate::types::BoundingBox {
                     x0: recognized.detection_bbox.x1 as f64,
@@ -879,14 +878,16 @@ fn assemble_cached_layout_elements(
 fn cached_document_has_structure(document: &InternalDocument) -> bool {
     use crate::types::internal::ElementKind;
 
-    document.tables.iter().any(|table| {
-        !table.markdown.trim().is_empty() || table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
-    }) || document.elements.iter().any(|element| {
-        matches!(
-            element.kind,
-            ElementKind::Heading { .. } | ElementKind::Code | ElementKind::Formula | ElementKind::ListItem { .. }
-        )
-    })
+    document
+        .tables
+        .iter()
+        .any(|table| !crate::table_to_markdown(table).trim().is_empty())
+        || document.elements.iter().any(|element| {
+            matches!(
+                element.kind,
+                ElementKind::Heading { .. } | ElementKind::Code | ElementKind::Formula | ElementKind::ListItem { .. }
+            )
+        })
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -2138,7 +2139,7 @@ fn update_recovery_tables(
     }
     let mut updated = false;
     for table in tables {
-        let markdown_contained_source = !token_occurrences(&table.markdown, source).is_empty();
+        let markdown_contained_source = !token_occurrences(&crate::table_to_markdown(table), source).is_empty();
         let mut table_updated = false;
         for row in &mut table.cells {
             for cell in row {
@@ -2154,7 +2155,6 @@ fn update_recovery_tables(
             return Err(());
         }
         if table_updated {
-            table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
             updated = true;
         }
     }
@@ -3245,7 +3245,7 @@ fn ocr_backend_emits_structured_markdown(config: &ExtractionConfig) -> bool {
     let registry = registry.read();
     registry
         .get(&ocr.backend)
-        .map(|b| b.emits_structured_markdown())
+        .map(|b| b.capabilities().emits_structured_markdown)
         .unwrap_or(false)
 }
 
@@ -3345,9 +3345,6 @@ fn apply_numeric_repair_to_standalone_image_ocr(
                     *cell = repaired;
                 }
             }
-        }
-        if let std::borrow::Cow::Owned(repaired) = repair_ocr_numeric_tokens(&table.markdown) {
-            table.markdown = repaired;
         }
     }
 }
@@ -3913,7 +3910,7 @@ impl ImageExtractor {
             #[cfg(all(paddle_ocr, not(target_arch = "wasm32")))]
             let backend = paddle_read.as_ref().unwrap_or(&backend);
             crate::extractors::pdf::ocr::page_ocr_confidence(
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
                 crate::extractors::pdf::ocr::mean_text_conf_of(&ocr_metadata.additional),
                 crate::extractors::pdf::ocr::word_count_of(&ocr_metadata.additional).unwrap_or(0),
                 backend.name(),
@@ -4658,7 +4655,7 @@ fn metadata_for_ocr_route(
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-    if !config.disable_ocr
+    if !config.ocr_mode.is_disabled()
         && config.ocr.as_ref().is_some_and(|ocr| {
             (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
                 && ocr.effective_pipeline().is_some()
@@ -5072,7 +5069,6 @@ impl InternalDocumentExtractor for ImageExtractor {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
 
         #[cfg(feature = "ocr")]
@@ -5354,7 +5350,7 @@ mod tests {
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             security_limits: Some(crate::extractors::security::SecurityLimits {
                 max_content_size: 1024,
                 ..Default::default()
@@ -5635,7 +5631,6 @@ mod tests {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -5764,9 +5759,8 @@ mod tests {
             let config = ExtractionConfig {
                 images: Some(images_config_targeting(300)),
                 ocr: Some(crate::core::config::OcrConfig::default()),
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
-                disable_ocr: false,
                 ..Default::default()
             };
 
@@ -6373,7 +6367,6 @@ mod tests {
                 vec![label.to_string(), "1".to_string()],
                 vec!["Widget".to_string(), "2".to_string()],
             ],
-            markdown: format!("| {label} | 1 |\n| --- | --- |\n| Widget | 2 |"),
             bounding_box: bbox,
             ..Default::default()
         }
@@ -6937,7 +6930,6 @@ mod tests {
                 }]),
                 tables: vec![crate::types::Table {
                     cells: vec![vec!["(2-17),".to_string()]],
-                    markdown: "| (2-17), |".to_string(),
                     columns: Some(vec!["(2-17),".to_string()]),
                     ..Default::default()
                 }],
@@ -6972,7 +6964,7 @@ mod tests {
             assert_eq!(selected.ocr_elements.as_ref().unwrap()[0].text, "(A-17),");
             assert_eq!(selected.tables[0].cells[0][0], "(A-17),");
             assert_eq!(selected.tables[0].columns.as_ref().unwrap()[0], "(A-17),");
-            assert!(selected.tables[0].markdown.contains("(A-17),"));
+            assert!(crate::table_to_markdown(&selected.tables[0]).contains("(A-17),"));
             let internal = selected.ocr_internal_document.as_ref().unwrap();
             assert_eq!(internal.elements[0].text, "code (A-17),");
             assert_eq!(internal.tables[0].cells[0][0], "(A-17),");
@@ -7728,7 +7720,7 @@ mod tests {
                 .expect("required scanned Arabic PDF fixture is missing");
             let languages = vec!["ara".to_string(), "eng".to_string()];
             let config = crate::core::config::ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
                 ocr: Some(crate::core::config::OcrConfig {
                     language: languages.clone(),
@@ -7850,7 +7842,7 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("failed to encode test PNG");
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
 
@@ -8671,7 +8663,7 @@ mod tests {
     #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             output_format: crate::core::config::OutputFormat::Markdown,
             images: Some(crate::core::config::ImageExtractionConfig {
                 extract_images: true,
@@ -8817,7 +8809,7 @@ mod tests {
 
         let tiff = build_multiframe_tiff(3);
         let mut config = tiff_image_extraction_config();
-        config.disable_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = Some(OcrConfig {
             backend: "empty-ocr-3669".to_string(),
             ..Default::default()

@@ -373,7 +373,7 @@ fn classify_code_chunk(node_types: &[String]) -> crate::types::extraction::Chunk
 /// disregards, restricted to those the caller set away from their default value.
 ///
 /// Tree-sitter code-aware chunking always bypasses the general-purpose splitter,
-/// so `max_characters`/`overlap`/`chunker_type`/`trim`
+/// so `max_size`/`overlap`/`chunker_type`/`trim`
 /// are *always* ignored in that path — but warning about that unconditionally
 /// would fire on every code-chunked document, including the common case where
 /// the caller never touched chunking config and is relying on defaults. That's
@@ -384,8 +384,8 @@ fn overridden_code_chunk_settings(config: &crate::core::config::ChunkingConfig) 
     let default = crate::core::config::ChunkingConfig::default();
     let mut overridden = Vec::new();
 
-    if config.max_characters != default.max_characters {
-        overridden.push("max_characters");
+    if config.max_size != default.max_size {
+        overridden.push("max_size");
     }
     if config.overlap != default.overlap {
         overridden.push("overlap");
@@ -659,7 +659,7 @@ fn execute_chunking_with_memo(
             let resolved_config = chunking_config.resolve_preset();
 
             // Tree-sitter code-aware chunking bypasses the general-purpose splitter
-            // entirely, so max_characters/overlap/chunker_type/trim are silently
+            // entirely, so max_size/overlap/chunker_type/trim are silently
             // ignored. Surface that (#260) — but
             // only when the caller actually moved one of those settings away from its
             // default; warning on every code-chunked document (the common case, where
@@ -747,11 +747,18 @@ fn execute_chunking_with_memo(
             effective_page_boundaries.map(|boundaries| clamp_boundaries_to_text(boundaries, chunk_input));
         let effective_page_boundaries = clamped_boundaries.as_deref();
 
+        // The pages of the heading source, to map plain-text chunk offsets into it (#4452).
+        let heading_source_boundaries: Option<Vec<PageBoundary>> = heading_source
+            .zip(result.pages.as_deref())
+            .map(|(source, pages)| clamp_boundaries_to_text(&recompute_boundaries_from_pages(source, pages), source))
+            .filter(|boundaries| !boundaries.is_empty());
+
         let chunked = crate::chunking::chunk_text_with_heading_source(
             chunk_input,
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            heading_source_boundaries.as_deref(),
             heading_scope(result),
             &|| time_limit_reached(config),
             memo,
@@ -1138,6 +1145,98 @@ mod tests {
         }
     }
 
+    /// Plain output chunked against a longer Markdown rendering: each chunk takes the heading of its
+    /// own page, although the rendering's offsets run ahead of the plain ones (#4452).
+    #[test]
+    fn plain_chunks_take_the_heading_of_their_page_in_a_longer_rendering() {
+        let words = |w: &str| format!("{w} one two three four five six seven eight nine ten.");
+        let bold = |w: &str| {
+            format!("**{w}** **one** **two** **three** **four** **five** **six** **seven** **eight** **nine** **ten**.")
+        };
+        let page = |title: &str, w: &str| format!("{title}\n\n{}\n\n{}", words(w), words(&format!("{w}2")));
+        let md_page = |title: &str, w: &str| format!("# {title}\n\n{}\n\n{}", bold(w), bold(&format!("{w}2")));
+        let (plain_a, plain_b) = (page("Alpha", "first"), page("Beta", "second"));
+        let markdown = format!("{}\n\n{}", md_page("Alpha", "first"), md_page("Beta", "second"));
+        let mut result = ExtractedDocument {
+            content: format!("{plain_a}\n\n{plain_b}"),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, plain_a), make_page(2, plain_b)]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 60,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let path_of = |needle: &str| {
+            let chunk = chunks
+                .iter()
+                .find(|chunk| chunk.content.contains(needle))
+                .unwrap_or_else(|| panic!("no chunk holds {needle:?}: {chunks:#?}"));
+            chunk
+                .metadata
+                .heading_context
+                .as_ref()
+                .map(|c| c.headings.iter().map(|h| h.text.clone()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert_eq!(path_of("first2"), ["Alpha"], "{chunks:#?}");
+        assert_eq!(path_of("second"), ["Beta"], "{chunks:#?}");
+        assert_eq!(path_of("second2"), ["Beta"], "{chunks:#?}");
+    }
+
+    /// A page without a heading of its own carries none from the page before, although that page's
+    /// heading lies in the rendering past where the plain text's second page starts (#4452).
+    #[test]
+    fn plain_chunks_scope_headings_by_the_pages_of_the_rendering() {
+        let filler = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda.";
+        let plain_one = format!("Intro\n\n{filler}\n\nLate heading\n\nclosing words of the first page.");
+        let plain_two = "Prose of the second page with no heading at all, only plain sentences.".to_string();
+        let bold = filler
+            .split(' ')
+            .map(|w| format!("**{w}**"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let markdown = format!(
+            "# Intro\n\n{bold}\n\n{bold}\n\n## Late heading\n\nclosing words of the first page.\n\n{plain_two}"
+        );
+        let mut result = ExtractedDocument {
+            content: format!("{plain_one}\n\n{plain_two}"),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, plain_one), make_page(2, plain_two)]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 40,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let second_page = chunks
+            .iter()
+            .find(|chunk| chunk.content.contains("Prose of"))
+            .expect("chunk");
+        assert_eq!(second_page.metadata.first_page, Some(2), "{chunks:#?}");
+        assert!(second_page.metadata.heading_context.is_none(), "{chunks:#?}");
+    }
+
     /// A page located by its plain text starts behind the `# ` of its rendered heading (#4359).
     /// Not a DOCX, so headings stop at the page and only that rule keeps this one.
     #[test]
@@ -1153,7 +1252,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1191,7 +1290,45 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 50,
+                max_size: 50,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let opening = chunks
+            .iter()
+            .find(|chunk| chunk.content.starts_with("## Organisation"))
+            .unwrap_or_else(|| panic!("a chunk must open at the second heading: {chunks:#?}"));
+        assert_eq!(opening.metadata.heading_path, ["Organisation"], "{chunks:#?}");
+    }
+
+    /// Only a DOCX keeps headings across pages; a non-DOCX result with format metadata still
+    /// scopes headings to each page (#4396).
+    #[test]
+    fn non_docx_format_metadata_keeps_page_heading_scope() {
+        let page_one = "General part\n\nThe supplier sends a weekly report.";
+        let page_two = "Organisation\n\nMeetings are held on Mondays.";
+        let mut result = ExtractedDocument {
+            content: format!("{page_one}\n\n{page_two}"),
+            formatted_content: Some(
+                "# General part\n\nThe supplier sends a weekly report.\n\n## Organisation\n\nMeetings are held on Mondays."
+                    .to_string(),
+            ),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())]),
+            ..Default::default()
+        };
+        result.metadata.format = Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata::default()));
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 50,
                 overlap: 0,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
                 ..Default::default()
@@ -1330,6 +1467,151 @@ mod tests {
         let last = boundaries.last().unwrap();
         assert_eq!(last.page_number, far);
         assert_ne!(&content[last.byte_start..last.byte_end], target);
+    }
+
+    /// The page search window is twice the unplaced plus current page length plus the slack:
+    /// a first line lying in the slack past the expected end is still anchored (#4408).
+    #[test]
+    fn locate_page_boundaries_searches_the_slack_past_the_window_end() {
+        let anchor = "Slack anchor line";
+        let page = format!("{anchor}\n\nbody that rendering changed");
+        let normalized_len = normalize_page_content(&page).len();
+        let window_end = normalized_len * 2;
+        let at = window_end + PAGE_SEARCH_SLACK / 2;
+        let content = format!("{}{anchor}", "x".repeat(at));
+
+        let located = locate_page_boundaries(&content, &[make_page(1, page)]);
+
+        assert_eq!(
+            located[0].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "a page in the slack must be anchored at its first line"
+        );
+    }
+
+    /// The current page's length enters the window doubled (#4408).
+    #[test]
+    fn locate_page_boundaries_doubles_the_page_length_in_the_search_window() {
+        let anchor = "Factor anchor";
+        let body = "b".repeat(2048);
+        let page = format!("{anchor}\n{body}");
+        let normalized_len = normalize_page_content(&page).len();
+        let at = normalized_len + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{}{anchor}", "x".repeat(at));
+
+        let located = locate_page_boundaries(&content, &[make_page(1, page)]);
+
+        assert_eq!(
+            located[0].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "a page between one and two lengths past the slack must be anchored"
+        );
+    }
+
+    /// The window is relative to the search cursor, not the start of the content (#4408).
+    #[test]
+    fn locate_page_boundaries_starts_the_window_at_the_search_offset() {
+        let anchor = "Offset anchor";
+        let page2 = format!("{anchor}\n{}", "b".repeat(2048));
+        let page2_len = normalize_page_content(&page2).len();
+        let at = page2_len * 2 + PAGE_SEARCH_SLACK + 1024;
+        let page1 = "p".repeat(4096);
+        let content = format!("{page1}{}{anchor}", "x".repeat(at - page1.len()));
+        let pages = vec![make_page(1, page1), make_page(2, page2)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[0].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert_eq!(
+            located[1].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "the window must start at the previous page's end"
+        );
+    }
+
+    /// A first-line anchor advances the cursor by one line, so the rest of the anchored page
+    /// stays unplaced and widens the next page's window (#4408).
+    #[test]
+    fn locate_page_boundaries_keeps_the_unplaced_rest_of_a_first_line_anchor() {
+        let first = "PageOneAnchor";
+        let page1 = format!("{first}\n{}", "b".repeat(4096));
+        let second = "PageTwoAnchor";
+        let page2 = format!("{second}\nz");
+        let page2_len = normalize_page_content(&page2).len();
+        let unplaced_zero_window_end = first.len() + page2_len * 2;
+        let at = unplaced_zero_window_end + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{first}{}{second}", "x".repeat(at - first.len()));
+        let pages = vec![make_page(1, page1), make_page(2, page2)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[0].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert_eq!(
+            located[1].as_ref().map(|boundary| boundary.byte_start),
+            Some(at),
+            "the anchored page's unplaced remainder must widen the next window"
+        );
+    }
+
+    /// A whole-text retry runs only when the window was truncated; when the window already
+    /// covers the content it must not spend the retry budget (#4408).
+    #[test]
+    fn locate_page_boundaries_skips_retry_when_the_window_covers_the_content() {
+        let content_len = 96 * 1024;
+        let absent_len = 16 * 1024;
+        let mut pages: Vec<PageContent> = (0..4)
+            .map(|index| {
+                let filler = char::from(b'a' + index as u8).to_string();
+                make_page(index + 1, filler.repeat(absent_len))
+            })
+            .collect();
+        let present_len = 256;
+        let present = "Present page ".to_string() + &"p".repeat(present_len - "Present page ".len());
+        let far = "Far page ".to_string() + &"f".repeat(present_len - "Far page ".len());
+        let filler_len = content_len - present_len - far.len();
+        let content = format!("{present}{}{far}", "x".repeat(filler_len));
+        let far_start = content.len() - far.len();
+        pages.push(make_page(5, present));
+        pages.push(make_page(6, far));
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located.len(), 6);
+        assert!(located[..4].iter().all(Option::is_none), "{located:?}");
+        assert_eq!(
+            located[4].as_ref().map(|boundary| boundary.byte_start),
+            Some(0),
+            "the exact page resets the cursor"
+        );
+        assert_eq!(
+            located[5].as_ref().map(|boundary| boundary.byte_start),
+            Some(far_start),
+            "the retry budget must survive pages whose window already covered the content"
+        );
+    }
+
+    /// The search window covers a first-line repeat only while the preceding pages are
+    /// unplaced; an exact match resets that unplaced length to zero (#4408).
+    #[test]
+    fn locate_page_boundaries_resets_unplaced_after_an_exact_match() {
+        let page1 = "q".repeat(5000);
+        let present_len = 256;
+        let present = "Present page ".to_string() + &"p".repeat(present_len - "Present page ".len());
+        let anchor = "PageThreeAnchor";
+        let page3 = format!("{anchor}\n{}", "b".repeat(64));
+        let page3_len = normalize_page_content(&page3).len();
+        let correct_window_end = present.len() + page3_len * 2;
+        let at = correct_window_end + PAGE_SEARCH_SLACK + 1024;
+        let content = format!("{present}{}{anchor}", "x".repeat(at - present.len()));
+        let pages = vec![make_page(1, page1), make_page(2, present), make_page(3, page3)];
+
+        let located = locate_page_boundaries(&content, &pages);
+
+        assert_eq!(located[1].as_ref().map(|boundary| boundary.byte_start), Some(0));
+        assert!(
+            located[2].is_none(),
+            "the exact match must reset the unplaced length before the next window: {located:?}"
+        );
     }
 
     /// The window end can fall inside a multi-byte character.
@@ -1536,7 +1818,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1587,7 +1869,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1645,7 +1927,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Djot,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1755,7 +2037,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -1799,7 +2081,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Html,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1837,7 +2119,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Html,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1879,7 +2161,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Djot,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1916,7 +2198,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -1958,7 +2240,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2070,7 +2352,7 @@ mod tests {
         crate::core::config::ExtractionConfig {
             output_format,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -2184,7 +2466,7 @@ mod tests {
     fn semantic_chunker_fallback_pushes_processing_warning() {
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 500,
+                max_size: 500,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Semantic,
@@ -2219,7 +2501,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Markdown,
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 40,
+                max_size: 40,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -2266,7 +2548,7 @@ mod tests {
 
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 2000,
+                max_size: 2000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2311,7 +2593,7 @@ mod tests {
 
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2366,7 +2648,7 @@ mod tests {
     }
 
     /// Regression test for #260: tree-sitter code-aware chunking silently bypasses the
-    /// user's `max_characters`/`overlap`/`chunker_type`/`trim`
+    /// user's `max_size`/`overlap`/`chunker_type`/`trim`
     /// with no indication anything was overridden. When the caller has actually moved
     /// settings away from their defaults, the exact overridden names must be surfaced.
     #[cfg(feature = "tree-sitter")]
@@ -2374,7 +2656,7 @@ mod tests {
     fn code_chunking_override_pushes_processing_warning_naming_overridden_settings() {
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 20,
+                max_size: 20,
                 overlap: 5,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -2400,7 +2682,7 @@ mod tests {
         assert_eq!(warning.source, "chunking");
         assert_eq!(
             warning.message,
-            "max_characters/overlap were ignored: tree-sitter code intelligence produced \
+            "max_size/overlap were ignored: tree-sitter code intelligence produced \
              structural (function/class) chunks instead of honoring the configured chunker",
             "warning must name exactly the settings the caller overrode (trim=true and \
              chunker_type=Text are both defaults here, so must not be listed)"
@@ -2627,7 +2909,7 @@ mod tests {
         crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer { name, fail_on })).unwrap();
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 60,
+                max_size: 60,
                 overlap: 0,
                 chunker_type,
                 sizing: crate::core::config::ChunkSizing::Tokenizer {
@@ -2742,7 +3024,7 @@ mod tests {
             .unwrap();
         let config = crate::core::config::ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 60,
+                max_size: 60,
                 overlap: 0,
                 sizing: crate::core::config::ChunkSizing::Tokenizer {
                     model: "switch-tokenizer".to_string(),

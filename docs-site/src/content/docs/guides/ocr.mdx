@@ -45,7 +45,7 @@ import { Content as Snip_go_config_ocr_dpi_config } from "../../../snippets/go/c
 import { Content as Snip_java_config_ocr_dpi_config } from "../../../snippets/java/config/ocr_dpi_config.md";
 import { Content as Snip_ruby_config_ocr_dpi_config } from "../../../snippets/ruby/config/ocr_dpi_config.md";
 
-Extract text from images and scanned PDFs. Xberg automatically determines when OCR is needed — images always require it, scanned PDFs trigger it per-page, and hybrid PDFs only OCR the pages that lack a text layer. Set `force_ocr=True` to OCR all pages regardless.
+Extract text from images and scanned PDFs. Xberg automatically determines when OCR is needed — images always require it, scanned PDFs trigger it per-page, and hybrid PDFs only OCR the pages that lack a text layer. Set `ocr_mode` to `force` to OCR all pages regardless.
 
 See the [OcrConfig reference](/reference/configuration/#ocrconfig) for all configuration options.
 
@@ -242,7 +242,7 @@ API.
 
 ### Verify Tesseract from your binding
 
-Run one OCR extraction to confirm that your binding finds Tesseract. `force_ocr` makes the pipeline run OCR even on a PDF that already has a text layer:
+Run one OCR extraction to confirm that your binding finds Tesseract. The `force` mode of `ocr_mode` makes the pipeline run OCR even on a PDF that already has a text layer:
 
 <Tabs syncKey="lang">
 <TabItem label="C">
@@ -574,15 +574,15 @@ Process PDFs with OCR even when they have a text layer:
 
 ### Disable OCR
 
-When `disable_ocr` is set, image files return empty content instead of raising `MissingDependencyError`:
+When `ocr_mode` is `disabled`, image files return empty content instead of raising `MissingDependencyError`:
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
 
-```python title="disable_ocr.py"
+```python title="ocr_mode_disabled.py"
 from xberg import ExtractInput, ExtractionConfig, extract
 
-config = ExtractionConfig(disable_ocr=True)
+config = ExtractionConfig(ocr_mode="disabled")
 output = await extract(ExtractInput(kind="uri", uri="scanned.png"), config=config)
 result = output.results[0]
 # result.content will be empty — OCR was skipped
@@ -591,12 +591,12 @@ result = output.results[0]
 </TabItem>
 <TabItem label="TypeScript">
 
-```typescript title="disable_ocr.ts"
+```typescript title="ocr_mode_disabled.ts"
 import { ExtractInputKind, extract } from '@xberg-io/xberg';
 
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'scanned.png' },
-  { disableOcr: true },
+  { ocrMode: { mode: 'disabled' } },
 );
 const result = output.results[0];
 // result.content will be empty — OCR was skipped
@@ -605,11 +605,11 @@ const result = output.results[0];
 </TabItem>
 <TabItem label="Rust">
 
-```rust title="disable_ocr.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig};
+```rust title="ocr_mode_disabled.rs"
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrMode};
 
 let config = ExtractionConfig {
-    disable_ocr: true,
+    ocr_mode: OcrMode::Disabled,
     ..Default::default()
 };
 let output = extract(ExtractInput::from_uri("scanned.png"), &config).await?;
@@ -741,7 +741,7 @@ from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 # Paired mode: per-region dispatch (default)
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         backend="candle-glm-ocr",
         language=["en"],
@@ -754,7 +754,7 @@ print(result.content)
 
 # Whole-page mode: single OCR pass over entire page
 config_whole = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         backend="candle-glm-ocr",
         language=["en"],
@@ -778,7 +778,7 @@ import { ExtractInputKind, extract } from '@xberg-io/xberg';
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'document.pdf' },
   {
-    forceOcr: true,
+    ocrMode: { mode: 'force' },
     ocr: {
       backend: 'candle-glm-ocr',
       language: ['en'],
@@ -793,7 +793,7 @@ console.log(result.content);
 const wholePageOutput = await extract(
   { kind: ExtractInputKind.Uri, uri: 'document.pdf' },
   {
-    forceOcr: true,
+    ocrMode: { mode: 'force' },
     ocr: {
       backend: 'candle-glm-ocr',
       language: ['en'],
@@ -808,12 +808,12 @@ const resultWholePage = wholePageOutput.results[0];
 <TabItem label="Rust">
 
 ```rust title="candle_glm_ocr.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 use serde_json::json;
 
 // Paired mode: per-region dispatch (default)
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "candle-glm-ocr".into(),
         language: vec!["en".to_string()],
@@ -828,7 +828,7 @@ println!("{}", result.content);
 
 // Whole-page mode
 let config_whole = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "candle-glm-ocr".into(),
         language: vec!["en".to_string()],
@@ -886,7 +886,7 @@ xberg = { version = "1", features = ["candle-deepseek-ocr"] }
 from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         backend="candle-deepseek-ocr",
         language=["en"],
@@ -907,7 +907,7 @@ import { ExtractInputKind, extract } from '@xberg-io/xberg';
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'document.pdf' },
   {
-    forceOcr: true,
+    ocrMode: { mode: 'force' },
     ocr: {
       backend: 'candle-deepseek-ocr',
       language: ['en'],
@@ -923,11 +923,11 @@ console.log(result.content);
 <TabItem label="Rust">
 
 ```rust title="candle_deepseek_ocr.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 use serde_json::json;
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "candle-deepseek-ocr".into(),
         language: vec!["en".to_string()],
@@ -989,7 +989,7 @@ xberg = { version = "1", features = ["candle-paddleocr-vl"] }
 from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         backend="candle-paddleocr-vl",
         language=["en"],
@@ -1010,7 +1010,7 @@ import { ExtractInputKind, extract } from '@xberg-io/xberg';
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'document.pdf' },
   {
-    forceOcr: true,
+    ocrMode: { mode: 'force' },
     ocr: {
       backend: 'candle-paddleocr-vl',
       language: ['en'],
@@ -1026,11 +1026,11 @@ console.log(result.content);
 <TabItem label="Rust">
 
 ```rust title="candle_paddleocr_vl.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 use serde_json::json;
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "candle-paddleocr-vl".into(),
         language: vec!["en".to_string()],
@@ -1076,10 +1076,10 @@ Use a vision-language model (e.g. GPT-4o, Claude) as the OCR backend — each pa
 <TabItem label="Rust">
 
 ```rust title="Rust"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, LlmConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, LlmConfig, OcrMode};
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "vlm".to_string(),
         vlm_config: Some(LlmConfig {
@@ -1105,7 +1105,7 @@ xberg extract scan.pdf --force-ocr true --vlm-model openai/gpt-4o-mini
 <TabItem label="TOML">
 
 ```toml title="xberg.toml"
-force_ocr = true
+ocr_mode = { mode = "force" }
 
 [ocr]
 backend = "vlm"
@@ -1183,15 +1183,15 @@ Beyond backend and DPI selection, `OcrConfig` and `ExtractionConfig` expose fine
 
 ### Force OCR on Specific Pages
 
-Set `force_ocr_pages` on `ExtractionConfig` to OCR only the listed pages (1-indexed). Unlisted pages use native text extraction. PDF only. Ignored when `force_ocr` is `true`; duplicates are deduplicated. Provide an `ocr` config for backend and language selection — defaults are used if absent.
+Set `ocr_mode` on `ExtractionConfig` to `force_pages` to OCR only the listed pages (1-indexed, page `0` is an error). Unlisted pages use native text extraction. PDF only. Duplicates are deduplicated. Provide an `ocr` config for backend and language selection — defaults are used if absent.
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
 
-```python title="force_ocr_pages.py"
-from xberg import ExtractInput, ExtractionConfig, extract
+```python title="ocr_mode_force_pages.py"
+from xberg import ExtractInput, ExtractionConfig, OcrMode, extract
 
-config = ExtractionConfig(force_ocr_pages=[1, 3, 5])
+config = ExtractionConfig(ocr_mode=OcrMode.force_pages([1, 3, 5]))
 output = await extract(ExtractInput(kind="uri", uri="document.pdf"), config=config)
 result = output.results[0]
 ```
@@ -1199,12 +1199,12 @@ result = output.results[0]
 </TabItem>
 <TabItem label="TypeScript">
 
-```typescript title="force_ocr_pages.ts"
+```typescript title="ocr_mode_force_pages.ts"
 import { ExtractInputKind, extract } from '@xberg-io/xberg';
 
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'document.pdf' },
-  { forceOcrPages: [1, 3, 5] },
+  { ocrMode: { mode: 'force_pages', pages: [1, 3, 5] } },
 );
 const result = output.results[0];
 ```
@@ -1212,11 +1212,11 @@ const result = output.results[0];
 </TabItem>
 <TabItem label="Rust">
 
-```rust title="force_ocr_pages.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig};
+```rust title="ocr_mode_force_pages.rs"
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrMode};
 
 let config = ExtractionConfig {
-    force_ocr_pages: Some(vec![1, 3, 5]),
+    ocr_mode: OcrMode::ForcePages { pages: vec![1, 3, 5] },
     ..Default::default()
 };
 let output = extract(ExtractInput::from_uri("document.pdf"), &config).await?;
@@ -1227,7 +1227,7 @@ let result = &output.results[0];
 <TabItem label="TOML">
 
 ```toml title="xberg.toml"
-force_ocr_pages = [1, 3, 5]
+ocr_mode = { mode = "force_pages", pages = [1, 3, 5] }
 ```
 
 </TabItem>
@@ -1244,7 +1244,7 @@ Set `auto_rotate` on `OcrConfig` to detect page orientation (0/90/180/270 degree
 from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(backend="tesseract", auto_rotate=True),
 )
 output = await extract(ExtractInput(kind="uri", uri="rotated_scan.pdf"), config=config)
@@ -1259,7 +1259,7 @@ import { ExtractInputKind, extract } from '@xberg-io/xberg';
 
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'rotated_scan.pdf' },
-  { forceOcr: true, ocr: { backend: 'tesseract', autoRotate: true } },
+  { ocrMode: { mode: 'force' }, ocr: { backend: 'tesseract', autoRotate: true } },
 );
 const result = output.results[0];
 ```
@@ -1268,10 +1268,10 @@ const result = output.results[0];
 <TabItem label="Rust">
 
 ```rust title="auto_rotate.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "tesseract".into(),
         auto_rotate: Some(true),
@@ -1405,7 +1405,7 @@ for page in output.results[0].pages:
     print(page.native_content)  # text layer of that page, or None
 ```
 
-`native_content` is set on a page only when OCR text replaced its `content`, and the text layer is not blank and differs from the OCR text. The rule is the same for every OCR route: `force_ocr`, `force_ocr_pages`, and the automatic routes. It is absent (`None` in Python, omitted in JSON) on every other page. `page.native_content or page.content` gives the text layer of a page that has one.
+`native_content` is set on a page only when OCR text replaced its `content`, and the text layer is not blank and differs from the OCR text. The rule is the same for every OCR route: the `force` and `force_pages` modes, and the automatic routes. It is absent (`None` in Python, omitted in JSON) on every other page. `page.native_content or page.content` gives the text layer of a page that has one.
 
 The setting is off by default, and the default output does not change. The `content` of the document and of each page stays OCR text.
 
@@ -1413,7 +1413,7 @@ The setting is off by default, and the default output does not change. The `cont
 
 PDFs with a font whose CID/glyph indices have no `ToUnicode` mapping (common with subset Identity-H fonts) often "extract" successfully but decode to garbage — Unicode Private Use Area (PUA) codepoints, replacement characters (U+FFFD), or non-whitespace control characters instead of legible text. Previously this garbage passed the native-text quality check and OCR never ran. Xberg now detects this case and routes the page to OCR automatically, the same as a scanned page (issue #1254).
 
-A page is treated as having an undecodable text layer, and routed to OCR under `OcrStrategy.Auto`, when:
+A page is treated as having an undecodable text layer, and routed to OCR under the `auto` mode, when:
 
 - it has at least `min_total_non_whitespace` (default `64`) non-whitespace characters — short snippets with a stray symbol don't trip this check, and
 - at least `min_undecodable_ratio` (default `0.5`) of those non-whitespace characters are undecodable (PUA, U+FFFD, or non-whitespace control characters).
@@ -1473,7 +1473,7 @@ This only covers glyph indices that decode into the PUA/replacement/control rang
 
 A `/ToUnicode` CMap (or other mapping tier) can resolve every glyph to *a* character, but consistently the WRONG one — a ROT-shifted mapping is the clearest example. The decoded text is structurally indistinguishable from real prose: normal alphanumeric ratio, normal word lengths, no fragmentation, and no undecodable (PUA/replacement/control) characters, so neither the character-shape checks above nor the undecodable-text-layer check can see the problem. Xberg detects this by checking whether the decoded text reads as any real, detectable language at all (issue #1696).
 
-A page is treated as language/dictionary-implausible, and routed to OCR under `OcrStrategy.Auto`, when:
+A page is treated as language/dictionary-implausible, and routed to OCR under the `auto` mode, when:
 
 - it has enough prose content to judge in the first place — pages that are mostly numeric tables, formulas, or code abstain rather than guess;
 - less than `min_reliable_language_chunk_ratio` (default `0.10`) of its prose chunks are classified as a reliable language; and
@@ -1530,7 +1530,7 @@ min_reliable_language_chunk_ratio = 0.2
 
 ### Multi-Backend Pipeline
 
-Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (highest first) with quality-based fallback. Each stage's output is scored; if it meets `pipeline_min_quality`, it is accepted, otherwise the next stage runs. Each stage (`OcrPipelineStage`) has a `backend` and `priority` (default `100`), plus optional `language`, `tesseract_config`, `paddle_ocr_config`, `vlm_config`, and `backend_options`.
+Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (highest first) with quality-based fallback. Each stage's output is scored; if it meets `pipeline_min_quality`, it is accepted, otherwise the next stage runs. Each stage (`OcrPipelineStage`) has a `backend` and `priority` (default `100`), plus optional `language`, `tesseract_config`, `paddle_ocr_settings`, `vlm_config`, and `backend_options`.
 
 When `pipeline` is set, the top-level `backend`, `vlm_fallback`, and `backend_options` are ignored — configure each stage directly instead.
 
@@ -1569,7 +1569,6 @@ let ocr = OcrConfig {
                 priority: 100,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 vlm_config: None,
                 backend_options: None,
             },
@@ -1578,7 +1577,6 @@ let ocr = OcrConfig {
                 priority: 50,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 vlm_config: None,
                 backend_options: None,
             },
@@ -1662,7 +1660,7 @@ model = "openai/gpt-4o-mini"
 </TabItem>
 </Tabs>
 
-With layout detection on, any `vlm_fallback` other than `disabled` also sends the picture, table and unclassified layout regions of a PDF page read from its text layer to `vlm_config`, with xberg's own region prompts. Setting `layout.vlm_regions` (`VlmRegionConfig`) replaces that selection: it sends table regions with the model's task prompt (`table_prompt`, default `Table Recognition:`), and picture regions with `figures = true` with xberg's figure prompt, whatever `vlm_fallback` says, and `vlm_fallback` then selects no region of its own, so unclassified regions are no longer sent. Either way, a document's region requests go as one batch with at most `vlm_config.max_concurrency` in flight, one at a time when it is unset. `disable_ocr = true` or `ocr.enabled = false` skips only page OCR, so these region reads, and the formula reads below, still follow their own settings.
+With layout detection on, any `vlm_fallback` other than `disabled` also sends the picture, table and unclassified layout regions of a PDF page read from its text layer to `vlm_config`, with xberg's own region prompts. Setting `layout.vlm_regions` (`VlmRegionConfig`) replaces that selection: it sends table regions with the model's task prompt (`table_prompt`, default `Table Recognition:`), and picture regions with `figures = true` with xberg's figure prompt, whatever `vlm_fallback` says, and `vlm_fallback` then selects no region of its own, so unclassified regions are no longer sent. Either way, a document's region requests go as one batch with at most `vlm_config.max_concurrency` in flight, one at a time when it is unset. The `disabled` mode of `ocr_mode` or `ocr.enabled = false` skips only page OCR, so these region reads, and the formula reads below, still follow their own settings.
 
 With `layout.formula_model = "vlm"`, layout-detected formula regions go to `vlm_config` too, as one batch per document with the model's formula task prompt (`layout.vlm_regions.formula_prompt`, default `Formula Recognition:`). With no `vlm_config`, `vlm` is no formula model: formula regions keep their text layer and a warning is logged. An answer is refused, and the text layer kept, when it was cut off at its token limit or when fewer than 30% of its letters and digits are found in the region's text layer; a text layer with no letters or digits is not checked. `formula_prompt` sits in `layout.vlm_regions`, where `tables` defaults to `true`: to read formulas only, set `tables = false` and leave `figures` off, or native table crops go to `vlm_config` as well.
 
@@ -1691,7 +1689,7 @@ from xberg import (
 )
 
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         element_config=OcrElementConfig(
             include_elements=True,
@@ -1715,7 +1713,7 @@ import { ExtractInputKind, OcrElementLevel, extract } from '@xberg-io/xberg';
 const output = await extract(
   { kind: ExtractInputKind.Uri, uri: 'scan.png' },
   {
-    forceOcr: true,
+    ocrMode: { mode: 'force' },
     ocr: {
       elementConfig: {
         includeElements: true,
@@ -1735,10 +1733,10 @@ for (const element of result.ocrElements ?? []) {
 <TabItem label="Rust">
 
 ```rust title="ocr_elements.rs"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrElementConfig, OcrElementLevel};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, OcrElementConfig, OcrElementLevel, OcrMode};
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         element_config: Some(OcrElementConfig {
             include_elements: true,
@@ -1927,7 +1925,7 @@ tesseract --list-langs
 - Increase DPI to 600 for better quality
 - Try a different backend — PaddleOCR often outperforms Tesseract on complex layouts
 - Specify the correct language code for your document
-- Use `force_ocr=True` if a PDF's embedded text layer is low quality
+- Set `ocr_mode` to `force` if a PDF's embedded text layer is low quality
 - For handwritten text or very poor scans, try the VLM backend with a vision-capable model (see [LLM Integration](/guides/llm-integration/#vlm-ocr))
 :::
 

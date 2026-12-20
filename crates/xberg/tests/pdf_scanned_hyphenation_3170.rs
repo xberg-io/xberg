@@ -33,7 +33,7 @@ fn scanned_lexical_wrap_keeps_hyphen_despite_closed_spelling() {
 
 fn scan_config(psm: Option<i32>) -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         output_format: OutputFormat::Plain,
         pages: Some(PageConfig {

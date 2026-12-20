@@ -588,8 +588,7 @@ fn layout_detected_table_surviving_dedup_gets_table_id_and_columns() {
 fn identical_markdown_tables_collapse_despite_missing_bbox() {
     use crate::core::config::layout::TableOverlapPreference;
     let native = vec![crate::types::Table {
-        cells: vec![vec!["a".into(), "b".into()]],
-        markdown: "| a | b |".to_string(),
+        cells: vec![vec!["| a | b |".into()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -810,7 +809,6 @@ fn sparse_currency_affix_columns_merge_into_financial_values() {
         ]);
     }
     let table = crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         page_number: 1,
         ..Default::default()
@@ -824,7 +822,7 @@ fn sparse_currency_affix_columns_merge_into_financial_values() {
         emitted[0].columns,
         Some(vec!["Security".into(), "Par (000)".into(), "Value".into()])
     );
-    assert!(emitted[0].markdown.starts_with("| Security | Par (000) | Value |"));
+    assert!(crate::table_to_markdown(&emitted[0]).starts_with("| Security | Par (000) | Value |"));
 }
 
 #[test]
@@ -843,7 +841,6 @@ fn wrapped_financial_rows_fold_into_value_bearing_records() {
         ]);
     }
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -865,8 +862,7 @@ fn wrapped_financial_rows_fold_into_value_bearing_records() {
         ]
     );
     assert!(
-        tables[0]
-            .markdown
+        crate::table_to_markdown(&tables[0])
             .contains("| Asset 7, Series Class A, variable rate maturing in 2035 | 8,000 | $ 8,500 |")
     );
 }
@@ -902,7 +898,6 @@ fn wrapped_financial_rows_preserve_interior_section_boundaries() {
         ]);
     }
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -954,7 +949,6 @@ fn wrapped_financial_rows_fold_without_a_section_label() {
         ]);
     }
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -994,7 +988,6 @@ fn wrapped_financial_row_folding_preserves_tokens_and_trailing_text() {
         .map(str::to_string)
         .collect::<Vec<_>>();
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -1039,12 +1032,10 @@ fn wrapped_financial_row_folding_requires_strict_financial_density() {
     let balanced = build_cells(["Security", "Par", "Value"], 7);
     let mut tables = vec![
         crate::types::Table {
-            markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&non_financial),
             cells: non_financial.clone(),
             ..Default::default()
         },
         crate::types::Table {
-            markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&balanced),
             cells: balanced.clone(),
             ..Default::default()
         },
@@ -1071,7 +1062,6 @@ fn named_or_non_currency_columns_are_not_collapsed() {
             ]);
         }
         crate::types::Table {
-            markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
             cells,
             ..Default::default()
         }
@@ -1103,7 +1093,6 @@ fn dense_currency_columns_are_not_collapsed() {
         ]);
     }
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -1121,7 +1110,6 @@ fn currency_marker_without_target_value_is_preserved() {
         cells.push(vec![format!("Asset {index}"), String::new(), format!("{index},000")]);
     }
     let mut tables = vec![crate::types::Table {
-        markdown: crate::extractors::frontmatter_utils::cells_to_markdown(&cells),
         cells,
         ..Default::default()
     }];
@@ -1142,7 +1130,8 @@ fn dedup_content_preference_keeps_larger_table() {
     deduplicate_overlapping_tables(&mut tables, 1, TableOverlapPreference::Content, &[]);
     assert_eq!(tables.len(), 1);
     assert_eq!(
-        tables[0].markdown, "bbbbbbbbbb",
+        table_label(&tables[0]),
+        "bbbbbbbbbb",
         "Content keeps the larger (layout) table"
     );
 }
@@ -1157,7 +1146,8 @@ fn dedup_native_preference_keeps_native_even_when_smaller() {
     deduplicate_overlapping_tables(&mut tables, 1, TableOverlapPreference::Native, &[]);
     assert_eq!(tables.len(), 1);
     assert_eq!(
-        tables[0].markdown, "a",
+        table_label(&tables[0]),
+        "a",
         "Native preference keeps native over a larger layout table"
     );
 }
@@ -1172,7 +1162,8 @@ fn dedup_layout_preference_keeps_layout_even_when_smaller() {
     deduplicate_overlapping_tables(&mut tables, 1, TableOverlapPreference::Layout, &[]);
     assert_eq!(tables.len(), 1);
     assert_eq!(
-        tables[0].markdown, "b",
+        table_label(&tables[0]),
+        "b",
         "Layout preference keeps layout over a larger native table"
     );
 }
@@ -1187,7 +1178,8 @@ fn dedup_native_preference_falls_back_to_content_for_same_origin() {
     deduplicate_overlapping_tables(&mut tables, 2, TableOverlapPreference::Native, &[]);
     assert_eq!(tables.len(), 1);
     assert_eq!(
-        tables[0].markdown, "bbbbbbbbbb",
+        table_label(&tables[0]),
+        "bbbbbbbbbb",
         "same-origin overlap falls back to content"
     );
 }

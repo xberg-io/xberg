@@ -52,12 +52,14 @@ impl OcrBackend for DocumentBackend {
     fn supports_language(&self, _language: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        true
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            document_processing: true,
+            confidence_semantics: xberg::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
-    fn confidence_semantics(&self) -> xberg::plugins::ConfidenceSemantics {
-        xberg::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
-    }
+
     async fn process_image(&self, _bytes: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         self.images.fetch_add(1, Ordering::Relaxed);
         Ok(recognized_document())

@@ -473,7 +473,7 @@ fn determine_ocr_status(result: &ExtractedDocument, config: &ExtractionConfig) -
     match &result.metadata.format {
         Some(FormatMetadata::Ocr(_)) => OcrStatus::Used,
         Some(FormatMetadata::Image(_)) => {
-            if config.ocr.is_some() || config.force_ocr {
+            if config.ocr.is_some() || config.ocr_mode.forces_all() {
                 OcrStatus::Used
             } else {
                 OcrStatus::NotUsed
@@ -529,7 +529,9 @@ impl NativeAdapter {
     /// Clone the adapter's base config and apply the per-fixture OCR overrides.
     fn extraction_config_for(&self, force_ocr: bool, ocr_language: Option<&str>) -> ExtractionConfig {
         let mut config = self.config.clone();
-        config.force_ocr |= force_ocr;
+        if force_ocr {
+            config.ocr_mode = xberg::OcrMode::Force;
+        }
         if let Some(language) = ocr_language {
             apply_ocr_language(config.ocr.get_or_insert_with(Default::default), language);
         }
@@ -906,7 +908,7 @@ impl FrameworkAdapter for NativeAdapter {
 /// batch `base` config.
 ///
 /// Semantics that keep the batch honest:
-/// - `force_ocr` is folded as `base.force_ocr || per_file` so a per-file `false`
+/// - `force_ocr` is folded as `base.ocr_mode.forces_all() || per_file` so a per-file `false`
 ///   never disables OCR the base forced on (mirrors the single-file `|=`).
 /// - a per-file language clones the base `OcrConfig` and overrides only the
 ///   (canonicalized) `language`, so backend/pipeline/cache survive — a Paddle/VLM
@@ -922,7 +924,7 @@ fn build_batch_input(
     let mut input = xberg::ExtractInput::from_uri(path.to_string_lossy());
     if force_ocr || ocr_language.is_some() {
         let mut file_config = xberg::FileExtractionConfig {
-            force_ocr: Some(base.force_ocr || force_ocr),
+            ocr_mode: (base.ocr_mode.forces_all() || force_ocr).then_some(xberg::OcrMode::Force),
             ..Default::default()
         };
         if let Some(language) = ocr_language {

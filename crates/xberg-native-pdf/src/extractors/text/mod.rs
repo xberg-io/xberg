@@ -2654,7 +2654,8 @@ pub struct TextExtractor<'doc> {
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
     pen_continuations: AHashSet<SpanKey>,
     /// The page-level spans drawn in render mode 3, the invisible text an OCR layer is drawn in. The
-    /// merge breaks words between such spans (see `merge_adjacent_spans`). Form XObject text is not
+    /// merge breaks words between such spans (see `merge_adjacent_spans`), and a layer that sizes its
+    /// words by their boxes is leveled per line first (`level_ocr_layer_rows`). Form XObject text is not
     /// noted, so a cached form replays the same merge as its first walk. Reset with
     /// `span_sequence_counter`. ~keep
     ocr_layer_spans: AHashSet<SpanKey>,
@@ -2930,6 +2931,7 @@ mod advance;
 mod clustering;
 mod font_provenance;
 mod marked_content;
+mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
 mod ordering_snap;

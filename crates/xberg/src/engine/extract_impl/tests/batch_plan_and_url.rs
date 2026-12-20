@@ -37,7 +37,7 @@ fn engine_batch_classifies_all_markdown_pdfs_for_single_layout_worker() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("document.pdf"); 4];
@@ -58,7 +58,7 @@ fn engine_batch_classifies_disabled_layout_as_none_when_ocr_is_disabled() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("document.pdf"); 4];
@@ -76,7 +76,7 @@ fn engine_batch_classifies_partial_input_layout_override_as_mixed() {
             max_concurrent_ocr: None,
         }),
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let layout_input = ExtractInput {
@@ -109,7 +109,6 @@ fn engine_batch_classifies_ocr_capable_layout_as_mixed() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
-        disable_ocr: false,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("image.png"); 4];
@@ -210,7 +209,7 @@ async fn url_markdown_page_runs_through_pipeline_and_preserves_source_mime() {
     .unwrap();
 
     assert_eq!(result.mime_type, "text/html");
-    assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
+    assert_eq!(result.metadata.output_format.as_deref(), Some("markdown"));
     assert_eq!(result.uris.as_ref().map(Vec::len), Some(1));
 }
 
@@ -328,7 +327,10 @@ async fn scrape_and_crawl_pages_pin_content_source_for_markdown_empty_markdown_a
             ..Default::default()
         });
         let expected = (expected_content.to_string(), "text/html".to_string(), links.clone());
-        let config = ExtractionConfig::default();
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        };
 
         let scrape = ScrapeResult {
             final_url: "https://example.com/".to_string(),

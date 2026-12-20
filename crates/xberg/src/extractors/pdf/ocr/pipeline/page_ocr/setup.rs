@@ -67,7 +67,9 @@ pub(super) async fn prepare<'a>(
         {
             page_ocr_hints
                 .as_ref()
-                .filter(|_| config.force_ocr && has_layout_detections && base_ocr_config.auto_rotate.is_none())
+                .filter(|_| {
+                    config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none()
+                })
                 .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
         }
         #[cfg(not(feature = "pdf"))]
@@ -143,15 +145,7 @@ pub(super) async fn prepare<'a>(
         not(target_arch = "wasm32")
     ))]
     let tall_ordered_primary = None;
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    let force_khmer_retry = content.is_some()
-        && detached_page.is_none()
-        && !has_layout_detections
-        && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
-        && forced_khmer_retry_allowed(config, base_ocr_config);
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    let forced_khmer_supplements = ahash::AHashMap::new();
-    let backend_confidence_semantics = backend.confidence_semantics();
+    let backend_confidence_semantics = backend.capabilities().confidence_semantics;
     // Owned up front: the per-page summaries below outlive the borrow-heavy OCR loop, and
     // the backend that actually produced a page is part of what `ocr_confidence` reports. ~keep
     let backend_name = backend.name().to_string();
@@ -162,13 +156,13 @@ pub(super) async fn prepare<'a>(
     // Only meaningful with the `pdf` feature: without it there is no `/Rotate` to correct for
     // (`page_rotation_degrees` is always `0` below), so nothing reads this in that build.
     #[cfg(feature = "pdf")]
-    let orientation_handling = backend.page_orientation_handling();
+    let orientation_handling = backend.capabilities().page_orientation_handling;
 
     let structured_ocr_config;
     let ocr_config = {
         let cfg = ensure_elements_enabled(base_ocr_config);
         #[cfg(all(feature = "ocr", feature = "layout-detection"))]
-        let cfg = if layout_detections.is_some() || backend.emits_structured_markdown() {
+        let cfg = if layout_detections.is_some() || backend.capabilities().emits_structured_markdown {
             inject_layout_config_to_backend(&cfg, config)
         } else {
             cfg
@@ -178,9 +172,9 @@ pub(super) async fn prepare<'a>(
     };
 
     #[cfg(not(feature = "layout-detection"))]
-    let supports_doc = backend.supports_document_processing();
+    let supports_doc = backend.capabilities().document_processing;
     #[cfg(feature = "layout-detection")]
-    let supports_doc = backend.supports_document_processing() && layout_detections.is_none();
+    let supports_doc = backend.capabilities().document_processing && layout_detections.is_none();
 
     #[cfg(feature = "pdf")]
     let page_margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
@@ -429,6 +423,8 @@ pub(super) async fn prepare<'a>(
         allow(unused_mut)
     )]
     let paragraph_rasters = vec![None; total_pages];
+    #[cfg(feature = "pdf")]
+    let half_turned_pages = vec![false; total_pages];
     let public_ocr_pages = ahash::AHashMap::new();
     // Written only by the two OCR-paragraph assembly blocks below (`layout-detection`
     // *with* `ocr`/`ocr-wasm`, or `not(layout-detection)`); still read unconditionally by
@@ -706,10 +702,6 @@ pub(super) async fn prepare<'a>(
             not(target_arch = "wasm32")
         ))]
         tall_ordered_primary,
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        force_khmer_retry,
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        forced_khmer_supplements,
         preprocessing_render_dpi,
         capture_rasters,
         #[cfg(feature = "pdf")]
@@ -767,6 +759,8 @@ pub(super) async fn prepare<'a>(
         detached_page_scales,
         #[cfg(feature = "pdf")]
         paragraph_rasters,
+        #[cfg(feature = "pdf")]
+        half_turned_pages,
         public_ocr_pages,
         ocr_page_heights,
         pages_text_claimed_by_tables,

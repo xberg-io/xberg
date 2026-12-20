@@ -4,7 +4,7 @@ use xberg::{ChunkingConfig, EmbeddingConfig, EmbeddingModelType, ExtractionConfi
 fn main() {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 1500,
+            max_size: 1500,
             overlap: 200,
             embedding: Some(EmbeddingConfig {
                 model: EmbeddingModelType::Preset {

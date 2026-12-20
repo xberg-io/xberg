@@ -8,6 +8,21 @@ use serial_test::serial;
 use std::borrow::Cow;
 
 #[cfg(feature = "summarization")]
+const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_PIPELINE_GLOBAL_REGISTRY_CHILD";
+
+#[cfg(feature = "summarization")]
+fn run_global_registry_child(child: &str) {
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    let qualified = format!("{module}::{child}");
+    crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
+}
+
+#[cfg(feature = "summarization")]
+fn in_global_registry_child() -> bool {
+    crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_some()
+}
+
+#[cfg(feature = "summarization")]
 struct SummarizationLifecycleTestProcessor {
     priority: i32,
     fail_initialize: bool,
@@ -123,46 +138,8 @@ fn summarization_test_config() -> ExtractionConfig {
 
 #[cfg(feature = "summarization")]
 fn restore_builtin_summarization() {
-    retry_while_registry_in_use(|| crate::plugins::unregister_post_processor("summarization"));
-    retry_while_registry_in_use(crate::plugins::processor::builtin::summarization::register);
-}
-
-/// Maximum attempts before a lifecycle mutation is treated as genuinely stuck.
-const REGISTRY_MUTATION_ATTEMPTS: usize = 100;
-
-/// Delay between attempts, long enough for a concurrent extraction to drop its snapshot lease.
-const REGISTRY_MUTATION_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
-
-/// Retry a post-processor lifecycle mutation while the registry reports it is in use.
-///
-/// `with_registration_update` refuses a mutation whenever a snapshot lease is live, and the
-/// documented contract (`initialization.rs`) is that this failure is *retryable* -- so
-/// `.unwrap()`ing it asserts an exclusivity this binary cannot provide. `#[serial]` only orders a
-/// test against the crate's other `#[serial]` tests, while dozens of non-serial tests here run
-/// real extractions and hold that lease. Honour the contract instead of racing it. ~keep
-fn retry_while_registry_in_use<T>(mut mutation: impl FnMut() -> crate::Result<T>) -> T {
-    for _ in 0..REGISTRY_MUTATION_ATTEMPTS {
-        match mutation() {
-            Ok(value) => return value,
-            Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
-                std::thread::sleep(REGISTRY_MUTATION_RETRY_DELAY);
-            }
-            Err(error) => panic!("post-processor lifecycle mutation failed: {error}"),
-        }
-    }
-    panic!("post-processor registry still in use by a concurrent extraction after retrying");
-}
-
-/// Run a lifecycle mutation whose *intended* outcome is an error, retrying only the busy-registry
-/// refusal so a concurrent extraction cannot satisfy an `is_err()` assertion for the wrong reason. ~keep
-#[cfg(feature = "summarization")]
-fn registry_mutation_outcome<T>(mut mutation: impl FnMut() -> crate::Result<T>) -> crate::Result<T> {
-    retry_while_registry_in_use(|| match mutation() {
-        Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
-            Err(crate::XbergError::Other(message))
-        }
-        outcome => Ok(outcome),
-    })
+    crate::plugins::unregister_post_processor("summarization").unwrap();
+    crate::plugins::processor::builtin::summarization::register().unwrap();
 }
 
 /// Build an `InternalDocument` with a single paragraph element for pipeline tests.
@@ -188,16 +165,6 @@ const QUALITY_VALIDATION_MARKER: &str = "quality_validation_test";
 const POSTPROCESSOR_VALIDATION_MARKER: &str = "postprocessor_validation_test";
 const ORDER_VALIDATION_MARKER: &str = "order_validation_test";
 
-/// Ensure the quality processor is registered and cache is fresh.
-#[cfg(feature = "quality")]
-fn ensure_quality_processor() {
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    let mut reg = registry.write();
-    let _ = reg.register(std::sync::Arc::new(crate::text::QualityProcessor));
-    drop(reg);
-    let _ = clear_processor_cache();
-}
-
 #[tokio::test]
 #[serial]
 async fn test_run_pipeline_basic() {
@@ -215,7 +182,7 @@ async fn test_run_pipeline_basic() {
     };
 
     let processed = run_pipeline(doc, &config).await.unwrap();
-    assert_eq!(processed.content, "test");
+    assert_eq!(processed.content, "test\n");
 }
 
 #[tokio::test]
@@ -454,23 +421,35 @@ fn schema_compliance_helper_scores_failure_strictly_below_otherwise_identical_su
 #[serial]
 #[cfg(feature = "quality")]
 async fn test_pipeline_with_quality_processing() {
-    ensure_quality_processor();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(std::sync::Arc::new(crate::text::QualityProcessor))
+        .unwrap();
     let doc = make_doc("This is a test document with some meaningful content.", "text/plain");
     let config = ExtractionConfig {
         enable_quality_processing: true,
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
     assert!(processed.quality_score.is_some());
 }
 
-#[tokio::test]
-#[serial]
+#[test]
 #[cfg(all(feature = "quality", feature = "summarization"))]
-async fn builtin_processors_recover_after_public_registry_clear() {
+fn builtin_processors_recover_after_public_registry_clear() {
+    run_global_registry_child("builtin_processors_recover_after_public_registry_clear_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by builtin_processors_recover_after_public_registry_clear"]
+#[cfg(all(feature = "quality", feature = "summarization"))]
+async fn builtin_processors_recover_after_public_registry_clear_child() {
+    if !in_global_registry_child() {
+        return;
+    }
     initialization::initialize_features();
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
+    crate::plugins::clear_post_processors().unwrap();
 
     let doc = make_doc(
         "The first paragraph explains the problem. The second paragraph provides enough text for a summary.",
@@ -486,7 +465,7 @@ async fn builtin_processors_recover_after_public_registry_clear() {
     assert!(processed.quality_score.is_some());
     assert!(processed.summary.is_some());
 
-    retry_while_registry_in_use(|| crate::plugins::unregister_post_processor("summarization"));
+    crate::plugins::unregister_post_processor("summarization").unwrap();
     let doc = make_doc(
         "The first paragraph explains the problem. The second paragraph provides enough text for a summary.",
         "text/plain",
@@ -499,12 +478,21 @@ async fn builtin_processors_recover_after_public_registry_clear() {
     assert!(processed.summary.is_none());
 }
 
-#[tokio::test]
-#[serial]
+#[test]
 #[cfg(all(feature = "quality", feature = "summarization"))]
-async fn unregister_remains_effective_during_pending_builtin_recovery() {
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    retry_while_registry_in_use(|| crate::plugins::unregister_post_processor("summarization"));
+fn unregister_remains_effective_during_pending_builtin_recovery() {
+    run_global_registry_child("unregister_remains_effective_during_pending_builtin_recovery_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by unregister_remains_effective_during_pending_builtin_recovery"]
+#[cfg(all(feature = "quality", feature = "summarization"))]
+async fn unregister_remains_effective_during_pending_builtin_recovery_child() {
+    if !in_global_registry_child() {
+        return;
+    }
+    crate::plugins::clear_post_processors().unwrap();
+    crate::plugins::unregister_post_processor("summarization").unwrap();
 
     let config = ExtractionConfig {
         enable_quality_processing: true,
@@ -689,10 +677,10 @@ fn processor_handoff_lease_rejects_shutdown_until_pipeline_finishes() {
     assert!(!executed_after_shutdown.load(Ordering::SeqCst));
 }
 
-// #1749: isolated for the same reason as the three tests above. This test used to need the
-// `retry_while_registry_in_use` dance documented below just to get its own setup registered
-// without racing an unrelated concurrent extraction's lease; an isolated registry has no such
-// lease to race, so the registration below always succeeds on the first try.
+// #1749: isolated for the same reason as the three tests above. This test used to need a retry
+// loop just to get its own setup registered without racing an unrelated concurrent extraction's
+// lease; an isolated registry has no such lease to race, so the registration below always
+// succeeds on the first try.
 #[test]
 #[cfg(feature = "tokio-runtime")]
 fn reentrant_lifecycle_mutation_returns_in_use_error_without_deadlock() {
@@ -736,20 +724,28 @@ fn reentrant_lifecycle_mutation_returns_in_use_error_without_deadlock() {
     assert!(error.contains("in use by an active extraction"));
 }
 
-#[tokio::test]
-#[serial]
+#[test]
 #[cfg(feature = "summarization")]
-async fn failed_explicit_builtin_registration_preserves_suppression() {
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    retry_while_registry_in_use(|| crate::plugins::unregister_post_processor("summarization"));
-    let registration = registry_mutation_outcome(|| {
+fn failed_explicit_builtin_registration_preserves_suppression() {
+    run_global_registry_child("failed_explicit_builtin_registration_preserves_suppression_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by failed_explicit_builtin_registration_preserves_suppression"]
+#[cfg(feature = "summarization")]
+async fn failed_explicit_builtin_registration_preserves_suppression_child() {
+    if !in_global_registry_child() {
+        return;
+    }
+    crate::plugins::clear_post_processors().unwrap();
+    crate::plugins::unregister_post_processor("summarization").unwrap();
+    let registration =
         crate::plugins::register_post_processor(std::sync::Arc::new(SummarizationLifecycleTestProcessor {
             priority: 90,
             fail_initialize: true,
             fail_shutdown: false,
             marker: None,
-        }))
-    });
+        }));
 
     let processed = run_pipeline(
         make_doc("Enough content exists to create a summary.", "text/plain"),
@@ -763,28 +759,35 @@ async fn failed_explicit_builtin_registration_preserves_suppression() {
     assert!(processed.unwrap().summary.is_none());
 }
 
-#[tokio::test]
-#[serial]
+#[test]
 #[cfg(feature = "summarization")]
-async fn failed_builtin_replacement_triggers_automatic_recovery() {
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
+fn failed_builtin_replacement_triggers_automatic_recovery() {
+    run_global_registry_child("failed_builtin_replacement_triggers_automatic_recovery_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by failed_builtin_replacement_triggers_automatic_recovery"]
+#[cfg(feature = "summarization")]
+async fn failed_builtin_replacement_triggers_automatic_recovery_child() {
+    if !in_global_registry_child() {
+        return;
+    }
+    crate::plugins::clear_post_processors().unwrap();
     initialization::initialize_processor_cache().unwrap();
-    retry_while_registry_in_use(|| {
-        crate::plugins::register_post_processor(std::sync::Arc::new(SummarizationLifecycleTestProcessor {
-            priority: 90,
-            fail_initialize: false,
-            fail_shutdown: true,
-            marker: None,
-        }))
-    });
-    let replacement = registry_mutation_outcome(|| {
+    crate::plugins::register_post_processor(std::sync::Arc::new(SummarizationLifecycleTestProcessor {
+        priority: 90,
+        fail_initialize: false,
+        fail_shutdown: true,
+        marker: None,
+    }))
+    .unwrap();
+    let replacement =
         crate::plugins::register_post_processor(std::sync::Arc::new(SummarizationLifecycleTestProcessor {
             priority: 91,
             fail_initialize: false,
             fail_shutdown: false,
             marker: None,
-        }))
-    });
+        }));
 
     let processed = run_pipeline(
         make_doc("Enough content exists to create a summary.", "text/plain"),
@@ -798,10 +801,19 @@ async fn failed_builtin_replacement_triggers_automatic_recovery() {
     assert!(processed.unwrap().summary.is_some());
 }
 
-#[tokio::test]
-#[serial]
+#[test]
 #[cfg(feature = "summarization")]
-async fn bootstrap_preserves_custom_processor_with_builtin_name() {
+fn bootstrap_preserves_custom_processor_with_builtin_name() {
+    run_global_registry_child("bootstrap_preserves_custom_processor_with_builtin_name_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by bootstrap_preserves_custom_processor_with_builtin_name"]
+#[cfg(feature = "summarization")]
+async fn bootstrap_preserves_custom_processor_with_builtin_name_child() {
+    if !in_global_registry_child() {
+        return;
+    }
     let custom: std::sync::Arc<dyn crate::plugins::PostProcessor> =
         std::sync::Arc::new(SummarizationLifecycleTestProcessor {
             priority: 97,
@@ -809,8 +821,8 @@ async fn bootstrap_preserves_custom_processor_with_builtin_name() {
             fail_shutdown: false,
             marker: Some("custom-summarization"),
         });
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    retry_while_registry_in_use(|| crate::plugins::register_post_processor(std::sync::Arc::clone(&custom)));
+    crate::plugins::clear_post_processors().unwrap();
+    crate::plugins::register_post_processor(std::sync::Arc::clone(&custom)).unwrap();
 
     let processed = run_pipeline(make_doc("test", "text/plain"), &ExtractionConfig::default()).await;
     let registered = crate::plugins::registry::get_post_processor_registry()
@@ -830,12 +842,21 @@ async fn bootstrap_preserves_custom_processor_with_builtin_name() {
 }
 
 #[test]
-#[serial]
 #[cfg(all(feature = "quality", feature = "summarization"))]
 fn concurrent_builtin_recovery_waits_for_complete_registration() {
+    run_global_registry_child("concurrent_builtin_recovery_waits_for_complete_registration_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess by concurrent_builtin_recovery_waits_for_complete_registration"]
+#[cfg(all(feature = "quality", feature = "summarization"))]
+fn concurrent_builtin_recovery_waits_for_complete_registration_child() {
+    if !in_global_registry_child() {
+        return;
+    }
     const CALLER_COUNT: usize = 8;
 
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
+    crate::plugins::clear_post_processors().unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(CALLER_COUNT));
     let callers = (0..CALLER_COUNT)
         .map(|_| {
@@ -882,7 +903,7 @@ async fn test_pipeline_with_chunking() {
     );
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -955,7 +976,6 @@ async fn test_pipeline_preserves_tables() {
 
     let table = Table {
         cells: vec![vec!["A".to_string(), "B".to_string()]],
-        markdown: "| A | B |".to_string(),
         page_number: 0,
         bounding_box: None,
         ..Default::default()
@@ -979,16 +999,12 @@ async fn test_pipeline_preserves_tables() {
 #[tokio::test]
 #[serial]
 async fn test_pipeline_empty_content() {
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    {
-        let registry = crate::plugins::registry::get_validator_registry();
-        registry.write().shutdown_all().unwrap();
-    }
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
 
     let doc = make_doc("", "text/plain");
     let config = ExtractionConfig::default();
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
     assert_eq!(processed.content, "");
 }
 
@@ -996,13 +1012,16 @@ async fn test_pipeline_empty_content() {
 #[serial]
 #[cfg(feature = "chunking")]
 async fn test_pipeline_with_all_features() {
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
     #[cfg(feature = "quality")]
-    ensure_quality_processor();
+    state
+        .register(std::sync::Arc::new(crate::text::QualityProcessor))
+        .unwrap();
     let doc = make_doc(&"This is a comprehensive test document. ".repeat(50), "text/plain");
     let config = ExtractionConfig {
         enable_quality_processing: true,
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1011,7 +1030,7 @@ async fn test_pipeline_with_all_features() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
     #[cfg(feature = "quality")]
     assert!(processed.quality_score.is_some());
     assert!(processed.chunks.is_some());
@@ -1021,14 +1040,10 @@ async fn test_pipeline_with_all_features() {
 #[serial]
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 async fn test_pipeline_with_keyword_extraction() {
-    crate::plugins::registry::get_validator_registry()
-        .write()
-        .shutdown_all()
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(std::sync::Arc::new(crate::keywords::KeywordExtractor))
         .unwrap();
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-
-    let _ = crate::keywords::register_keyword_processor();
-    clear_processor_cache().unwrap();
 
     let doc = make_doc(
         r#"
@@ -1050,7 +1065,7 @@ Natural language processing enables computers to understand human language.
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
 
     let keywords = processed
         .extracted_keywords
@@ -1083,11 +1098,10 @@ async fn test_pipeline_without_keyword_config() {
 #[serial]
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 async fn test_pipeline_keyword_extraction_short_content() {
-    crate::plugins::registry::get_validator_registry()
-        .write()
-        .shutdown_all()
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(std::sync::Arc::new(crate::keywords::KeywordExtractor))
         .unwrap();
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
 
     let doc = make_doc("Short text", "text/plain");
 
@@ -1102,7 +1116,7 @@ async fn test_pipeline_keyword_extraction_short_content() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
 
     assert!(!processed.metadata.additional.contains_key("keywords"));
 }
@@ -1192,25 +1206,9 @@ async fn test_postprocessor_runs_before_validator() {
         }
     }
 
-    let pp_registry = crate::plugins::registry::get_post_processor_registry();
-    let val_registry = crate::plugins::registry::get_validator_registry();
-
-    clear_processor_cache().unwrap();
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    val_registry.write().shutdown_all().unwrap();
-    clear_processor_cache().unwrap();
-
-    {
-        let mut registry = pp_registry.write();
-        registry.register(Arc::new(TestPostProcessor)).unwrap();
-    }
-
-    {
-        let mut registry = val_registry.write();
-        registry.register(Arc::new(TestValidator)).unwrap();
-    }
-
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(TestPostProcessor)).unwrap();
+    state.register_validator(Arc::new(TestValidator)).unwrap();
 
     let mut doc = make_doc("test", "text/plain");
     doc.metadata.additional.insert(
@@ -1229,10 +1227,7 @@ async fn test_postprocessor_runs_before_validator() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await;
-
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    val_registry.write().shutdown_all().unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
     assert!(processed.is_ok(), "Validator should have seen post-processor metadata");
     let processed = processed.unwrap();
@@ -1247,7 +1242,6 @@ async fn test_postprocessor_runs_before_validator() {
 #[serial]
 #[cfg(feature = "quality")]
 async fn test_quality_processing_runs_before_validator() {
-    ensure_quality_processor();
     use crate::plugins::{Plugin, Validator};
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -1292,11 +1286,11 @@ async fn test_quality_processing_runs_before_validator() {
         }
     }
 
-    let val_registry = crate::plugins::registry::get_validator_registry();
-    {
-        let mut registry = val_registry.write();
-        registry.register(Arc::new(QualityValidator)).unwrap();
-    }
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(std::sync::Arc::new(crate::text::QualityProcessor))
+        .unwrap();
+    state.register_validator(Arc::new(QualityValidator)).unwrap();
 
     let mut doc = make_doc("This is meaningful test content for quality scoring.", "text/plain");
     doc.metadata.additional.insert(
@@ -1309,12 +1303,7 @@ async fn test_quality_processing_runs_before_validator() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await;
-
-    {
-        let mut registry = val_registry.write();
-        registry.remove("quality-validator").unwrap();
-    }
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
     assert!(processed.is_ok(), "Validator should have seen quality_score");
 }
@@ -1462,35 +1451,16 @@ async fn test_multiple_postprocessors_run_before_validator() {
         }
     }
 
-    let pp_registry = crate::plugins::registry::get_post_processor_registry();
-    let val_registry = crate::plugins::registry::get_validator_registry();
-
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    val_registry.write().shutdown_all().unwrap();
-    clear_processor_cache().unwrap();
-
-    {
-        let mut registry = pp_registry.write();
-        registry.register(Arc::new(EarlyProcessor)).unwrap();
-        registry.register(Arc::new(LateProcessor)).unwrap();
-    }
-
-    {
-        let mut registry = val_registry.write();
-        registry.register(Arc::new(OrderValidator)).unwrap();
-    }
-
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(EarlyProcessor)).unwrap();
+    state.register(Arc::new(LateProcessor)).unwrap();
+    state.register_validator(Arc::new(OrderValidator)).unwrap();
 
     let doc = make_doc("test", "text/plain");
 
     let config = ExtractionConfig::default();
 
-    let processed = run_pipeline(doc, &config).await;
-
-    retry_while_registry_in_use(crate::plugins::clear_post_processors);
-    val_registry.write().shutdown_all().unwrap();
-    clear_processor_cache().unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
     assert!(processed.is_ok(), "All processors should run before validator");
 }
@@ -1536,17 +1506,13 @@ async fn test_middle_postprocessors_run_after_explicit_chunking() {
         }
     }
 
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    {
-        let mut reg = registry.write();
-        reg.register(Arc::new(ChunkAwareMiddleProcessor)).unwrap();
-    }
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(ChunkAwareMiddleProcessor)).unwrap();
 
     let doc = make_doc(&"chunk me ".repeat(100), "text/plain");
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 80,
+            max_size: 80,
             overlap: 0,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1555,13 +1521,7 @@ async fn test_middle_postprocessors_run_after_explicit_chunking() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await;
-
-    {
-        let mut reg = registry.write();
-        reg.remove("chunk-aware-middle").unwrap();
-    }
-    clear_processor_cache().unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
     let processed = processed.unwrap();
     assert_eq!(
@@ -1634,11 +1594,13 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
         }
     }
 
-    initialization::initialize_features();
-    retry_while_registry_in_use(crate::plugins::processor::builtin::redaction::register);
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    registry.write().register(Arc::new(StubCaptioningProcessor)).unwrap();
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(StubCaptioningProcessor)).unwrap();
+    state
+        .register(Arc::new(
+            crate::plugins::processor::builtin::redaction::RedactionProcessor,
+        ))
+        .unwrap();
 
     let mut doc = make_doc(&format!("Contact {ORIGINAL_PII}."), "application/pdf");
     doc.processing_warnings.push(crate::types::ProcessingWarning {
@@ -1669,7 +1631,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
         }),
         redaction: Some(RedactionConfig::default()),
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             ..Default::default()
         }),
@@ -1677,10 +1639,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await;
-
-    retry_while_registry_in_use(crate::plugins::processor::builtin::captioning::register);
-    clear_processor_cache().unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
     let processed = processed.unwrap();
     assert!(
@@ -1808,10 +1767,8 @@ async fn captioning_prepass_preserves_full_code_intelligence_scratch_payload() {
         }
     }
 
-    initialization::initialize_features();
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    registry.write().register(Arc::new(NoopCaptioningProcessor)).unwrap();
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(NoopCaptioningProcessor)).unwrap();
 
     let expected_code_intelligence = serde_json::json!({
         "language": "python",
@@ -1835,11 +1792,7 @@ async fn captioning_prepass_preserves_full_code_intelligence_scratch_payload() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
-
-    // Restore the real captioning processor for subsequent tests in this module.
-    retry_while_registry_in_use(crate::plugins::processor::builtin::captioning::register);
-    clear_processor_cache().unwrap();
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
 
     assert_eq!(
         processed.code_intelligence,
@@ -2281,7 +2234,7 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             ..Default::default()
         }),
         ..Default::default()
@@ -2322,7 +2275,7 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -2395,7 +2348,6 @@ fn test_append_ocr_text_for_pptx_images() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     });
 
     let inline_images = super::images_without_an_element(&doc);
@@ -3174,90 +3126,6 @@ mod output_format_pass_tests {
                 .message
                 .contains("security_limits.max_content_size")
         );
-    }
-}
-
-/// Unit tests for `apply_data_base64_pass`.
-///
-/// Directly exercises the private pass without going through the full extractor,
-/// mirroring the approach used by `output_format_pass_tests` above.
-mod data_base64_pass_tests {
-    use std::borrow::Cow;
-
-    use base64::Engine as _;
-    use bytes::Bytes;
-
-    use crate::core::config::extraction::ImageExtractionConfig;
-    use crate::types::{ExtractedDocument, ExtractedImage};
-
-    use super::apply_data_base64_pass;
-
-    fn make_image(data: Bytes) -> ExtractedImage {
-        ExtractedImage {
-            data,
-            format: Cow::Borrowed("png"),
-            ..Default::default()
-        }
-    }
-
-    /// When `include_data_base64` is `true` every image's `data_base64` must be
-    /// `Some(base64::STANDARD.encode(image.data))`.
-    #[test]
-    fn include_data_base64_true_encodes_all_images() {
-        let first_bytes = Bytes::from_static(b"\x89PNG\r\n\x1a\n");
-        let second_bytes = Bytes::from_static(b"\xff\xd8\xff");
-
-        let mut result = ExtractedDocument {
-            images: Some(vec![make_image(first_bytes.clone()), make_image(second_bytes.clone())]),
-            ..Default::default()
-        };
-
-        let cfg = ImageExtractionConfig {
-            include_data_base64: true,
-            ..Default::default()
-        };
-
-        apply_data_base64_pass(&mut result, &cfg);
-
-        let images = result.images.as_ref().expect("images must be present");
-        assert_eq!(
-            images[0].data_base64,
-            Some(base64::engine::general_purpose::STANDARD.encode(&first_bytes)),
-            "first image data_base64 must be the STANDARD-encoded bytes"
-        );
-        assert_eq!(
-            images[1].data_base64,
-            Some(base64::engine::general_purpose::STANDARD.encode(&second_bytes)),
-            "second image data_base64 must be the STANDARD-encoded bytes"
-        );
-    }
-
-    /// When `include_data_base64` is `false` (the default) no image must have
-    /// its `data_base64` field populated.
-    #[test]
-    fn include_data_base64_false_leaves_field_none() {
-        let mut result = ExtractedDocument {
-            images: Some(vec![
-                make_image(Bytes::from_static(b"\x89PNG\r\n\x1a\n")),
-                make_image(Bytes::from_static(b"\xff\xd8\xff")),
-            ]),
-            ..Default::default()
-        };
-
-        let cfg = ImageExtractionConfig {
-            include_data_base64: false,
-            ..Default::default()
-        };
-
-        apply_data_base64_pass(&mut result, &cfg);
-
-        let images = result.images.as_ref().expect("images must be present");
-        for (idx, image) in images.iter().enumerate() {
-            assert_eq!(
-                image.data_base64, None,
-                "image[{idx}].data_base64 must remain None when include_data_base64 is false"
-            );
-        }
     }
 }
 

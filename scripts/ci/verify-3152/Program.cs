@@ -18,7 +18,7 @@ NativeLibrary.SetDllImportResolver(typeof(XbergConverter).Assembly,
                                                        ? library
                                                        : IntPtr.Zero);
 
-var config = new ExtractionConfig { UseCache = false, DisableOcr = true };
+var config = new ExtractionConfig { UseCache = false, OcrMode = new OcrMode.Disabled() };
 var mime =
     Path.GetExtension(filename) == ".pdf"
         ? "application/pdf"

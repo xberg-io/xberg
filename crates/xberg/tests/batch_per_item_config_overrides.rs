@@ -46,7 +46,7 @@ async fn test_batch_extract_file_with_per_file_config_override() {
         UriBatchInput {
             path: file1,
             config: Some(FileExtractionConfig {
-                force_ocr: Some(true),
+                ocr_mode: Some(xberg::OcrMode::Force),
                 ..Default::default()
             }),
         },
@@ -82,7 +82,7 @@ async fn test_batch_extract_bytes_with_per_item_config_override() {
             content: b"world".to_vec(),
             mime_type: "text/plain".to_string(),
             config: Some(FileExtractionConfig {
-                force_ocr: Some(true),
+                ocr_mode: Some(xberg::OcrMode::Force),
                 ..Default::default()
             }),
         },
@@ -115,7 +115,7 @@ async fn test_batch_extract_bytes_per_item_config_override_does_not_suppress_err
             content: b"invalid".to_vec(),
             mime_type: "invalid/mime".to_string(),
             config: Some(FileExtractionConfig {
-                force_ocr: Some(true),
+                ocr_mode: Some(xberg::OcrMode::Force),
                 ..Default::default()
             }),
         },

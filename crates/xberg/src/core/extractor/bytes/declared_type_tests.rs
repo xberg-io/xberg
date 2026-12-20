@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::config::OutputFormat;
 
 const TEXT: &[u8] = b"hello world\n";
 const GENERIC: [&str; 6] = [
@@ -91,10 +92,15 @@ async fn should_preserve_explicit_validation_in_tower_bytes_service() {
 #[tokio::test]
 async fn should_extract_shell_aliases_with_available_source_extractor() {
     let script = b"#!/usr/bin/env bash\nset -eu\necho hello\n";
+    // Compare the extracted source verbatim: Markdown output escapes `#!` and collapses lines.
     #[cfg(not(feature = "tree-sitter"))]
-    let configuration = config();
+    let configuration = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..config()
+    };
     #[cfg(feature = "tree-sitter")]
     let configuration = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         tree_sitter: Some(crate::core::config::TreeSitterConfig {
             enabled: false,
             ..Default::default()

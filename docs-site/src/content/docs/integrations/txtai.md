@@ -2,7 +2,7 @@
 title: "txtai"
 ---
 
-The `txtai-xberg` package feeds Xberg's document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` extracts text and metadata from 112 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. With Xberg's native chunking enabled, each chunk becomes one embedding-sized segment instead of a single blob.
+The `txtai-xberg` package feeds Xberg's document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` extracts text and metadata from 115 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. With Xberg's native chunking enabled, each chunk becomes one embedding-sized segment instead of a single blob.
 
 [![PyPI](https://img.shields.io/pypi/v/txtai-xberg)](https://pypi.org/project/txtai-xberg)
 [![Python](https://img.shields.io/pypi/pyversions/txtai-xberg)](https://pypi.org/project/txtai-xberg)
@@ -58,7 +58,7 @@ from txtai_xberg import XbergPipeline
 from xberg import ChunkingConfig, ExtractionConfig
 
 pipeline = XbergPipeline(
-    config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200)),
+    config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200)),
 )
 documents = pipeline.to_documents(["report.pdf", "notes.docx"])
 

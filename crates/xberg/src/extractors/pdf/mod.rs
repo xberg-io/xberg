@@ -228,7 +228,7 @@ fn accepted_mixed_ocr_tables(structured_pages: &ahash::AHashMap<u32, InternalDoc
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn accepted_mixed_ocr_coordinate_frames(
     structured_pages: &ahash::AHashMap<u32, InternalDocument>,
-) -> Vec<crate::types::internal::OcrPageCoordinateFrame> {
+) -> Vec<crate::types::OcrPageCoordinateFrame> {
     let mut page_numbers = structured_pages.keys().copied().collect::<Vec<_>>();
     page_numbers.sort_unstable();
     page_numbers
@@ -1316,7 +1316,7 @@ fn record_implausible_text_pages(
     // clean bill of health on a document the check never got to look at (issue #1709). Forced
     // OCR is the exception: it discards the native layer, so the caller never receives the text
     // this notice is about and has already taken the action it would advise. ~keep
-    if !config.force_ocr && scan.judged == 0 && !scan.unjudged.is_empty() {
+    if !config.ocr_mode.forces_all() && scan.judged == 0 && !scan.unjudged.is_empty() {
         crate::core::diagnostics::push_warning_deduped(
             warnings,
             crate::types::ProcessingWarning {
@@ -1435,9 +1435,7 @@ fn scanned_pages_to_ocr(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
 ) -> Option<Vec<u32>> {
-    use crate::core::config::OcrStrategy;
-
-    if !matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }) {
+    if !config.requests_scanned_pages() {
         return None;
     }
 
@@ -3708,7 +3706,7 @@ fn whole_document_ocr_hints(
             .native_page_layers = layers;
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+    if !config.requests_scanned_pages()
         && config.ocr.as_ref().is_some_and(ocr::uses_default_ocr_pipeline)
         && let Some([boundary]) = boundaries
         && boundary.page_number == 1
@@ -4796,7 +4794,7 @@ fn outlined_pdf_reports_whether_an_attachment_tree_exists() {
 async fn outlined_pdf_keeps_its_attachment_after_the_outline_pass() {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let extractor = PdfExtractor::new();
@@ -4878,7 +4876,7 @@ async fn incremental_update_without_outline_still_reports_its_revision() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let document = PdfExtractor::new()

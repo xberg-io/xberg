@@ -26,7 +26,7 @@ fn config(key: usize) -> ExtractionConfig {
 async fn an_unbounded_one_page_scan_is_read_exactly_once() {
     let key = 512 * 1024 * 1024 + 1;
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ..config(key)
     };
     let input = crate::ExtractInput::from_bytes(ORDINARY_SCAN.to_vec(), "application/pdf", None);

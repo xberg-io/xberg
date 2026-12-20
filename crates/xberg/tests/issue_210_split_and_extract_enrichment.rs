@@ -38,7 +38,7 @@ fn ranges() -> Vec<std::ops::RangeInclusive<u32>> {
 fn enriching_config() -> ExtractionConfig {
     ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 400,
+            max_size: 400,
             overlap: 0,
             ..Default::default()
         }),

@@ -59,7 +59,7 @@ fn config() -> ExtractionConfig {
     config.pages.get_or_insert_with(Default::default).extract_pages = true;
     // The pins compare runtimes, not OCR: an attached image is OCR'd only in builds with OCR and a
     // Tesseract install, which made the MSG pins depend on the build and the host. ~keep
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     config
 }
 

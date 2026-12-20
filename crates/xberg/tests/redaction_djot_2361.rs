@@ -27,7 +27,7 @@ async fn convert(
     pages: bool,
 ) -> ExtractedDocument {
     let config = config(output_format, redact, pages);
-    let response = extract(ExtractInput::from_bytes(bytes, mime, None), &config)
+    let response = extract(ExtractInput::from_bytes(bytes.to_vec(), mime, None), &config)
         .await
         .expect("public extraction of controlled fixture");
     assert_eq!(response.results.len(), 1);
@@ -180,7 +180,7 @@ async fn should_reject_djot_with_an_opaque_raw_block() {
     assert_eq!(baseline.metadata.output_format.as_deref(), Some("djot"));
     assert!(baseline.content.contains("Jane <b>Doe</b> end"));
     let error = extract(
-        ExtractInput::from_bytes(source, "text/djot", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/djot", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await
@@ -277,11 +277,10 @@ async fn should_keep_verified_djot_fallback_after_a_noop_callback() {
 
 #[tokio::test]
 #[serial_test::serial]
-async fn should_keep_original_djot_when_redaction_processor_is_disabled() {
+async fn should_fail_when_redaction_processor_is_disabled() {
     use xberg::core::config::PostProcessorConfig;
 
-    let source = b"<p>A <a href='https://example.test' title='Link title'>link</a>.</p><ol start='4'><li>First</li><li>Second</li></ol>";
-    let baseline = convert(source, "text/html", OutputFormat::Djot, false, false).await;
+    let source = b"<p>A <a href='https://example.test'>link</a>.</p>";
     for postprocessor in [
         PostProcessorConfig {
             enabled: false,
@@ -298,35 +297,89 @@ async fn should_keep_original_djot_when_redaction_processor_is_disabled() {
     ] {
         let mut config = config(OutputFormat::Djot, true, false);
         config.postprocessor = Some(postprocessor);
-        let result = extract(ExtractInput::from_bytes(source, "text/html", None), &config)
+        let error = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
             .await
-            .unwrap();
-        assert_eq!(result.results.len(), 1);
-        let result = &result.results[0];
-        assert_eq!(result.metadata.output_format.as_deref(), Some("djot"));
-        assert_eq!(result.content, baseline.content);
-        assert!(result.redaction_report.is_none());
+            .unwrap_err();
+        assert!(
+            matches!(error, xberg::XbergError::Validation { .. }),
+            "unexpected error: {error:?}"
+        );
+        assert!(error.to_string().contains("leave `redaction` unset"), "{error}");
     }
 }
 
 #[tokio::test]
 #[serial_test::serial]
-async fn should_keep_original_djot_when_builtin_redaction_is_absent() {
-    let source = b"<ol start='4'><li>First</li><li>Second</li></ol>";
+async fn should_succeed_without_redaction_when_redaction_processor_is_disabled() {
+    use xberg::core::config::PostProcessorConfig;
+
+    let source = b"<p>A <a href='https://example.test'>link</a>.</p>";
     let baseline = convert(source, "text/html", OutputFormat::Djot, false, false).await;
-    assert_eq!(baseline.content, "4. First\n5. Second\n");
+    let mut config = config(OutputFormat::Djot, false, false);
+    config.postprocessor = Some(PostProcessorConfig {
+        enabled: false,
+        ..Default::default()
+    });
+    let result = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
+        .await
+        .unwrap();
+    assert_eq!(result.results[0].content, baseline.content);
+    assert!(result.results[0].redaction_report.is_none());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn should_fail_when_builtin_redaction_is_unregistered() {
+    let source = b"<ol start='4'><li>First</li><li>Second</li></ol>";
     xberg::unregister_post_processor("redaction").unwrap();
     let response = extract(
-        ExtractInput::from_bytes(source, "text/html", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await;
     xberg::clear_post_processors().unwrap();
-    let response = response.unwrap();
-    assert_eq!(response.results.len(), 1);
-    assert_eq!(response.results[0].content, baseline.content);
-    assert_eq!(response.results[0].metadata.output_format.as_deref(), Some("djot"));
-    assert!(response.results[0].redaction_report.is_none());
+    let error = response.unwrap_err();
+    assert!(
+        matches!(error, xberg::XbergError::Validation { .. }),
+        "unexpected error: {error:?}"
+    );
+}
+
+struct CustomRedaction;
+
+impl Plugin for CustomRedaction {
+    fn name(&self) -> &str {
+        "redaction"
+    }
+}
+
+#[async_trait::async_trait]
+impl PostProcessor for CustomRedaction {
+    async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> xberg::Result<()> {
+        Ok(())
+    }
+
+    fn processing_stage(&self) -> ProcessingStage {
+        ProcessingStage::Late
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn should_accept_a_custom_processor_named_redaction_without_the_builtin() {
+    let source = b"<ol start='4'><li>First</li><li>Second</li></ol>";
+    xberg::unregister_post_processor("redaction").unwrap();
+    xberg::register_post_processor(Arc::new(CustomRedaction)).unwrap();
+    let response = extract(
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
+        &config(OutputFormat::Djot, true, false),
+    )
+    .await;
+    xberg::clear_post_processors().unwrap();
+    assert!(
+        !matches!(response, Err(xberg::XbergError::Validation { .. })),
+        "a registered processor named redaction must not trip the fail-closed check: {response:?}"
+    );
 }
 
 #[tokio::test]
@@ -381,7 +434,7 @@ async fn should_fail_closed_on_html_table_scripts_in_redacted_djot_gh3505_covera
     // Djot redaction re-renders HTML from its elements and cannot yet verify a table, with or
     // without scripts, so it refuses the document rather than return the term. ~keep
     let error = extract(
-        ExtractInput::from_bytes(source, "text/html", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await

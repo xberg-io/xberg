@@ -127,7 +127,7 @@ fn table_contents(document: &crate::types::internal::InternalDocument) -> Vec<(u
     document
         .tables
         .iter()
-        .map(|table| (table.page_number, table.cells.clone(), table.markdown.clone()))
+        .map(|table| (table.page_number, table.cells.clone(), crate::table_to_markdown(table)))
         .collect()
 }
 
@@ -181,17 +181,31 @@ const COUNTING_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
     ..NO_TABLE_MODELS
 };
 
-/// Helper: a table at `bbox` on `page` whose only content is `markdown`
-/// (so content weight == markdown length; empty cells).
-fn ov_table(page: u32, bbox: (f64, f64, f64, f64), markdown: &str) -> crate::types::Table {
+/// Helper: a one-cell table at `bbox` on `page` whose cell holds `label`, and whose cell
+/// lies empty when `label` is blank (so the table renders no Markdown).
+pub(super) fn ov_table(page: u32, bbox: (f64, f64, f64, f64), label: &str) -> crate::types::Table {
     let (x0, y0, x1, y1) = bbox;
+    let cells = if label.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![vec![label.to_string()]]
+    };
     crate::types::Table {
-        cells: Vec::new(),
-        markdown: markdown.to_string(),
+        cells,
         page_number: page,
         bounding_box: Some(crate::types::BoundingBox { x0, y0, x1, y1 }),
         ..Default::default()
     }
+}
+
+/// The label an [`ov_table`] carries in its single cell.
+pub(super) fn table_label(table: &crate::types::Table) -> &str {
+    table
+        .cells
+        .first()
+        .and_then(|row| row.first())
+        .map(String::as_str)
+        .unwrap_or("")
 }
 
 /// Helper: a table fragment with real cell content (needed to satisfy
@@ -202,10 +216,8 @@ fn cell_table(page: u32, bbox: (f64, f64, f64, f64), cells: &[&[&str]]) -> crate
         .iter()
         .map(|row| row.iter().map(|s| s.to_string()).collect())
         .collect();
-    let markdown = cells.iter().map(|row| row.join("|")).collect::<Vec<_>>().join("\n");
     crate::types::Table {
         cells,
-        markdown,
         page_number: page,
         bounding_box: Some(crate::types::BoundingBox { x0, y0, x1, y1 }),
         ..Default::default()

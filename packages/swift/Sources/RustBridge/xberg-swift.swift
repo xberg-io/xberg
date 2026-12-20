@@ -293,6 +293,9 @@ public func ortSessionOptions() -> OrtSessionOptions {
 public func setOrtSessionOptions(_ options: OrtSessionOptions) -> () {
     __swift_bridge__$set_ort_session_options({options.isOwned = false; return options.ptr;}())
 }
+public func tableToMarkdown(_ table: Table) -> RustString {
+    RustString(ptr: __swift_bridge__$table_to_markdown({table.isOwned = false; return table.ptr;}()))
+}
 public func __alef_owned_vec_max_sim_rank(_ query: MultiVectorEmbedding, _ docs: RustVec<MultiVectorEmbedding>) -> RustVec<LateInteractionMatch> {
     RustVec(ptr: __swift_bridge__$max_sim_rank({query.isOwned = false; return query.ptr;}(), { let val = docs; val.isOwned = false; return val.ptr }()))
 }
@@ -784,6 +787,11 @@ func __swift_bridge__SwiftRendererBox_alef_render_result (_ this: UnsafeMutableR
     { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_render_result(result: RustString(ptr: result)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftRendererBox$alef_capabilities")
+func __swift_bridge__SwiftRendererBox_alef_capabilities (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
+    { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_capabilities().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
 @_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_name")
 func __swift_bridge__SwiftRerankerBackendBox_alef_name (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_name().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -1188,6 +1196,9 @@ public func ocrElementFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 public func ocrElementConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrElementConfig {
     try { let val = __swift_bridge__$ocr_element_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrElementConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func ocrPageCoordinateFrameFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrPageCoordinateFrame {
+    try { let val = __swift_bridge__$ocr_page_coordinate_frame_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrPageCoordinateFrame(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func ocrPageFailureFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrPageFailure {
     try { let val = __swift_bridge__$ocr_page_failure_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrPageFailure(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1272,6 +1283,9 @@ public func pdfConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: Gen
 public func pdfFormFieldFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PdfFormField {
     try { let val = __swift_bridge__$pdf_form_field_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PdfFormField(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func pdfPageCoordinateFrameFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PdfPageCoordinateFrame {
+    try { let val = __swift_bridge__$pdf_page_coordinate_frame_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PdfPageCoordinateFrame(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func pixelDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PixelDimensions {
     try { let val = __swift_bridge__$pixel_dimensions_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PixelDimensions(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1335,6 +1349,9 @@ public func redactionReportFromJson<GenericIntoRustString: IntoRustString>(_ jso
 public func redactionTermFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RedactionTerm {
     try { let val = __swift_bridge__$redaction_term_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RedactionTerm(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func rendererCapabilitiesFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RendererCapabilities {
+    try { let val = __swift_bridge__$renderer_capabilities_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RendererCapabilities(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func rerankerConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RerankerConfig {
     try { let val = __swift_bridge__$reranker_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RerankerConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1382,6 +1399,9 @@ public func svgOptionsFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 }
 public func tableFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> Table {
     try { let val = __swift_bridge__$table_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return Table(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func tableCellAnnotationFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TableCellAnnotation {
+    try { let val = __swift_bridge__$table_cell_annotation_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TableCellAnnotation(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func tableCellStyleFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TableCellStyle {
     try { let val = __swift_bridge__$table_cell_style_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TableCellStyle(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -1680,6 +1700,12 @@ public func contentFilterKindFromJson<GenericIntoRustString: IntoRustString>(_ j
 public func contentLayerFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ContentLayer {
     try { let val = __swift_bridge__$content_layer_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ContentLayer(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func coordinateOriginFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CoordinateOrigin {
+    try { let val = __swift_bridge__$coordinate_origin_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CoordinateOrigin(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func coordinateUnitFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CoordinateUnit {
+    try { let val = __swift_bridge__$coordinate_unit_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CoordinateUnit(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func crawlStrategyKindFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> CrawlStrategyKind {
     try { let val = __swift_bridge__$crawl_strategy_kind_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return CrawlStrategyKind(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1790,6 +1816,9 @@ public func ocrBoundingGeometryFromJson<GenericIntoRustString: IntoRustString>(_
 }
 public func ocrElementLevelFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrElementLevel {
     try { let val = __swift_bridge__$ocr_element_level_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrElementLevel(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func ocrModeFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrMode {
+    try { let val = __swift_bridge__$ocr_mode_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrMode(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func ocrStrategyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrStrategy {
     try { let val = __swift_bridge__$ocr_strategy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrStrategy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -2253,6 +2282,9 @@ public func __alef_phantom_vec_ocr_extraction_result() -> RustVec<OcrExtractionR
 public func __alef_phantom_vec_ocr_metadata() -> RustVec<OcrMetadata> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_metadata())
 }
+public func __alef_phantom_vec_ocr_page_coordinate_frame() -> RustVec<OcrPageCoordinateFrame> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_page_coordinate_frame())
+}
 public func __alef_phantom_vec_ocr_page_failure() -> RustVec<OcrPageFailure> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_page_failure())
 }
@@ -2337,6 +2369,9 @@ public func __alef_phantom_vec_pdf_annotation() -> RustVec<PdfAnnotation> {
 public func __alef_phantom_vec_pdf_form_field() -> RustVec<PdfFormField> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pdf_form_field())
 }
+public func __alef_phantom_vec_pdf_page_coordinate_frame() -> RustVec<PdfPageCoordinateFrame> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pdf_page_coordinate_frame())
+}
 public func __alef_phantom_vec_pixel_dimensions() -> RustVec<PixelDimensions> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_pixel_dimensions())
 }
@@ -2394,6 +2429,9 @@ public func __alef_phantom_vec_redaction_report() -> RustVec<RedactionReport> {
 public func __alef_phantom_vec_redaction_term() -> RustVec<RedactionTerm> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_redaction_term())
 }
+public func __alef_phantom_vec_renderer_capabilities() -> RustVec<RendererCapabilities> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_renderer_capabilities())
+}
 public func __alef_phantom_vec_reranker_config() -> RustVec<RerankerConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_reranker_config())
 }
@@ -2438,6 +2476,9 @@ public func __alef_phantom_vec_table() -> RustVec<Table> {
 }
 public func __alef_phantom_vec_table_cell() -> RustVec<TableCell> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_table_cell())
+}
+public func __alef_phantom_vec_table_cell_annotation() -> RustVec<TableCellAnnotation> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_table_cell_annotation())
 }
 public func __alef_phantom_vec_table_cell_style() -> RustVec<TableCellStyle> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_table_cell_style())
@@ -2547,6 +2588,12 @@ public func __alef_phantom_vec_content_filter_kind() -> RustVec<ContentFilterKin
 public func __alef_phantom_vec_content_layer() -> RustVec<ContentLayer> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_content_layer())
 }
+public func __alef_phantom_vec_coordinate_origin() -> RustVec<CoordinateOrigin> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_coordinate_origin())
+}
+public func __alef_phantom_vec_coordinate_unit() -> RustVec<CoordinateUnit> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_coordinate_unit())
+}
 public func __alef_phantom_vec_crawl_strategy_kind() -> RustVec<CrawlStrategyKind> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_crawl_strategy_kind())
 }
@@ -2654,6 +2701,9 @@ public func __alef_phantom_vec_ocr_bounding_geometry() -> RustVec<OcrBoundingGeo
 }
 public func __alef_phantom_vec_ocr_element_level() -> RustVec<OcrElementLevel> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_element_level())
+}
+public func __alef_phantom_vec_ocr_mode() -> RustVec<OcrMode> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_mode())
 }
 public func __alef_phantom_vec_ocr_strategy() -> RustVec<OcrStrategy> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_strategy())
@@ -5166,8 +5216,8 @@ public class ChunkingConfig: ChunkingConfigRefMut {
     }
 }
 extension ChunkingConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ max_characters: UInt, _ overlap: UInt, _ trim: Bool, _ chunker_type: ChunkerType, _ embedding: Optional<EmbeddingConfig>, _ sparse_embedding: Optional<SparseEmbeddingConfig>, _ late_interaction: Optional<LateInteractionConfig>, _ preset: Optional<GenericIntoRustString>, _ sizing: ChunkSizing, _ topic_threshold: Optional<Float>, _ table_chunking: TableChunkingMode) {
-        self.init(ptr: __swift_bridge__$ChunkingConfig$new(max_characters, overlap, trim, {chunker_type.isOwned = false; return chunker_type.ptr;}(), { if let val = embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = sparse_embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = late_interaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(preset) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {sizing.isOwned = false; return sizing.ptr;}(), topic_threshold.intoFfiRepr(), {table_chunking.isOwned = false; return table_chunking.ptr;}()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ max_size: UInt, _ overlap: UInt, _ trim: Bool, _ chunker_type: ChunkerType, _ embedding: Optional<EmbeddingConfig>, _ sparse_embedding: Optional<SparseEmbeddingConfig>, _ late_interaction: Optional<LateInteractionConfig>, _ preset: Optional<GenericIntoRustString>, _ sizing: ChunkSizing, _ topic_threshold: Optional<Float>, _ table_chunking: TableChunkingMode) {
+        self.init(ptr: __swift_bridge__$ChunkingConfig$new(max_size, overlap, trim, {chunker_type.isOwned = false; return chunker_type.ptr;}(), { if let val = embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = sparse_embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = late_interaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(preset) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {sizing.isOwned = false; return sizing.ptr;}(), topic_threshold.intoFfiRepr(), {table_chunking.isOwned = false; return table_chunking.ptr;}()))
     }
 }
 public class ChunkingConfigRefMut: ChunkingConfigRef {
@@ -5183,8 +5233,8 @@ public class ChunkingConfigRef {
     }
 }
 extension ChunkingConfigRef {
-    public func maxCharacters() -> UInt {
-        __swift_bridge__$ChunkingConfig$max_characters(ptr)
+    public func maxSize() -> UInt {
+        __swift_bridge__$ChunkingConfig$max_size(ptr)
     }
 
     public func overlap() -> UInt {
@@ -11260,8 +11310,8 @@ public class ExtractInput: ExtractInputRefMut {
     }
 }
 extension ExtractInput {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ kind: ExtractInputKind, _ bytes: Optional<RustVec<UInt8>>, _ uri: Optional<GenericIntoRustString>, _ mime_type: Optional<GenericIntoRustString>, _ filename: Optional<GenericIntoRustString>, _ config: Optional<FileExtractionConfig>) {
-        self.init(ptr: __swift_bridge__$ExtractInput$new({kind.isOwned = false; return kind.ptr;}(), { if let val = bytes { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(uri) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(mime_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(filename) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = config { val.isOwned = false; return val.ptr } else { return nil } }()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ kind: ExtractInputKind, _ bytes: Optional<RustVec<UInt8>>, _ uri: Optional<GenericIntoRustString>, _ mime_type: Optional<GenericIntoRustString>, _ filename: Optional<GenericIntoRustString>, _ config: Optional<FileExtractionConfig>, _ use_layout_for_markdown: Optional<Bool>) {
+        self.init(ptr: __swift_bridge__$ExtractInput$new({kind.isOwned = false; return kind.ptr;}(), { if let val = bytes { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(uri) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(mime_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(filename) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = config { val.isOwned = false; return val.ptr } else { return nil } }(), use_layout_for_markdown.intoFfiRepr()))
     }
 }
 public class ExtractInputRefMut: ExtractInputRef {
@@ -11299,6 +11349,10 @@ extension ExtractInputRef {
 
     public func config() -> Optional<FileExtractionConfig> {
         { let val = __swift_bridge__$ExtractInput$config(ptr); if val != nil { return FileExtractionConfig(ptr: val!) } else { return nil } }()
+    }
+
+    public func useLayoutForMarkdown() -> Optional<Bool> {
+        __swift_bridge__$ExtractInput$use_layout_for_markdown(ptr).intoSwiftRepr()
     }
 }
 extension ExtractInput: Vectorizable {
@@ -11419,6 +11473,14 @@ extension ExtractedDocumentRef {
 
     public func pages() -> RustString {
         RustString(ptr: __swift_bridge__$ExtractedDocument$pages(ptr))
+    }
+
+    public func pdfPageCoordinateFrames() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractedDocument$pdf_page_coordinate_frames(ptr))
+    }
+
+    public func ocrPageCoordinateFrames() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractedDocument$ocr_page_coordinate_frames(ptr))
     }
 
     public func elements() -> RustString {
@@ -11659,10 +11721,6 @@ extension ExtractedImageRef {
 
     public func qrCodes() -> RustString {
         RustString(ptr: __swift_bridge__$ExtractedImage$qr_codes(ptr))
-    }
-
-    public func dataBase64() -> Optional<RustString> {
-        { let val = __swift_bridge__$ExtractedImage$data_base64(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 }
 extension ExtractedImage: Vectorizable {
@@ -11912,6 +11970,11 @@ public class ExtractionConfig: ExtractionConfigRefMut {
         }
     }
 }
+extension ExtractionConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ mime_detection_policy: MimeDetectionPolicy, _ use_cache: Bool, _ enable_quality_processing: Bool, _ ocr: Optional<OcrConfig>, _ tessdata_model: Optional<TessdataModel>, _ ocr_mode: OcrMode, _ ocr_near_empty_fallback: Optional<Bool>, _ ocr_scanned_page_quality_gate: Optional<Bool>, _ ocr_embedded_images: Optional<Bool>, _ chunking: Optional<ChunkingConfig>, _ content_filter: Optional<ContentFilterConfig>, _ images: Optional<ImageExtractionConfig>, _ pdf_options: Optional<PdfConfig>, _ token_reduction: Optional<TokenReductionOptions>, _ language_detection: Optional<LanguageDetectionConfig>, _ pages: Optional<PageConfig>, _ keywords: Optional<KeywordConfig>, _ postprocessor: Optional<PostProcessorConfig>, _ html_options: Optional<ConversionOptions>, _ html_output: Optional<HtmlOutputConfig>, _ extraction_timeout_secs: Optional<UInt64>, _ max_concurrent_extractions: Optional<UInt>, _ result_format: ResultFormat, _ security_limits: Optional<SecurityLimits>, _ max_embedded_file_bytes: Optional<UInt64>, _ output_format: OutputFormat, _ escape_markdown: Bool, _ table_anchors: Bool, _ jupyter_cell_rendering: JupyterCellRendering, _ apply_notebook_cell_tags: Bool, _ layout: Optional<LayoutDetectionConfig>, _ transcription: Optional<TranscriptionConfig>, _ use_layout_for_markdown: Bool, _ include_document_structure: Bool, _ strict_parse: Bool, _ acceleration: Optional<AccelerationConfig>, _ cache_namespace: Optional<GenericIntoRustString>, _ cache_ttl_secs: Optional<UInt64>, _ email: Optional<EmailConfig>, _ csv: Optional<CsvConfig>, _ geojson: Optional<GeoJsonExtractionConfig>, _ concurrency: Optional<ConcurrencyConfig>, _ url: UrlExtractionConfig, _ max_archive_depth: UInt, _ tree_sitter: Optional<TreeSitterConfig>, _ structured_extraction: Optional<StructuredExtractionConfig>, _ ner: Optional<NerConfig>, _ redaction: Optional<RedactionConfig>, _ summarization: Optional<SummarizationConfig>, _ translation: Optional<TranslationConfig>, _ page_classification: Optional<PageClassificationConfig>, _ chunk_classification: Optional<ChunkClassificationConfig>, _ captioning: Optional<CaptioningConfig>, _ image_classification: Optional<ImageClassificationConfig>, _ qr_codes: Optional<Bool>, _ spreadsheet_options: Optional<SpreadsheetConfig>) {
+        self.init(ptr: __swift_bridge__$ExtractionConfig$new({mime_detection_policy.isOwned = false; return mime_detection_policy.ptr;}(), use_cache, enable_quality_processing, { if let val = ocr { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = tessdata_model { val.isOwned = false; return val.ptr } else { return nil } }(), {ocr_mode.isOwned = false; return ocr_mode.ptr;}(), ocr_near_empty_fallback.intoFfiRepr(), ocr_scanned_page_quality_gate.intoFfiRepr(), ocr_embedded_images.intoFfiRepr(), { if let val = chunking { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = images { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pdf_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = token_reduction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = language_detection { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pages { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = keywords { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = postprocessor { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_output { val.isOwned = false; return val.ptr } else { return nil } }(), extraction_timeout_secs.intoFfiRepr(), max_concurrent_extractions.intoFfiRepr(), {result_format.isOwned = false; return result_format.ptr;}(), { if let val = security_limits { val.isOwned = false; return val.ptr } else { return nil } }(), max_embedded_file_bytes.intoFfiRepr(), {output_format.isOwned = false; return output_format.ptr;}(), escape_markdown, table_anchors, {jupyter_cell_rendering.isOwned = false; return jupyter_cell_rendering.ptr;}(), apply_notebook_cell_tags, { if let val = layout { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = transcription { val.isOwned = false; return val.ptr } else { return nil } }(), use_layout_for_markdown, include_document_structure, strict_parse, { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(cache_namespace) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), cache_ttl_secs.intoFfiRepr(), { if let val = email { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = csv { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = geojson { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = concurrency { val.isOwned = false; return val.ptr } else { return nil } }(), {url.isOwned = false; return url.ptr;}(), max_archive_depth, { if let val = tree_sitter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = structured_extraction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = redaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = summarization { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = translation { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = page_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunk_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = captioning { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = image_classification { val.isOwned = false; return val.ptr } else { return nil } }(), qr_codes.intoFfiRepr(), { if let val = spreadsheet_options { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class ExtractionConfigRefMut: ExtractionConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -11945,20 +12008,8 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$tessdata_model(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func forceOcr() -> Bool {
-        __swift_bridge__$ExtractionConfig$force_ocr(ptr)
-    }
-
-    public func ocrStrategy() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractionConfig$ocr_strategy(ptr))
-    }
-
-    public func forceOcrPages() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractionConfig$force_ocr_pages(ptr))
-    }
-
-    public func disableOcr() -> Bool {
-        __swift_bridge__$ExtractionConfig$disable_ocr(ptr)
+    public func ocrMode() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractionConfig$ocr_mode(ptr))
     }
 
     public func ocrNearEmptyFallback() -> Optional<Bool> {
@@ -12728,6 +12779,11 @@ public class FileExtractionConfig: FileExtractionConfigRefMut {
         }
     }
 }
+extension FileExtractionConfig {
+    public convenience init(_ mime_detection_policy: Optional<MimeDetectionPolicy>, _ enable_quality_processing: Optional<Bool>, _ ocr: Optional<OcrConfig>, _ ocr_mode: Optional<OcrMode>, _ chunking: Optional<ChunkingConfig>, _ content_filter: Optional<ContentFilterConfig>, _ images: Optional<ImageExtractionConfig>, _ pdf_options: Optional<PdfConfig>, _ token_reduction: Optional<TokenReductionOptions>, _ language_detection: Optional<LanguageDetectionConfig>, _ pages: Optional<PageConfig>, _ keywords: Optional<KeywordConfig>, _ postprocessor: Optional<PostProcessorConfig>, _ html_options: Optional<ConversionOptions>, _ html_output: Optional<HtmlOutputConfig>, _ result_format: Optional<ResultFormat>, _ output_format: Optional<OutputFormat>, _ include_document_structure: Optional<Bool>, _ strict_parse: Optional<Bool>, _ layout: Optional<LayoutDetectionConfig>, _ transcription: Optional<TranscriptionConfig>, _ timeout_secs: Optional<UInt64>, _ tree_sitter: Optional<TreeSitterConfig>, _ structured_extraction: Optional<StructuredExtractionConfig>, _ url: Optional<UrlExtractionConfig>, _ ner: Optional<NerConfig>, _ redaction: Optional<RedactionConfig>, _ summarization: Optional<SummarizationConfig>, _ translation: Optional<TranslationConfig>, _ page_classification: Optional<PageClassificationConfig>, _ chunk_classification: Optional<ChunkClassificationConfig>, _ captioning: Optional<CaptioningConfig>, _ qr_codes: Optional<Bool>, _ spreadsheet_options: Optional<SpreadsheetConfig>) {
+        self.init(ptr: __swift_bridge__$FileExtractionConfig$new({ if let val = mime_detection_policy { val.isOwned = false; return val.ptr } else { return nil } }(), enable_quality_processing.intoFfiRepr(), { if let val = ocr { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ocr_mode { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunking { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = images { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pdf_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = token_reduction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = language_detection { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pages { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = keywords { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = postprocessor { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_output { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = result_format { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = output_format { val.isOwned = false; return val.ptr } else { return nil } }(), include_document_structure.intoFfiRepr(), strict_parse.intoFfiRepr(), { if let val = layout { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = transcription { val.isOwned = false; return val.ptr } else { return nil } }(), timeout_secs.intoFfiRepr(), { if let val = tree_sitter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = structured_extraction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = url { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = redaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = summarization { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = translation { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = page_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunk_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = captioning { val.isOwned = false; return val.ptr } else { return nil } }(), qr_codes.intoFfiRepr(), { if let val = spreadsheet_options { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class FileExtractionConfigRefMut: FileExtractionConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -12753,20 +12809,8 @@ extension FileExtractionConfigRef {
         { let val = __swift_bridge__$FileExtractionConfig$ocr(ptr); if val != nil { return OcrConfig(ptr: val!) } else { return nil } }()
     }
 
-    public func forceOcr() -> Optional<Bool> {
-        __swift_bridge__$FileExtractionConfig$force_ocr(ptr).intoSwiftRepr()
-    }
-
-    public func ocrStrategy() -> Optional<RustString> {
-        { let val = __swift_bridge__$FileExtractionConfig$ocr_strategy(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func forceOcrPages() -> RustString {
-        RustString(ptr: __swift_bridge__$FileExtractionConfig$force_ocr_pages(ptr))
-    }
-
-    public func disableOcr() -> Optional<Bool> {
-        __swift_bridge__$FileExtractionConfig$disable_ocr(ptr).intoSwiftRepr()
+    public func ocrMode() -> Optional<RustString> {
+        { let val = __swift_bridge__$FileExtractionConfig$ocr_mode(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
     public func chunking() -> Optional<ChunkingConfig> {
@@ -14967,8 +15011,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}()))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -15042,10 +15086,6 @@ extension ImageExtractionConfigRef {
 
     public func svg() -> SvgOptions {
         SvgOptions(ptr: __swift_bridge__$ImageExtractionConfig$svg(ptr))
-    }
-
-    public func includeDataBase64() -> Bool {
-        __swift_bridge__$ImageExtractionConfig$include_data_base64(ptr)
     }
 }
 extension ImageExtractionConfig: Vectorizable {
@@ -18929,6 +18969,11 @@ public class OcrConfig: OcrConfigRefMut {
         }
     }
 }
+extension OcrConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ enabled: Bool, _ backend: GenericIntoRustString, _ language: RustVec<GenericIntoRustString>, _ tesseract_config: Optional<TesseractConfig>, _ output_format: Optional<OutputFormat>, _ paddle_ocr_settings: Optional<PaddleOcrConfig>, _ backend_options: Optional<GenericIntoRustString>, _ element_config: Optional<OcrElementConfig>, _ quality_thresholds: Optional<OcrQualityThresholds>, _ pipeline: Optional<OcrPipelineConfig>, _ auto_rotate: Optional<Bool>, _ vlm_fallback: VlmFallbackPolicy, _ vlm_escalation_max_pages: Optional<UInt>, _ vlm_config: Optional<LlmConfig>, _ vlm_prompt: Optional<GenericIntoRustString>, _ acceleration: Optional<AccelerationConfig>, _ security_limits: Optional<SecurityLimits>, _ tessdata_path: Optional<GenericIntoRustString>, _ tessdata_model: Optional<TessdataModel>, _ numeric_repair: Bool, _ image_paddle_fallback: Bool) {
+        self.init(ptr: __swift_bridge__$OcrConfig$new(enabled, { let rustString = backend.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = language; val.isOwned = false; return val.ptr }(), { if let val = tesseract_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = output_format { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = paddle_ocr_settings { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(backend_options) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = element_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = quality_thresholds { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pipeline { val.isOwned = false; return val.ptr } else { return nil } }(), auto_rotate.intoFfiRepr(), {vlm_fallback.isOwned = false; return vlm_fallback.ptr;}(), vlm_escalation_max_pages.intoFfiRepr(), { if let val = vlm_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(vlm_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = security_limits { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(tessdata_path) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = tessdata_model { val.isOwned = false; return val.ptr } else { return nil } }(), numeric_repair, image_paddle_fallback))
+    }
+}
 public class OcrConfigRefMut: OcrConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -18960,10 +19005,6 @@ extension OcrConfigRef {
 
     public func outputFormat() -> Optional<RustString> {
         { let val = __swift_bridge__$OcrConfig$output_format(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func paddleOcrConfig() -> Optional<RustString> {
-        { let val = __swift_bridge__$OcrConfig$paddle_ocr_config(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
     public func paddleOcrSettings() -> Optional<PaddleOcrConfig> {
@@ -19012,10 +19053,6 @@ extension OcrConfigRef {
 
     public func securityLimits() -> Optional<SecurityLimits> {
         { let val = __swift_bridge__$OcrConfig$security_limits(ptr); if val != nil { return SecurityLimits(ptr: val!) } else { return nil } }()
-    }
-
-    public func tessdataBytes() -> RustString {
-        RustString(ptr: __swift_bridge__$OcrConfig$tessdata_bytes(ptr))
     }
 
     public func tessdataPath() -> Optional<RustString> {
@@ -19490,6 +19527,102 @@ extension OcrMetadata: Vectorizable {
 }
 
 
+public class OcrPageCoordinateFrame: OcrPageCoordinateFrameRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$OcrPageCoordinateFrame$_free(ptr)
+        }
+    }
+}
+public class OcrPageCoordinateFrameRefMut: OcrPageCoordinateFrameRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class OcrPageCoordinateFrameRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension OcrPageCoordinateFrameRef {
+    public func pageNumber() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$page_number(ptr)
+    }
+
+    public func width() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$width(ptr)
+    }
+
+    public func height() -> UInt32 {
+        __swift_bridge__$OcrPageCoordinateFrame$height(ptr)
+    }
+
+    public func unit() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrPageCoordinateFrame$unit(ptr))
+    }
+
+    public func origin() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrPageCoordinateFrame$origin(ptr))
+    }
+}
+extension OcrPageCoordinateFrame: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: OcrPageCoordinateFrame) {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (OcrPageCoordinateFrame(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrPageCoordinateFrameRef> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrPageCoordinateFrameRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrPageCoordinateFrameRefMut> {
+        let pointer = __swift_bridge__$Vec_OcrPageCoordinateFrame$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrPageCoordinateFrameRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<OcrPageCoordinateFrameRef> {
+        UnsafePointer<OcrPageCoordinateFrameRef>(OpaquePointer(__swift_bridge__$Vec_OcrPageCoordinateFrame$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_OcrPageCoordinateFrame$len(vecPtr)
+    }
+}
+
+
 public class OcrPageFailure: OcrPageFailureRefMut {
     public var isOwned: Bool = true
 
@@ -19707,10 +19840,6 @@ extension OcrPipelineStageRef {
 
     public func tesseractConfig() -> Optional<TesseractConfig> {
         { let val = __swift_bridge__$OcrPipelineStage$tesseract_config(ptr); if val != nil { return TesseractConfig(ptr: val!) } else { return nil } }()
-    }
-
-    public func paddleOcrConfig() -> Optional<RustString> {
-        { let val = __swift_bridge__$OcrPipelineStage$paddle_ocr_config(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
     public func paddleOcrSettings() -> Optional<PaddleOcrConfig> {
@@ -22676,6 +22805,10 @@ extension PdfConfigRef {
     public func keepWhiteText() -> Bool {
         __swift_bridge__$PdfConfig$keep_white_text(ptr)
     }
+
+    public func annotationsInContent() -> Bool {
+        __swift_bridge__$PdfConfig$annotations_in_content(ptr)
+    }
 }
 extension PdfConfig: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
@@ -22963,6 +23096,114 @@ extension PdfMetadata: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_PdfMetadata$len(vecPtr)
+    }
+}
+
+
+public class PdfPageCoordinateFrame: PdfPageCoordinateFrameRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$PdfPageCoordinateFrame$_free(ptr)
+        }
+    }
+}
+public class PdfPageCoordinateFrameRefMut: PdfPageCoordinateFrameRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class PdfPageCoordinateFrameRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension PdfPageCoordinateFrameRef {
+    public func pageNumber() -> UInt32 {
+        __swift_bridge__$PdfPageCoordinateFrame$page_number(ptr)
+    }
+
+    public func originX() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$origin_x(ptr)
+    }
+
+    public func originY() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$origin_y(ptr)
+    }
+
+    public func width() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$width(ptr)
+    }
+
+    public func height() -> Float {
+        __swift_bridge__$PdfPageCoordinateFrame$height(ptr)
+    }
+
+    public func unit() -> RustString {
+        RustString(ptr: __swift_bridge__$PdfPageCoordinateFrame$unit(ptr))
+    }
+
+    public func origin() -> RustString {
+        RustString(ptr: __swift_bridge__$PdfPageCoordinateFrame$origin(ptr))
+    }
+
+    public func clockwiseRotation() -> Int32 {
+        __swift_bridge__$PdfPageCoordinateFrame$clockwise_rotation(ptr)
+    }
+}
+extension PdfPageCoordinateFrame: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: PdfPageCoordinateFrame) {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (PdfPageCoordinateFrame(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PdfPageCoordinateFrameRef> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PdfPageCoordinateFrameRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PdfPageCoordinateFrameRefMut> {
+        let pointer = __swift_bridge__$Vec_PdfPageCoordinateFrame$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PdfPageCoordinateFrameRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<PdfPageCoordinateFrameRef> {
+        UnsafePointer<PdfPageCoordinateFrameRef>(OpaquePointer(__swift_bridge__$Vec_PdfPageCoordinateFrame$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_PdfPageCoordinateFrame$len(vecPtr)
     }
 }
 
@@ -25498,6 +25739,99 @@ extension Registry: Vectorizable {
 }
 
 
+public class RendererCapabilities: RendererCapabilitiesRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$RendererCapabilities$_free(ptr)
+        }
+    }
+}
+extension RendererCapabilities {
+    public convenience init(_ paragraph_text: Bool, _ picture_text: Bool, _ page_content: Bool) {
+        self.init(ptr: __swift_bridge__$RendererCapabilities$new(paragraph_text, picture_text, page_content))
+    }
+}
+public class RendererCapabilitiesRefMut: RendererCapabilitiesRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class RendererCapabilitiesRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension RendererCapabilitiesRef {
+    public func paragraphText() -> Bool {
+        __swift_bridge__$RendererCapabilities$paragraph_text(ptr)
+    }
+
+    public func pictureText() -> Bool {
+        __swift_bridge__$RendererCapabilities$picture_text(ptr)
+    }
+
+    public func pageContent() -> Bool {
+        __swift_bridge__$RendererCapabilities$page_content(ptr)
+    }
+}
+extension RendererCapabilities: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_RendererCapabilities$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_RendererCapabilities$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: RendererCapabilities) {
+        __swift_bridge__$Vec_RendererCapabilities$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (RendererCapabilities(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<RendererCapabilitiesRef> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return RendererCapabilitiesRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<RendererCapabilitiesRefMut> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return RendererCapabilitiesRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<RendererCapabilitiesRef> {
+        UnsafePointer<RendererCapabilitiesRef>(OpaquePointer(__swift_bridge__$Vec_RendererCapabilities$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_RendererCapabilities$len(vecPtr)
+    }
+}
+
+
 public class RerankedDocument: RerankedDocumentRefMut {
     public var isOwned: Bool = true
 
@@ -27384,10 +27718,6 @@ extension TableRef {
         RustString(ptr: __swift_bridge__$Table$cells(ptr))
     }
 
-    public func markdown() -> RustString {
-        RustString(ptr: __swift_bridge__$Table$markdown(ptr))
-    }
-
     public func pageNumber() -> UInt32 {
         __swift_bridge__$Table$page_number(ptr)
     }
@@ -27406,6 +27736,14 @@ extension TableRef {
 
     public func columns() -> RustString {
         RustString(ptr: __swift_bridge__$Table$columns(ptr))
+    }
+
+    public func hasHeader() -> Bool {
+        __swift_bridge__$Table$has_header(ptr)
+    }
+
+    public func __alef_owned_vec_cell_annotations() -> RustVec<TableCellAnnotation> {
+        RustVec(ptr: __swift_bridge__$Table$cell_annotations(ptr))
     }
 }
 extension Table: Vectorizable {
@@ -27551,6 +27889,94 @@ extension TableCell: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_TableCell$len(vecPtr)
+    }
+}
+
+
+public class TableCellAnnotation: TableCellAnnotationRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$TableCellAnnotation$_free(ptr)
+        }
+    }
+}
+public class TableCellAnnotationRefMut: TableCellAnnotationRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class TableCellAnnotationRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension TableCellAnnotationRef {
+    public func row() -> UInt32 {
+        __swift_bridge__$TableCellAnnotation$row(ptr)
+    }
+
+    public func col() -> UInt32 {
+        __swift_bridge__$TableCellAnnotation$col(ptr)
+    }
+
+    public func annotation() -> TextAnnotation {
+        TextAnnotation(ptr: __swift_bridge__$TableCellAnnotation$annotation(ptr))
+    }
+}
+extension TableCellAnnotation: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_TableCellAnnotation$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_TableCellAnnotation$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: TableCellAnnotation) {
+        __swift_bridge__$Vec_TableCellAnnotation$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_TableCellAnnotation$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (TableCellAnnotation(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TableCellAnnotationRef> {
+        let pointer = __swift_bridge__$Vec_TableCellAnnotation$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TableCellAnnotationRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TableCellAnnotationRefMut> {
+        let pointer = __swift_bridge__$Vec_TableCellAnnotation$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TableCellAnnotationRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<TableCellAnnotationRef> {
+        UnsafePointer<TableCellAnnotationRef>(OpaquePointer(__swift_bridge__$Vec_TableCellAnnotation$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_TableCellAnnotation$len(vecPtr)
     }
 }
 
@@ -32293,6 +32719,166 @@ extension ContentLayer: Vectorizable {
 }
 
 
+public class CoordinateOrigin: CoordinateOriginRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$CoordinateOrigin$_free(ptr)
+        }
+    }
+}
+public class CoordinateOriginRefMut: CoordinateOriginRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class CoordinateOriginRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension CoordinateOriginRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$CoordinateOrigin$to_string(ptr))
+    }
+}
+extension CoordinateOrigin: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_CoordinateOrigin$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_CoordinateOrigin$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: CoordinateOrigin) {
+        __swift_bridge__$Vec_CoordinateOrigin$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (CoordinateOrigin(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateOriginRef> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateOriginRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateOriginRefMut> {
+        let pointer = __swift_bridge__$Vec_CoordinateOrigin$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateOriginRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<CoordinateOriginRef> {
+        UnsafePointer<CoordinateOriginRef>(OpaquePointer(__swift_bridge__$Vec_CoordinateOrigin$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_CoordinateOrigin$len(vecPtr)
+    }
+}
+
+
+public class CoordinateUnit: CoordinateUnitRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$CoordinateUnit$_free(ptr)
+        }
+    }
+}
+public class CoordinateUnitRefMut: CoordinateUnitRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class CoordinateUnitRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension CoordinateUnitRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$CoordinateUnit$to_string(ptr))
+    }
+}
+extension CoordinateUnit: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_CoordinateUnit$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_CoordinateUnit$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: CoordinateUnit) {
+        __swift_bridge__$Vec_CoordinateUnit$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (CoordinateUnit(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateUnitRef> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateUnitRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<CoordinateUnitRefMut> {
+        let pointer = __swift_bridge__$Vec_CoordinateUnit$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return CoordinateUnitRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<CoordinateUnitRef> {
+        UnsafePointer<CoordinateUnitRef>(OpaquePointer(__swift_bridge__$Vec_CoordinateUnit$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_CoordinateUnit$len(vecPtr)
+    }
+}
+
+
 public class CrawlStrategyKind: CrawlStrategyKindRefMut {
     public var isOwned: Bool = true
 
@@ -35969,6 +36555,86 @@ extension OcrElementLevel: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_OcrElementLevel$len(vecPtr)
+    }
+}
+
+
+public class OcrMode: OcrModeRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$OcrMode$_free(ptr)
+        }
+    }
+}
+public class OcrModeRefMut: OcrModeRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class OcrModeRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension OcrModeRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrMode$to_string(ptr))
+    }
+}
+extension OcrMode: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_OcrMode$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_OcrMode$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: OcrMode) {
+        __swift_bridge__$Vec_OcrMode$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_OcrMode$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (OcrMode(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrModeRef> {
+        let pointer = __swift_bridge__$Vec_OcrMode$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrModeRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrModeRefMut> {
+        let pointer = __swift_bridge__$Vec_OcrMode$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrModeRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<OcrModeRef> {
+        UnsafePointer<OcrModeRef>(OpaquePointer(__swift_bridge__$Vec_OcrMode$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_OcrMode$len(vecPtr)
     }
 }
 

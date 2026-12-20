@@ -121,11 +121,11 @@ The extracted document at this point contains raw extracted text. It hasn't been
 
 OCR runs only when two conditions are true: the file contains images (or is an image itself), and OCR is enabled in the configuration. Even when both conditions are met, Xberg applies a third check: if the format extractor already produced text, OCR is skipped. This avoids redundant processing on PDFs that have a searchable text layer.
 
-You can override this behavior with `force_ocr=True`, which tells Xberg to always run
+You can override this behavior with `ocr_mode="force"`, which tells Xberg to always run
 OCR regardless of whether text was already extracted. This is useful for PDFs where the text
 layer is unreliable or incomplete.
 
-Conversely, `disable_ocr=True` skips OCR entirely. Image files that would normally require
+Conversely, `ocr_mode="disabled"` skips OCR entirely. Image files that would normally require
 OCR return empty content instead of raising a `MissingDependencyError`. This is useful when
 you want to extract text from non-image formats only and avoid OCR overhead or dependency
 requirements.
@@ -134,7 +134,7 @@ requirements.
 flowchart LR
     A{"Images present?"} -->|No| Skip(["Skip OCR"])
 
-    A -->|Yes| B{"force_ocr?"}
+    A -->|Yes| B{"ocr_mode force?"}
     B -->|Yes| Run["Run OCR backend"]
     B -->|No| C{"Text already\nextracted?"}
     C -->|Yes| Skip
@@ -198,7 +198,7 @@ because the characters happened to be well formed. The result is stored in `resu
 
 ```python title="chunking_config.py"
 config = ExtractionConfig(
-    chunking=ChunkingConfig(max_chars=1000, max_overlap=100)
+    chunking=ChunkingConfig(max_size=1000, overlap=100)
 )
 # result.chunks → list of Chunk objects with .text, .start_offset, .end_offset
 ```

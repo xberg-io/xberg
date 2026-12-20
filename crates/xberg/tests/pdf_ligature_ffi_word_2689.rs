@@ -98,7 +98,7 @@ fn page_with(show: &str) -> String {
 fn last_line(show: &str, output_format: OutputFormat, to_unicode: Option<&str>, glyph: &str) -> String {
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };
@@ -188,7 +188,7 @@ fn printable_last_line(glyph: &str, to_unicode: Option<&str>) -> String {
     document.save_to(&mut bytes).unwrap();
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };

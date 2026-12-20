@@ -15,6 +15,7 @@
 //! keeping the same coverage envelope.
 
 pub mod credit_card;
+pub mod date_of_birth;
 pub mod email;
 pub mod iban;
 pub mod ip_address;
@@ -93,6 +94,18 @@ pub fn scan_text_in(text: &str, categories: &[PiiCategory], countries: &[String]
     Ok(scan_text_normalized(text, categories, &countries))
 }
 
+/// Country codes with at least one national, phone, postal-code or date-of-birth
+/// table, sorted and deduplicated.
+pub(crate) fn supported_countries() -> Vec<&'static str> {
+    let mut codes = national::supported_countries();
+    codes.extend(phone::supported_countries());
+    codes.extend(postal_code::supported_countries());
+    codes.extend(date_of_birth::supported_countries());
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
 /// [`scan_text_in`] for `countries` already normalised by
 /// `RedactionConfig::normalized_countries`.
 pub(super) fn scan_text_normalized(text: &str, categories: &[PiiCategory], countries: &[String]) -> Vec<PatternMatch> {
@@ -157,12 +170,12 @@ pub(super) fn visit_category_in<'s, E>(
     match category {
         PiiCategory::CreditCard => credit_card::visit_matches(text, candidate, eligible),
         PiiCategory::Email => email::visit_matches(text, candidate, eligible),
-        PiiCategory::Phone => phone::visit_matches(text, candidate, eligible),
+        PiiCategory::Phone => phone::visit_matches(text, countries, candidate, eligible),
         PiiCategory::Ssn => ssn::visit_matches(text, candidate, eligible),
         PiiCategory::IpAddress => ip_address::visit_matches(text, candidate, eligible),
         PiiCategory::Iban => iban::visit_matches(text, candidate, eligible),
         PiiCategory::SwiftBic => swift_bic::visit_matches(text, candidate, eligible),
-        PiiCategory::PostalCode => postal_code::visit_matches(text, candidate, eligible),
+        PiiCategory::PostalCode => postal_code::visit_matches(text, countries, candidate, eligible),
         PiiCategory::NationalId
         | PiiCategory::TaxId
         | PiiCategory::SocialSecurityId
@@ -171,11 +184,8 @@ pub(super) fn visit_category_in<'s, E>(
         | PiiCategory::PassportNumber
         | PiiCategory::DriverLicense
         | PiiCategory::VatId => national::visit_matches(text, category, countries, candidate, eligible, scratch),
-        PiiCategory::Person
-        | PiiCategory::Organization
-        | PiiCategory::Location
-        | PiiCategory::DateOfBirth
-        | PiiCategory::Custom(_) => Ok(()),
+        PiiCategory::DateOfBirth => date_of_birth::visit_matches(text, countries, candidate, eligible),
+        PiiCategory::Person | PiiCategory::Organization | PiiCategory::Location | PiiCategory::Custom(_) => Ok(()),
     }
 }
 

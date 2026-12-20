@@ -962,7 +962,6 @@ mod tests {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
         let doc = PptExtractor::build_internal_document(&slides, std::slice::from_ref(&image));
 

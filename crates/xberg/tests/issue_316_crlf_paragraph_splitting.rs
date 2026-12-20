@@ -281,7 +281,7 @@ mod pdf_ocr_page_text {
                 language: vec!["eng".to_string()],
                 ..Default::default()
             }),
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             result_format: ResultFormat::ElementBased,
             use_cache: false,
             ..Default::default()

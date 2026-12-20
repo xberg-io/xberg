@@ -6,6 +6,7 @@ use crate::types::PageBoundary;
 #[serial_test::serial]
 fn vlm_fallback_keeps_document_scope_even_with_the_default_backend() {
     let mut config = crate::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
         ocr: Some(crate::OcrConfig {
             enabled: true,
             ..Default::default()
@@ -145,10 +146,10 @@ fn existing_skips_and_partial_page_selection_are_unchanged() {
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
-    let baseline = serde_json::json!({"ocr": {"enabled": true}});
+    let baseline = serde_json::json!({"ocr": {"enabled": true}, "output_format": "plain"});
     let mut config: crate::ExtractionConfig = serde_json::from_value(baseline.clone()).unwrap();
     assert!(super::automatic_page_acceptance_supported(&config));
-    config.force_ocr_pages = Some(Vec::new());
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: Vec::new() };
     config.ocr.as_mut().unwrap().tesseract_config = Some(crate::TesseractConfig::default());
     assert!(
         config
@@ -206,7 +207,10 @@ fn automatic_page_acceptance_excludes_non_plain_renderers() {
 fn automatic_page_acceptance_requires_page_uniform_native_preservation() {
     for overrides in [None, Some(Vec::new()), Some(vec![2]), Some(vec![37])] {
         let config = crate::ExtractionConfig {
-            force_ocr_pages: overrides.clone(),
+            output_format: crate::core::config::OutputFormat::Plain,
+            ocr_mode: overrides
+                .clone()
+                .map_or(crate::OcrMode::Auto, |pages| crate::OcrMode::ForcePages { pages }),
             ocr: Some(crate::OcrConfig {
                 enabled: true,
                 ..Default::default()
@@ -266,11 +270,7 @@ fn recognized_page(page_number: u32) -> crate::types::internal::InternalDocument
         recognition: 0.93,
     });
     page.push_element(element);
-    page.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
-        page_number,
-        640,
-        480,
-    ));
+    page.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(page_number, 640, 480));
     page.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY.into(),
         serde_json::json!([{"page_number": page_number, "psm": 6}]),
@@ -353,7 +353,7 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
     let bounds = [boundary(1, 0, 11), boundary(2, 13, 21)];
     let mut native = super::flat_pdf_document("native text\n\nold text", "application/pdf", Some(&bounds));
     native.tables.push(crate::types::Table {
-        markdown: "| native table |".into(),
+        cells: vec![vec!["native table".into()]],
         page_number: 1,
         ..Default::default()
     });
@@ -380,7 +380,10 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
         &crate::OutputFormat::Plain,
     );
     assert_eq!(origin, super::PdfDocumentOrigin::Mixed);
-    assert_eq!(document.tables[0].markdown, "| native table |");
+    assert_eq!(
+        crate::table_to_markdown(&document.tables[0]),
+        "| native table |\n| --- |\n"
+    );
     assert!(
         !document
             .metadata
@@ -507,6 +510,7 @@ fn assert_registered_backend_identity() {
         }
     }
     let config = crate::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
         ocr: Some(crate::OcrConfig::default()),
         ..Default::default()
     };
@@ -531,6 +535,7 @@ fn assert_registered_backend_identity() {
 fn automatic_page_acceptance_handles_all_auto_rotate_states() {
     for auto_rotate in [None, Some(false), Some(true)] {
         let config = crate::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(crate::OcrConfig {
                 auto_rotate,
                 ..Default::default()

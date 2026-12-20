@@ -116,8 +116,11 @@ impl OcrBackend for TestBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
@@ -193,6 +196,31 @@ fn mixed_pdf() -> Vec<u8> {
     pdf.trailer.set("Root", catalog);
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).expect("save synthetic mixed PDF");
+    bytes
+}
+
+fn text_only_pdf() -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut pdf = Document::with_version("1.4");
+    let pages_id = pdf.new_object_id();
+    let font = pdf.add_object(dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica"});
+    let resources = pdf.add_object(dictionary! {"Font" => dictionary! {"F1" => font}});
+    let contents = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F1 8 Tf 1 20 Td (Native invoice) Tj ET".to_vec(),
+    ));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Resources" => resources,
+        "MediaBox" => vec![0.into(), 0.into(), 30.into(), 40.into()], "Contents" => contents,
+    });
+    pdf.objects.insert(
+        pages_id,
+        dictionary! {"Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1}.into(),
+    );
+    let catalog = pdf.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages_id});
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("save synthetic text PDF");
     bytes
 }
 
@@ -412,8 +440,11 @@ impl OcrBackend for CountingBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
@@ -533,8 +564,11 @@ impl OcrBackend for FailingTraceBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -626,7 +660,7 @@ fn public_inline_image_ocr_warns_without_exposing_the_backend_error() {
         return;
     }
     let mut config = config(OCR_FAILURE_TRACE_BACKEND, false);
-    config.force_ocr_pages = Some(Vec::new());
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: Vec::new() };
     config.pdf_options = Some(crate::core::config::pdf::PdfConfig {
         extract_images: true,
         ocr_inline_images: true,
@@ -644,4 +678,40 @@ fn public_inline_image_ocr_warns_without_exposing_the_backend_error() {
     let images = result.images.expect("PDF includes its raster image");
     assert_eq!(images.len(), 1);
     assert!(images[0].ocr_result.is_none());
+}
+
+#[test]
+fn an_empty_forced_page_list_runs_no_page_ocr() {
+    if !in_registry_child("an_empty_forced_page_list_runs_no_page_ocr") {
+        return;
+    }
+    let backend = Arc::new(FailingTraceBackend::default());
+    register_ocr_backend(backend.clone()).expect("register failing backend");
+    let pdf = text_only_pdf();
+    let calls_for = |mode: crate::OcrMode| {
+        let mut config = config(OCR_FAILURE_TRACE_BACKEND, false);
+        config.ocr.as_mut().unwrap().quality_thresholds = Some(OcrQualityThresholds {
+            min_total_non_whitespace: 1000,
+            ..Default::default()
+        });
+        config.ocr_mode = mode;
+        let before = backend.0.load(std::sync::atomic::Ordering::Relaxed);
+        // Only the backend calls count: a failed OCR read is a warning or an error by document.
+        let _ = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(crate::extract(
+                crate::ExtractInput::from_bytes(pdf.clone(), "application/pdf", None),
+                &config,
+            ));
+        backend.0.load(std::sync::atomic::Ordering::Relaxed) - before
+    };
+
+    assert!(
+        calls_for(crate::OcrMode::Auto) > 0,
+        "the scan must reach OCR under auto"
+    );
+    assert_eq!(calls_for(crate::OcrMode::ForcePages { pages: Vec::new() }), 0);
+    unregister_ocr_backend(OCR_FAILURE_TRACE_BACKEND).expect("unregister failing backend");
 }

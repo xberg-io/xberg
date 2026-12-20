@@ -212,7 +212,6 @@ async fn test_concurrent_ocr_processing() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };
@@ -281,7 +280,6 @@ fn test_concurrent_ocr_cache_stress() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };

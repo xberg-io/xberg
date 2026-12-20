@@ -5,11 +5,12 @@ const JSON_CONTENT: &[u8] = br#"{"policy":"content"}"#;
 fn named_bytes(filename: &str, mime_type: Option<&str>) -> ExtractInput {
     ExtractInput {
         kind: ExtractInputKind::Bytes,
-        bytes: Some(JSON_CONTENT.to_vec()),
+        bytes: Some(JSON_CONTENT.into()),
         filename: Some(filename.to_string()),
         mime_type: mime_type.map(str::to_string),
         config: None,
         uri: None,
+        use_layout_for_markdown: None,
     }
 }
 

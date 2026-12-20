@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use crate::core::config::{ExtractionConfig, OcrStrategy, OutputFormat, PdfConfig};
+use crate::core::config::{ExtractionConfig, OutputFormat, PdfConfig};
 use crate::types::ProcessingWarning;
 
 pub(super) const WARNING_SOURCE: &str = "pdf_backend_pdfium";
@@ -29,15 +29,15 @@ fn content_filter(config: &ExtractionConfig, test: impl Fn(&crate::core::config:
 // from a request, so they warn whenever the effective value is on. ~keep
 const GAPS: &[Gap] = &[
     Gap {
-        requested: |config| config.force_ocr,
+        requested: |config| config.ocr_mode.forces_all(),
         message: "the pdfium backend cannot apply force_ocr; no OCR was run and the page text layer was used",
     },
     Gap {
-        requested: |config| config.force_ocr_pages.as_ref().is_some_and(|pages| !pages.is_empty()),
+        requested: |config| config.requests_ocr_pages(),
         message: "the pdfium backend cannot apply force_ocr_pages; no OCR was run and the page text layer was used",
     },
     Gap {
-        requested: |config| matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }),
+        requested: |config| config.requests_scanned_pages(),
         message: "the pdfium backend cannot apply ocr_strategy scanned_pages; no OCR was run",
     },
     Gap {
@@ -71,10 +71,6 @@ const GAPS: &[Gap] = &[
     Gap {
         requested: |config| pdf_option(config, |pdf| pdf.extract_vector_geometry),
         message: "the pdfium backend cannot apply pdf_options.extract_vector_geometry; no geometry was extracted",
-    },
-    Gap {
-        requested: |config| pdf_option(config, |pdf| pdf.extract_text_style),
-        message: "the pdfium backend cannot apply pdf_options.extract_text_style; no colour or font was reported",
     },
     Gap {
         requested: |config| {
@@ -206,11 +202,13 @@ mod tests {
     #[test]
     fn should_warn_for_exactly_the_option_that_is_requested() {
         type Mutate = fn(&mut ExtractionConfig);
-        let cases: [(&str, Mutate); 16] = [
-            ("force_ocr;", |c| c.force_ocr = true),
-            ("force_ocr_pages", |c| c.force_ocr_pages = Some(vec![1])),
+        let cases: [(&str, Mutate); 15] = [
+            ("force_ocr;", |c| c.ocr_mode = crate::OcrMode::Force),
+            ("force_ocr_pages", |c| {
+                c.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
+            }),
             ("scanned_pages", |c| {
-                c.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.5 }
+                c.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.5 }
             }),
             ("ocr_inline_images", |c| {
                 c.pdf_options.as_mut().unwrap().ocr_inline_images = true
@@ -235,9 +233,6 @@ mod tests {
             }),
             ("extract_vector_geometry", |c| {
                 c.pdf_options.as_mut().unwrap().extract_vector_geometry = true
-            }),
-            ("extract_text_style", |c| {
-                c.pdf_options.as_mut().unwrap().extract_text_style = true
             }),
             ("include_document_structure", |c| c.include_document_structure = true),
             ("output_format", |c| c.output_format = OutputFormat::Markdown),
@@ -266,16 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn pdf_text_style_pdfium_backend_warns() {
-        let mut config = quiet_config();
-        config.pdf_options.as_mut().unwrap().extract_text_style = true;
-        let warnings = unsupported_option_warnings(&config);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert_eq!(warnings[0].source, WARNING_SOURCE);
-        assert!(warnings[0].message.contains("extract_text_style"));
-    }
-
-    #[test]
     fn should_warn_about_watermarks_and_tag_every_warning_with_the_engine_source() {
         let mut config = quiet_config();
         config.content_filter = Some(ContentFilterConfig {
@@ -292,7 +277,7 @@ mod tests {
     #[test]
     fn should_not_warn_about_ocr_strategy_auto_or_disable_ocr() {
         let mut config = quiet_config();
-        config.disable_ocr = true;
+        config.ocr_mode = crate::OcrMode::Disabled;
         assert!(messages(&config).is_empty());
     }
 

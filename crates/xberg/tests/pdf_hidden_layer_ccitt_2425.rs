@@ -12,7 +12,11 @@ const FLATE_COMPLETE: &[u8] = include_bytes!("fixtures/ocr/hidden_layer_ccitt_24
 
 fn config(force_ocr: bool) -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr,
+        ocr_mode: if force_ocr {
+            xberg::OcrMode::Force
+        } else {
+            xberg::OcrMode::Auto
+        },
         // The PDF route forwards this cache opt-out to Tesseract after stock routing.
         use_cache: false,
         ocr: Some(OcrConfig::default()),

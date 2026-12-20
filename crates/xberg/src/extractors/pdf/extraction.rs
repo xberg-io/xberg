@@ -36,7 +36,7 @@ pub(crate) type PdfExtractionPhaseResult = (
     Vec<crate::types::PdfFormField>,
     Vec<crate::types::ProcessingWarning>,
     Option<Vec<String>>,
-    Vec<crate::types::internal::PdfPageCoordinateFrame>,
+    Vec<crate::types::PdfPageCoordinateFrame>,
     OutlinedPages,
 );
 
@@ -172,8 +172,7 @@ fn retain_headerless_financial_tables(
     financial_rows: &crate::pdf::native::text::NativeFinancialRows,
     document: Option<&mut crate::types::internal::InternalDocument>,
 ) {
-    use crate::rendering::common::render_headerless_table_markdown;
-    use crate::types::internal::{ElementKind, NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE};
+    use crate::types::internal::ElementKind;
 
     if financial_rows.is_empty() {
         return;
@@ -196,14 +195,14 @@ fn retain_headerless_financial_tables(
                 .as_ref()
                 .is_none_or(|grid| grid.cells.iter().all(|cell| !cell.is_header))
         {
-            table.markdown = render_headerless_table_markdown(&table.cells);
+            table.has_header = false;
             proven.insert(table.page_number, table);
         }
     }
     let Some(document) = document else {
         return;
     };
-    for element in &mut document.elements {
+    for element in &document.elements {
         let ElementKind::Table { table_index } = element.kind else {
             continue;
         };
@@ -215,11 +214,7 @@ fn retain_headerless_financial_tables(
             && table.bounding_box == source.bounding_box
             && table.columns.is_none()
         {
-            table.markdown.clone_from(&source.markdown);
-            element
-                .attributes
-                .get_or_insert_with(Default::default)
-                .insert(NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE.to_owned(), String::new());
+            table.has_header = false;
         }
     }
 }
@@ -737,7 +732,7 @@ pub(crate) fn extract_all_from_native_document(
         ocr_inline_images,
         config.content_filter.is_some(),
     );
-    if needs_structured && !config.force_ocr {
+    if needs_structured && !config.ocr_mode.forces_all() {
         // The structure pass reads every page again in preserved script geometry; the text pass's
         // content run of each page then serves that read too. ~keep
         doc.doc.expect_preserved_script_geometry();
@@ -807,7 +802,7 @@ pub(crate) fn extract_all_from_native_document(
         skipped_stages.push("document structure");
     }
     let needs_structured = needs_structured && !cut_short;
-    let retain_hierarchy_segments = needs_structured && !config.force_ocr;
+    let retain_hierarchy_segments = needs_structured && !config.ocr_mode.forces_all();
 
     // The text passes are done; table ruling decodes the Forms it walks on its own. ~keep
     doc.doc.release_form_stream_cache();
@@ -1089,12 +1084,24 @@ pub(crate) fn extract_all_from_native_document(
         return Err(crate::error::XbergError::Cancelled);
     }
 
-    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page, computed alongside the
-    // margin-filtering media-box read below while the native document is still in scope. Not
-    // yet filtered to pages that actually end up with hierarchy blocks -- `mod.rs` does that
-    // once `assign_hierarchy_to_pages` has run, since that happens after this function
-    // returns and the `NativeDocument` this loop reads from is dropped. ~keep
-    let mut pdf_page_coordinate_frames: Vec<crate::types::internal::PdfPageCoordinateFrame> = Vec::new();
+    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page with a usable MediaBox
+    // and a `/Rotate` that is absent or well-formed. Computed here while the native document is
+    // still in scope; page geometry (including tables and hierarchy boxes) uses this frame.
+    let pdf_page_coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame> = (0..doc.doc.page_count().unwrap_or(0))
+        .filter_map(|page_index| {
+            let (llx, lly, urx, ury) = doc.doc.get_page_media_box(page_index).ok()?;
+            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
+            // malformed gets no record at all rather than a silently-degraded
+            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
+            // absent `/Rotate`. ~keep
+            let rotation = match doc.doc.get_page_rotation_status(page_index) {
+                Ok(xberg_native_pdf::PageRotation::Absent) => 0,
+                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => rotation,
+                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => return None,
+            };
+            crate::types::PdfPageCoordinateFrame::from_media_box((page_index + 1) as u32, llx, lly, urx, ury, rotation)
+        })
+        .collect();
     use crate::pdf::native::table::repeated_schema_header;
     let ruled_count = native_table_grids.iter().take_while(|metadata| metadata.ruled).count();
     let complete_table_mask: Vec<bool> = native_table_grids
@@ -1103,7 +1110,7 @@ pub(crate) fn extract_all_from_native_document(
         .collect();
     let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
-    let mut pre_rendered_doc = if needs_structured && !config.force_ocr {
+    let mut pre_rendered_doc = if needs_structured && !config.ocr_mode.forces_all() {
         let k = hierarchy_cluster_count(config);
 
         // `HierarchyConfig::include_bbox` (default `true`): when explicitly disabled,
@@ -1147,7 +1154,7 @@ pub(crate) fn extract_all_from_native_document(
         }
 
         for (page_index, page) in native_pages.iter_mut().enumerate() {
-            let (llx, lower_y, urx, upper_y) =
+            let (_, lower_y, _, upper_y) =
                 doc.doc
                     .get_page_media_box(page_index)
                     .map_err(|error| crate::error::XbergError::Parsing {
@@ -1165,34 +1172,6 @@ pub(crate) fn extract_all_from_native_document(
                     margins,
                 )
             });
-
-            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
-            // malformed gets no record at all rather than a silently-degraded
-            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
-            // absent `/Rotate`. ~keep
-            match doc.doc.get_page_rotation_status(page_index) {
-                Ok(xberg_native_pdf::PageRotation::Absent) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        0,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        rotation,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => {}
-            }
         }
 
         let total_segs: usize = native_pages.iter().map(|page| page.segments.len()).sum();
@@ -1567,6 +1546,38 @@ mod tests {
         page_has_exact_text_block, retain_segments_inside_page_margins, table_stage_failure_warning,
     };
     use crate::core::config::OutputFormat;
+
+    #[test]
+    fn a_proven_headerless_financial_table_reports_no_header_in_tables_and_document() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let cells = vec![
+            vec!["Rent".to_owned(), "1,200".to_owned()],
+            vec!["Fees".to_owned(), "300".to_owned()],
+        ];
+        let table = || crate::types::Table {
+            cells: cells.clone(),
+            page_number: 1,
+            ..Default::default()
+        };
+        let mut tables = vec![table()];
+        let mut document = InternalDocument::new("pdf");
+        document.tables.push(table());
+        document.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(1));
+        let financial_rows = std::collections::HashMap::from([(1_u32, cells.clone())]);
+
+        super::retain_headerless_financial_tables(
+            &mut tables,
+            &[super::NativeTableMetadata::default()],
+            &financial_rows,
+            Some(&mut document),
+        );
+
+        for table in [&tables[0], &document.tables[0]] {
+            assert!(!table.has_header, "{table:?}");
+        }
+        let markdown = crate::rendering::render_markdown(&document);
+        assert!(markdown.starts_with("|  |  |\n"), "{markdown}");
+    }
 
     #[test]
     fn dropped_white_text_warning_names_each_page_and_its_spans() {

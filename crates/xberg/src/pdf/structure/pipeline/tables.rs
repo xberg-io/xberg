@@ -284,7 +284,6 @@ pub(super) fn merge_table_chain(
         recover_trailing_continuation_rows(&mut rows, &mut bbox, column_count, page_segments, completed_bboxes);
     }
 
-    let markdown = crate::pdf::table_reconstruct::table_to_markdown(&rows);
     let columns = if chain[0].has_header_row() {
         rows.first().cloned()
     } else {
@@ -292,7 +291,6 @@ pub(super) fn merge_table_chain(
     };
     crate::types::Table {
         cells: rows,
-        markdown,
         page_number,
         bounding_box: Some(bbox),
         columns,
@@ -514,10 +512,10 @@ pub(super) fn emit_tables(
 ) -> Vec<crate::types::Table> {
     let native_count = native_tables
         .iter()
-        .filter(|table| !table.markdown.trim().is_empty())
+        .filter(|table| !crate::table_to_markdown(table).trim().is_empty())
         .count();
     let mut emitted_tables: Vec<crate::types::Table> = native_tables.into_iter().chain(layout_tables).collect();
-    emitted_tables.retain(|table| !table.markdown.trim().is_empty());
+    emitted_tables.retain(|table| !crate::table_to_markdown(table).trim().is_empty());
     for table in &mut emitted_tables {
         table.bounding_box = table
             .bounding_box
@@ -563,7 +561,6 @@ pub(super) fn normalize_wrapped_financial_rows(tables: &mut [crate::types::Table
             continue;
         }
         fold_wrapped_financial_rows(&mut table.cells);
-        table.markdown = crate::extractors::frontmatter_utils::cells_to_markdown(&table.cells);
         table.columns = table.cells.first().cloned();
     }
 }
@@ -707,7 +704,6 @@ pub(super) fn normalize_sparse_currency_affix_columns_in_table(table: &mut crate
         merge_currency_affix_column(&mut table.cells, source);
     }
     if normalized {
-        table.markdown = crate::extractors::frontmatter_utils::cells_to_markdown(&table.cells);
         table.columns = table.cells.first().cloned();
     }
 }
@@ -801,7 +797,9 @@ pub(super) fn deduplicate_identical_tables(tables: &mut Vec<crate::types::Table>
         Some((index, table, bounds))
     });
     for (index, table, bounds) in positioned {
-        let retained = seen.entry((table.page_number, table.markdown.as_str())).or_default();
+        let retained = seen
+            .entry((table.page_number, crate::table_to_markdown(table)))
+            .or_default();
         let is_protected = protected.get(index).copied().unwrap_or(false);
         let duplicate = retained.iter().any(|(other, other_protected)| {
             if is_protected && *other_protected {
@@ -817,7 +815,7 @@ pub(super) fn deduplicate_identical_tables(tables: &mut Vec<crate::types::Table>
     }
     for (index, table) in tables.iter().enumerate() {
         if let std::collections::hash_map::Entry::Vacant(entry) =
-            seen.entry((table.page_number, table.markdown.as_str()))
+            seen.entry((table.page_number, crate::table_to_markdown(table)))
         {
             entry.insert(Vec::new());
             keep[index] = true;
@@ -1318,12 +1316,13 @@ pub(super) fn table_coverage(table: &crate::types::Table) -> Option<TableCoverag
             table.cells.iter().map(|row| row.iter().map(String::as_str).collect()),
         )
     } else {
+        let markdown = crate::table_to_markdown(table);
         TableCoverage::from_rows(
             bbox,
-            table
-                .markdown
+            markdown
                 .lines()
-                .map(|line| line.split('|').collect::<Vec<&str>>()),
+                .map(|line| line.split('|').collect::<Vec<&str>>())
+                .collect::<Vec<_>>(),
         )
     })
 }
@@ -2061,7 +2060,7 @@ pub(super) fn enclosing_native_duplicates(
             .filter(|&bounds| crate::pdf::native::table::finite_table_bounds(bounds))
         {
             groups
-                .entry((table.page_number, table.markdown.as_str()))
+                .entry((table.page_number, crate::table_to_markdown(table)))
                 .or_default()
                 .push((index, bounds));
         }
@@ -2167,7 +2166,7 @@ pub(super) fn resolve_overlaps(
                     continue;
                 }
                 let weak_overlap = overlap <= 0.5;
-                if weak_overlap && tables[i].markdown != tables[j].markdown {
+                if weak_overlap && crate::table_to_markdown(&tables[i]) != crate::table_to_markdown(&tables[j]) {
                     continue;
                 }
                 let i_is_native = i < native_count;
@@ -2777,7 +2776,7 @@ pub(super) fn lower_content_table(tables: &[crate::types::Table], left: usize, r
 }
 
 pub(super) fn table_content_weight(table: &crate::types::Table) -> usize {
-    table.cells.len() + table.markdown.len()
+    table.cells.len() + crate::table_to_markdown(table).len()
 }
 
 pub(super) fn is_side_by_side_replacement(
@@ -2952,5 +2951,5 @@ pub(super) fn canonical_table_order(left: &crate::types::Table, right: &crate::t
                 .map_or(f64::INFINITY, |bbox| bbox.x0)
                 .total_cmp(&right_bbox.map_or(f64::INFINITY, |bbox| bbox.x0))
         })
-        .then_with(|| left.markdown.cmp(&right.markdown))
+        .then_with(|| crate::table_to_markdown(left).cmp(&crate::table_to_markdown(right)))
 }

@@ -823,10 +823,10 @@ async fn test_rtf_comprehensive_extraction_alignment() {
         "Should extract structured tables from RTF"
     );
     assert!(
-        rtf_result
-            .tables
-            .iter()
-            .any(|t| t.markdown.contains("Header 1") || t.markdown.contains("Cell 1A")),
+        rtf_result.tables.iter().any(|t| {
+            let markdown = xberg::table_to_markdown(t);
+            markdown.contains("Header 1") || markdown.contains("Cell 1A")
+        }),
         "Table markdown should include header/data cells"
     );
     assert!(

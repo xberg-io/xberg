@@ -25,7 +25,7 @@ async fn extract_budget_page(page: usize, digest: &str) -> Vec<Table> {
     );
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,

@@ -11,12 +11,12 @@
 #![allow(clippy::field_reassign_with_default)]
 
 #[test]
-fn test_output_format_flag_plain() {
+fn test_output_format_default_is_markdown() {
     let config = xberg::core::config::ExtractionConfig::default();
     assert_eq!(
         config.output_format,
-        xberg::core::config::OutputFormat::Plain,
-        "Default output format should be Plain"
+        xberg::core::config::OutputFormat::Markdown,
+        "Default output format should be Markdown"
     );
 }
 
@@ -74,7 +74,7 @@ fn test_config_json_parsing_complete() {
 
     assert!(config.use_cache);
     assert!(config.enable_quality_processing);
-    assert_eq!(config.force_ocr, false);
+    assert_eq!(config.ocr_mode.forces_all(), false);
     assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
     assert_eq!(config.max_concurrent_extractions, Some(4));
 }
@@ -84,17 +84,21 @@ fn test_config_merge_precedence_cli_overrides_default() {
     let mut config = xberg::core::config::ExtractionConfig::default();
 
     config.use_cache = false;
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
 
     assert_eq!(config.use_cache, false, "CLI override should change use_cache to false");
-    assert_eq!(config.force_ocr, true, "CLI override should change force_ocr to true");
+    assert_eq!(
+        config.ocr_mode.forces_all(),
+        true,
+        "CLI override should change force_ocr to true"
+    );
 }
 
 #[test]
 fn test_config_merge_precedence_cli_overrides_file() {
     let mut file_config = xberg::core::config::ExtractionConfig::default();
     file_config.use_cache = true;
-    file_config.force_ocr = false;
+    file_config.ocr_mode = xberg::OcrMode::Auto;
 
     let mut final_config = file_config.clone();
     final_config.use_cache = false;
@@ -103,7 +107,10 @@ fn test_config_merge_precedence_cli_overrides_file() {
         final_config.use_cache, false,
         "CLI should override file config for use_cache"
     );
-    assert!(!final_config.force_ocr, "CLI should not affect fields not overridden");
+    assert!(
+        !final_config.ocr_mode.forces_all(),
+        "CLI should not affect fields not overridden"
+    );
 }
 
 #[test]
@@ -122,7 +129,8 @@ fn test_config_file_precedence_over_defaults() {
         "File config should override default for use_cache"
     );
     assert_ne!(
-        file_config.force_ocr, default_config.force_ocr,
+        file_config.ocr_mode.forces_all(),
+        default_config.ocr_mode.forces_all(),
         "File config should override default for force_ocr"
     );
 }
@@ -230,7 +238,7 @@ fn test_config_complete_json_structure() {
         obj.contains_key("enable_quality_processing"),
         "Should have enable_quality_processing"
     );
-    assert!(obj.contains_key("force_ocr"), "Should have force_ocr");
+    assert!(obj.contains_key("ocr_mode"), "Should have ocr_mode");
     assert!(obj.contains_key("result_format"), "Should have result_format");
 }
 

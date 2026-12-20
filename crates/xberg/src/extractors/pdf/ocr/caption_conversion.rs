@@ -8,6 +8,7 @@ use crate::types::internal::{ElementKind, InternalDocument, RelationshipTarget};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementLevel, Table};
 
 use super::caption_grid_proof::{CaptionPaintProof, MAX_ELEMENTS, certify_figure_caption_rows};
+use super::rendering::PageBoxPt;
 
 pub(super) struct CaptionRewrite {
     grid: String,
@@ -81,7 +82,8 @@ pub(super) fn capture(
     let page = elements.first()?.page_number;
     let proof = certify_figure_caption_rows(&table.cells, page, region, elements, frame, limits)?;
     const MAX_CAPTION_BYTES: usize = 16 * 1024;
-    let grid = table.markdown.trim_end_matches('\n');
+    let rendered = crate::table_to_markdown(table);
+    let grid = rendered.trim_end_matches('\n');
     if grid.is_empty() || grid.len() > limits.max_content_size.min(MAX_CAPTION_BYTES) {
         return None;
     }
@@ -146,14 +148,15 @@ fn has_complete_iterator_words(elements: &[OcrElement], inventory: WordInventory
 }
 
 impl CaptionRewrite {
-    pub(super) fn bind_page(mut self, raster: (u32, u32), points: (f32, f32)) -> Option<Self> {
+    pub(super) fn bind_page(mut self, raster: (u32, u32), page_box: PageBoxPt) -> Option<Self> {
+        let (page_width, page_height) = (page_box.width(), page_box.height());
         if self.frame != raster
             || raster.0 == 0
             || raster.1 == 0
-            || !points.0.is_finite()
-            || !points.1.is_finite()
-            || points.0 <= 0.0
-            || points.1 <= 0.0
+            || !page_width.is_finite()
+            || !page_height.is_finite()
+            || page_width <= 0.0
+            || page_height <= 0.0
         {
             return None;
         }
@@ -161,13 +164,12 @@ impl CaptionRewrite {
             bounding_box: Some(self.bounds),
             ..Default::default()
         };
-        super::document::rescale_ocr_bboxes_to_page_points(
+        super::document::rescale_ocr_bboxes_to_page_box(
             None,
             std::slice::from_mut(&mut geometry),
             raster.0,
             raster.1,
-            points.0,
-            points.1,
+            page_box,
         );
         self.bounds = geometry.bounding_box?;
         Some(self)
@@ -182,7 +184,7 @@ impl CaptionRewrite {
     fn owns(&self, table: &Table) -> bool {
         table.bounding_box == Some(self.bounds)
             && table.cells == self.cells
-            && table.markdown.trim_end_matches('\n') == self.grid
+            && crate::table_to_markdown(table).trim_end_matches('\n') == self.grid
             && table
                 .columns
                 .as_ref()
@@ -283,7 +285,6 @@ mod tests {
         let mut document = InternalDocument::new("pdf");
         let table_index = document.push_table(Table {
             cells,
-            markdown: format!("{grid}\n"),
             page_number: 9,
             bounding_box: Some(caption.bounds),
             ..Default::default()
@@ -338,7 +339,6 @@ mod tests {
         let region = ocr_table.bounding_box.unwrap();
         let table = Table {
             cells: ocr_table.cells,
-            markdown: ocr_table.markdown,
             page_number: ocr_table.page_number,
             bounding_box: Some(BoundingBox {
                 x0: f64::from(region.left),
@@ -376,7 +376,10 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 6);
         assert_eq!(rewrite.prose, lines.join("\n"));
-        assert_eq!(rewrite.grid, result.tables[0].markdown.trim_end_matches('\n'));
+        assert_eq!(
+            rewrite.grid,
+            crate::table_to_markdown(&result.tables[0]).trim_end_matches('\n')
+        );
         assert_eq!(rewrite.cells, result.tables[0].cells);
 
         let mut untrusted = result.clone();

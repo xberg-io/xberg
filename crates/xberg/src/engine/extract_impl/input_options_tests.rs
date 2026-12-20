@@ -117,7 +117,7 @@ fn layout_base(flag: bool) -> ExtractionConfig {
     ExtractionConfig {
         layout: Some(Default::default()),
         use_layout_for_markdown: flag,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         concurrency: Some(crate::core::config::ConcurrencyConfig {
             max_threads: Some(8),
             ..Default::default()
@@ -135,7 +135,7 @@ fn paired_actual_classifier_resolves_the_complete_layout_matrix() {
         let base = layout_base(base_flag);
         for flag in [Option::None, Some(true), Some(false)] {
             let inputs = (0..4).map(|_| paired(flag)).collect::<Vec<_>>();
-            assert!(base.layout.is_some() && base.disable_ocr);
+            assert!(base.layout.is_some() && base.ocr_mode.is_disabled());
             for item in &inputs {
                 assert!(pdf_batch_evidence(&item.input) == PdfBatchEvidence::Likely);
             }
@@ -217,4 +217,33 @@ fn resolving_input_options_rejects_nonpositive_pdf_page_limits() {
             Err(XbergError::Validation { .. })
         ));
     }
+}
+
+#[test]
+fn extract_input_layout_option_resolves_and_wrapper_overrides_it() {
+    let base = ExtractionConfig {
+        use_layout_for_markdown: false,
+        ..Default::default()
+    };
+    let mut input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
+    let borrowed = effective_input_config(&input, &base).unwrap();
+    assert!(matches!(borrowed, Cow::Borrowed(_)));
+
+    input.use_layout_for_markdown = Some(true);
+    let resolved = effective_input_config(&input, &base).unwrap();
+    assert!(resolved.use_layout_for_markdown);
+
+    let mut wrapper = ExtractInputWithOptions::new(input);
+    let resolved = effective_input_config(&wrapper, &base).unwrap();
+    assert!(
+        resolved.use_layout_for_markdown,
+        "an omitted wrapper option inherits the nested input option"
+    );
+
+    wrapper.use_layout_for_markdown = Some(false);
+    let resolved = effective_input_config(&wrapper, &base).unwrap();
+    assert!(
+        !resolved.use_layout_for_markdown,
+        "an explicit wrapper option overrides the nested input option"
+    );
 }

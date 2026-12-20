@@ -84,9 +84,85 @@ pub(super) fn open_pdf_for_page_ocr_limited(
 /// coordinate space (#1423).
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn page_dimensions_pt(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> (f32, f32) {
-    doc.get_page_media_box(page_index)
-        .map(|(llx, lly, urx, ury)| ((urx - llx).abs(), (ury - lly).abs()))
-        .unwrap_or((612.0, 792.0))
+    let page_box = PageBoxPt::from_pdf(doc, page_index);
+    (page_box.width(), page_box.height())
+}
+
+/// Normalized MediaBox corners `(llx, lly, urx, ury)` of one PDF page in points.
+///
+/// The page frame of every geometry field on a PDF page is raw PDF user space: `x` runs
+/// left-to-right and `y` bottom-to-top, with the page's lower-left corner at `(llx, lly)`,
+/// which can be non-zero or negative. Conversions from OCR raster pixels must therefore
+/// map pixel `(0, 0)` to `(llx, ury)` rather than to `(0, height)`. A missing or degenerate
+/// MediaBox falls back to the US Letter box `(0, 0, 612, 792)`.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PageBoxPt {
+    pub(super) llx: f32,
+    pub(super) lly: f32,
+    pub(super) urx: f32,
+    pub(super) ury: f32,
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+impl PageBoxPt {
+    pub(super) fn from_pdf(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Self {
+        doc.get_page_media_box(page_index)
+            .map(|(llx, lly, urx, ury)| Self { llx, lly, urx, ury })
+            .unwrap_or(Self {
+                llx: 0.0,
+                lly: 0.0,
+                urx: 612.0,
+                ury: 792.0,
+            })
+    }
+
+    /// A box at the origin with the given `(width, height)` extent.
+    pub(super) fn from_size((width, height): (f32, f32)) -> Self {
+        Self {
+            llx: 0.0,
+            lly: 0.0,
+            urx: width,
+            ury: height,
+        }
+    }
+
+    pub(super) fn width(&self) -> f32 {
+        (self.urx - self.llx).abs()
+    }
+
+    pub(super) fn height(&self) -> f32 {
+        (self.ury - self.lly).abs()
+    }
+
+    /// Convert a bounding box in raster pixels (top-left origin, y downward) into raw PDF
+    /// user-space points (bottom-left origin, y upward) on this page.
+    pub(super) fn pixel_bbox_to_page_points(
+        &self,
+        bbox: crate::types::BoundingBox,
+        raster_width: u32,
+        raster_height: u32,
+    ) -> crate::types::BoundingBox {
+        if raster_width == 0 || raster_height == 0 {
+            return bbox;
+        }
+        let scale_x = f64::from(self.width()) / f64::from(raster_width);
+        let scale_y = f64::from(self.height()) / f64::from(raster_height);
+        let (left_px, top_px, right_px, bottom_px) = (bbox.x0, bbox.y0, bbox.x1, bbox.y1);
+        crate::types::BoundingBox {
+            x0: f64::from(self.llx) + left_px * scale_x,
+            x1: f64::from(self.llx) + right_px * scale_x,
+            y0: f64::from(self.ury) - bottom_px * scale_y,
+            y1: f64::from(self.ury) - top_px * scale_y,
+        }
+    }
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+impl From<(f32, f32)> for PageBoxPt {
+    fn from(size: (f32, f32)) -> Self {
+        Self::from_size(size)
+    }
 }
 /// Per-page `/Rotate` values and MediaBox dimensions (points) for a document whose page
 /// rasters were rendered by someone else and handed to OCR pre-rendered — in practice the
@@ -545,7 +621,7 @@ pub(super) async fn recover_image_xobjects(
     let verdict = super::scoring::ocr_recognition_noise_decision(
         &outcome.text,
         &thresholds,
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         outcome.mean_confidence,
     );
     // A dimension-clamped render is illegible by construction (the clamp leaves a handful of
@@ -709,7 +785,7 @@ fn account_xobject_structured_output(
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> crate::Result<()> {
     for table in &result.tables {
-        budget.account_text(table.markdown.len())?;
+        budget.account_text(crate::table_to_markdown(table).len())?;
         if let Some(table_id) = &table.table_id {
             budget.account_text(table_id.len())?;
         }

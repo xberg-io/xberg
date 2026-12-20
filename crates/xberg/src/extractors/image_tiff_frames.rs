@@ -86,7 +86,6 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             })
         })
         .collect()

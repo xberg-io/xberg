@@ -602,7 +602,6 @@ fn skipped_image_outcome(
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     })
 }
 
@@ -661,7 +660,6 @@ fn image_outcome_from_decoded(
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     })
 }
 

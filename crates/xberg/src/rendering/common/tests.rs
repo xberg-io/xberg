@@ -262,7 +262,7 @@ fn test_render_table_markdown_empty() {
 fn table_markdown_omits_rows_without_columns() {
     let cells = [Vec::new(), Vec::new()];
     assert_eq!(render_table_markdown(&cells), "");
-    #[cfg(feature = "pdf")]
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
     assert_eq!(render_headerless_table_markdown(&cells), "");
 }
 

@@ -1919,13 +1919,6 @@ fn build_comrak_ast_with_table_mode<'a>(
                         parent.append(table_node);
                         continue;
                     }
-                    #[cfg(feature = "pdf")]
-                    let headerless_pdf = doc.source_format == "pdf"
-                        && elem_attributes.is_some_and(|attributes| {
-                            attributes.contains_key(crate::types::internal::NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE)
-                        });
-                    #[cfg(not(feature = "pdf"))]
-                    let headerless_pdf = false;
                     // A retained grid records the source's per-cell role, so where it exists and
                     // still describes this table it decides the header row; `columns` is only the
                     // dense projection of the same fact, and a producer may fill it without marking
@@ -1944,24 +1937,21 @@ fn build_comrak_ast_with_table_mode<'a>(
                     // the source does not have.
                     let has_header = match retained_header_row {
                         Some(header) => header,
-                        None => {
-                            table.has_header_row()
-                                || (table_mode == TableRenderMode::Markdown
-                                    && !headerless_pdf
-                                    && !matches!(doc.source_format.as_str(), "csv" | "orgmode" | "typst"))
-                        }
+                        None => table.has_header_row() || (table_mode == TableRenderMode::Markdown && table.has_header),
                     };
                     match build_table(arena, &table.cells, has_header, elem_attributes, table_mode) {
                         Some(table_node) => {
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);
                         }
-                        None if !table.markdown.trim().is_empty() => {
-                            let para = mk(arena, NodeValue::Paragraph);
-                            para.append(mk_text(arena, &table.markdown));
-                            parent.append(para);
+                        None => {
+                            let fallback = crate::table_to_markdown(table);
+                            if !fallback.trim().is_empty() {
+                                let para = mk(arena, NodeValue::Paragraph);
+                                para.append(mk_text(arena, &fallback));
+                                parent.append(para);
+                            }
                         }
-                        None => {}
                     }
                 }
             }
@@ -2861,11 +2851,12 @@ mod tests {
 
     #[test]
     fn should_keep_existing_markdown_table_header_conventions() {
-        for (source_format, expected) in [
-            ("pdf", "| A1 | B1 |\n| --- | --- |\n| A2 | B2 |\n"),
-            ("csv", "|  |  |\n| --- | --- |\n| A1 | B1 |\n| A2 | B2 |\n"),
+        for (has_header, expected) in [
+            (true, "| A1 | B1 |\n| --- | --- |\n| A2 | B2 |\n"),
+            (false, "|  |  |\n| --- | --- |\n| A1 | B1 |\n| A2 | B2 |\n"),
         ] {
-            let document = table_header_document(source_format, false);
+            let mut document = table_header_document("pdf", false);
+            document.tables[0].has_header = has_header;
             assert_eq!(crate::rendering::render_markdown(&document), expected);
         }
     }
@@ -3139,7 +3130,6 @@ mod tests {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         });
         let out = render(&doc);
         assert!(out.contains("image_0.png"), "image link must appear; got: {}", out);
@@ -3179,7 +3169,6 @@ mod tests {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         });
         let out = render(&doc);
         assert!(

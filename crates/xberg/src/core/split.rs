@@ -326,6 +326,16 @@ fn sub_document_for_range(
         // Page-attributed collections: filtered to `range`.
         images,
         pages: source.pages.is_some().then_some(pages),
+        pdf_page_coordinate_frames: source
+            .pdf_page_coordinate_frames
+            .as_ref()
+            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
+            .filter(|frames| !frames.is_empty()),
+        ocr_page_coordinate_frames: source
+            .ocr_page_coordinate_frames
+            .as_ref()
+            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
+            .filter(|frames| !frames.is_empty()),
         elements: source
             .elements
             .as_ref()

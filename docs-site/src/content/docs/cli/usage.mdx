@@ -51,7 +51,7 @@ Command-line access to all Xberg extraction features.
 **Homebrew Installation:**
 :::
 
-    - ✅ Text extraction (PDF, Office, images, 112 formats)
+    - ✅ Text extraction (PDF, Office, images, 115 formats)
     - ✅ OCR with Tesseract
     - ✅ HTTP API server (`serve` command)
     - ✅ MCP protocol server (`mcp` command)
@@ -136,10 +136,10 @@ xberg extract document.pdf --format toon
 `--content-format` (alias: `--output-format`) sets the format of extracted text content:
 
 ```bash title="Terminal"
-# Extract as plain text (default)
+# Extract as plain text
 xberg extract document.pdf --content-format plain
 
-# Extract as Markdown
+# Extract as Markdown (default)
 xberg extract document.pdf --content-format markdown
 
 # Extract as Djot markup
@@ -247,7 +247,7 @@ Inline JSON is merged after config file, before individual flags:
 
 ```bash title="Terminal"
 # Inline JSON (applied after config file)
-xberg extract document.pdf --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_chars":1000}}'
+xberg extract document.pdf --config-json '{"ocr":{"backend":"tesseract"},"chunking":{"max_size":1000}}'
 
 # Base64-encoded JSON (useful in shells where quoting is awkward)
 xberg extract document.pdf --config-json-base64 eyJvY3IiOnsiYmFja2VuZCI6InRlc3NlcmFjdCJ9fQ==
@@ -268,7 +268,7 @@ backend = "tesseract"
 language = "eng"
 
 [chunking]
-max_characters = 1000
+max_size = 1000
 overlap = 100
 ```
 
@@ -283,7 +283,7 @@ ocr:
   language: eng
 
 chunking:
-  max_characters: 1000
+  max_size: 1000
   overlap: 100
 ```
 
@@ -298,7 +298,7 @@ chunking:
     "language": "eng"
   },
   "chunking": {
-    "max_characters": 1000,
+    "max_size": 1000,
     "overlap": 100
   }
 }

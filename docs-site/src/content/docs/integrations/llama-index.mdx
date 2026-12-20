@@ -74,7 +74,7 @@ from llama_index.node_parser.xberg import XbergNodeParser
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=1000, overlap=200),
+        chunking=ChunkingConfig(max_size=1000, overlap=200),
     )
 )
 documents = reader.load_data("report.pdf")

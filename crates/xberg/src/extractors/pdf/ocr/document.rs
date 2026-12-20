@@ -1,7 +1,7 @@
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::pipeline::filter_public_ocr_elements;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-use super::rendering::page_dimensions_pt;
+use super::rendering::{PageBoxPt, page_dimensions_pt};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::scoring::{MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO, NativeTextStats, evaluate_native_text_for_ocr};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -92,19 +92,11 @@ pub(super) fn assemble_mixed_ocr_page_document(
         );
         copy_source_strip_frames(&doc.metadata, &mut assembled.metadata);
         assembled.processing_warnings = std::mem::take(&mut doc.processing_warnings);
-        // PDF assembly skips empty Markdown. Keep OCR cell data in the page inventory. ~keep
-        assembled
-            .tables
-            .extend(doc.tables.into_iter().filter(is_cell_only_ocr_table));
         doc = assembled;
     }
 
     normalize_mixed_ocr_document_page(&mut doc, page_number);
     (doc, paragraphs, outcome)
-}
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-fn is_cell_only_ocr_table(table: &crate::types::Table) -> bool {
-    table.markdown.trim().is_empty() && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
 }
 
 /// Flat OCR-text document for a page whose backend produced tables or OCR elements
@@ -1169,17 +1161,18 @@ fn ocr_page_matches_read_text_and_tables(
             && element.layer == crate::types::document_structure::ContentLayer::Body
             && element.annotations.is_empty()
     };
+    let table_markdowns: Vec<String> = doc.tables.iter().map(crate::table_to_markdown).collect();
     let block_text = doc
         .elements
         .iter()
         .filter(|element| !table_element(element))
         .map(|element| element.text.as_str())
-        .chain(doc.tables.iter().map(|table| table.markdown.as_str()))
+        .chain(table_markdowns.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ");
-    let cells_match_markdown = doc.tables.iter().all(|table| {
+    let cells_match_markdown = doc.tables.iter().zip(&table_markdowns).all(|(table, markdown)| {
         sorted_ocr_table_words(&table.cells.iter().flatten().cloned().collect::<Vec<_>>().join(" "))
-            == sorted_ocr_table_words(&table.markdown)
+            == sorted_ocr_table_words(markdown)
     });
     let block_words = sorted_ocr_table_words(&block_text);
     let read_words = sorted_ocr_table_words(read);
@@ -1246,11 +1239,8 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
     if config.layout.is_some() {
         return false;
     }
-    !config.force_ocr
-        && !config
-            .force_ocr_pages
-            .as_ref()
-            .is_some_and(|pages| pages.contains(&page))
+    !config.ocr_mode.forces_all()
+        && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && config.ocr.as_ref().is_some_and(|ocr| {
@@ -2974,14 +2964,6 @@ pub(super) fn carry_page_ocr_payload_forward(
     existing: &crate::types::internal::InternalDocument,
     new_page_doc: &mut crate::types::internal::InternalDocument,
 ) {
-    // Both rebuild paths skip cell-only tables. Final native yield and output still need them. ~keep
-    new_page_doc.tables.extend(
-        existing
-            .tables
-            .iter()
-            .filter(|table| is_cell_only_ocr_table(table))
-            .cloned(),
-    );
     new_page_doc.prebuilt_ocr_elements = existing.prebuilt_ocr_elements.clone();
     new_page_doc.processing_warnings = existing.processing_warnings.clone();
     new_page_doc.ocr_coordinate_frame = existing.ocr_coordinate_frame;
@@ -3017,7 +2999,7 @@ pub(super) fn carry_page_ocr_payload_forward(
 /// is applied to them anywhere else in the pipeline), so this function performs the
 /// full pixel-to-point conversion *and* the y-flip for those directly, matching the
 /// bottom-left/points contract documented on [`crate::types::Table::bounding_box`].
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn rescale_ocr_bboxes_to_page_points(
     doc: Option<&mut crate::types::internal::InternalDocument>,
     tables: &mut [crate::types::Table],
@@ -3026,30 +3008,54 @@ pub(super) fn rescale_ocr_bboxes_to_page_points(
     page_width_pt: f32,
     page_height_pt: f32,
 ) {
+    rescale_ocr_bboxes_to_page_box(
+        doc,
+        tables,
+        image_width_px,
+        image_height_px,
+        PageBoxPt::from_size((page_width_pt, page_height_pt)),
+    );
+}
+
+/// Convert OCR raster-pixel boxes into the PDF page frame described by `page_box`: raw
+/// PDF user-space points with the origin at the page's MediaBox lower-left corner, not at
+/// `(0, 0)`.
+///
+/// `Table::bounding_box` uses the page frame; this conversion applies both the MediaBox
+/// origin offset and the top-left to bottom-left flip so tables written from OCR/raster
+/// routes agree with native PDF tables, hierarchy boxes and vector geometry.
+///
+/// Document element bboxes stay in the relative page extent here; their callers apply the
+/// top-left to bottom-left flip with the page extent. Passing the padding/origin-free extent
+/// keeps that existing contract unchanged.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn rescale_ocr_bboxes_to_page_box(
+    doc: Option<&mut crate::types::internal::InternalDocument>,
+    tables: &mut [crate::types::Table],
+    image_width_px: u32,
+    image_height_px: u32,
+    page_box: PageBoxPt,
+) {
     if image_width_px == 0 || image_height_px == 0 {
         // No raster dimensions to convert from (e.g. a synthetic/test document with
         // no rendered page behind it) — leave bboxes as-is rather than dividing by
         // zero or fabricating a scale factor.
         return;
     }
-    let scale_x = f64::from(page_width_pt) / f64::from(image_width_px);
-    let scale_y = f64::from(page_height_pt) / f64::from(image_height_px);
+    let scale_x = f64::from(page_box.width()) / f64::from(image_width_px);
+    let scale_y = f64::from(page_box.height()) / f64::from(image_height_px);
 
     if let Some(doc) = doc {
         rescale_document_bboxes(doc, scale_x, scale_y, tables);
     }
 
-    let page_height_pt_f64 = f64::from(page_height_pt);
     for table in tables.iter_mut() {
         if let Some(bbox) = table.bounding_box.as_mut() {
             // `convert_ocr_table` (crates/xberg/src/ocr/tesseract_backend.rs) stores the
             // raw pixel rect verbatim as {x0: left, y0: top, x1: right, y1: bottom} —
-            // top-left origin, unscaled pixels. Convert and flip in one step.
-            let (left_px, top_px, right_px, bottom_px) = (bbox.x0, bbox.y0, bbox.x1, bbox.y1);
-            bbox.x0 = left_px * scale_x;
-            bbox.x1 = right_px * scale_x;
-            bbox.y0 = page_height_pt_f64 - bottom_px * scale_y;
-            bbox.y1 = page_height_pt_f64 - top_px * scale_y;
+            // top-left origin, unscaled pixels. Convert to the page frame (MediaBox origin
+            // plus bottom-left y) in one step.
+            *bbox = page_box.pixel_bbox_to_page_points(*bbox, image_width_px, image_height_px);
         }
     }
 }
@@ -3060,7 +3066,7 @@ pub(super) fn rescale_ocr_bboxes_to_page_points(
 pub(super) enum PublicOcrOutputFrame {
     ImagePixels,
     PdfRaster { processed: (u32, u32), raster: (u32, u32) },
-    PdfPage { raster: (u32, u32), points: (f32, f32) },
+    PdfPage { raster: (u32, u32), page_box: PageBoxPt },
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -3085,11 +3091,11 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
             }
             f64::from(raster.1)
         }
-        PublicOcrOutputFrame::PdfPage { raster, points } => {
+        PublicOcrOutputFrame::PdfPage { raster, page_box } => {
             let mut tables = std::mem::take(&mut doc.tables);
-            rescale_ocr_bboxes_to_page_points(Some(doc), &mut tables, raster.0, raster.1, points.0, points.1);
+            rescale_ocr_bboxes_to_page_box(Some(doc), &mut tables, raster.0, raster.1, page_box);
             doc.tables = tables;
-            f64::from(points.1)
+            f64::from(page_box.height())
         }
     };
     flip_document_bboxes_to_bottom_left(doc, height);
@@ -3285,13 +3291,7 @@ pub(super) fn undo_auto_rotate_document_bboxes(
 /// Returns the assembled document alongside the bare, unclassified paragraphs
 /// [`assemble_mixed_ocr_page_document`] built it from -- see that function's doc
 /// comment.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "six of the eight are one page's geometry (pixel size, point size, margins); grouping \
-              them into a struct is the better shape but would touch all seven call sites, so it is \
-              deliberately left as follow-up rather than bundled into a lint fix"
-)]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn build_mixed_ocr_page_document(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
@@ -3305,6 +3305,37 @@ pub(super) fn build_mixed_ocr_page_document(
     crate::types::internal::InternalDocument,
     Vec<crate::pdf::structure::types::PdfParagraph>,
 )> {
+    build_mixed_ocr_page_document_in_page_box(
+        result,
+        public_ocr_config,
+        page_number,
+        image_width_px,
+        image_height_px,
+        PageBoxPt::from_size((page_width_pt, page_height_pt)),
+        margins,
+    )
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
+              them into a struct is the better shape but would touch all seven call sites, so it is \
+              deliberately left as follow-up rather than bundled into a lint fix"
+)]
+pub(super) fn build_mixed_ocr_page_document_in_page_box(
+    result: &mut crate::types::ExtractedDocument,
+    public_ocr_config: &crate::core::config::OcrConfig,
+    page_number: u32,
+    image_width_px: u32,
+    image_height_px: u32,
+    page_box: PageBoxPt,
+    margins: crate::pdf::native::text::PageMarginFractions,
+) -> Option<(
+    crate::types::internal::InternalDocument,
+    Vec<crate::pdf::structure::types::PdfParagraph>,
+)> {
+    let page_height_pt = page_box.height();
     // A parsed page document (VLM or candle Markdown) holds the page's tables only there, with any
     // boxes in the processed image's pixels. Carry them as the backend's tables, so the rotation undo
     // and the conversion to bottom-left page points below reach them; they go back into the page
@@ -3342,13 +3373,12 @@ pub(super) fn build_mixed_ocr_page_document(
     // ratio -- a table on a 150 dpi render landed at twice its size, off the page (GH#1895). These
     // are the same dimensions `public_ocr_elements_for_pdf_page` above already resolves for the
     // element boxes, which is why elements were right and tables were not.
-    rescale_ocr_bboxes_to_page_points(
+    rescale_ocr_bboxes_to_page_box(
         Some(&mut doc),
         &mut backend_tables,
         element_layout_width,
         element_layout_height,
-        page_width_pt,
-        page_height_pt,
+        page_box,
     );
     attach_page_ocr_payload(&mut doc, backend_tables, Vec::new(), page_number);
     // `assemble_mixed_ocr_page_document`/`ocr_doc_to_paragraphs` still take the page
@@ -3392,7 +3422,7 @@ pub(super) fn build_mixed_ocr_page_document(
     // invalid -- that fallback is still the raster the elements actually live in, not a
     // guess -- and a degenerate render raster (0x0) leaves both zero, so no frame is recorded.
     if element_layout_width != 0 && element_layout_height != 0 {
-        assembled.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
+        assembled.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(
             page_number,
             element_layout_width,
             element_layout_height,
@@ -3418,10 +3448,8 @@ pub(super) fn formula_bbox_to_page_points(
         let (px_w, px_h) = metadata
             .and_then(processed_ocr_layout_dimensions)
             .unwrap_or((rendered_w, rendered_h));
-        let (w_pt, h_pt) = crate::pdf::render::get_page_dimensions_pt(doc, page_idx);
-        formula.bbox = Some(crate::pdf::render::pixel_bbox_to_pdf_points(
-            bbox, px_w, px_h, w_pt, h_pt,
-        ));
+        let page_box = PageBoxPt::from_pdf(doc, page_idx);
+        formula.bbox = Some(page_box.pixel_bbox_to_page_points(bbox, px_w, px_h));
     }
 }
 /// Place table elements at their converted table rectangles, falling back to a
@@ -3467,46 +3495,59 @@ pub(super) fn flip_table_element_bboxes_to_bottom_left(
 ///
 /// `raster_size_px` is the rendered page image this route OCR'd; `page_size_pt` is the
 /// page's own MediaBox size in points.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn build_pipeline_ocr_page_document(
     doc: Option<crate::types::internal::InternalDocument>,
-    mut tables: Vec<crate::types::Table>,
+    tables: Vec<crate::types::Table>,
     elements: Vec<crate::types::OcrElement>,
     page_text: &str,
     page_number: u32,
     raster_size_px: (u32, u32),
     page_size_pt: (f32, f32),
 ) -> Option<crate::types::internal::InternalDocument> {
+    build_pipeline_ocr_page_document_in_page_box(
+        doc,
+        tables,
+        elements,
+        page_text,
+        page_number,
+        raster_size_px,
+        PageBoxPt::from_size(page_size_pt),
+    )
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn build_pipeline_ocr_page_document_in_page_box(
+    doc: Option<crate::types::internal::InternalDocument>,
+    mut tables: Vec<crate::types::Table>,
+    elements: Vec<crate::types::OcrElement>,
+    page_text: &str,
+    page_number: u32,
+    raster_size_px: (u32, u32),
+    page_box: PageBoxPt,
+) -> Option<crate::types::internal::InternalDocument> {
     if doc.is_none() && tables.is_empty() && elements.is_empty() {
         return None;
     }
     let mut doc = doc.unwrap_or_else(|| flat_ocr_page_document(page_text));
     let (raster_width_px, raster_height_px) = raster_size_px;
-    let (page_width_pt, page_height_pt) = page_size_pt;
+    let page_height_pt = page_box.height();
 
     // Tables already folded into the assembled document are a separate allocation from
     // the `tables` returned alongside it, so each is converted exactly once.
     let mut assembled_tables = std::mem::take(&mut doc.tables);
-    rescale_ocr_bboxes_to_page_points(
+    rescale_ocr_bboxes_to_page_box(
         Some(&mut doc),
         &mut assembled_tables,
         raster_width_px,
         raster_height_px,
-        page_width_pt,
-        page_height_pt,
+        page_box,
     );
     if raster_width_px != 0 && raster_height_px != 0 {
         flip_table_element_bboxes_to_bottom_left(&mut doc, &assembled_tables, page_height_pt);
     }
     doc.tables = assembled_tables;
-    rescale_ocr_bboxes_to_page_points(
-        None,
-        &mut tables,
-        raster_width_px,
-        raster_height_px,
-        page_width_pt,
-        page_height_pt,
-    );
+    rescale_ocr_bboxes_to_page_box(None, &mut tables, raster_width_px, raster_height_px, page_box);
 
     attach_page_ocr_payload(&mut doc, tables, elements, page_number);
     // ~keep Unlike `build_mixed_ocr_page_document`, this route has no page-local processed-
@@ -3514,7 +3555,7 @@ pub(super) fn build_pipeline_ocr_page_document(
     // space at this point (see this function's doc comment), so the raster IS the frame
     // (GH#1645). Never fabricated: skipped entirely when the raster is degenerate (0x0).
     if raster_width_px != 0 && raster_height_px != 0 {
-        doc.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
+        doc.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(
             page_number,
             raster_width_px,
             raster_height_px,
@@ -3555,7 +3596,6 @@ pub(super) fn single_stage_pipeline_for_layout(
                 Some(ocr_config.language.clone())
             },
             tesseract_config: ocr_config.tesseract_config.clone(),
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
             backend_options: ocr_config.backend_options.clone(),
@@ -5526,7 +5566,9 @@ fn restructured_document_retains_prose(
         .iter()
         .flatten()
         .any(|paragraph| !paragraph.text.trim().is_empty() || !paragraph.lines.is_empty())
-        || collected_tables.iter().any(|table| !table.markdown.trim().is_empty());
+        || collected_tables
+            .iter()
+            .any(|table| !crate::table_to_markdown(table).trim().is_empty());
     if !had_prose {
         return true;
     }
@@ -5684,7 +5726,6 @@ pub(super) fn recognized_table_to_public_table(
 ) -> crate::types::Table {
     crate::types::Table {
         cells: recognized.cells.clone(),
-        markdown: recognized.markdown.clone(),
         page_number,
         bounding_box: Some(crate::types::BoundingBox {
             x0: recognized.detection_bbox.x1 as f64,
@@ -5695,6 +5736,8 @@ pub(super) fn recognized_table_to_public_table(
         table_id: Some(format!("table-{}", table_index + 1)),
         columns: recognized.cells.first().cloned(),
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 
@@ -5751,7 +5794,6 @@ mod public_ocr_handoff_tests {
         doc.append_ocr_text = true;
         doc.tables.push(Table {
             cells: vec![vec!["native inventory cell".into()]],
-            markdown: "| native inventory cell |".into(),
             page_number: 1,
             ..Default::default()
         });
@@ -6254,7 +6296,10 @@ mod tests {
     fn should_treat_recognized_table_markdown_as_retained_baseline_text() {
         let pages: Vec<Vec<PdfParagraph>> = vec![vec![]];
         let table = crate::types::Table {
-            markdown: "| Samples | Status |\n| --- |\n| 6 | Complete |".to_string(),
+            cells: vec![
+                vec!["Samples".to_string(), "Status".to_string()],
+                vec!["6".to_string(), "Complete".to_string()],
+            ],
             page_number: 1,
             ..Default::default()
         };
@@ -6424,6 +6469,22 @@ mod tests {
         let empty = InternalDocumentBuilder::new("pdf").build();
 
         assert!(!restructured_document_retains_prose(&pages, &[], &empty));
+    }
+
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+    #[test]
+    fn recognized_table_keeps_its_first_row_as_the_header() {
+        let recognized = crate::RecognizedTable {
+            detection_bbox: crate::layout::BBox {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 10.0,
+                y2: 10.0,
+            },
+            cells: vec![vec!["h".to_string()], vec!["v".to_string()]],
+            markdown: String::new(),
+        };
+        assert!(recognized_table_to_public_table(&recognized, 1, 0).has_header);
     }
 }
 

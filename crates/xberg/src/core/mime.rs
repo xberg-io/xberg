@@ -175,12 +175,37 @@ fn xml_vocabulary(trimmed: &str) -> Option<&'static str> {
     {
         return Some(GPX_MIME_TYPE);
     }
+    if root_is_gml(root) {
+        return Some(GML_MIME_TYPE);
+    }
     if root_has_name_in_namespace(root, "document", ODF_OFFICE_NAMESPACE)
         && root_attribute_value(root, "office:mimetype") == Some(ODG_MIME_TYPE)
     {
         return Some(ODG_FLAT_MIME_TYPE);
     }
     root_has_name_in_namespace(root, "html", "http://www.w3.org/1999/xhtml").then_some("application/xhtml+xml")
+}
+
+const GML_NAMESPACES: [&str; 2] = ["http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2"];
+
+/// A GML document's root is a GML element (`gml:FeatureCollection`) or, for a WFS response or an
+/// application schema, a `FeatureCollection` that binds the `gml` prefix to a GML namespace.
+/// A stylesheet that merely declares the prefix keeps its generic XML routing.
+fn root_is_gml(root: &str) -> bool {
+    GML_NAMESPACES.iter().any(|namespace| {
+        root_is_in_namespace(root, namespace)
+            || (root_has_local_name(root, "FeatureCollection")
+                && root_attribute_value(root, "xmlns:gml").is_some_and(|uri| uri == *namespace))
+    })
+}
+
+fn root_has_local_name(root: &str, expected_name: &str) -> bool {
+    let qualified_name = root
+        .trim_start_matches('<')
+        .split([' ', '\t', '\n', '\r', '>', '/'])
+        .next()
+        .unwrap_or_default();
+    qualified_name.rsplit(':').next() == Some(expected_name)
 }
 
 fn root_has_name_in_namespace(root: &str, expected_name: &str, namespace: &str) -> bool {
@@ -301,8 +326,13 @@ pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
 pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
 pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
 pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
+pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
+pub(crate) const IFC_MIME_TYPE: &str = "application/x-ifc";
+pub(crate) const STEP_MIME_TYPE: &str = "model/step";
+const STEP_SNIFF_BYTES: usize = 64 * 1024;
+const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -741,6 +771,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["gml"],
+        mime_type: GML_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["shp"],
         mime_type: SHP_MIME_TYPE,
         aliases: &[],
@@ -753,6 +788,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["dxf"],
         mime_type: DXF_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["ifc"],
+        mime_type: IFC_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["stp", "step"],
+        mime_type: STEP_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1245,11 +1290,12 @@ pub(crate) fn detect_or_validate_bytes(
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) async fn resolve_owned_bytes_mime(
-    content: Vec<u8>,
+    content: impl Into<bytes::Bytes>,
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
+    let content = content.into();
     if let Some(explicit) = mime_type.as_deref().filter(|mime| !is_generic_mime_type(mime)) {
         return validate_mime_type(explicit).map(|validated| (content, validated));
     }
@@ -1274,11 +1320,12 @@ pub(crate) async fn resolve_owned_bytes_mime(
 
 #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
 pub(crate) async fn resolve_owned_bytes_mime(
-    content: Vec<u8>,
+    content: impl Into<bytes::Bytes>,
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
+    let content = content.into();
     let detected = detect_or_validate_bytes(&content, filename.as_deref(), mime_type.as_deref(), policy)?;
     Ok((content, detected))
 }
@@ -1541,6 +1588,33 @@ pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
     }
 }
 
+/// An ISO 10303-21 exchange file (STEP, IFC) starts with `ISO-10303-21;`, optionally after a
+/// UTF-8 BOM, whitespace and `/* */` comments. An IFC file names an `IFC*` schema in `FILE_SCHEMA`.
+/// Returns `None` for anything else, and the STEP type when no schema is named.
+pub(crate) fn sniff_step_family(content: &[u8]) -> Option<&'static str> {
+    let head = &content[..content.len().min(STEP_SNIFF_BYTES)];
+    let mut rest = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
+    while let Some(after) = rest.strip_prefix(b"/*") {
+        let end = after.windows(2).position(|pair| pair == b"*/")?;
+        rest = after[end + 2..].trim_ascii_start();
+    }
+    if !rest.starts_with(STEP_MAGIC) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(rest).to_ascii_uppercase();
+    // FILE_SCHEMA belongs to the HEADER section, which ends at the first ENDSEC.
+    let text = &text[..text.find("ENDSEC").unwrap_or(text.len())];
+    let Some(schema) = text.find("FILE_SCHEMA").map(|at| &text[at..]) else {
+        return Some(STEP_MIME_TYPE);
+    };
+    let schema = &schema[..schema.find(';').unwrap_or(schema.len())];
+    Some(if schema.contains("'IFC") {
+        IFC_MIME_TYPE
+    } else {
+        STEP_MIME_TYPE
+    })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -1612,6 +1686,10 @@ fn detect_mime_type_from_bytes_with_inspection(
 
     if looks_like_ascii_dxf(content) {
         return Ok(DXF_MIME_TYPE.to_string());
+    }
+
+    if let Some(step_family) = sniff_step_family(content) {
+        return Ok(step_family.to_string());
     }
 
     // WordPerfect (Windows/DOS variants): magic bytes `\xffWPC`. The Mac
@@ -2681,6 +2759,147 @@ mod tests {
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
     }
 
+    #[test]
+    fn should_detect_gml_from_the_root_namespace() {
+        for gml in [
+            r#"<?xml version="1.0"?><gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml"/>"#,
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2" gml:id="a"/>"#,
+            r#"<?xml version="1.0"?><Point xmlns="http://www.opengis.net/gml"/>"#,
+            r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml"/>"#,
+        ] {
+            assert_eq!(
+                detect_mime_type_from_bytes(gml.as_bytes()).unwrap(),
+                GML_MIME_TYPE,
+                "{gml}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_route_other_xml_to_gml() {
+        for xml in [
+            r#"<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"/>"#,
+            r#"<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Placemark/></kml>"#,
+            r#"<?xml version="1.0"?><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:gml="http://www.opengis.net/gml"/>"#,
+            r#"<?xml version="1.0"?><root xmlns="http://example.com/other"><gml:Point xmlns:gml="http://www.opengis.net/gml"/></root>"#,
+            r#"<?xml version="1.0"?><gml:Point xmlns:gml="http://example.com/not-gml"/>"#,
+        ] {
+            assert_ne!(
+                detect_mime_type_from_bytes(xml.as_bytes()).unwrap(),
+                GML_MIME_TYPE,
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_map_the_gml_extension() {
+        assert_eq!(EXT_TO_MIME.get("gml"), Some(&GML_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(GML_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "xml", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_gml_through_the_gml_extractor() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("roads.gml");
+        std::fs::write(
+            &path,
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml" xmlns:a="urn:a"><gml:featureMember><a:Road><a:label>Elm Street</a:label></a:Road></gml:featureMember></gml:FeatureCollection>"#,
+        )
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, GML_MIME_TYPE);
+        assert!(result.content.contains("Elm Street"), "{}", result.content);
+    }
+
+    const IFC_SAMPLE: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition'),'2;1');\nFILE_NAME('a.ifc','2026-01-01T00:00:00',('Ada'),('Org'),'pp','sys','auth');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    const STEP_SAMPLE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+
+    #[test]
+    fn should_detect_ifc_and_step_by_their_part_21_header() {
+        assert_eq!(
+            detect_mime_type_from_bytes(IFC_SAMPLE.as_bytes()).unwrap(),
+            IFC_MIME_TYPE
+        );
+        assert_eq!(
+            detect_mime_type_from_bytes(STEP_SAMPLE.as_bytes()).unwrap(),
+            STEP_MIME_TYPE
+        );
+        let ifc2x3 = "/* exported */\n  ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('ifc2x3'));\nENDSEC;\n";
+        assert_eq!(detect_mime_type_from_bytes(ifc2x3.as_bytes()).unwrap(), IFC_MIME_TYPE);
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(IFC_SAMPLE.as_bytes());
+        assert_eq!(detect_mime_type_from_bytes(&with_bom).unwrap(), IFC_MIME_TYPE);
+        assert_eq!(
+            detect_mime_type_from_bytes(b"ISO-10303-21;\nHEADER;\n").unwrap(),
+            STEP_MIME_TYPE
+        );
+    }
+
+    #[test]
+    fn should_find_the_ifc_schema_past_a_long_header() {
+        let padding = "/* ".to_string() + &"x".repeat(8000) + " */\n";
+        let ifc = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{padding}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n"
+        );
+        assert!(ifc.find("FILE_SCHEMA").unwrap() > 4096);
+        assert_eq!(sniff_step_family(ifc.as_bytes()), Some(IFC_MIME_TYPE));
+        let data_schema = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=X('FILE_SCHEMA(('IFC4'))');\n";
+        assert_eq!(sniff_step_family(data_schema.as_bytes()), Some(STEP_MIME_TYPE));
+    }
+
+    #[test]
+    fn should_not_detect_step_without_the_magic_start() {
+        for text in [
+            "HEADER;\nFILE_SCHEMA(('IFC4'));\n",
+            "see ISO-10303-21; in the text",
+            "/* unterminated ISO-10303-21;",
+            "ISO-10303-2;",
+        ] {
+            assert_eq!(sniff_step_family(text.as_bytes()), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn should_map_the_ifc_and_step_extensions() {
+        assert_eq!(EXT_TO_MIME.get("ifc"), Some(&IFC_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("stp"), Some(&STEP_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("step"), Some(&STEP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(IFC_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(STEP_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_ifc_and_step_through_the_ifc_extractor() {
+        let directory = tempdir().unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+        for (name, content, expected) in [
+            ("model.ifc", IFC_SAMPLE, IFC_MIME_TYPE),
+            ("part.stp", STEP_SAMPLE, STEP_MIME_TYPE),
+            ("part.step", STEP_SAMPLE, STEP_MIME_TYPE),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let result = crate::core::extractor::extract_file(&path, None, &config)
+                .await
+                .unwrap();
+            assert_eq!(result.mime_type, expected, "{name}");
+        }
+    }
+
     #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn empty_dbf() -> Vec<u8> {
         let mut dbf = vec![0u8; 33];
@@ -2888,7 +3107,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.mime_type, "application/geo+json");
-        assert_eq!(result.content, "type: Point\n\ncoordinates\n13.4\n52.5");
+        assert_eq!(result.content, "type: Point\n\n# coordinates\n\n- 13.4\n- 52.5\n");
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

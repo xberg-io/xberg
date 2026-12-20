@@ -20,7 +20,7 @@ fn config() -> ExtractionConfig {
         output_format: OutputFormat::Markdown,
         enable_quality_processing: false,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     }
 }
@@ -274,7 +274,6 @@ fn normalize_nfc_moves_annotations_with_the_composed_element_text() {
 fn normalize_nfc_composes_public_tables_and_element_attributes() {
     let table = crate::types::tables::Table {
         cells: vec![vec!["ha\u{303}lf".to_owned()]],
-        markdown: "| ha\u{303}lf |".to_owned(),
         columns: Some(vec!["ha\u{303}lf".to_owned()]),
         ..Default::default()
     };
@@ -314,7 +313,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
 
     for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
-        assert_eq!(table.markdown, "| h\u{e3}lf |");
+        assert_eq!(crate::table_to_markdown(table), "| h\u{e3}lf |\n| --- |\n");
         assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
         assert!(table.has_header_row());
     }
@@ -328,6 +327,30 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     assert_eq!(attributes["src"], "cafe\u{301}.png");
     assert_eq!(attributes["caption"], "Caf\u{e9}");
     assert_eq!(attributes["speaker"], "Caf\u{e9}");
+}
+
+#[test]
+fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["ha\u{303}lf".to_owned()]],
+        cell_annotations: vec![crate::types::TableCellAnnotation {
+            row: 0,
+            col: 0,
+            annotation: superscript(4, 5),
+        }],
+        ..Default::default()
+    };
+    let mut result = ExtractedDocument {
+        content: "h\u{e3}lf".into(),
+        tables: vec![table],
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let annotation = &result.tables[0].cell_annotations[0].annotation;
+    assert_eq!((annotation.start, annotation.end), (3, 4));
+    assert_eq!(&result.tables[0].cells[0][0][3..4], "l");
 }
 
 #[test]
@@ -774,7 +797,6 @@ fn normalize_nfc_composes_a_description_attribute() {
 fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_name() {
     let table = crate::types::tables::Table {
         cells: vec![vec!["half".to_owned()]],
-        markdown: "| half |".to_owned(),
         columns: Some(vec!["ha\u{303}lf".to_owned()]),
         ..Default::default()
     };

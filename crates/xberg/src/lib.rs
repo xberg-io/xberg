@@ -34,8 +34,7 @@
 //!
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
 //! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
-//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits, their in-crate implementations and
-//!   `ProgressEvent`
+//!   `ProgressSink` and `LlmClient` traits, their in-crate implementations and `ProgressEvent`
 //! - `core::config`: the configuration types it exports; in `core::config::layout`,
 //!   `FormulaModel` and `TableOverlapPreference`
 //! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
@@ -64,13 +63,13 @@
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (146 file extensions)
+//! - Comprehensive MIME type detection (150 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro))]
-// Deprecated public compatibility fields remain wired internally until their planned 2.0 removal. ~keep
+// std and dependency deprecations (for example `Atomic::fetch_update`) are addressed when the toolchain pin moves. ~keep
 #![allow(deprecated)]
 #![deny(unsafe_code)]
 // The PDF extractor's async-trait future embeds liter-llm's HTTP/2 client state; proving it `Send`
@@ -500,7 +499,9 @@ pub use layout::types::RecognizedTable;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub use ocr::types::PSMMode;
 
-pub use core::config::{OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, OcrStrategy, VlmFallbackPolicy};
+#[allow(deprecated)]
+pub use core::config::OcrStrategy;
+pub use core::config::{OcrMode, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, VlmFallbackPolicy};
 
 #[cfg(feature = "auto-rotate-types")]
 pub use doc_orientation::OrientationResult;
@@ -564,16 +565,16 @@ pub use plugins::{
     list_post_processors, list_renderers, list_reranker_backends, list_tokenizer_backends, list_validators,
     ocr_backend_supports_language, ocr_backend_supports_language_for, register_document_extractor,
     register_embedding_backend, register_ocr_backend, register_post_processor, register_renderer,
-    register_reranker_backend, register_tokenizer_backend, register_validator, unregister_document_extractor,
-    unregister_embedding_backend, unregister_ocr_backend, unregister_post_processor, unregister_renderer,
-    unregister_reranker_backend, unregister_tokenizer_backend, unregister_validator,
+    register_reranker_backend, register_tokenizer_backend, register_validator, replace_ocr_backend,
+    unregister_document_extractor, unregister_embedding_backend, unregister_ocr_backend, unregister_post_processor,
+    unregister_renderer, unregister_reranker_backend, unregister_tokenizer_backend, unregister_validator,
 };
 
 #[cfg_attr(alef, alef(skip))]
 pub use plugins::{
     ConfidenceSemantics, DocumentExtractor, EmbeddingBackend, InternalDocumentExtractor, OcrBackend,
-    OcrBackendCapabilities, OcrBackendType, PageOrientationHandling, Plugin, PostProcessor, ProcessingStage, Renderer,
-    RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
+    OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling, Plugin, PostProcessor,
+    ProcessingStage, Renderer, RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
 #[cfg(feature = "embedding-presets")]
@@ -594,6 +595,16 @@ pub fn embed_texts(texts: Vec<String>, config: &core::config::EmbeddingConfig) -
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_async;
+
+/// The version of the `xberg` crate this build was compiled from, for example `"2.0.0"`.
+///
+/// Equal to the `xberg` package version in `Cargo.toml`. Bindings expose their own version
+/// through their package metadata, so this is not bound to other languages.
+#[cfg_attr(alef, alef(skip))]
+#[must_use]
+pub const fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 
 /// Bound every in-memory model engine cache, or lift the bound with `None`.
 ///
@@ -1104,6 +1115,20 @@ mod public_api_compile_tests {
         }
 
         accept_root_types(None, None, None, None, None);
+    }
+
+    #[test]
+    fn version_matches_the_workspace_manifest() {
+        let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+            .expect("workspace manifest is readable from the xberg crate");
+        let declared = manifest
+            .lines()
+            .skip_while(|line| line.trim() != "[workspace.package]")
+            .find_map(|line| line.trim().strip_prefix("version = "))
+            .map(|value| value.trim_matches('"'))
+            .expect("workspace.package declares a version");
+
+        assert_eq!(crate::version(), declared);
     }
 }
 

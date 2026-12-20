@@ -74,10 +74,6 @@ impl<'a> PageOcrContext<'a> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             mut preprocessing_render_dpi,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -135,6 +131,8 @@ impl<'a> PageOcrContext<'a> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -399,10 +397,6 @@ impl<'a> PageOcrContext<'a> {
                     not(target_arch = "wasm32")
                 ))]
                 tall_ordered_primary,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                forced_khmer_supplements,
                 preprocessing_render_dpi,
                 capture_rasters,
                 #[cfg(feature = "pdf")]
@@ -460,6 +454,8 @@ impl<'a> PageOcrContext<'a> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,

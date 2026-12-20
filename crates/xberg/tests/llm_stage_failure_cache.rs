@@ -33,14 +33,44 @@ fn use_temp_cache() {
     });
 }
 
-/// An OpenAI-compatible provider that fails its first request and answers the rest with `reply`.
+/// An OpenAI-compatible provider that fails its first request and answers the rest with `reply`,
+/// or rejects every request with one status and error body.
 struct StubProvider {
     addr: SocketAddr,
     requests: Arc<AtomicUsize>,
+    model: &'static str,
+}
+
+/// An error reply the provider repeats for every request.
+#[derive(Clone, Copy)]
+struct Rejection {
+    status: u16,
+    body: &'static str,
+    model: &'static str,
+}
+
+impl Rejection {
+    #[cfg(feature = "summarization-llm")]
+    const fn new(status: u16) -> Self {
+        Self {
+            status,
+            body: r#"{"error":{"message":"rejected","type":"invalid_request_error"}}"#,
+            model: "openai/cache-stub",
+        }
+    }
 }
 
 impl StubProvider {
     async fn start(reply: &'static str) -> Self {
+        Self::serve(reply, None).await
+    }
+
+    #[cfg(feature = "summarization-llm")]
+    async fn rejecting(reply: &'static str, rejection: Rejection) -> Self {
+        Self::serve(reply, Some(rejection)).await
+    }
+
+    async fn serve(reply: &'static str, rejection: Option<Rejection>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("stub provider binds");
         let addr = listener.local_addr().expect("stub provider has an address");
         let requests = Arc::new(AtomicUsize::new(0));
@@ -56,18 +86,25 @@ impl StubProvider {
                         return;
                     }
                     let nth = counter.fetch_add(1, Ordering::SeqCst) + 1;
-                    let status = if nth == 1 { 500 } else { 200 };
-                    let _ = socket.write_all(response(reply, status).as_bytes()).await;
+                    let reply = match rejection {
+                        Some(rejection) => error_response(rejection.status, rejection.body),
+                        None => response(reply, if nth == 1 { 500 } else { 200 }),
+                    };
+                    let _ = socket.write_all(reply.as_bytes()).await;
                     let _ = socket.flush().await;
                 });
             }
         });
-        Self { addr, requests }
+        Self {
+            addr,
+            requests,
+            model: rejection.map_or("openai/cache-stub", |rejection| rejection.model),
+        }
     }
 
     fn llm(&self) -> LlmConfig {
         LlmConfig {
-            model: "openai/cache-stub".to_string(),
+            model: self.model.to_string(),
             api_key: Some("test-key".to_string()),
             base_url: Some(format!("http://{}", self.addr)),
             load_env: Some(false),
@@ -127,6 +164,23 @@ fn response(reply: &str, status: u16) -> String {
     format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}",
         reason = if status == 200 { "OK" } else { "Internal Server Error" },
+        len = body.len(),
+    )
+}
+
+fn error_response(status: u16, body: &str) -> String {
+    let reason = match status {
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        _ => "Internal Server Error",
+    };
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}",
         len = body.len(),
     )
 }
@@ -436,7 +490,7 @@ async fn a_partly_failed_chunk_classification_is_not_cached() {
     .await;
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 60,
+            max_size: 60,
             overlap: 0,
             ..Default::default()
         }),
@@ -589,4 +643,78 @@ async fn a_failed_image_classification_is_not_cached() {
         .expect("valid config")
     };
     assert_file_failure_is_not_cached(&stub, "fixture.png", &gradient_png(), config, "image classification").await;
+}
+
+/// Extract the same document three times against a provider that rejects every request, and
+/// return the request count after each run.
+#[cfg(feature = "summarization-llm")]
+async fn requests_over_three_runs(rejection: Rejection) -> [usize; 3] {
+    use xberg::core::config::SummarizationConfig;
+
+    use_temp_cache();
+    let stub = StubProvider::rejecting("unused", rejection).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("document.txt");
+    std::fs::write(&path, "Summarise this document about quarterly revenue.").expect("write document");
+    let config = ExtractionConfig {
+        use_cache: true,
+        summarization: Some(SummarizationConfig {
+            strategy: xberg::types::SummaryStrategy::Abstractive,
+            max_tokens: None,
+            llm: Some(stub.llm()),
+        }),
+        ..Default::default()
+    };
+    let mut counts = [0; 3];
+    for count in &mut counts {
+        let document = extract_once(&path, &config).await;
+        assert!(
+            warnings(&document)
+                .iter()
+                .any(|warning| warning.contains("summarization")),
+            "status {}: the rejection is a warning: {:?}",
+            rejection.status,
+            document.processing_warnings
+        );
+        *count = stub.requests();
+    }
+    counts
+}
+
+#[cfg(feature = "summarization-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permanent_provider_rejection_is_cached() {
+    for status in [400, 404, 405, 413, 422] {
+        let counts = requests_over_three_runs(Rejection::new(status)).await;
+        assert_eq!(
+            counts,
+            [1, 1, 1],
+            "status {status}: later runs are served from the cache"
+        );
+    }
+}
+
+#[cfg(feature = "summarization-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transient_or_credential_rejection_is_not_cached() {
+    let google_invalid_key = Rejection {
+        status: 400,
+        body: r#"{"error":{"message":"API key not valid","details":[{"reason":"API_KEY_INVALID"}]}}"#,
+        model: "gemini/cache-stub",
+    };
+    for rejection in [
+        Rejection::new(401),
+        Rejection::new(429),
+        Rejection::new(500),
+        google_invalid_key,
+    ] {
+        let counts = requests_over_three_runs(rejection).await;
+        assert_eq!(
+            counts,
+            [1, 2, 3],
+            "status {} ({}): every run calls the provider again",
+            rejection.status,
+            rejection.model
+        );
+    }
 }

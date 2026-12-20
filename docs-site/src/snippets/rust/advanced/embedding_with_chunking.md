@@ -3,7 +3,7 @@ use xberg::{ExtractionConfig, ChunkingConfig, EmbeddingConfig, EmbeddingModelTyp
 
 let config = ExtractionConfig {
     chunking: Some(ChunkingConfig {
-        max_characters: 1024,
+        max_size: 1024,
         overlap: 100,
         embedding: Some(EmbeddingConfig {
             model: EmbeddingModelType::Preset { name: "balanced".to_string() },

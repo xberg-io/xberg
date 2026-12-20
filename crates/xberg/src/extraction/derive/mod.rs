@@ -708,6 +708,36 @@ pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool
     validated_table_grid_occupancy(table, grid).is_some()
 }
 
+/// A valid retained grid records the source's per-cell header roles and decides the header row of
+/// the rendered table, so the published `has_header` must say the same, or `table_to_markdown`
+/// promotes a first row the document renderer wrote as data. ~keep
+fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
+    // The renderer keeps a DOCX table's first row as its header whatever the grid says; see
+    // `build_comrak_ast_with_table_mode`. ~keep
+    if doc.source_format == "docx" {
+        return;
+    }
+    for element in &doc.elements {
+        let ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(table) = doc.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        let Some(grid) = crate::types::document_structure::decode_retained_grid(element.attributes.as_ref()) else {
+            continue;
+        };
+        if validated_table_grid_occupancy(table, &grid).is_none() || !grid.cells.iter().any(|cell| cell.row == 0) {
+            continue;
+        }
+        let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+        if table.has_header == has_header {
+            continue;
+        }
+        table.has_header = has_header;
+    }
+}
+
 pub(crate) fn validated_table_grid_occupancy(table: &Table, grid: &TableGrid) -> Option<Vec<Vec<bool>>> {
     if grid.rows == 0
         || grid.cols == 0
@@ -843,6 +873,17 @@ fn compute_formatted_content_observed(
     plain_from_ir: bool,
     plain: &str,
 ) -> Option<String> {
+    // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
+    // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
+    // `pre_rendered_content`; without an element tree or a requested format to render from, that
+    // content is the whole result and must be returned rather than replaced by an empty render.
+    if !matches!(output_format, crate::core::config::OutputFormat::Plain)
+        && doc.elements.is_empty()
+        && doc.metadata.output_format.is_none()
+        && doc.pre_rendered_content.is_some()
+    {
+        return doc.pre_rendered_content.take();
+    }
     match output_format {
         crate::core::config::OutputFormat::Plain => None,
         crate::core::config::OutputFormat::Markdown => {
@@ -1063,6 +1104,9 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    // Before the pages copy the tables. ~keep
+    crate::rendering::table_math::publish_cell_annotations(&mut doc);
+    align_header_flag_with_retained_grids(&mut doc);
 
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
@@ -1115,6 +1159,26 @@ fn derive(
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 
+    // Typed per-page coordinate frames: keep a 1.x document readable by folding its
+    // `metadata.additional` arrays into the typed fields when the typed carrier is empty,
+    // then dual-write both keys so 1.x consumers still see them through 2.0.
+    let legacy_frames = crate::types::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
+    let mut pdf_page_coordinate_frames = std::mem::take(&mut doc.pdf_page_coordinate_frames);
+    if pdf_page_coordinate_frames.is_empty() {
+        pdf_page_coordinate_frames = legacy_frames.1;
+    }
+    let mut ocr_page_coordinate_frames = std::mem::take(&mut doc.ocr_page_coordinate_frames);
+    if ocr_page_coordinate_frames.is_empty() {
+        ocr_page_coordinate_frames = legacy_frames.0;
+    }
+    crate::types::coordinate_frame::dual_write_coordinate_frames(
+        &mut doc.metadata,
+        &ocr_page_coordinate_frames,
+        &pdf_page_coordinate_frames,
+    );
+    let pdf_page_coordinate_frames = (!pdf_page_coordinate_frames.is_empty()).then_some(pdf_page_coordinate_frames);
+    let ocr_page_coordinate_frames = (!ocr_page_coordinate_frames.is_empty()).then_some(ocr_page_coordinate_frames);
+
     let metadata = doc.metadata;
 
     let extraction_method = metadata
@@ -1137,6 +1201,8 @@ fn derive(
         images,
         pages,
         ocr_elements,
+        pdf_page_coordinate_frames,
+        ocr_page_coordinate_frames,
         document,
         processing_warnings: std::mem::take(&mut doc.processing_warnings),
         annotations: std::mem::take(&mut doc.annotations),

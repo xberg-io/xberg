@@ -63,8 +63,6 @@ struct SourceTable {
     columns: Option<Vec<String>>,
     /// The cells' `<sup>`/`<sub>` the conversion wrote, as annotations on cell text without them.
     scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
-    /// The table's Markdown, from the cells as the conversion wrote them.
-    markdown: String,
 }
 
 impl SourceTable {
@@ -83,7 +81,6 @@ impl SourceTable {
                 )
             }),
         );
-        let markdown = crate::rendering::common::render_table_markdown(&cells);
         let scripts = match source_scripts {
             Some(source_scripts) if grid.cells.len() == source_scripts.len() => {
                 // The flattening keeps each row's cells in order and the rows in order, so a
@@ -111,7 +108,6 @@ impl SourceTable {
             grid,
             columns,
             scripts,
-            markdown,
         }
     }
 
@@ -134,14 +130,13 @@ impl SourceTable {
             grid,
             columns,
             scripts,
-            markdown,
         } = self;
         let annotations = crate::rendering::table_math::EncodedCellAnnotations {
             math: None,
             scripts: (!scripts.is_empty())
                 .then(|| serde_json::to_string(&scripts).expect("table script annotations are serialisable")),
         };
-        let element = b.push_annotated_table(&cells, annotations, &[], columns, None, Some(markdown));
+        let element = b.push_annotated_table(&cells, annotations, &[], columns, None);
         if carries_structure {
             let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
             b.merge_attribute(element, crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE, encoded);
@@ -1485,7 +1480,6 @@ impl SyncExtractor for HtmlExtractor {
                     cluster_id: None,
                     caption: None,
                     qr_codes: None,
-                    data_base64: None,
                 };
                 let description = extracted.description.clone();
                 let image_index = doc.push_image(extracted);
@@ -1642,8 +1636,7 @@ mod tests {
             .map(|(i, t)| {
                 let source = SourceTable::from_grid(&t.grid, None);
                 Table {
-                    cells: source.cells,
-                    markdown: t.markdown,
+                    cells: source.cells.clone(),
                     page_number: (i + 1) as u32,
                     columns: source.columns,
                     bounding_box: None,
@@ -1701,8 +1694,9 @@ mod tests {
         assert_eq!(table.cells[1], vec!["Row1Col1", "Row1Col2"]);
         assert_eq!(table.cells[2], vec!["Row2Col1", "Row2Col2"]);
         assert_eq!(table.page_number, 1);
-        assert!(table.markdown.contains("Header1"));
-        assert!(table.markdown.contains("Row1Col1"));
+        let markdown = crate::table_to_markdown(table);
+        assert!(markdown.contains("Header1"));
+        assert!(markdown.contains("Row1Col1"));
     }
 
     /// A non-ASCII document whose link annotation lands mid-codepoint must not panic
@@ -2049,10 +2043,10 @@ mod tests {
             "embedded-image OCR renders from elements"
         );
         assert_eq!(doc.tables[0].cells[1], ["109 H2O"]);
+        let table_markdown = crate::rendering::render_markdown(&doc);
         assert!(
-            doc.tables[0].markdown.contains("| 10<sup>9</sup> H<sub>2</sub>O |"),
-            "{}",
-            doc.tables[0].markdown
+            table_markdown.contains("| 10<sup>9</sup> H<sub>2</sub>O |"),
+            "{table_markdown}"
         );
         // A cell whose source spells a tag as text keeps its text as converted; the others split. ~keep
         assert_eq!(doc.tables[1].cells, [vec!["H2O"], vec!["<sub>x</sub>"]]);
@@ -2090,12 +2084,12 @@ mod tests {
         .await;
         assert_eq!(doc.tables[0].cells[0][3], "H2O");
         assert!(has_cell_scripts(&doc));
-        let first_row = doc.tables[0].markdown.lines().next().map(str::to_owned);
+        let rendered = crate::rendering::render_markdown(&doc);
+        let first_row = rendered.lines().next().map(str::to_owned);
         assert_eq!(
             first_row.as_deref(),
-            Some("| `k` | ~~old~~ | <https://x.io> | H<sub>2</sub>O |"),
-            "{}",
-            doc.tables[0].markdown
+            Some("| \\`k\\` | \\~\\~old\\~\\~ | \\<https://x.io\\> | H<sub>2</sub>O |"),
+            "{rendered}"
         );
     }
 

@@ -26,7 +26,7 @@ mod vectors_unset {
     async fn sparse_and_late_interaction_configs_unset_leave_chunks_without_vectors() {
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 50,
+                max_size: 50,
                 overlap: 10,
                 ..Default::default()
             }),
@@ -89,7 +89,7 @@ mod sparse_wiring_live {
 
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10_000,
+                max_size: 10_000,
                 overlap: 0,
                 sparse_embedding: Some(SparseEmbeddingConfig::default()),
                 ..Default::default()
@@ -148,7 +148,7 @@ mod late_interaction_wiring_live {
 
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10_000,
+                max_size: 10_000,
                 overlap: 0,
                 late_interaction: Some(LateInteractionConfig::default()),
                 ..Default::default()

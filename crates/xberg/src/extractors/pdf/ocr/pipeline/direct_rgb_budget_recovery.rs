@@ -189,6 +189,10 @@ mod tests {
         let mut admitted = Vec::new();
         for (path, value) in changes {
             let mut request = base.clone();
+            if matches!(path, "/ocr_strategy" | "/force_ocr") {
+                // A serialized config carries `ocr_mode`; a 1.x switch cannot sit beside it.
+                request.as_object_mut().unwrap().remove("ocr_mode");
+            }
             let (parent, key) = path.rsplit_once('/').unwrap();
             request.pointer_mut(parent).unwrap()[key] = value;
             let config: ExtractionConfig = serde_json::from_value(request).unwrap_or_else(|error| {

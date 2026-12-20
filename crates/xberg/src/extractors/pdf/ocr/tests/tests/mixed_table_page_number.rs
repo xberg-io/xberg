@@ -51,7 +51,6 @@ fn pipeline_of_the_backend() -> OcrPipelineConfig {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -130,7 +129,6 @@ impl OcrBackend for TablePageBackend {
                     vec!["Quarterly".into(), "inventory".into(), "report".into()],
                     vec!["north".into(), "region".into()],
                 ],
-                markdown: "| Quarterly | inventory | report |\n| north | region |".into(),
                 bounding_box: TABLE_BOX,
                 ..Default::default()
             }],
@@ -138,8 +136,11 @@ impl OcrBackend for TablePageBackend {
         })
     }
 
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 

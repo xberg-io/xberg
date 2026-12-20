@@ -20,7 +20,7 @@ async fn convert_to_docx(source: &[u8], mime: &str) -> Vec<u8> {
         use_cache: false,
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source, mime, None), &config)
+    let response = extract(ExtractInput::from_bytes(source.to_vec(), mime, None), &config)
         .await
         .expect("actual public conversion");
     assert_eq!(response.results.len(), 1);
@@ -73,7 +73,7 @@ async fn pages(source: &[u8], redaction: Option<RedactionConfig>) -> ExtractedDo
         redaction,
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source, DOCX, None), &config)
+    let response = extract(ExtractInput::from_bytes(source.to_vec(), DOCX, None), &config)
         .await
         .expect("actual public DOCX page extraction");
     assert_eq!(response.results.len(), 1);
@@ -180,9 +180,12 @@ async fn html_pages_cover_split_terms_with_valid_html_and_exact_visible_text_236
         }),
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source.as_slice(), DOCX, None), &config)
-        .await
-        .unwrap();
+    let response = extract(
+        ExtractInput::from_bytes(source.as_slice().to_vec(), DOCX, None),
+        &config,
+    )
+    .await
+    .unwrap();
     assert_eq!(response.results.len(), 1);
     let result = &response.results[0];
     assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
@@ -226,7 +229,7 @@ async fn builtin_custom_html_preserves_the_literal_page_contract_2361() {
         }),
         ..Default::default()
     };
-    let input = || ExtractInput::from_bytes(source.as_slice(), DOCX, None);
+    let input = || ExtractInput::from_bytes(source.as_slice().to_vec(), DOCX, None);
     let before = extract(input(), &config).await.unwrap();
     let pages = before.results[0].pages.as_ref().unwrap();
     assert_eq!(pages.len(), 1);
@@ -268,14 +271,14 @@ async fn html_keeps_an_actual_empty_pdf_page_without_requiring_markup_2361() {
     let mut config = ExtractionConfig {
         output_format: OutputFormat::Html,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(xberg::core::config::PageConfig {
             extract_pages: true,
             ..Default::default()
         }),
         ..Default::default()
     };
-    let input = || ExtractInput::from_bytes(source.as_slice(), "application/pdf", None);
+    let input = || ExtractInput::from_bytes(source.as_slice().to_vec(), "application/pdf", None);
     let before = extract(input(), &config).await.unwrap();
     let pages = before.results[0].pages.as_ref().unwrap();
     assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2, 3]);

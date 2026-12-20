@@ -6,10 +6,8 @@ fn old_exhaustive_input_and_file_config_literals_still_compile() {
         mime_detection_policy: None,
         enable_quality_processing: None,
         ocr: None,
-        force_ocr: None,
-        ocr_strategy: None,
-        force_ocr_pages: None,
-        disable_ocr: None,
+        ocr_mode: None,
+        legacy_ocr_switches: None,
         chunking: None,
         content_filter: None,
         images: None,
@@ -50,11 +48,12 @@ fn old_exhaustive_input_and_file_config_literals_still_compile() {
     };
     let input = ExtractInput {
         kind: ExtractInputKind::Bytes,
-        bytes: Some(b"old-client".to_vec()),
+        bytes: Some(b"old-client".as_slice().into()),
         uri: None,
         mime_type: Some("text/plain".into()),
         filename: None,
         config: Some(file),
+        use_layout_for_markdown: None,
     };
     let base = ExtractionConfig::default();
     assert!(!base.use_layout_for_markdown);
