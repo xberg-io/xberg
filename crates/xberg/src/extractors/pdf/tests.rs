@@ -945,6 +945,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_pages: &[],
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
@@ -952,6 +953,45 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 
         assert_eq!(images.is_some(), reused);
         assert_eq!(detections.is_some(), reused);
+    }
+}
+
+/// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (degraded_pages, reused) in [(&[][..], true), (&[0][..], false)] {
+        let config = ExtractionConfig::default();
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                degraded_pages,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused, "degraded_pages={degraded_pages:?}");
+        assert_eq!(detections.is_some(), reused, "degraded_pages={degraded_pages:?}");
     }
 }
 
@@ -1025,7 +1065,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     let withhold = |rotations: &[u32]| -> Option<PageLayout> {
         let (images, detections, mut hints) = layout(rotations.len());
         let (images, detections, _) =
-            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations)?;
+            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations, &[])?;
         Some((images.expect("rasters"), detections.expect("detections"), hints))
     };
 
@@ -1068,6 +1108,63 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     );
 }
 
+/// A page rendered without an over-budget image holds blank where that image was: its crops must not
+/// reach a table, formula or region reader, while the pages that rendered whole keep their layout.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+#[test]
+fn image_omitted_pages_are_withheld_from_native_layout_readers() {
+    use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+    use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+    let picture = LayoutDetection::new(LayoutClass::Picture, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
+    let hint = LayoutHint {
+        class_name: LayoutHintClass::Picture,
+        confidence: 0.9,
+        left: 7.0,
+        bottom: 600.0,
+        right: 590.0,
+        top: 760.0,
+    };
+    let inputs = || {
+        (
+            Some(vec![
+                std::sync::Arc::new(image::RgbImage::from_pixel(
+                    200,
+                    300,
+                    image::Rgb([9; 3])
+                ));
+                2
+            ]),
+            Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
+            None,
+        )
+    };
+
+    let mut hints = vec![vec![hint.clone()], vec![hint.clone()]];
+    let (images, detections, _) =
+        native_routing::usable_native_layout_inputs(inputs(), Some(&mut hints), &[0, 0], &[1])
+            .expect("the whole page keeps its layout");
+    let (images, detections) = (images.expect("rasters"), detections.expect("detections"));
+    assert_eq!(*images[0], image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])));
+    assert_eq!(detections[0].detections.len(), 1);
+    assert_eq!(hints[0].len(), 1);
+    assert_eq!(*images[1], layout_runner::render_failure_placeholder());
+    assert!(
+        detections[1].detections.is_empty(),
+        "no region is cropped from the degraded raster"
+    );
+    assert!(hints[1].is_empty());
+
+    assert!(
+        native_routing::usable_native_layout_inputs(inputs(), None, &[0, 0], &[0, 1]).is_none(),
+        "a document whose every page is degraded restores nothing"
+    );
+}
+
 /// The kept native pages leave the withholding with the provider their layout run ended on.
 #[cfg(all(
     feature = "pdf",
@@ -1097,6 +1194,7 @@ fn withheld_native_layout_keeps_the_provider_of_its_layout_run() {
         ),
         None,
         &[90, 0],
+        &[],
     );
 
     let (_, _, acceleration) = kept.expect("the unrotated page keeps its layout");
@@ -1153,6 +1251,7 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
             detections: &mut detections,
             acceleration_override: &mut acceleration,
             rendered_pages: &mut rendered_pages,
+            degraded_pages: &[],
             native_only: &mut native_only,
         },
     );
@@ -1198,6 +1297,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
         detections: &mut detections,
         acceleration_override: &mut acceleration,
         rendered_pages: &mut rendered_pages,
+        degraded_pages: &[],
         native_only: &mut native_only,
     };
 

@@ -101,6 +101,9 @@ pub(super) struct LayoutRunOutput {
     pub gate_decisions: Option<Vec<PageGateDecision>>,
     pub raster_dpis: crate::pdf::render::OcrRasterDpis,
     pub rendered_pages: Vec<bool>,
+    /// Positions of the pages whose raster was rendered without an image that exceeded the image
+    /// budget: layout geometry may use them, but OCR and the readers of raster crops must not.
+    pub degraded_pages: Vec<usize>,
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -119,6 +122,8 @@ struct RenderedLayoutPage {
     /// normalization, or PNG decode failed for this page (#196). `None` for
     /// gate-skipped pages, which have no render attempt and no failure.
     render_failure: Option<String>,
+    /// Set when the raster was rendered without the page images that exceeded the render budget.
+    degraded_render: Option<String>,
     /// The CropBox in raster pixels when it trims the rendered MediaBox; the model sees only it.
     inference_crop: Option<PixelRect>,
 }
@@ -476,6 +481,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
             raster_dpi: None,
             run_inference: true,
             render_failure: None,
+            degraded_render: None,
             inference_crop: None,
         };
         let page = assemble_layout_page(page, Some(detection));
@@ -489,6 +495,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
         gate_decisions: None,
         raster_dpis: Default::default(),
         rendered_pages,
+        degraded_pages: Vec::new(),
     }
 }
 
@@ -508,6 +515,7 @@ fn test_selected_page_layout(
         raster_dpi: None,
         run_inference: true,
         render_failure: None,
+        degraded_render: None,
         inference_crop: None,
     };
     let page = assemble_layout_page(page, Some(detection));
@@ -521,6 +529,7 @@ fn test_selected_page_layout(
         gate_decisions: Some(explicit_page_decisions(selection, 1)),
         raster_dpis: Default::default(),
         rendered_pages: vec![true],
+        degraded_pages: Vec::new(),
     };
     (
         LayoutAttempt {
@@ -667,8 +676,8 @@ fn render_layout_slot(
             gated_handling,
             GatedPageHandling::SkipRender | GatedPageHandling::SkipRenderKeepRasters
         );
-    let (image, render_failure, raster_dpi) = if skip_render {
-        (None, None, None)
+    let (image, render_failure, raster_dpi, degraded_render) = if skip_render {
+        (None, None, None, None)
     } else {
         match render_layout_page(
             doc,
@@ -679,8 +688,8 @@ fn render_layout_slot(
             normalize_for_ocr,
             budget,
         ) {
-            Ok((image, dpi)) => (Some(image), None, dpi),
-            Err(reason) => (None, Some(reason), None),
+            Ok((image, dpi, degraded)) => (Some(image), None, dpi, degraded),
+            Err(reason) => (None, Some(reason), None, None),
         }
     };
 
@@ -698,6 +707,7 @@ fn render_layout_slot(
         raster_dpi,
         run_inference,
         render_failure,
+        degraded_render,
         inference_crop,
     }
 }
@@ -765,6 +775,9 @@ struct ChunkedLayout {
     hints: Vec<Vec<LayoutHint>>,
     detections: Vec<crate::layout::DetectionResult>,
     render_failures: Vec<String>,
+    degraded_renders: Vec<String>,
+    /// Positions of the pages in `degraded_renders`, in raster order.
+    degraded_pages: Vec<usize>,
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     rendered_pages: Vec<bool>,
     prune_unread_rasters: bool,
@@ -825,16 +838,22 @@ impl ChunkedLayout {
             hints: Vec::with_capacity(page_count),
             detections: Vec::with_capacity(page_count),
             render_failures: Vec::new(),
+            degraded_renders: Vec::new(),
+            degraded_pages: Vec::new(),
             raster_dpis: crate::pdf::render::OcrRasterDpis::new(),
             rendered_pages: Vec::with_capacity(page_count),
         }
     }
 
     fn record_render(&mut self, page: &RenderedLayoutPage) {
+        if page.degraded_render.is_some() {
+            self.degraded_pages.push(self.rendered_pages.len());
+        }
         self.rendered_pages.push(page.image.is_some());
         self.raster_dpis
             .extend(page.raster_dpi.map(|dpi| (page.page_index, dpi)));
         self.render_failures.extend(page.render_failure.clone());
+        self.degraded_renders.extend(page.degraded_render.clone());
     }
 
     /// The raster the page keeps: itself when a native reader may read it, else the placeholder.
@@ -1290,7 +1309,14 @@ fn render_layout_page(
     rotation: u32,
     normalize_for_ocr: bool,
     budget: RenderBudget<'_>,
-) -> std::result::Result<(image::RgbImage, Option<crate::pdf::render::OcrRasterDpi>), String> {
+) -> std::result::Result<
+    (
+        image::RgbImage,
+        Option<crate::pdf::render::OcrRasterDpi>,
+        Option<String>,
+    ),
+    String,
+> {
     // OCR and layout-only renders retain their distinct DPI policies.
     let (rendered, raster_dpi) = if normalize_for_ocr {
         crate::pdf::render::render_pdf_ocr_page_with_dpi(doc, page_index, budget.images_config, budget.security_limits)
@@ -1310,7 +1336,15 @@ fn render_layout_page(
         format!("page {} failed to render: {error}", page_index + 1)
     })?;
     let rendered = match rendered {
-        crate::pdf::render::LayoutRaster::Rgb(image) => return Ok((image, raster_dpi)),
+        crate::pdf::render::LayoutRaster::Rgb { image, omitted_images } => {
+            let degraded = (omitted_images > 0).then(|| {
+                format!(
+                    "page {} omitted {omitted_images} image(s) exceeding the image budget",
+                    page_index + 1
+                )
+            });
+            return Ok((image, raster_dpi, degraded));
+        }
         crate::pdf::render::LayoutRaster::Png(rendered) => rendered,
     };
 
@@ -1337,7 +1371,7 @@ fn render_layout_page(
     };
 
     crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(&rendered_data, budget.security_limits)
-        .map(|image| (image, raster_dpi))
+        .map(|image| (image, raster_dpi, None))
         .map_err(|error| {
             tracing::warn!(
                 page = page_index + 1,
@@ -1492,6 +1526,21 @@ fn assemble_layout_page(
     }
 }
 
+/// The `ProcessingWarning` for pages whose layout raster omits page images that exceeded the render
+/// budget, so detections there rest on the page without them.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn degraded_render_warning(pages: &[String]) -> crate::types::ProcessingWarning {
+    crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("layout"),
+        message: std::borrow::Cow::Owned(format!(
+            "layout: {} page(s) were analyzed on a degraded render that omits images exceeding the image \
+             budget: {}",
+            pages.len(),
+            pages.join("; ")
+        )),
+    }
+}
+
 /// Builds the `ProcessingWarning` surfaced when one or more pages could not be
 /// rendered, rotation-normalized, or PNG-decoded for layout analysis (#196).
 /// Without this, a page that failed silently substitutes a blank placeholder
@@ -1580,6 +1629,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions: None,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
+                degraded_pages: Vec::new(),
             },
             None,
         ));
@@ -1601,6 +1651,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
+                degraded_pages: Vec::new(),
             },
             None,
         ));
@@ -1639,12 +1690,17 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         hints,
         detections,
         render_failures,
+        degraded_renders,
+        degraded_pages,
         raster_dpis,
         rendered_pages,
         ..
     } = chunked?;
 
-    let render_warning = (!render_failures.is_empty()).then(|| page_render_failure_warning(&render_failures));
+    let render_warning = combine_layout_warnings(
+        (!render_failures.is_empty()).then(|| page_render_failure_warning(&render_failures)),
+        (!degraded_renders.is_empty()).then(|| degraded_render_warning(&degraded_renders)),
+    );
 
     Ok((
         LayoutRunOutput {
@@ -1652,6 +1708,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
             gate_decisions,
             raster_dpis,
             rendered_pages,
+            degraded_pages,
         },
         render_warning,
     ))
@@ -1674,7 +1731,8 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
 /// (#353); always present (possibly empty) rather than folded into the sixth
 /// value so each cause stays a distinct, individually-deduped
 /// `ProcessingWarning` when the caller merges it via `push_warning_deduped`.
-/// The ninth value records which page rasters rendered successfully.
+/// The ninth value records which page rasters rendered successfully; the tenth, whether any of them
+/// omitted an image that exceeded the image budget.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 type LayoutForMarkdownOptional = (
     Option<Vec<std::sync::Arc<image::RgbImage>>>,
@@ -1686,6 +1744,7 @@ type LayoutForMarkdownOptional = (
     Option<AccelerationConfig>,
     Vec<crate::types::ProcessingWarning>,
     Vec<bool>,
+    Vec<usize>,
 );
 
 /// The warning for a document extracted without its failed layout pass, which also keeps that
@@ -1718,13 +1777,46 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> LayoutForMarkdownOptional {
     if !config.use_layout_for_markdown {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let Some(layout_config) = config.resolved_layout_config() else {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     };
     if config.ocr_mode.forces_all() {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
@@ -1753,6 +1845,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                         gate_decisions,
                         raster_dpis,
                         rendered_pages,
+                        degraded_pages,
                     },
                 acceleration_override,
                 warning,
@@ -1776,6 +1869,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 acceleration_override,
                 glyph_drop_warnings,
                 rendered_pages,
+                degraded_pages,
             )
         }
         Ok((
@@ -1804,6 +1898,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 glyph_drop_warnings,
                 Vec::new(),
+                Vec::new(),
             )
         }
         Err(error) => {
@@ -1820,6 +1915,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 Some(warning),
                 None,
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
             )
@@ -2240,6 +2336,7 @@ mod tests {
             image: Some(image::RgbImage::new(width, 20)),
             run_inference: true,
             render_failure: None,
+            degraded_render: None,
             inference_crop: None,
             raster_dpi: None,
         }
@@ -2499,6 +2596,19 @@ mod tests {
 
         assert_eq!(layout.raster_stats.retained_bytes, layout.raster_stats.rendered_bytes);
         assert_eq!(layout.raster_stats.pruned_pages, 0);
+    }
+
+    #[test]
+    fn degraded_pages_are_recorded_by_raster_position() {
+        let mut layout = super::ChunkedLayout::with_capacity(3, false);
+        for (position, degraded) in [(0, false), (1, true), (2, false)] {
+            let mut page = rendered_page(position + 5, 20, 100.0);
+            page.degraded_render = degraded.then(|| "omitted".to_string());
+            layout.record_render(&page);
+        }
+
+        assert_eq!(layout.degraded_pages, vec![1]);
+        assert_eq!(layout.degraded_renders, vec!["omitted".to_string()]);
     }
 
     #[test]

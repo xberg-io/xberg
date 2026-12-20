@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1820734861; // alef:dart-schema-salt original=-765420306
+  int get rustContentHash => -198842093; // alef:dart-schema-salt original=-765420306
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -22934,8 +22934,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ImagePreprocessingConfig dco_decode_image_preprocessing_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ImagePreprocessingConfig(
       targetDpi: dco_decode_i_64(arr[0]),
       autoRotate: dco_decode_bool(arr[1]),
@@ -22945,6 +22945,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       binarizationMethod: dco_decode_String(arr[5]),
       invertColors: dco_decode_bool(arr[6]),
       normalizeShadedRows: dco_decode_bool(arr[7]),
+      skipUpscale: dco_decode_bool(arr[8]),
     );
   }
 
@@ -27652,13 +27653,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TrocrBackendOptions dco_decode_trocr_backend_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return TrocrBackendOptions(
       variant: dco_decode_opt_box_autoadd_candle_trocr_variant(arr[0]),
       device: dco_decode_opt_box_autoadd_candle_device_preference(arr[1]),
       cacheDir: dco_decode_opt_String(arr[2]),
       hfRevision: dco_decode_opt_String(arr[3]),
+      fullPage: dco_decode_opt_box_autoadd_bool(arr[4]),
     );
   }
 
@@ -33251,6 +33253,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_binarizationMethod = sse_decode_String(deserializer);
     var var_invertColors = sse_decode_bool(deserializer);
     var var_normalizeShadedRows = sse_decode_bool(deserializer);
+    var var_skipUpscale = sse_decode_bool(deserializer);
     return ImagePreprocessingConfig(
       targetDpi: var_targetDpi,
       autoRotate: var_autoRotate,
@@ -33260,6 +33263,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       binarizationMethod: var_binarizationMethod,
       invertColors: var_invertColors,
       normalizeShadedRows: var_normalizeShadedRows,
+      skipUpscale: var_skipUpscale,
     );
   }
 
@@ -40225,11 +40229,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_cacheDir = sse_decode_opt_String(deserializer);
     var var_hfRevision = sse_decode_opt_String(deserializer);
+    var var_fullPage = sse_decode_opt_box_autoadd_bool(deserializer);
     return TrocrBackendOptions(
       variant: var_variant,
       device: var_device,
       cacheDir: var_cacheDir,
       hfRevision: var_hfRevision,
+      fullPage: var_fullPage,
     );
   }
 
@@ -45522,6 +45528,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.binarizationMethod, serializer);
     sse_encode_bool(self.invertColors, serializer);
     sse_encode_bool(self.normalizeShadedRows, serializer);
+    sse_encode_bool(self.skipUpscale, serializer);
   }
 
   @protected
@@ -51444,6 +51451,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_String(self.cacheDir, serializer);
     sse_encode_opt_String(self.hfRevision, serializer);
+    sse_encode_opt_box_autoadd_bool(self.fullPage, serializer);
   }
 
   @protected

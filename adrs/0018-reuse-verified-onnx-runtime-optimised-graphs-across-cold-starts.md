@@ -223,6 +223,65 @@ before acceptance.
 * Bad, because a key held in an OS keychain is platform-specific and still
   readable by that principal.
 
+## Addendum: measured cost of mapped `.ort` initializers (#3814)
+
+Measurement only; no sharing feature was built. The probe is
+`resident_session_cost` in `crates/xberg/src/inference/ort_optimized/measure_sessions.rs`
+(ignored; set `XBERG_ORT_SESSION_BENCH_MODEL`). A mapped layout saves the model in `.ort`
+format, maps it, and loads it with `session.use_ort_model_bytes_directly` and
+`session.use_ort_model_bytes_for_initializers` set, so initializers stay in the read-only
+mapping. `commit_from_memory_directly` itself is not used: in ort 2.0.0-rc.15 its
+`InMemorySession` cannot run inference, so the probe sets the same two config entries on
+`commit_from_memory`.
+
+Run on a synthetic 160 MiB model (40 constant 1024x1024 `MatMul`+`Relu`), 2 intra-op
+threads, debug Rust profile (ONNX Runtime is prebuilt, so memory does not depend on it),
+ONNX Runtime 1.32 through `ort-dynamic`. MiB summed over processes:
+
+| load | prepack | sessions x procs | resident | private |
+| --- | --- | --- | --- | --- |
+| onnx | on | 1 x 1 | 250 | 209 |
+| onnx | on | 2 x 1 | 455 | 413 |
+| onnx | on, shared `PrepackedWeights` | 2 x 1 | 451 | 409 |
+| mapped | on | 1 x 1 | 373 | 333 |
+| mapped | on | 2 x 1 | 535 | 494 |
+| mapped | off | 1 x 1 | 213 | 173 |
+| mapped | off | 2 x 1 | 214 | 173 |
+| onnx | on | 1 x 2 | 489 | 406 |
+| mapped | on | 1 x 2 | 747 | 346 |
+| mapped | off | 1 x 2 | 427 | 26 |
+
+Findings:
+
+* With prepacking on, mapping saves little. MLAS packs every constant `MatMul`/`Gemm` weight
+  into a private heap copy, so the mapped initializer is read once and then duplicated.
+  Mapped-with-prepack is larger in resident terms than the file load (373 vs 250 MiB) because
+  the mapping's pages are counted too, and only the shared page-cache share (160 MiB here) is
+  reclaimable or shared between processes. Across two processes the private total falls
+  slightly (346 vs 406 MiB), not by the model size.
+* With prepacking off, a mapped session adds little private memory (26 MiB private in total for two
+  processes, versus ~400; file pages count as private only while one process maps them), because the weights are the shared
+  mapping. A second session in the same process adds nothing (213 -> 214 MiB). Load drops from
+  ~390 ms to ~4 ms.
+* The cost is latency and bit-exactness: the off-prepack run was 26-38 ms vs 26-36 ms (no clear
+  change on this model, 2 threads) and its output digest differs from the prepacked one, so
+  results are not bit-identical to the prepacked path (float summation order).
+* Sharing one `PrepackedWeights` container across sessions of a process saves only the
+  second copy of the packed weights; on this model the saving was within noise (451 vs 455
+  MiB). The reason was not investigated.
+
+Conclusion: cross-replica sharing through a mapped `.ort` is only worthwhile with prepacking
+disabled (or a model with few packable weights), and then at an unmeasured throughput cost on
+large `MatMul`-bound models. A production feature must still guarantee that the mapping
+outlives every session (the session borrows the bytes), publish by rename so a replaced file
+never changes under a live mapping, and handle truncation (SIGBUS) of a mapped file. None of
+these is exercised by the probe. Candle `from_mmaped_safetensors` sharing across processes
+remains unmeasured.
+
+Unverified: results come from one synthetic model on a 4-core VM; real layout and reranker
+models (convolution-heavy, packed differently), the throughput cost of disabled prepacking on
+them, and ONNX Runtime 1.31 (the version `ort` is built for) were not measured.
+
 ## More Information
 
 * [MADR](https://adr.github.io/madr/)

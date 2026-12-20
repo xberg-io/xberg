@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1820734861; // alef:dart-schema-salt original=-765420306
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -198842093; // alef:dart-schema-salt original=-765420306
 
 // Section: executor
 
@@ -15114,6 +15114,7 @@ const _: fn() = || {
         let _: String = ImagePreprocessingConfig.binarization_method;
         let _: bool = ImagePreprocessingConfig.invert_colors;
         let _: bool = ImagePreprocessingConfig.normalize_shaded_rows;
+        let _: bool = ImagePreprocessingConfig.skip_upscale;
     }
     {
         let ImagePreprocessingMetadata = None::<crate::ImagePreprocessingMetadata>.unwrap();
@@ -16605,6 +16606,7 @@ const _: fn() = || {
         let _: Option<crate::CandleDevicePreference> = TrocrBackendOptions.device;
         let _: Option<String> = TrocrBackendOptions.cache_dir;
         let _: Option<String> = TrocrBackendOptions.hf_revision;
+        let _: Option<bool> = TrocrBackendOptions.full_page;
     }
     {
         let UrlExtractionConfig = None::<crate::UrlExtractionConfig>.unwrap();
@@ -18387,6 +18389,7 @@ impl SseDecode for crate::CandleTrocrVariant {
             1 => crate::CandleTrocrVariant::LargePrinted,
             2 => crate::CandleTrocrVariant::BaseHandwritten,
             3 => crate::CandleTrocrVariant::LargeHandwritten,
+            4 => crate::CandleTrocrVariant::LargeHandwrittenGerman,
             _ => unreachable!("Invalid variant for CandleTrocrVariant: {}", inner),
         };
     }
@@ -21498,6 +21501,7 @@ impl SseDecode for crate::ImagePreprocessingConfig {
         let mut var_binarizationMethod = <String>::sse_decode(deserializer);
         let mut var_invertColors = <bool>::sse_decode(deserializer);
         let mut var_normalizeShadedRows = <bool>::sse_decode(deserializer);
+        let mut var_skipUpscale = <bool>::sse_decode(deserializer);
         return crate::ImagePreprocessingConfig {
             target_dpi: var_targetDpi,
             auto_rotate: var_autoRotate,
@@ -21507,6 +21511,7 @@ impl SseDecode for crate::ImagePreprocessingConfig {
             binarization_method: var_binarizationMethod,
             invert_colors: var_invertColors,
             normalize_shaded_rows: var_normalizeShadedRows,
+            skip_upscale: var_skipUpscale,
         };
     }
 }
@@ -28533,11 +28538,13 @@ impl SseDecode for crate::TrocrBackendOptions {
         let mut var_device = <Option<crate::CandleDevicePreference>>::sse_decode(deserializer);
         let mut var_cacheDir = <Option<String>>::sse_decode(deserializer);
         let mut var_hfRevision = <Option<String>>::sse_decode(deserializer);
+        let mut var_fullPage = <Option<bool>>::sse_decode(deserializer);
         return crate::TrocrBackendOptions {
             variant: var_variant,
             device: var_device,
             cache_dir: var_cacheDir,
             hf_revision: var_hfRevision,
+            full_page: var_fullPage,
         };
     }
 }
@@ -30464,6 +30471,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::CandleTrocrVariant> {
             crate::CandleTrocrVariant::LargePrinted => 1.into_dart(),
             crate::CandleTrocrVariant::BaseHandwritten => 2.into_dart(),
             crate::CandleTrocrVariant::LargeHandwritten => 3.into_dart(),
+            crate::CandleTrocrVariant::LargeHandwrittenGerman => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -33464,6 +33472,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ImagePreprocessingConfi
             self.0.binarization_method.into_into_dart().into_dart(),
             self.0.invert_colors.into_into_dart().into_dart(),
             self.0.normalize_shaded_rows.into_into_dart().into_dart(),
+            self.0.skip_upscale.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -37562,6 +37571,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::TrocrBackendOptions> {
             self.0.device.into_into_dart().into_dart(),
             self.0.cache_dir.into_into_dart().into_dart(),
             self.0.hf_revision.into_into_dart().into_dart(),
+            self.0.full_page.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -38925,6 +38935,7 @@ impl SseEncode for crate::CandleTrocrVariant {
                 crate::CandleTrocrVariant::LargePrinted => 1,
                 crate::CandleTrocrVariant::BaseHandwritten => 2,
                 crate::CandleTrocrVariant::LargeHandwritten => 3,
+                crate::CandleTrocrVariant::LargeHandwrittenGerman => 4,
                 _ => {
                     unimplemented!("");
                 }
@@ -41187,6 +41198,7 @@ impl SseEncode for crate::ImagePreprocessingConfig {
         <String>::sse_encode(self.binarization_method, serializer);
         <bool>::sse_encode(self.invert_colors, serializer);
         <bool>::sse_encode(self.normalize_shaded_rows, serializer);
+        <bool>::sse_encode(self.skip_upscale, serializer);
     }
 }
 
@@ -46914,6 +46926,7 @@ impl SseEncode for crate::TrocrBackendOptions {
         <Option<crate::CandleDevicePreference>>::sse_encode(self.device, serializer);
         <Option<String>>::sse_encode(self.cache_dir, serializer);
         <Option<String>>::sse_encode(self.hf_revision, serializer);
+        <Option<bool>>::sse_encode(self.full_page, serializer);
     }
 }
 

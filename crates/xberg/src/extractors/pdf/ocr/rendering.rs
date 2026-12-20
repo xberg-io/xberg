@@ -374,6 +374,8 @@ pub(super) fn validate_png_encode_pages_individually<'a>(
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 mod png_encode_peak_tests;
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+mod render_admission_tests;
 /// #1577: `render_full_pdf_ocr_batch` / `render_selected_pages_from_document` must render at
 /// the DPI `ImageExtractionConfig` requests, not the historical literal 150.
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1464,6 +1466,53 @@ pub(super) fn render_selected_pages_with_dpi(
         |_| images_config,
         preprocessing_dpi,
     )
+}
+
+/// Filter `page_indices` through the configured render-admission hook before any raster is
+/// allocated. A page the hook skips is omitted; an unset hook returns every page unchanged.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn admit_render_pages<'a>(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_indices: &[usize],
+    security_limits: &crate::extractors::security::SecurityLimits,
+    images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
+    preprocessing_dpi: Option<i32>,
+    admission_hook: Option<&crate::core::config::RenderAdmissionHook>,
+) -> Vec<usize> {
+    let Some(hook) = admission_hook else {
+        return page_indices.to_vec();
+    };
+    page_indices
+        .iter()
+        .copied()
+        .filter(|&idx| {
+            let Some((planned_width, planned_height)) = crate::pdf::render::planned_pdf_ocr_render_dimensions(
+                doc,
+                idx,
+                images_config(idx),
+                security_limits,
+                preprocessing_dpi,
+            ) else {
+                return true;
+            };
+            let decision = hook.admit(crate::core::config::RenderAdmissionRequest {
+                page_index: idx,
+                planned_width,
+                planned_height,
+            });
+            if decision == crate::core::config::RenderAdmissionDecision::Skip {
+                tracing::debug!(
+                    page = idx + 1,
+                    planned_width,
+                    planned_height,
+                    "OCR render admission skipped page before rasterization"
+                );
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]

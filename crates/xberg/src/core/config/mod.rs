@@ -30,6 +30,7 @@ pub mod processing;
 pub mod redaction;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod remote_errors;
+pub mod render_admission;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
@@ -92,6 +93,7 @@ pub use ner::{NerBackendKind, NerConfig};
 pub use redaction::{
     ExternalRedactionFinding, RedactionConfig, RedactionOffsetEncoding, RedactionPattern, RedactionTerm,
 };
+pub use render_admission::{RenderAdmissionDecision, RenderAdmissionHook, RenderAdmissionRequest};
 pub use summarization::SummarizationConfig;
 pub use translation::TranslationConfig;
 

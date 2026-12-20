@@ -2,7 +2,7 @@
 //!
 //! Core inference pipeline for ONNX-based text embedding generation.
 //! `embed()` takes `&self` so one engine can be shared via `Arc`; the session
-//! sits behind a mutex because `ort::Session::run()` takes `&mut self`.
+//! sits behind a mutex (one per pooled session) because `ort::Session::run()` takes `&mut self`.
 //!
 //! Derived from fastembed-rs (Apache-2.0, Copyright 2026 Anush008 and contributors), and
 //! modified by Xberg: `embed()` takes `&self` instead of `&mut self` for concurrent
@@ -12,9 +12,7 @@
 //! ships in `LICENSE-THIRD-PARTY`.
 
 use ndarray::{Array2, ArrayView, Dim, Dimension, IxDynImpl, s};
-use ort::session::Session;
 use ort::value::Value;
-use parking_lot::Mutex;
 use tokenizers::Tokenizer;
 /// Pooling strategy for extracting a single fixed-length vector from per-token embeddings.
 #[cfg_attr(alef, alef(skip))]
@@ -33,10 +31,11 @@ pub enum Pooling {
 /// Text embedding model with thread-safe inference.
 ///
 /// The `embed()` method takes `&self`, allowing it to be shared across threads
-/// via `Arc<EmbeddingEngine>`; concurrent calls serialize on the session lock.
+/// via `Arc<EmbeddingEngine>`; concurrent calls run on separate sessions up to the configured
+/// sessions per model (default 1, so they serialize on the one session lock).
 pub struct EmbeddingEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    sessions: crate::onnx::SessionPool,
     pooling: Pooling,
     need_token_type_ids: bool,
     /// Dynamically quantized graphs scale activations per batch tensor, so a text's vector
@@ -46,12 +45,33 @@ pub struct EmbeddingEngine {
 
 impl EmbeddingEngine {
     /// Create a new embedding engine from a pre-built session and tokenizer.
-    pub(crate) fn new(tokenizer: Tokenizer, session: Session, pooling: Pooling, dynamic_quantized: bool) -> Self {
-        let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
+    #[cfg(test)]
+    pub(crate) fn new(
+        tokenizer: Tokenizer,
+        session: ort::session::Session,
+        pooling: Pooling,
+        dynamic_quantized: bool,
+    ) -> Self {
+        Self::pooled(
+            tokenizer,
+            crate::onnx::SessionPool::new(vec![session]),
+            pooling,
+            dynamic_quantized,
+        )
+    }
+
+    /// Create an engine served by several sessions of one model.
+    pub(crate) fn pooled(
+        tokenizer: Tokenizer,
+        sessions: crate::onnx::SessionPool,
+        pooling: Pooling,
+        dynamic_quantized: bool,
+    ) -> Self {
+        let need_token_type_ids = sessions.has_input("token_type_ids");
 
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            sessions,
             pooling,
             need_token_type_ids,
             dynamic_quantized,
@@ -130,7 +150,7 @@ impl EmbeddingEngine {
         }
 
         let output_value = {
-            let mut session = self.session.lock();
+            let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(EmbedError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
             let selected = crate::onnx::select_output_name(&names, DENSE_OUTPUT_PRECEDENCE).map(str::to_owned);

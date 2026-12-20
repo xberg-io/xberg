@@ -175,8 +175,9 @@ fn layout_warm_config(config: &ExtractionConfig) -> crate::core::config::layout:
 }
 
 /// Thread budgets a request's layout engine can be built with: the full budget (single document or
-/// an all-layout batch) and the per-worker share of a mixed batch. `LayoutEngine::matches_config`
-/// compares the budget, so each variant needs its own warmed session. The layout pool holds both.
+/// an all-layout batch) and the per-worker share of a mixed batch. Without the shared ONNX Runtime
+/// pool `LayoutEngine::matches_config` compares the budget, so each variant needs its own warmed
+/// session; with it the first one serves all.
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
@@ -212,6 +213,10 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
                     let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
                         .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
                     crate::layout::return_engine(engine);
+                    // On the shared ONNX Runtime pool one session serves every budget. ~keep
+                    if crate::ort_discovery::session_threads_key(thread_budget) == 0 {
+                        break;
+                    }
                 }
             }
         }
