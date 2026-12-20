@@ -5087,6 +5087,9 @@ impl MixedOcrContext<'_> {
                         });
                     match merged {
                         Some(merged) => {
+                            // The page document holds the read without the added lines; the merged
+                            // text rebuilds the page, so it must not be replaced by that document. ~keep
+                            self.structured_ocr_pages.remove(&page);
                             accepted_replacements.insert(page, merged);
                         }
                         None => {
