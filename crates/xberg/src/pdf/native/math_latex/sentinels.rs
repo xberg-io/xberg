@@ -122,9 +122,6 @@ pub(crate) fn strip_table(table: &mut Table) {
             *cell = strip(cell);
         }
     }
-    if contains_sentinel(&table.markdown) {
-        table.markdown = strip(&table.markdown);
-    }
 }
 
 /// Remove every sentinel still in `doc`: elements other than prose paragraphs (headings,

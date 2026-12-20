@@ -293,7 +293,6 @@ mod handoff {
                 x1: 700.0,
                 y1: 260.0,
             }),
-            markdown: format!("| Balance |\n| --- |\n| {INSIDE} |"),
             cells: vec![vec!["Balance".to_owned()], vec![INSIDE.to_owned()]],
             ..Default::default()
         });

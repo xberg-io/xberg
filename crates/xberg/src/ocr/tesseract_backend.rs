@@ -516,7 +516,6 @@ fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::type
     let columns = table.cells.first().cloned();
     crate::types::Table {
         cells: table.cells,
-        markdown: table.markdown,
         page_number: table.page_number,
         bounding_box,
         table_id: Some(format!("table-{}", index + 1)),

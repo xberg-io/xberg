@@ -79,10 +79,6 @@ fn should_preserve_table_precedence_image_ocr_and_unresolved_image_captions() {
                 cells: vec![vec!["A".into(), "B".into()]],
                 ..Default::default()
             },
-            crate::types::Table {
-                markdown: "fallback".into(),
-                ..Default::default()
-            },
         ],
         images: vec![crate::types::ExtractedImage {
             description: Some("desc".into()),
@@ -96,7 +92,7 @@ fn should_preserve_table_precedence_image_ocr_and_unresolved_image_captions() {
     };
     assert_eq!(
         render_plain(&doc),
-        "Explicit\nA B\n\nfallback\n[Image: desc]\n\nOCR\n\n[Image: alt]"
+        "Explicit\nA B\n\n[Image: desc]\n\nOCR\n\n[Image: alt]"
     );
 }
 

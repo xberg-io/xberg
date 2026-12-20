@@ -468,7 +468,6 @@ fn replace_identifier_group(
     let after = render(&corrected);
     *flat = flat.replacen(before.trim_end(), after.trim_end(), 1);
     table.cells = corrected;
-    table.markdown = after;
     true
 }
 
@@ -724,7 +723,6 @@ impl SplitLiteral {
         let after = render(&corrected);
         *flat = flat.replacen(&before, &after, 1);
         doc.tables[table].cells = corrected;
-        doc.tables[table].markdown = after;
         true
     }
 }

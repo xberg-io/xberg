@@ -256,7 +256,7 @@ In Rust, `boundaries_from_extraction_result` now returns a `Result` and fails wh
 ## Tables
 
 `table_to_markdown` renders a table as Markdown from its cells, so the result is the same before and after a JSON round
-trip. Use it instead of the stored `Table.markdown`, which is kept for now.
+trip. It replaces the stored `Table.markdown`, which is removed.
 
 | Language | Before | After |
 | --- | --- | --- |
@@ -465,6 +465,6 @@ async fn get(&self, key: &str) -> Result<Option<Bytes>>;
 
 - Configuration files and JSON that the Rust core reads still accept the four 1.x OCR keys.
 - Results serialized by 1.x with tables can still be read.
-- `Table.markdown` and the `--output-format` flag of the CLI still work. Use `table_to_markdown` and
-  `--content-format` in new code.
+- The `--output-format` flag of the CLI still works. Use `--content-format` in new code. Use
+  `table_to_markdown` instead of the removed `Table.markdown`.
 - Error codes 1000 to 1017 are unchanged.

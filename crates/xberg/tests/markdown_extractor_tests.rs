@@ -93,9 +93,10 @@ async fn test_extract_simple_pipe_tables() {
     assert_eq!(table.cells[1][0], "Row1Col1");
     assert_eq!(table.cells[2][0], "Row2Col1");
 
-    assert!(table.markdown.contains("Header 1"));
-    assert!(table.markdown.contains("Row1Col1"));
-    assert!(table.markdown.contains("---"));
+    let markdown = xberg::table_to_markdown(table);
+    assert!(markdown.contains("Header 1"));
+    assert!(markdown.contains("Row1Col1"));
+    assert!(markdown.contains("---"));
 }
 
 /// Test extraction of grid tables (as found in comprehensive.md)

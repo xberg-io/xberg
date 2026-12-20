@@ -763,7 +763,6 @@ mod tests {
             mime_type: Cow::Borrowed("application/pdf"),
             tables: vec![Table {
                 cells: vec![vec!["Name".to_string(), "Age".to_string()]],
-                markdown: "| Name | Age |".to_string(),
                 page_number: 1,
                 ..Default::default()
             }],

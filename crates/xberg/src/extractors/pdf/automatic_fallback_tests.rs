@@ -357,7 +357,7 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
     let bounds = [boundary(1, 0, 11), boundary(2, 13, 21)];
     let mut native = super::flat_pdf_document("native text\n\nold text", "application/pdf", Some(&bounds));
     native.tables.push(crate::types::Table {
-        markdown: "| native table |".into(),
+        cells: vec![vec!["native table".into()]],
         page_number: 1,
         ..Default::default()
     });
@@ -384,7 +384,10 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
         &crate::OutputFormat::Plain,
     );
     assert_eq!(origin, super::PdfDocumentOrigin::Mixed);
-    assert_eq!(document.tables[0].markdown, "| native table |");
+    assert_eq!(
+        crate::table_to_markdown(&document.tables[0]),
+        "| native table |\n| --- |\n"
+    );
     assert!(
         !document
             .metadata

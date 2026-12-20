@@ -117,18 +117,13 @@ fn accepting_thresholds() -> OcrQualityThresholds {
 
 fn sidecar_tables() -> Vec<Table> {
     [
-        (["Code", "Count", "Status"], ["ITEM2144", "17", "READY2144"], ""),
-        (
-            ["Other code", "Count", "Status"],
-            ["SECOND2144", "23", "DONE2144"],
-            "| Other code | Count | Status |\n| --- | --- | --- |\n| SECOND2144 | 23 | DONE2144 |",
-        ),
+        (["Code", "Count", "Status"], ["ITEM2144", "17", "READY2144"]),
+        (["Other code", "Count", "Status"], ["SECOND2144", "23", "DONE2144"]),
     ]
     .into_iter()
     .enumerate()
-    .map(|(index, (header, row, markdown))| Table {
+    .map(|(index, (header, row))| Table {
         cells: vec![header.map(str::to_owned).to_vec(), row.map(str::to_owned).to_vec()],
-        markdown: markdown.into(),
         page_number: 1,
         table_id: Some(format!("backend-table-{index}")),
         columns: Some(header.map(str::to_owned).to_vec()),
@@ -208,7 +203,6 @@ async fn image_pipeline_renders_cell_only_table_without_prose() {
 #[serial_test::serial]
 async fn image_pipeline_uses_canonical_geometric_table_order() {
     let mut tables = sidecar_tables();
-    tables[0].markdown = crate::rendering::common::render_table_markdown(&tables[0].cells);
     tables[0].bounding_box = Some(BoundingBox {
         x0: 1.0,
         y0: 1.0,
@@ -249,7 +243,6 @@ async fn image_pipeline_uses_canonical_geometric_table_order() {
 #[serial_test::serial]
 async fn image_pipeline_preserves_equal_cells_with_distinct_metadata() {
     let mut first = sidecar_tables().remove(0);
-    first.markdown = crate::rendering::common::render_table_markdown(&first.cells);
     first.bounding_box = Some(BoundingBox {
         x0: 1.0,
         y0: 10.0,
@@ -339,7 +332,6 @@ async fn image_pipeline_retains_canonical_normalized_financial_table() {
         ]);
     }
     let table = Table {
-        markdown: crate::rendering::common::render_table_markdown(&cells),
         cells,
         page_number: 1,
         table_id: Some("raw-financial-table".into()),
@@ -371,7 +363,6 @@ async fn image_pipeline_retains_canonical_stitched_table() {
     ]
     .into_iter()
     .map(|(cells, columns, y0, y1)| Table {
-        markdown: crate::rendering::common::render_table_markdown(&cells),
         columns,
         cells,
         page_number: 1,
@@ -416,7 +407,6 @@ async fn image_pipeline_stitches_table_without_inventing_header_metadata() {
     let fragments = [(leading_row.clone(), 6.0, 8.0), (data.clone(), 3.0, 5.0)]
         .into_iter()
         .map(|(cells, y0, y1)| Table {
-            markdown: crate::rendering::common::render_table_markdown(&cells),
             cells,
             page_number: 1,
             bounding_box: Some(BoundingBox {

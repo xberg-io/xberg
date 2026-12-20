@@ -342,7 +342,6 @@ mod tests {
                 .into_iter()
                 .map(|row| row.into_iter().map(str::to_string).collect())
                 .collect(),
-            markdown: String::new(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()

@@ -1065,7 +1065,6 @@ impl super::tables::Table {
     pub fn from_ocr(ocr: super::formats::OcrTable) -> Self {
         Self {
             cells: ocr.cells,
-            markdown: ocr.markdown,
             page_number: ocr.page_number,
             bounding_box: ocr.bounding_box.map(|b| super::extraction::BoundingBox {
                 x0: b.left as f64,

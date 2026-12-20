@@ -859,7 +859,7 @@ xberg extract document.pdf --format json
 #   "content": "Document content...",
 #   "mime_type": "application/pdf",
 #   "metadata": { "title": "...", "author": "..." },
-#   "tables": [{ "markdown": "...", "cells": [...], "page_number": 0 }]
+#   "tables": [{ "cells": [...], "page_number": 0 }]
 # }
 ```
 

@@ -804,7 +804,6 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
                             output.push('\n');
                             tables.push(Table {
                                 cells: std::mem::take(&mut current_table),
-                                markdown,
                                 page_number: table_index + 1,
                                 bounding_box: None,
                                 ..Default::default()

@@ -172,7 +172,6 @@ fn retain_headerless_financial_tables(
     financial_rows: &crate::pdf::native::text::NativeFinancialRows,
     document: Option<&mut crate::types::internal::InternalDocument>,
 ) {
-    use crate::rendering::common::render_headerless_table_markdown;
     use crate::types::internal::ElementKind;
 
     if financial_rows.is_empty() {
@@ -196,7 +195,6 @@ fn retain_headerless_financial_tables(
                 .as_ref()
                 .is_none_or(|grid| grid.cells.iter().all(|cell| !cell.is_header))
         {
-            table.markdown = render_headerless_table_markdown(&table.cells);
             table.has_header = false;
             proven.insert(table.page_number, table);
         }
@@ -216,7 +214,6 @@ fn retain_headerless_financial_tables(
             && table.bounding_box == source.bounding_box
             && table.columns.is_none()
         {
-            table.markdown.clone_from(&source.markdown);
             table.has_header = false;
         }
     }
@@ -1593,7 +1590,6 @@ mod tests {
 
         for table in [&tables[0], &document.tables[0]] {
             assert!(!table.has_header, "{table:?}");
-            assert_eq!(crate::table_to_markdown(table), table.markdown);
         }
         let markdown = crate::rendering::render_markdown(&document);
         assert!(markdown.starts_with("|  |  |\n"), "{markdown}");

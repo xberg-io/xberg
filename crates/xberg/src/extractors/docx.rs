@@ -392,13 +392,12 @@ fn build_internal_document(
                     let columns = table.declares_header_row().then(|| cells.first().cloned()).flatten();
                     (cells, annotations, columns)
                 });
-                let (cells, annotations, columns, markdown) = match rerendered {
-                    Some((cells, annotations, columns)) => (cells, annotations, columns, None),
+                let (cells, annotations, columns) = match rerendered {
+                    Some((cells, annotations, columns)) => (cells, annotations, columns),
                     None => (
                         converted.cells.clone(),
                         std::mem::take(&mut annotations[*idx]),
                         converted.columns.clone(),
-                        Some(converted.markdown.clone()),
                     ),
                 };
                 if !cells.is_empty() {
@@ -410,7 +409,6 @@ fn build_internal_document(
                         &converted.cell_styles,
                         columns,
                         Some(current_page),
-                        markdown,
                     );
                     // The cells hold Markdown (links, emphasis); Plain output holds the same grid as text. ~keep
                     builder.merge_attribute(
@@ -633,7 +631,6 @@ fn push_docx_table(
     cell_styles: &[crate::types::TableCellStyle],
     columns: Option<Vec<String>>,
     page: Option<u32>,
-    markdown: Option<String>,
 ) -> u32 {
     let spans = table.merged_cell_spans();
     // A retained grid is used only when every row has its width, and a source row can be shorter.
@@ -653,7 +650,7 @@ fn push_docx_table(
         cells
     };
     let grid = spans.map(|spans| merged_table_grid(&spans, cells, cell_styles, columns.as_deref()));
-    let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page, markdown);
+    let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page);
     if cells.iter().flatten().any(|cell| cell.contains('\n')) {
         builder.merge_attribute(
             element_index,
@@ -732,7 +729,7 @@ fn push_header_footer_content(
             crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
         if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{annotations:?}")) {
             let columns = table.declares_header_row().then(|| cells[0].clone());
-            let idx = push_docx_table(builder, table, &cells, annotations, &[], columns, None, None);
+            let idx = push_docx_table(builder, table, &cells, annotations, &[], columns, None);
             builder.set_layer(idx, layer);
         }
     }
@@ -1177,7 +1174,6 @@ fn convert_docx_table(
     // (xberg-io/xberg#1549). ~keep
     let (cells, annotations) =
         crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_annotations());
-    let markdown = annotations.render_markdown(&cells);
     let columns = docx_table
         .declares_header_row()
         .then(|| cells.first().cloned())
@@ -1186,7 +1182,6 @@ fn convert_docx_table(
     let table = Table {
         columns,
         cells,
-        markdown,
         page_number,
         bounding_box: None,
         cell_styles: resolve_table_cell_styles(doc, docx_table),
@@ -1836,8 +1831,9 @@ mod tests {
         assert_eq!(result.cells.len(), 2);
         assert_eq!(result.cells[0], vec!["Name", "Age"]);
         assert_eq!(result.cells[1], vec!["Alice", "30"]);
-        assert!(result.markdown.contains("| Name | Age |"));
-        assert!(result.markdown.contains("| Alice | 30 |"));
+        let markdown = crate::table_to_markdown(&result);
+        assert!(markdown.contains("| Name | Age |"));
+        assert!(markdown.contains("| Alice | 30 |"));
     }
 
     /// GH#1587: a `Heading2` paragraph in a table cell reached consumers as anonymous cell
@@ -6686,7 +6682,7 @@ mod tests {
         assert!(result.content.contains("\\alpha"), "{}", result.content);
         assert!(!result.content.contains("\\\\alpha"), "{}", result.content);
         assert_eq!(
-            table.markdown.trim(),
+            crate::table_to_markdown(table).trim(),
             result.formatted_content.as_deref().unwrap().trim()
         );
         assert!(
@@ -6776,8 +6772,11 @@ mod tests {
         let pages = result.pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].tables.len(), 1);
-        assert_eq!(pages[0].tables[0].markdown, result.tables[0].markdown);
-        assert!(!pages[0].tables[0].markdown.contains("\\\\alpha"));
+        assert_eq!(
+            crate::table_to_markdown(&pages[0].tables[0]),
+            crate::table_to_markdown(&result.tables[0])
+        );
+        assert!(!crate::table_to_markdown(&pages[0].tables[0]).contains("\\\\alpha"));
     }
 
     fn math_blocks(elements: &[crate::types::internal::InternalElement]) -> Vec<(&'static str, &str)> {

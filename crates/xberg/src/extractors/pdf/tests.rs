@@ -4,6 +4,15 @@ use crate::core::config::OcrQualityThresholds;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
+fn test_table_label(table: &crate::types::Table) -> &str {
+    table
+        .cells
+        .first()
+        .and_then(|row| row.first())
+        .map(String::as_str)
+        .unwrap_or("")
+}
+
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 mod formula_insertion_tests {
     use super::*;
@@ -1423,10 +1432,10 @@ fn should_collect_requested_elements_when_plain_mixed_output_skips_structure_mer
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structure_merge() {
-    let table_markdown = "| hidden OCR table |";
+    let table_markdown = "| hidden OCR table |\n| --- |\n";
     let mut page = InternalDocument::new("pdf");
     page.tables.push(crate::types::Table {
-        markdown: table_markdown.to_string(),
+        cells: vec![vec!["hidden OCR table".to_string()]],
         page_number: 2,
         ..Default::default()
     });
@@ -1452,7 +1461,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
 
     assert_eq!(plain.tables.len(), 1);
     assert_eq!(plain.tables[0].page_number, 2);
-    assert_eq!(plain.tables[0].markdown, table_markdown);
+    assert_eq!(crate::table_to_markdown(&plain.tables[0]), table_markdown);
     assert!(!crate::rendering::render_plain(&plain).contains(table_markdown));
 }
 
@@ -1966,11 +1975,14 @@ fn mixed_plain_derives_prose_and_tables_from_elements_and_reconciles_following_p
             vec!["Name".into(), "Count".into()],
             vec!["A|B \n South".into(), "<br> literal".into()],
         ],
-        markdown: "| Name | Count |\n| --- | --- |\n| A\\|B <br> South | <br> literal |".into(),
         page_number: 2,
         ..Default::default()
     };
-    let raw_table_page = format!("Lead | prose\n\n{}\n\n| Status --- pending |", table.markdown);
+    let table_markdown = crate::table_to_markdown(&table);
+    let raw_table_page = format!(
+        "Lead | prose\n\n{}\n\n| Status --- pending |",
+        table_markdown.trim_end()
+    );
     let raw_ocr_page = "Raw OCR line one\nRaw OCR line two";
     let native_page = "Native neighbor";
     let bodies = [raw_ocr_page, raw_table_page.as_str(), native_page];
@@ -3431,7 +3443,6 @@ fn flat_plain_text_retains_table_asset_without_duplicate_rendering() {
     doc.push_element(InternalElement::text(ElementKind::Paragraph, TABLE_TEXT, 0));
     let table = crate::types::Table {
         cells: vec![vec!["Account balance".to_string(), "42".to_string()]],
-        markdown: "| Account balance | 42 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3459,7 +3470,6 @@ fn table_element_injection_remains_available_for_structured_output() {
     let mut doc = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["Heading".to_string(), "Value".to_string()]],
-        markdown: "| Heading | Value |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3501,7 +3511,6 @@ fn structured_output_skips_tables_already_present_in_the_element_stream() {
                 "designated by law".to_string(),
             ],
         ],
-        markdown: "| Persons committed to the custody | of a sheriff |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3533,7 +3542,6 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
             vec!["North".to_string(), "1200".to_string(), "4 percent".to_string()],
             vec!["South".to_string(), "980".to_string(), "7 percent".to_string()],
         ],
-        markdown: "| Region | Revenue | Growth |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3560,7 +3568,6 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "total 42 balance", 0));
     let table = crate::types::Table {
         cells: vec![vec!["Total".to_string(), "42".to_string()]],
-        markdown: "| Total | 42 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3581,9 +3588,8 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn ocr_tables_replace_native_tables_and_are_sorted() {
-    let table = |markdown: &str, page_number| crate::types::Table {
-        cells: Vec::new(),
-        markdown: markdown.to_string(),
+    let table = |label: &str, page_number| crate::types::Table {
+        cells: vec![vec![label.to_string()]],
         page_number,
         bounding_box: None,
         ..Default::default()
@@ -3593,16 +3599,15 @@ fn ocr_tables_replace_native_tables_and_are_sorted() {
     replace_tables_with_ocr_output(&mut tables, vec![table("ocr-page-2", 2), table("ocr-page-1", 1)]);
 
     assert_eq!(tables.len(), 2);
-    assert_eq!(tables[0].markdown, "ocr-page-1");
-    assert_eq!(tables[1].markdown, "ocr-page-2");
+    assert_eq!(test_table_label(&tables[0]), "ocr-page-1");
+    assert_eq!(test_table_label(&tables[1]), "ocr-page-2");
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn empty_ocr_tables_preserve_native_tables() {
     let mut tables = vec![crate::types::Table {
-        cells: Vec::new(),
-        markdown: "native".to_string(),
+        cells: vec![vec!["native".to_string()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3611,7 +3616,7 @@ fn empty_ocr_tables_preserve_native_tables() {
     replace_tables_with_ocr_output(&mut tables, Vec::new());
 
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].markdown, "native");
+    assert_eq!(test_table_label(&tables[0]), "native");
 }
 
 /// GH#1670: a mixed-path document where only page 2 goes to OCR must keep the native
@@ -3621,8 +3626,7 @@ fn empty_ocr_tables_preserve_native_tables() {
 #[test]
 fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
     let native_table = |page_number| crate::types::Table {
-        cells: Vec::new(),
-        markdown: format!("native-page-{page_number}"),
+        cells: vec![vec![format!("native-page-{page_number}")]],
         page_number,
         bounding_box: None,
         ..Default::default()
@@ -3631,8 +3635,7 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
 
     let mut ocr_page = InternalDocument::new("pdf");
     ocr_page.tables.push(crate::types::Table {
-        cells: Vec::new(),
-        markdown: "ocr-page-2".to_string(),
+        cells: vec![vec!["ocr-page-2".to_string()]],
         page_number: 2,
         bounding_box: None,
         ..Default::default()
@@ -3646,12 +3649,13 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
         3,
         "pages 1 and 3 were never sent to OCR; their native tables must survive"
     );
-    assert_eq!(tables[0].markdown, "native-page-1");
+    assert_eq!(test_table_label(&tables[0]), "native-page-1");
     assert_eq!(
-        tables[1].markdown, "ocr-page-2",
+        test_table_label(&tables[1]),
+        "ocr-page-2",
         "page 2 went to OCR; its native table is superseded"
     );
-    assert_eq!(tables[2].markdown, "native-page-3");
+    assert_eq!(test_table_label(&tables[2]), "native-page-3");
 }
 
 /// A page that goes to OCR but whose OCR pass finds no table must keep its native table,
@@ -3660,8 +3664,7 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
 #[test]
 fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     let mut tables = vec![crate::types::Table {
-        cells: Vec::new(),
-        markdown: "native-page-1".to_string(),
+        cells: vec![vec!["native-page-1".to_string()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3673,7 +3676,7 @@ fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     merge_mixed_ocr_tables(&mut tables, &structured_pages);
 
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].markdown, "native-page-1");
+    assert_eq!(test_table_label(&tables[0]), "native-page-1");
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3714,7 +3717,6 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
     let mut native = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["native table".to_string()]],
-        markdown: "| native table |".to_string(),
         page_number: 2,
         bounding_box: None,
         ..Default::default()
@@ -3827,7 +3829,6 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let ocr_doc = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["native fallback".to_string()]],
-        markdown: "| native fallback |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

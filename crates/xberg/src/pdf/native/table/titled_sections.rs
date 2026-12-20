@@ -555,7 +555,6 @@ pub(super) fn prepend_titles(table: &mut Table, titles: &[String]) -> bool {
         row[0] = title.clone();
         table.cells.insert(0, row);
     }
-    table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
     true
 }
 
@@ -850,6 +849,6 @@ mod tests {
 
         assert_eq!(table.cells.len(), 3);
         assert_eq!(table.cells[0], ["Alpha Factors", "", ""]);
-        assert!(table.markdown.contains("Alpha Factors"));
+        assert!(crate::table_to_markdown(&table).contains("Alpha Factors"));
     }
 }

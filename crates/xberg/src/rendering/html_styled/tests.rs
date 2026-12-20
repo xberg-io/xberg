@@ -209,7 +209,6 @@ fn table_emits_thead_tbody() {
             vec!["H1".to_string(), "H2".to_string()],
             vec!["A".to_string(), "B".to_string()],
         ],
-        markdown: String::new(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

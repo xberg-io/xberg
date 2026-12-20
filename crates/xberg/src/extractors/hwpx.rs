@@ -801,11 +801,9 @@ fn table_cell_grid(
 /// is more precise; it is still strictly more informative than never populating
 /// `columns` at all.
 fn push_table(builder: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, has_header: bool) -> u32 {
-    let markdown = crate::rendering::common::render_table_markdown(&cells);
     let columns = if has_header { cells.first().cloned() } else { None };
     let table = crate::types::Table {
         cells,
-        markdown,
         columns,
         ..Default::default()
     };

@@ -867,7 +867,7 @@ fn should_keep_ocr_page_tables_when_page_is_replaced_by_ocr() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 1, "the OCR'd page's table must survive the merge");
-    assert_eq!(doc.tables[0].markdown, "| a | b |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| a | b |\n| --- | --- |\n");
     assert_eq!(doc.tables[0].page_number, 2);
 
     let table_indices: Vec<u32> = doc
@@ -927,8 +927,8 @@ fn should_reindex_ocr_page_assets_against_parent_collections() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 2);
-    assert_eq!(doc.tables[0].markdown, "| pre-existing |");
-    assert_eq!(doc.tables[1].markdown, "| a | b |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| pre-existing |\n| --- |\n");
+    assert_eq!(crate::table_to_markdown(&doc.tables[1]), "| a | b |\n| --- | --- |\n");
     assert_eq!(doc.images.len(), 2);
     assert_eq!(doc.images[1].image_index, 1, "merged image must be re-indexed to 1");
     assert_eq!(
@@ -986,7 +986,7 @@ fn should_emit_reference_for_unreferenced_ocr_page_table() {
     merge_structured_ocr_pages_into_internal_document(&mut doc, &ocr_results, &structured);
 
     assert_eq!(doc.tables.len(), 1);
-    assert_eq!(doc.tables[0].markdown, "| orphan |");
+    assert_eq!(crate::table_to_markdown(&doc.tables[0]), "| orphan |\n| --- |\n");
     let table_indices: Vec<u32> = doc
         .elements
         .iter()
@@ -1079,7 +1079,10 @@ fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     .expect("a backend result with tables must produce a page document");
 
     assert_eq!(page_doc.tables.len(), 1, "backend table must be kept");
-    assert_eq!(page_doc.tables[0].markdown, "| x | y |");
+    assert_eq!(
+        crate::table_to_markdown(&page_doc.tables[0]),
+        "| x | y |\n| --- | --- |\n"
+    );
     assert_eq!(page_doc.tables[0].page_number, 3, "table renumbered onto its page");
     let elements = page_doc
         .prebuilt_ocr_elements

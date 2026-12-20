@@ -1944,12 +1944,14 @@ fn build_comrak_ast_with_table_mode<'a>(
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);
                         }
-                        None if !table.markdown.trim().is_empty() => {
-                            let para = mk(arena, NodeValue::Paragraph);
-                            para.append(mk_text(arena, &table.markdown));
-                            parent.append(para);
+                        None => {
+                            let fallback = crate::table_to_markdown(table);
+                            if !fallback.trim().is_empty() {
+                                let para = mk(arena, NodeValue::Paragraph);
+                                para.append(mk_text(arena, &fallback));
+                                parent.append(para);
+                            }
                         }
-                        None => {}
                     }
                 }
             }

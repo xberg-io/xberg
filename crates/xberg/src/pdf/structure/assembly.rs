@@ -158,7 +158,7 @@ fn assemble_pages_with_inline_math(
         let page_has_content = !paragraphs.is_empty()
             || page_tables
                 .as_ref()
-                .is_some_and(|t| t.iter().any(|(tb, _)| !tb.markdown.trim().is_empty()))
+                .is_some_and(|t| t.iter().any(|(tb, _)| !crate::table_to_markdown(tb).trim().is_empty()))
             || images_by_page.contains_key(&((page_idx + 1) as u32));
 
         if page_has_content && has_emitted_content {
@@ -225,7 +225,7 @@ fn assemble_pages_with_inline_math(
     for (&page_idx, page_tables) in &tables_by_page {
         let page_num = Some(page_idx);
         for &(table, _) in page_tables {
-            if !table.markdown.trim().is_empty() {
+            if !crate::table_to_markdown(table).trim().is_empty() {
                 let bbox = table.bounding_box.map(|bb| BoundingBox {
                     x0: bb.x0,
                     y0: bb.y0,
@@ -578,7 +578,8 @@ fn table_coverage_token_counts(table: &crate::types::Table) -> std::collections:
             .flat_map(|cell| table_coverage_tokens(cell))
             .collect::<Vec<_>>()
     } else {
-        table_coverage_tokens(&table.markdown)
+        let markdown = crate::table_to_markdown(table);
+        table_coverage_tokens(&markdown)
     };
     let mut counts = std::collections::HashMap::new();
     for token in tokens {
@@ -877,8 +878,8 @@ fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
             .filter(|counts| !counts.is_empty())
             .collect()
     } else {
-        table
-            .markdown
+        let markdown = crate::table_to_markdown(table);
+        markdown
             .lines()
             .map(|line| token_counts([line]))
             .filter(|counts| !counts.is_empty())
@@ -1352,7 +1353,8 @@ fn assemble_page_elements_with_tables(
     // A table's box is on the page, but turned text is read in its own frame, where the page's
     // `y` orders nothing: there, `turned` is that frame and both are compared in it. ~keep
     for table in tables {
-        let md = table.markdown.trim();
+        let markdown = crate::table_to_markdown(table);
+        let md = markdown.trim();
         if md.is_empty() {
             continue;
         }
@@ -1377,7 +1379,7 @@ fn assemble_page_elements_with_tables(
     let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
         .iter()
         .zip(closed_box)
-        .filter(|(table, _)| !table.markdown.trim().is_empty())
+        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
         .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
         .collect();
 
@@ -3696,7 +3698,6 @@ mod tests {
         paragraph.block_bbox = Some((0.0, 10.0, 102.0, 32.0));
         let table = crate::types::Table {
             cells: vec![vec!["0.6 0.4".into()]],
-            markdown: "| 0.6 0.4 |".into(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 12.0,
@@ -3886,7 +3887,6 @@ mod tests {
     fn reconcile_painted_overhang(page: &mut Vec<PdfParagraph>, painted: Vec<Vec<SegmentKey>>) {
         let table = crate::types::Table {
             cells: vec![vec!["10.1%".into()]],
-            markdown: "| 10.1% |".into(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 12.0,
@@ -3948,10 +3948,37 @@ mod tests {
         make_table_in_box(markdown, 40.0, 560.0, top_y)
     }
 
+    fn table_cells(markdown: &str) -> Vec<Vec<String>> {
+        markdown
+            .lines()
+            .map(|line| {
+                line.trim()
+                    .trim_matches('|')
+                    .split('|')
+                    .map(|cell| cell.trim().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|row| {
+                !row.is_empty()
+                    && !row
+                        .iter()
+                        .all(|cell| cell.is_empty() || cell.chars().all(|c| c == '-' || c == ':'))
+            })
+            .collect()
+    }
+
+    fn table_label(table: &crate::types::Table) -> String {
+        table
+            .cells
+            .first()
+            .and_then(|row| row.first())
+            .cloned()
+            .unwrap_or_default()
+    }
+
     fn make_table_in_box(markdown: &str, left: f64, right: f64, top_y: f64) -> crate::types::Table {
         crate::types::Table {
-            cells: vec![],
-            markdown: markdown.to_string(),
+            cells: table_cells(markdown),
             page_number: 1,
             bounding_box: Some(crate::types::BoundingBox {
                 x0: left,
@@ -4726,15 +4753,21 @@ mod tests {
     fn test_assemble_with_tables_no_bbox() {
         let pages = vec![vec![make_paragraph("Before", None)]];
         let tables = vec![crate::types::Table {
-            cells: vec![],
-            markdown: "| A | B |\n|---|---|\n| 1 | 2 |".to_string(),
+            cells: vec![
+                vec!["A".to_string(), "B".to_string()],
+                vec!["1".to_string(), "2".to_string()],
+            ],
             page_number: 1,
             bounding_box: None,
             ..Default::default()
         }];
         let doc = assemble_internal_document(pages, &tables, None, &[], &Default::default());
         assert!(doc.elements.iter().any(|e| e.text == "Before"));
-        assert!(doc.tables.iter().any(|t| t.markdown.contains("| A | B |")));
+        assert!(
+            doc.tables
+                .iter()
+                .any(|t| crate::table_to_markdown(t).contains("| A | B |"))
+        );
     }
 
     #[test]
@@ -4744,8 +4777,7 @@ mod tests {
             vec![make_paragraph("Page 2", None)],
         ];
         let tables = vec![crate::types::Table {
-            cells: vec![],
-            markdown: "| Table |".to_string(),
+            cells: vec![vec!["Table".to_string()]],
             page_number: 2,
             bounding_box: None,
             ..Default::default()
@@ -4753,7 +4785,11 @@ mod tests {
         let doc = assemble_internal_document(pages, &tables, None, &[], &Default::default());
         assert!(doc.elements.iter().any(|e| e.text == "Page 1"));
         assert!(doc.elements.iter().any(|e| e.text == "Page 2"));
-        assert!(doc.tables.iter().any(|t| t.markdown.contains("| Table |")));
+        assert!(
+            doc.tables
+                .iter()
+                .any(|t| crate::table_to_markdown(t).contains("| Table |"))
+        );
     }
 
     #[test]
@@ -4791,11 +4827,11 @@ mod tests {
             .iter()
             .filter_map(|element| match &element.kind {
                 ElementKind::Paragraph => Some(element.text.as_str()),
-                ElementKind::Table { table_index } => Some(document.tables[*table_index as usize].markdown.as_str()),
+                ElementKind::Table { table_index } => Some(document.tables[*table_index as usize].cells[0][0].as_str()),
                 _ => None,
             })
             .collect();
-        assert_eq!(labels, ["Before", "| Header band |", "| Rates |", "After"]);
+        assert_eq!(labels, ["Before", "Header band", "Rates", "After"]);
     }
 
     #[test]
@@ -4819,14 +4855,11 @@ mod tests {
             .iter()
             .filter_map(|element| match &element.kind {
                 ElementKind::Paragraph => Some(element.text.as_str()),
-                ElementKind::Table { table_index } => Some(document.tables[*table_index as usize].markdown.as_str()),
+                ElementKind::Table { table_index } => Some(document.tables[*table_index as usize].cells[0][0].as_str()),
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            labels,
-            ["Before", "| Upper band |", "| Lower band |", "| Rates |", "After"]
-        );
+        assert_eq!(labels, ["Before", "Upper band", "Lower band", "Rates", "After"]);
     }
 
     #[test]
@@ -4962,15 +4995,18 @@ mod tests {
     fn test_tables_beyond_page_count_appended() {
         let pages = vec![vec![make_paragraph("Page 1", None)]];
         let tables = vec![crate::types::Table {
-            cells: vec![],
-            markdown: "| Extra |".to_string(),
+            cells: vec![vec!["Extra".to_string()]],
             page_number: 5,
             bounding_box: None,
             ..Default::default()
         }];
         let doc = assemble_internal_document(pages, &tables, None, &[], &Default::default());
         assert!(doc.elements.iter().any(|e| e.text == "Page 1"));
-        assert!(doc.tables.iter().any(|t| t.markdown.contains("| Extra |")));
+        assert!(
+            doc.tables
+                .iter()
+                .any(|t| crate::table_to_markdown(t).contains("| Extra |"))
+        );
     }
 
     #[test]
@@ -4978,13 +5014,12 @@ mod tests {
         let pages = vec![vec![make_paragraph("Text", None)]];
         let tables = vec![crate::types::Table {
             cells: vec![],
-            markdown: "   ".to_string(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()
         }];
         let doc = assemble_internal_document(pages, &tables, None, &[], &Default::default());
-        assert!(doc.tables.is_empty() || doc.tables.iter().all(|t| t.markdown.trim().is_empty()));
+        assert!(doc.tables.is_empty() || doc.tables.iter().all(|t| crate::table_to_markdown(t).trim().is_empty()));
     }
 
     #[test]
@@ -7119,7 +7154,6 @@ mod tests {
         let mut document = builder.build();
         document.tables.push(crate::types::Table {
             cells: vec![vec![native_inline("\\alpha"), "1.5".to_owned()]],
-            markdown: format!("| {} | 1.5 |", native_inline("\\alpha")),
             ..Default::default()
         });
 
@@ -7128,7 +7162,9 @@ mod tests {
         assert_eq!(document.elements[0].text, "Bound on x^{2}");
         assert_eq!(document.elements[1].text, "z\\equiv2r^{2}-1,");
         assert_eq!(document.tables[0].cells[0][0], "\\alpha");
-        assert!(!sentinels::contains_sentinel(&document.tables[0].markdown));
+        assert!(!sentinels::contains_sentinel(&crate::table_to_markdown(
+            &document.tables[0]
+        )));
         let markdown = crate::rendering::render_markdown(&document);
         assert!(markdown.contains("$$"), "{markdown}");
         assert!(markdown.contains("\\equiv"), "{markdown}");
@@ -7182,7 +7218,7 @@ mod tests {
     /// A table of a quarter-turned page, its box given upright and stored in page space.
     fn quarter_turned_table(name: &str, left: f64, bottom: f64, right: f64, top: f64) -> crate::types::Table {
         crate::types::Table {
-            markdown: name.to_string(),
+            cells: vec![vec![name.to_string()]],
             bounding_box: Some(crate::types::BoundingBox {
                 x0: -top,
                 y0: left,
@@ -7211,7 +7247,7 @@ mod tests {
             .elements
             .iter()
             .filter_map(|element| match element.kind {
-                crate::types::internal::ElementKind::Table { .. } => tables.next().map(|table| table.markdown.clone()),
+                crate::types::internal::ElementKind::Table { .. } => tables.next().map(table_label),
                 _ => (!element.text.is_empty()).then(|| element.text.clone()),
             })
             .collect()

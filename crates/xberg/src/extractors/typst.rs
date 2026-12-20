@@ -594,14 +594,9 @@ impl TypstExtractor {
             rows.insert(0, header.clone());
             header
         });
-        let mut markdown_rows = rows.clone();
-        if columns.is_none() {
-            markdown_rows.insert(0, vec![String::new(); effective_cols]);
-        }
         let has_header = columns.is_some();
         let table = Table {
             cells: rows,
-            markdown: crate::extraction::cells_to_markdown(&markdown_rows),
             columns,
             has_header,
             ..Default::default()
@@ -1612,11 +1607,6 @@ Done."#;
         );
         assert_eq!(document.tables[0].columns, None);
         assert!(!document.tables[0].has_header);
-        assert_eq!(
-            crate::table_to_markdown(&document.tables[0]),
-            document.tables[0].markdown
-        );
-
         let markdown = crate::rendering::render_markdown(&document);
 
         assert_eq!(markdown, "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n");

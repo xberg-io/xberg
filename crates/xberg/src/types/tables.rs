@@ -13,8 +13,6 @@ use serde::{Deserialize, Serialize};
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)
     pub cells: Vec<Vec<String>>,
-    /// Markdown representation of the table
-    pub markdown: String,
     /// Page number where the table was found (1-indexed)
     pub page_number: u32,
     /// Bounding box of the table's position. Only populated when position data is
@@ -131,7 +129,6 @@ impl Default for Table {
     fn default() -> Self {
         Self {
             cells: Vec::new(),
-            markdown: String::new(),
             page_number: 0,
             bounding_box: None,
             table_id: None,
@@ -245,10 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn table_to_markdown_matches_the_stored_markdown_for_a_headed_table() {
+    fn table_to_markdown_renders_a_headed_table() {
         let cells = grid(&[&["Name", "Note"], &["a|b", "line\nbreak"], &["short"]]);
         let table = Table {
-            markdown: crate::rendering::common::render_table_markdown(&cells),
             cells,
             ..Default::default()
         };
@@ -256,7 +252,6 @@ mod tests {
             table_to_markdown(&table),
             "| Name | Note |\n| --- | --- |\n| a\\|b | line<br>break |\n| short |  |\n"
         );
-        assert_eq!(table_to_markdown(&table), table.markdown);
     }
 
     #[test]
@@ -387,7 +382,6 @@ mod tests {
                 vec!["A".to_string(), "B".to_string()],
                 vec!["C".to_string(), "D".to_string()],
             ],
-            markdown: "| A | B |\n|---|---|\n| C | D |".to_string(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 50.0,
@@ -399,6 +393,7 @@ mod tests {
         };
 
         let json = serde_json::to_string(&table).unwrap();
+        assert!(!json.contains("\"markdown\""));
         assert!(json.contains("\"bounding_box\""));
         assert!(json.contains("\"x0\":50.0"));
         assert!(json.contains("\"y1\":700.0"));
@@ -417,7 +412,6 @@ mod tests {
     fn test_table_without_bounding_box_serialization() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 2,
             bounding_box: None,
             ..Default::default()
@@ -442,7 +436,6 @@ mod tests {
     fn test_table_bounding_box_clone_and_debug() {
         let table = Table {
             cells: vec![],
-            markdown: String::new(),
             page_number: 1,
             bounding_box: Some(BoundingBox {
                 x0: 10.0,
@@ -467,7 +460,6 @@ mod tests {
                 vec!["Header1".to_string(), "Header2".to_string()],
                 vec!["Val1".to_string(), "Val2".to_string()],
             ],
-            markdown: "| Header1 | Header2 |\n|---|---|\n| Val1 | Val2 |".to_string(),
             page_number: 3,
             bounding_box: Some(BoundingBox {
                 x0: 72.0,
@@ -482,7 +474,6 @@ mod tests {
         let deserialized: Table = serde_json::from_value(json_value).unwrap();
 
         assert_eq!(deserialized.cells, original.cells);
-        assert_eq!(deserialized.markdown, original.markdown);
         assert_eq!(deserialized.page_number, original.page_number);
         assert_eq!(deserialized.bounding_box, original.bounding_box);
     }
@@ -494,7 +485,6 @@ mod tests {
                 vec!["Name".to_string(), "Age".to_string()],
                 vec!["Alice".to_string(), "30".to_string()],
             ],
-            markdown: "| Name | Age |\n|---|---|\n| Alice | 30 |".to_string(),
             page_number: 1,
             table_id: Some("table-1".to_string()),
             columns: Some(vec!["Name".to_string(), "Age".to_string()]),
@@ -514,7 +504,6 @@ mod tests {
     fn test_table_id_and_columns_omitted_when_absent() {
         let table = Table {
             cells: vec![vec!["X".to_string()]],
-            markdown: "| X |".to_string(),
             page_number: 1,
             ..Default::default()
         };

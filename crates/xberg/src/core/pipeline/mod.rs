@@ -701,7 +701,6 @@ async fn run_pipeline_impl(
 
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
-    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()
@@ -1254,7 +1253,6 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     }
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
-    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()
@@ -2281,20 +2279,18 @@ fn nfc_text_attributes<'a, K: AsRef<str> + 'a>(attributes: impl Iterator<Item = 
 
 #[cfg(feature = "quality")]
 fn table_is_nfc(table: &crate::types::Table) -> bool {
-    unicode_normalization::is_nfc(&table.markdown)
-        && table
-            .cells
-            .iter()
-            .flatten()
-            .chain(table.columns.iter().flatten())
-            .all(|cell| unicode_normalization::is_nfc(cell))
+    table
+        .cells
+        .iter()
+        .flatten()
+        .chain(table.columns.iter().flatten())
+        .all(|cell| unicode_normalization::is_nfc(cell))
 }
 
-/// Compose a table's text: markdown, cells and the header `columns` that `has_header_row`
-/// compares with the first row. `cell_styles` names styles and is left as is.
+/// Compose a table's text: cells and the header `columns` that `has_header_row` compares with
+/// the first row. `cell_styles` names styles and is left as is.
 #[cfg(feature = "quality")]
 fn nfc_table(table: &mut crate::types::Table) {
-    nfc_in_place(&mut table.markdown);
     let crate::types::Table {
         cells,
         cell_annotations,

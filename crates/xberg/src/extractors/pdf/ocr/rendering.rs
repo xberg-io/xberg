@@ -709,7 +709,7 @@ fn account_xobject_structured_output(
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> crate::Result<()> {
     for table in &result.tables {
-        budget.account_text(table.markdown.len())?;
+        budget.account_text(crate::table_to_markdown(table).len())?;
         if let Some(table_id) = &table.table_id {
             budget.account_text(table_id.len())?;
         }

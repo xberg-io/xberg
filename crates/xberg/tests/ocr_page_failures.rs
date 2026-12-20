@@ -94,7 +94,6 @@ impl OcrBackend for StubBackend {
                     }
                     recovered.tables = vec![xberg::types::Table {
                         cells: vec![vec!["Item".to_string(), "Amount".to_string()]],
-                        markdown: "| Item | Amount |\n| --- | --- |\n".to_string(),
                         ..Default::default()
                     }];
                 }
