@@ -5,7 +5,8 @@
 //! the OCR text holds nothing, or whole OCR lines (at most two, none blank), or one other word on
 //! the same line. That one word is allowed only where the row itself holds a leader or bullet token
 //! between those two words, and only when it is no word of the native layer. A sign between two words
-//! of the row, such as a multiplication sign, never allows it. Any other row is written whole.
+//! of the row, such as a multiplication sign, never allows it. A row with no such copy is written
+//! whole.
 //!
 //! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
 //! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
@@ -85,10 +86,9 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
     let mut copies: Vec<Option<Copy>> = vec![None; rows.len()];
     for at in claim_order {
         let need = &needs[at];
-        let held = !need.is_empty()
-            && need
-                .iter()
-                .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count));
+        let held = need
+            .iter()
+            .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count));
         let Some(copy) = held.then(|| run.take(rows[at])).flatten() else {
             continue;
         };
@@ -334,12 +334,14 @@ impl<'a> OcrWords<'a> {
             && self.barriers_before[late] == self.barriers_before[early + 1]
     }
 
-    /// Notes each line whose every word lies in `run`. ~keep
+    /// Notes each line that holds a word of `run` and has every word in it. A line with no word,
+    /// such as a rule or a bullet, between two lines of the run stays. ~keep
     fn fill_lines(&mut self, run: std::ops::Range<usize>) {
         let first = self.words[run.start].line;
         let last = self.words[run.end - 1].line;
         for line in first..=last {
-            if self.line_start[line] >= run.start && self.line_start[line + 1] <= run.end {
+            let (from, to) = (self.line_start[line], self.line_start[line + 1]);
+            if from < to && from >= run.start && to <= run.end {
                 self.filled.push(self.line_number[line]);
             }
         }
