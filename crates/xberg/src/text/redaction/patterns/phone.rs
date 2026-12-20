@@ -32,6 +32,10 @@ static RE_DATE_SHAPE: Lazy<Regex> = Lazy::new(|| {
     .expect("date shape regex compiles")
 });
 
+/// `09/2018`, `08/2013 09/17`: a month and a four-digit year inside the span.
+static RE_MONTH_YEAR: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?:^|[^0-9])\d{1,2}/(?:19|20)\d{2}(?:[^0-9]|$)").expect("month year regex compiles"));
+
 /// The grouping of a North American national number: `(212) 555-1234`, `212-555-1234`,
 /// optionally behind `1-`. Any other 10-digit run (a decimal list, an ISBN) is not a phone number.
 static RE_NANP_SHAPE: Lazy<Regex> = Lazy::new(|| {
@@ -541,11 +545,38 @@ static COUNTRY_REGEXES: Lazy<Vec<Regex>> = Lazy::new(|| {
         .collect()
 });
 
+/// `0.948921`: a leading zero, one dot and digits only.
+fn is_decimal_fraction(span: &str) -> bool {
+    span.strip_prefix("0.")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A hyphen-grouped book number (`0-323-04404-2`, `020-03631-1`): three or more digit groups of
+/// hyphens only, the last a single digit or `X` as an ISBN check character is.
+fn is_isbn10(span: &str) -> bool {
+    let groups: Vec<&str> = span.split('-').collect();
+    let (Some(last), body) = (groups.last(), &groups[..groups.len() - 1]) else {
+        return false;
+    };
+    groups.len() >= 3
+        && !span.contains(' ')
+        && last.len() == 1
+        && last.bytes().all(|b| b.is_ascii_digit() || b == b'X')
+        && body
+            .iter()
+            .all(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) -> bool {
     let whole = m.get(0).expect("group 0 always matches");
     let before = text[..whole.start()].chars().next_back();
     let after = text[whole.end()..].chars().next();
     if before.is_some_and(char::is_alphanumeric) || after.is_some_and(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    // A span cut out of a longer hyphenated digit run (`0343-0144` of `0343-0144-2`) is a fragment.
+    let mut after_chars = text[whole.end()..].chars();
+    if after_chars.next() == Some('-') && after_chars.next().is_some_and(|c| c.is_ascii_digit()) {
         return false;
     }
     let digits = m["n"].chars().filter(char::is_ascii_digit).count();
@@ -566,6 +597,15 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
         return false;
     }
     if !international && RE_DATE_SHAPE.is_match(whole.as_str()) {
+        return false;
+    }
+    if !international
+        && (is_decimal_fraction(whole.as_str()) || is_isbn10(whole.as_str()) || RE_MONTH_YEAR.is_match(whole.as_str()))
+    {
+        return false;
+    }
+    // A dot beside another separator reads as decimals (`0.2606 0.3528`, `06105/10.21105`).
+    if !international && !country.nanp && whole.as_str().contains('.') && whole.as_str().contains([' ', '-', '/']) {
         return false;
     }
     international || whole.as_str().contains([' ', '.', '-', '/'])
@@ -779,6 +819,37 @@ mod tests {
 
     #[test]
     fn day_and_month_ranges_keep_hyphenated_numbers_out_of_the_date_shape() {
+        for text in ["p 0.99783631 x", "p 0.9978363 x", "p 0.997836312 x"] {
+            for country in ["BG", "HR", "IL", "KR", "TW", "SI", "SK", "NZ", "ZA", "IN", "JP"] {
+                let found = phones(text, &[country]);
+                assert!(
+                    found.iter().all(|m| !m.2.starts_with("0.")),
+                    "{text} {country}: {found:?}"
+                );
+            }
+        }
+        for text in [
+            "isbn 0-323-04404-2 x",
+            "isbn 0-643-06511-6 x",
+            "isbn 020-03631-1 x",
+            "val 0.948921 x",
+            "on 09/2018 10 x",
+            "08/2013 09/17",
+        ] {
+            for country in ["DE", "AT", "FR", "GB", "IL", "IN", "JP", "NZ"] {
+                assert_eq!(phones(text, &[country]), vec![], "{text} {country}");
+            }
+        }
+        for text in [
+            "x 0.2606 0.3528 y",
+            "0.870 0.840 0.810",
+            "06105/10.21105",
+            "027 1.012 0.995 1",
+        ] {
+            for country in ["DE", "AT", "FR", "GB", "IL", "IN", "JP"] {
+                assert_eq!(phones(text, &[country]), vec![], "{text} {country}");
+            }
+        }
         assert_eq!(phones("Filed 07/22/2015 here", &["DE"]), vec![]);
         assert_eq!(phones("Filed 09/16/2015 here", &["AT"]), vec![]);
         for text in [
