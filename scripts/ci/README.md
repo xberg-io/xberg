@@ -173,12 +173,13 @@ A lost token is a real word or noise, counted apart (`is_noise`). The rule needs
 Latin, so a lost page in any language files:
 
 - A number is real, of any length. The summary line shows how many of the real words are numbers, as `(N numbers)`.
+- A token with a letter beside a digit is real: a part number (`PN1042`), unit (`H2O`, `mp3`) or identifier. A mixed-case
+  name (`GitHub`, `PostgreSQL`) is real too; case changes do not prove noise.
 - A run of Chinese, Japanese (with the prolonged sound mark), Thai, Lao, Khmer, Myanmar or Tibetan text is real at any
   length, but only a run that holds at least one letter of the script: a detached combining mark (a lone Thai tone mark)
   is noise. The tokenizer keeps the combining marks of Thai, Indic, Arabic and Hebrew text inside the token.
-- Any other token is noise when it mixes letters with digits or underscores, repeats a character three times in a row,
-  changes from lower to upper case inside the word (`hOrnai`) or mixes case beyond a capital first letter (`COn`), or
-  is a single Latin letter (a single letter of another script is a word).
+- Any other token is noise when it holds an underscore or no letter or digit, repeats a character three times in a row,
+  or is a single Latin letter (a single letter of another script is a word).
 - A Latin token of 2 or 3 letters is also noise unless `zipf_frequency(token.lower(), language) >= 4.0` for one of
   `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`. Every longer Latin token, and every token of another script, is real.
 
@@ -193,15 +194,18 @@ words, then numbers. `findings.json` keeps both counts for each document.
 #### Which losses reach an issue
 
 A document that lost words is filed, or kept in a group, only when it lost at least 1 counted token (`counted_weight`,
-`MIN_COUNTED_LOSS`). Each distinct lost token counts once, so a word lost 40 times is one token. A real token counts 1;
-a run of an unsegmented script counts `max(1, length // 4)`, so even a short run counts 1. Noise never counts, so a document that lost only `Pe`,
-`3h`, `rrr` or `w_N` opens and grows no issue, though `findings.json` keeps them.
+`MIN_COUNTED_LOSS`). A lost token counts for each occurrence: a word lost 40 times is 40 counted tokens. A real token
+counts 1; a run of an unsegmented script counts `max(1, length // 4)` per occurrence, so even a short run counts 1.
+Noise never counts, so a document that lost only `Pe`, `ee`, `rrr` or `w_N` opens and grows no issue, though
+`findings.json` keeps them.
 
 A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
 tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Commer` against
 `Commercial`), so a gained token offsets a lost one only when it plausibly is the same word, pair by pair (a maximum matching, so each token is used once). Two tokens match when
 one is a prefix or suffix of the other and the shorter holds at least 3 letters, or when they are at most two edits
-apart and the shorter holds at least 4 letters (combining marks are not letters). These limits mean a shorter OCR loss (for example `Rate` read as
+apart and the shorter holds at least 4 letters (combining marks are not letters). Each pair is credited for at most the
+occurrences both sides hold, so one gained occurrence does not cancel a word the document lost many times (losing
+`invoice` 200 times against one `invoices` still files). These limits mean a shorter OCR loss (for example `Rate` read as
 `Ratify`) gets no credit and can still file. The matching does a bounded amount of work (`MAX_MATCH_WORK` comparisons and edges); past that bound, or if it fails, the document gets no credit and its loss files, so the shard is never lost to it. Other documents get no credit.
 
 A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call

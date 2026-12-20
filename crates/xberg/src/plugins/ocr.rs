@@ -15,10 +15,7 @@ use std::sync::Arc;
 use crate::XbergError;
 
 /// Share a rendered raster with an [`OcrBackend::process_image_owned`] call without copying it.
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
     struct Shared(Arc<Vec<u8>>);
     impl AsRef<[u8]> for Shared {

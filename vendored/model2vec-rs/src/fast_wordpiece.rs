@@ -197,13 +197,12 @@ impl FastWordPiece {
         let vocab: HashMap<String, u32> = serde_json::from_str(model.vocab?.get()).ok()?;
         let unk_id = *vocab.get(&model.unk_token?)?;
 
-        // IDs follow `AddedVocabulary::add_tokens`: an added token in the vocab
-        // keeps its vocab id; any other gets the vocab size, or one past the
-        // largest added id once that reaches the vocab size.
-        let vocab_size = vocab.len() as u32;
+        // IDs follow `AddedVocabulary::add_tokens` on a fresh tokenizer: an added
+        // token in the vocab keeps its vocab id; any other takes the next ID,
+        // counted up from the vocab size once and advanced only by new tokens.
+        let mut next_id = vocab.len() as u32;
         let mut added_tokens: Vec<(String, u32)> = Vec::with_capacity(json.added_tokens.len());
         let mut seen = HashSet::with_capacity(json.added_tokens.len());
-        let mut max_added: Option<u32> = None;
         for t in json.added_tokens {
             if t.content.is_empty() || t.normalized || t.single_word || t.lstrip || t.rstrip {
                 return None;
@@ -213,12 +212,12 @@ impl FastWordPiece {
             }
             let id = match vocab.get(&t.content) {
                 Some(&id) => id,
-                None => match max_added {
-                    Some(max) if max >= vocab_size || vocab_size == 0 => max.checked_add(1)?,
-                    _ => vocab_size,
-                },
+                None => {
+                    let id = next_id;
+                    next_id = next_id.checked_add(1)?;
+                    id
+                }
             };
-            max_added = Some(max_added.map_or(id, |max| max.max(id)));
             added_tokens.push((t.content, id));
         }
 
@@ -1155,7 +1154,8 @@ mod tests {
             "/tests/fixtures/test-model-int8/tokenizer.json"
         );
         let mut tok = Tokenizer::from_file(path).expect("load fixture tokenizer");
-        let _ = tok.add_special_tokens([tokenizers::AddedToken::from("zzqx", true)]);
+        tok.add_special_tokens([tokenizers::AddedToken::from("zzqx", true)])
+            .expect("add special token");
         let ft = FastWordPiece::from_tokenizer(&tok).expect("fixture is a WordPiece pipeline");
 
         for text in ["ZZQX", "zzqx", "a ZzQx b zzqxs"] {
@@ -1191,11 +1191,12 @@ mod tests {
             let mut tok = Tokenizer::from_str(&json).expect("build tokenizer");
             assert_matches_crate(&tok, &texts);
             assert_json_matches_tokenizer(json.as_bytes());
-            let _ = tok.add_tokens([
+            tok.add_tokens([
                 tokenizers::AddedToken::from("你好", false).normalized(false),
                 tokenizers::AddedToken::from("你好世", false).normalized(false),
                 tokenizers::AddedToken::from("世界", false).normalized(false),
-            ]);
+            ])
+            .expect("add tokens");
             assert!(FastWordPiece::from_tokenizer(&tok).is_some());
             assert_matches_crate(&tok, &texts);
         }
@@ -1226,6 +1227,28 @@ mod tests {
         let tok = Tokenizer::from_str(&bytes).expect("build tokenizer");
         let texts: Vec<String> = ["zzqx 你好世界 qqq", "你好世 [UNK] zzqxqqq"].map(String::from).into();
         assert_matches_crate(&tok, &texts);
+    }
+
+    #[test]
+    fn from_json_sparse_vocab_added_ids_match_crate() {
+        let json = serde_json::json!({
+            "version": "1.0",
+            "truncation": null, "padding": null,
+            "added_tokens": [
+                {"id": 4, "content": "x", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+                {"id": 2, "content": "<extra>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+            ],
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "post_processor": null, "decoder": null,
+            "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
+                      "max_input_chars_per_word": 100, "vocab": {"[UNK]": 0, "x": 4}}
+        });
+        let bytes = json.to_string();
+        let (ft, _) = FastWordPiece::from_json(bytes.as_bytes()).expect("WordPiece pipeline");
+        let tok = Tokenizer::from_bytes(bytes.as_bytes()).expect("load tokenizer");
+        assert_eq!(tok.token_to_id("<extra>"), Some(2));
+        assert_eq!(Some(&ft), FastWordPiece::from_tokenizer(&tok).as_ref());
     }
 
     #[test]
@@ -1627,7 +1650,8 @@ mod tests {
             "/tests/fixtures/test-model-int8/tokenizer.json"
         );
         let mut tok = Tokenizer::from_file(path).expect("load fixture tokenizer");
-        let _ = tok.add_tokens([tokenizers::AddedToken::from("hello world", false)]);
+        tok.add_tokens([tokenizers::AddedToken::from("hello world", false)])
+            .expect("add token");
         assert!(FastWordPiece::from_tokenizer(&tok).is_none());
         assert!(FastWordPiece::from_json(tok.to_string(false).unwrap().as_bytes()).is_none());
     }

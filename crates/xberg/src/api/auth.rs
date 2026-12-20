@@ -1,9 +1,10 @@
 //! Optional bearer-token authentication for the REST API.
 //!
 //! The token comes from `XBERG_API_TOKEN`. With a token set, every route except `GET /health` and
-//! `GET /ready` requires `Authorization: Bearer <token>`. Without one the API is open, which is only
-//! acceptable when it cannot be reached from another host: binding a non-loopback address
-//! without a token is refused at startup unless `XBERG_ALLOW_UNAUTHENTICATED` is truthy.
+//! `GET /ready` requires `Authorization: Bearer <token>` or `X-Api-Key: <token>`. Without one the
+//! API is open, which is only acceptable when it cannot be reached from another host: binding a
+//! non-loopback address without a token is refused at startup unless
+//! `XBERG_ALLOW_UNAUTHENTICATED` is truthy.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -71,7 +72,7 @@ impl ApiAuth {
         match &self.token {
             Some(token) => router.layer(axum::middleware::from_fn_with_state(
                 Arc::clone(token),
-                require_bearer_token,
+                require_api_token,
             )),
             None => {
                 tracing::warn!("API authentication disabled ({API_TOKEN_ENV} not set)");
@@ -95,7 +96,7 @@ impl ApiAuth {
         }
         Err(XbergError::validation(format!(
             "{API_TOKEN_ENV} must contain only printable ASCII characters (0x20-0x7E) so it can be \
-             sent in an Authorization: Bearer header"
+             sent in an Authorization: Bearer or X-Api-Key header"
         )))
     }
 
@@ -134,22 +135,78 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     std::hint::black_box(diff) == 0
 }
 
+/// A single authentication header's value: absent, a usable token, or malformed/repeated.
+#[derive(Clone, Copy)]
+enum TokenHeader<'a> {
+    Absent,
+    Present(&'a str),
+    Invalid,
+}
+
 /// Extract the token from a single `Authorization: Bearer <token>` header. Repeated headers
 /// and extra whitespace are rejected rather than guessed at.
-fn bearer_token(request: &Request) -> Option<&str> {
+fn bearer_token(request: &Request) -> TokenHeader<'_> {
     let mut values = request.headers().get_all(header::AUTHORIZATION).iter();
-    let value = values.next()?;
+    let Some(value) = values.next() else {
+        return TokenHeader::Absent;
+    };
     if values.next().is_some() {
-        return None;
+        return TokenHeader::Invalid;
     }
-    let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
-    scheme.eq_ignore_ascii_case("bearer").then_some(token)
+    let Ok(text) = value.to_str() else {
+        return TokenHeader::Invalid;
+    };
+    let Some((scheme, token)) = text.split_once(' ') else {
+        return TokenHeader::Invalid;
+    };
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return TokenHeader::Invalid;
+    }
+    TokenHeader::Present(token)
+}
+
+/// Extract the token from a single `X-Api-Key` header, the credential header Open WebUI's
+/// Docling engine sends. Repeated headers are rejected rather than guessed at.
+fn api_key_token(request: &Request) -> TokenHeader<'_> {
+    let mut values = request.headers().get_all("x-api-key").iter();
+    let Some(value) = values.next() else {
+        return TokenHeader::Absent;
+    };
+    if values.next().is_some() {
+        return TokenHeader::Invalid;
+    }
+    match value.to_str() {
+        Ok(token) => TokenHeader::Present(token),
+        Err(_) => TokenHeader::Invalid,
+    }
+}
+
+/// Whether the request carries the configured token in either accepted credential header.
+///
+/// A malformed or repeated header, or one present header that does not match, rejects the
+/// request even when the other header is valid; credentials are never guessed at.
+fn token_authorized(request: &Request, expected: &str) -> bool {
+    let bearer = bearer_token(request);
+    let api_key = api_key_token(request);
+    if matches!(bearer, TokenHeader::Invalid) || matches!(api_key, TokenHeader::Invalid) {
+        return false;
+    }
+    let mut presented = false;
+    for header in [bearer, api_key] {
+        if let TokenHeader::Present(token) = header {
+            presented = true;
+            if !constant_time_eq(token.as_bytes(), expected.as_bytes()) {
+                return false;
+            }
+        }
+    }
+    presented
 }
 
 fn unauthorized() -> Response {
     let body = ErrorResponse {
         error_type: "Unauthorized".to_string(),
-        message: "Missing or invalid bearer token".to_string(),
+        message: "Missing or invalid API token".to_string(),
         traceback: None,
         status_code: StatusCode::UNAUTHORIZED.as_u16(),
     };
@@ -160,13 +217,14 @@ fn unauthorized() -> Response {
     response
 }
 
-/// Middleware rejecting requests that do not carry the configured bearer token.
+/// Middleware rejecting requests that do not carry the configured API token.
 ///
 /// CORS preflight (`OPTIONS`) is answered by the CORS layer before this runs.
-pub(crate) async fn require_bearer_token(State(expected): State<Arc<str>>, request: Request, next: Next) -> Response {
-    match bearer_token(&request) {
-        Some(provided) if constant_time_eq(provided.as_bytes(), expected.as_bytes()) => next.run(request).await,
-        _ => unauthorized(),
+pub(crate) async fn require_api_token(State(expected): State<Arc<str>>, request: Request, next: Next) -> Response {
+    if token_authorized(&request, &expected) {
+        next.run(request).await
+    } else {
+        unauthorized()
     }
 }
 

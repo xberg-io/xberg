@@ -813,18 +813,18 @@ class GroupingTests(Base):
 
 class BodyTests(Base):
     def test_should_list_fifty_lost_words_and_count_the_rest(self) -> None:
-        big = row("b/big.epub", words=(("alpha", 2), *((f"w{k:03d}", 1) for k in range(50))))
+        big = row("b/big.epub", words=(("alpha", 2), *((f"w_{k:03d}", 1) for k in range(50))))
         big["noise_distinct"], big["lost_noise"], big["lost_total"] = 120, 120, 120
         self.ok(part([big]))
         body = self.issue(self.group_of())["body"]
-        assert "w000" in body
-        assert "w049" in body
-        assert "w050" not in body
-        assert "noise: w000, " in body
+        assert "w_000" in body
+        assert "w_049" in body
+        assert "w_050" not in body
+        assert "noise: w_000, " in body
         assert "and 70 more" in body
 
     def test_should_keep_the_body_of_many_documents_under_the_limit_and_still_close_whole(self) -> None:
-        words = (("alpha", 2), *((f"w{j:03d}", 1) for j in range(50)))
+        words = (("alpha", 2), *((f"w_{j:03d}", 1) for j in range(50)))
         many = [row(f"large/folder/with/a/long/path/document-{k:04d}.epub", words=words) for k in range(300)]
         self.ok(part(many))
         n = self.group_of()
@@ -1212,7 +1212,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
         assert (rows["dir/b.txt"]["kind"], rows["dir/b.txt"]["lost_total"]) == ("removed", 3)
 
     def test_should_cut_the_words_of_a_row_to_the_fifty_most_lost(self) -> None:
-        self.track("big.txt", " ".join(f"qxz{k}kj" for k in range(60)))
+        self.track("big.txt", " ".join(f"qxz{k}_kj" for k in range(60)))
         _, data = self.findings({"XBERG_FAKE_EMPTY": "big.txt"})
         rows = {r["path"]: r for r in data["rows"]}
         big = rows["big.txt"]
@@ -1222,7 +1222,7 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
             60,
             50,
         )
-        assert (big["real_words"], big["lost_real"]) == ([], 0), "a token that mixes letters with digits is noise"
+        assert (big["real_words"], big["lost_real"]) == ([], 0), "a token that holds an underscore is noise"
 
     def test_should_write_no_row_for_a_loss_that_the_ledger_accepts_and_file_nothing(self) -> None:
         self.ledger("a.txt\tpossible\t1\t0\tintended in the test")
@@ -1897,18 +1897,24 @@ class NoiseTests(unittest.TestCase):
         with self.with_lists(known):
             assert [CORPUS.is_noise(w) for w in ("a", "A", "I", "ß", "à")] == [True] * 5
 
-    def test_should_call_a_token_noise_when_it_mixes_letters_with_digits_or_underscores(self) -> None:
-        with self.with_lists({("en", w): 6.0 for w in ("m0", "7p", "w_n", "word1")}):
-            assert all(CORPUS.is_noise(w) for w in ("m0", "7p", "w_n", "word1", "_", "poS3u", "x86"))
-
-    def test_should_call_a_token_noise_that_repeats_a_letter_or_changes_case_inside(self) -> None:
+    def test_should_call_a_part_number_unit_identifier_or_brand_name_real(self) -> None:
+        identifiers = ("PN1042", "H2O", "mp3", "A4", "B12", "1st", "x86", "COVID19", "Q3", "ISO9001")
+        brands = ("McDonald", "GitHub", "YouTube", "iPhone", "PostgreSQL", "LaTeX", "macOS", "eBay")
         with self.with_lists({}):
-            assert [CORPUS.is_noise(w) for w in ("coool", "SSSome", "rrr", "hOrnai", "SerormerouncDeceo", "nS")] == [
-                True
-            ] * 6
+            assert [CORPUS.is_noise(w) for w in (*identifiers, *brands)] == [False] * (len(identifiers) + len(brands))
+            assert [CORPUS.counted_weight(w) for w in (*identifiers, *brands)] == [1] * (len(identifiers) + len(brands))
+
+    def test_should_call_a_token_noise_when_it_holds_an_underscore_or_no_word_character(self) -> None:
+        with self.with_lists({("en", "w_n"): 6.0}):
+            assert all(CORPUS.is_noise(w) for w in ("w_n", "_", "__", "\u0e48"))
+
+    def test_should_call_a_token_noise_that_repeats_a_letter_three_times_in_a_row(self) -> None:
+        with self.with_lists({}):
+            assert [CORPUS.is_noise(w) for w in ("coool", "SSSome", "rrr")] == [True] * 3
             assert not CORPUS.is_noise("cool")
             assert not CORPUS.is_noise("Capitalized")
             assert not CORPUS.is_noise("WORDS")
+            assert [CORPUS.is_noise(w) for w in ("hOrnai", "SerormerouncDeceo")] == [False] * 2
 
     def test_should_allow_an_inner_apostrophe_or_hyphen(self) -> None:
         with self.with_lists({}):
@@ -1934,9 +1940,9 @@ class NoiseTests(unittest.TestCase):
         assert CORPUS.counted_weight(run) == 11 // 4
         assert CORPUS.counted_weight("ひらがな") == 1
 
-    def test_should_count_each_distinct_lost_word_once(self) -> None:
+    def test_should_count_each_lost_occurrence_of_a_real_word_and_no_noise(self) -> None:
         one, two = row("a.epub", words=(("alpha", 40), ("zzz", 9))), row("b.epub", words=(("alpha", 1), ("beta", 1)))
-        assert (one["lost_counted"], two["lost_counted"]) == (1, 2)
+        assert (one["lost_counted"], two["lost_counted"]) == (40, 2)
         assert (CORPUS.filed(one), CORPUS.filed(two)) == (True, True)
 
     def test_should_file_a_lost_table_column_of_two_digit_numbers_and_a_lone_word(self) -> None:
@@ -1947,7 +1953,7 @@ class NoiseTests(unittest.TestCase):
 
     def test_should_not_file_a_document_that_lost_only_noise(self) -> None:
         with self.with_lists({}):
-            noise = (("Pe", 3), ("3h", 1), ("ee", 2), ("poS3u", 1), ("w_N", 1), ("rrr", 4), ("a", 9))
+            noise = (("Pe", 3), ("ee", 2), ("w_N", 1), ("rrr", 4), ("a", 9), ("SSSome", 1))
             built = row("a.epub", words=noise)
             assert (built["lost_counted"], CORPUS.filed(built)) == (0, False)
 
@@ -1982,6 +1988,18 @@ class NoiseTests(unittest.TestCase):
             lost = {"Invoice": 1, "Invoices": 1}
             built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Invoiced": 1})
         assert (built["lost_counted"], built["gained_counted"]) == (2, 1)
+
+    def test_should_not_credit_one_gained_occurrence_against_a_heavily_lost_word(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 250}}
+            invoice = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"invoice": 200}, {"invoices": 1})
+            contract = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"contract": 50}, {"contact": 1})
+            balanced = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"invoice": 200}, {"invoices": 200})
+        assert (invoice["lost_counted"], invoice["gained_counted"], CORPUS.filed(invoice)) == (200, 1, True)
+        assert (contract["lost_counted"], contract["gained_counted"], CORPUS.filed(contract)) == (50, 1, True)
+        assert (balanced["lost_counted"], balanced["gained_counted"], CORPUS.filed(balanced)) == (200, 200, False)
+        assert CORPUS.matched_gain({"invoice": 200}, {"invoices": 1}) == 1
+        assert CORPUS.matched_gain({"invoice": 200}, {"invoices": 200}) == 200
 
     def test_should_credit_every_lost_word_a_matching_can_pair_not_the_first_free_one(self) -> None:
         with self.with_lists({}):
@@ -2098,8 +2116,23 @@ class NoiseTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("wordfreq"), "the wordfreq package is not installed here")
     def test_should_not_count_the_fragments_of_the_regression_issues_with_the_real_word_lists(self) -> None:
-        noise = ["3h", "poS3u", "w_N", "rrr", "nS", "COn", "a", "x86", "hOrnai", "A", "I"]
-        words = ["Notional", "Innovation", "ETHERNET", "snowflake", "757", "04", "linux", "system", "Prophet", "Adobe"]
+        noise = ["w_N", "rrr", "a", "A", "I"]
+        words = [
+            "Notional",
+            "Innovation",
+            "ETHERNET",
+            "snowflake",
+            "757",
+            "04",
+            "linux",
+            "system",
+            "Prophet",
+            "Adobe",
+            "hOrnai",
+            "3h",
+            "poS3u",
+            "x86",
+        ]
         with unittest.mock.patch.object(CORPUS, "frequency", REAL_FREQUENCY):
             assert [CORPUS.counted_weight(w) for w in noise] == [0] * len(noise)
             assert [CORPUS.counted_weight(w) for w in words] == [1] * len(words)

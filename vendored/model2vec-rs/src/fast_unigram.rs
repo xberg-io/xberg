@@ -76,6 +76,11 @@ impl FastUnigram {
         let ModelWrapper::Unigram(model) = tok.get_model() else {
             return None;
         };
+        // A model with a non-zero `alpha` samples; Viterbi cannot reproduce it.
+        // `alpha` is never read from `tokenizer.json`, so only in-memory models hit this.
+        if model.alpha.is_some_and(|a| a != 0.0) {
+            return None;
+        }
         // Without an `unk_id` the crate fails on an unknown character.
         let unk_id = u32::try_from(unk_id?).ok()?;
 
@@ -437,5 +442,24 @@ mod tests {
     fn missing_unk_id_falls_back() {
         let tok = small_unigram(&corpus(), false);
         assert!(FastUnigram::from_tokenizer(&tok, None).is_none());
+    }
+
+    #[test]
+    fn sampling_model_falls_back() {
+        let mut tok = small_unigram(&corpus(), false);
+        let ModelWrapper::Unigram(mut model) = tok.get_model().clone() else {
+            panic!("small_unigram builds a Unigram");
+        };
+        let unk = serde_json::to_value(&model).unwrap()["unk_id"]
+            .as_u64()
+            .map(|id| id as usize);
+        assert!(FastUnigram::from_tokenizer(&tok, unk).is_some());
+        // `alpha: Some(0.0)` is not sampling in the crate, so the fast path still applies.
+        model.alpha = Some(0.0);
+        tok.with_model(model.clone());
+        assert!(FastUnigram::from_tokenizer(&tok, unk).is_some());
+        model.alpha = Some(0.1);
+        tok.with_model(model);
+        assert!(FastUnigram::from_tokenizer(&tok, unk).is_none());
     }
 }

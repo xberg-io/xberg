@@ -451,10 +451,13 @@ impl PageRenderer {
     pub(super) fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, writes_process: bool) {
         if let (true, Some(mask)) = (writes_process, mask.as_mut()) {
             if mask.process.is_none() {
+                let bounds = mask.rgba.bounds();
                 mask.process = self.cmyk_sidecar.as_ref().map(|sidecar| {
-                    let (width, height) = sidecar.dims();
-                    let whole = PixelRect::full(width as usize, height as usize);
-                    RgbaSnapshot::of(sidecar.cmyk(), (width, height), Some(whole))
+                    let dims = sidecar.dims();
+                    let snapshot = RgbaSnapshot::of(sidecar.cmyk(), dims, bounds);
+                    #[cfg(test)]
+                    self.charge_sidecar_snapshot(snapshot.byte_len());
+                    snapshot
                 });
             }
         }

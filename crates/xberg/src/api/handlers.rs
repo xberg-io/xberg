@@ -1406,7 +1406,7 @@ fn resolve_cache_base() -> std::path::PathBuf {
 /// deliberately does NOT mean "run unbounded": an unbounded job on a shared server is a
 /// denial-of-service risk.
 #[cfg(feature = "api")]
-fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
+pub(super) fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
     request_timeout_secs.unwrap_or(server_default_secs)
 }
 
@@ -1528,7 +1528,7 @@ pub(crate) async fn extract_async_handler(
 }
 
 #[cfg(feature = "api")]
-fn too_many_jobs_error() -> ApiError {
+pub(super) fn too_many_jobs_error() -> ApiError {
     ApiError::new(
         axum::http::StatusCode::TOO_MANY_REQUESTS,
         crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
@@ -1536,7 +1536,7 @@ fn too_many_jobs_error() -> ApiError {
 }
 
 #[cfg(feature = "api")]
-fn queued_bytes_error() -> ApiError {
+pub(super) fn queued_bytes_error() -> ApiError {
     ApiError::new(
         axum::http::StatusCode::TOO_MANY_REQUESTS,
         crate::error::XbergError::Other("queued job inputs are at the byte limit; try again later".into()),
@@ -1615,7 +1615,7 @@ async fn run_extraction_job(
 /// caller's execution slot while the blocking work it started still runs, so a timed-out job
 /// would exceed the slot limit.
 #[cfg(feature = "api")]
-async fn settle_job<F>(
+pub(super) async fn settle_job<F>(
     store: &super::jobs::JobStore,
     job_id: &str,
     timeout: std::time::Duration,
@@ -1645,11 +1645,11 @@ async fn settle_job<F>(
 /// the job shows `Failed`, so blocking extraction that outlives the task stops. After a
 /// normal completion or failure `abort` is a no-op.
 #[cfg(feature = "api")]
-struct JobAbortGuard {
-    store: Arc<super::jobs::JobStore>,
-    job_id: String,
+pub(super) struct JobAbortGuard {
+    pub(super) store: Arc<super::jobs::JobStore>,
+    pub(super) job_id: String,
     /// Returned to the queue's byte budget once the job's task, and so its extraction, ends.
-    _input_bytes: super::jobs::ByteReservation,
+    pub(super) _input_bytes: super::jobs::ByteReservation,
 }
 
 #[cfg(feature = "api")]

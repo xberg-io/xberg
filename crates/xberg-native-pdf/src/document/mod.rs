@@ -894,6 +894,10 @@ pub struct PdfDocument {
     cached_object_clone_count: AtomicUsize,
     #[cfg(test)]
     cached_object_clone_ids: Mutex<Vec<u32>>,
+    /// Per-page annotation summaries built from `/Annots`. Test-only: proves all
+    /// annotation consumers share one walk per page. ~keep
+    #[cfg(test)]
+    annotation_summary_build_count: AtomicUsize,
     /// Per-font identity cache keyed by the resolved semantic content consumed by
     /// `FontInfo::from_dict`. Skips expensive parsing when a structurally identical
     /// font was already parsed.
@@ -1022,6 +1026,10 @@ pub struct PdfDocument {
     /// Images are stored without CTM applied — caller applies its own CTM.
     /// Bounded at [`DEFAULT_XOBJECT_CACHE_MAX_ENTRIES`] entries with FIFO eviction.
     pub(crate) form_xobject_images_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<crate::extractors::PdfImage>>>,
+    /// Per-page annotation summary keyed by `(page index, page-cache generation)`.
+    /// Shared by the `/Annots` walks in text extraction, annotation reads and rendering;
+    /// cleared when authentication changes what objects decrypt to.
+    page_annotations_cache: Mutex<BoundedEntryCache<(usize, u64), Arc<crate::annotations::PageAnnotationSummary>>>,
     /// Regions marked for erasure per page. Mutex for `&self` write-path methods.
     pub(crate) erase_regions: Mutex<HashMap<usize, Vec<crate::geometry::Rect>>>,
     /// LRU cache of decompressed page content streams, keyed by page index, bounded by entry count

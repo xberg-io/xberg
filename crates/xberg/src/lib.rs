@@ -395,6 +395,8 @@ pub use core::extract::{
 };
 #[cfg(feature = "pdf")]
 pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
+#[cfg(feature = "pdf")]
+pub use extraction::plan_geometry::write::{PolygonAnnotationInput, PolygonAnnotationPlacement};
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 

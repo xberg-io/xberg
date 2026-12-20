@@ -227,6 +227,50 @@ pub(super) fn read_words_at_native_place(
     placed_word_keys(native, read, MAX_NATIVE_PLACEMENT_COMPARISONS)
 }
 
+/// The share of two boxes' union that their overlap must hold for the boxes to coincide. Half: one box
+/// is at most a third off the other along each axis. ~keep
+const MIN_COINCIDENT_OVERLAP: f32 = 0.5;
+
+/// Whether two word boxes lie on one another: their overlap is at least half of their union.
+fn boxes_coincide(a: &LineBox, b: &LineBox) -> bool {
+    let shared_width = (a.right.min(b.right) - a.left.max(b.left)).max(0.0);
+    let shared_height = (a.bottom.min(b.bottom) - a.top.max(b.top)).max(0.0);
+    let overlap = shared_width * shared_height;
+    let union = (a.right - a.left) * (a.bottom - a.top) + (b.right - b.left) * (b.bottom - b.top) - overlap;
+    union > 0.0 && overlap >= MIN_COINCIDENT_OVERLAP * union
+}
+
+/// The most box pairs one layer and one read may compare: a page of 2,000 words against 2,000. ~keep
+const MAX_LAYER_BOX_COMPARISONS: usize = 4_000_000;
+
+/// The share of the page's native words whose box coincides with the box of a word of the read. A
+/// layer that transcribes the picture puts its words where the read finds them; an independent text
+/// laid over the picture does not. `None` when the read holds no placed word, the page holds no
+/// native word, or the comparison exceeds its budget: the layer is then not proved to be a transcript.
+pub(super) fn layer_words_on_read_words(pdf: &PdfDocument, page_index: usize, read: &ExtractedDocument) -> Option<f64> {
+    let elements = read.ocr_elements.as_deref()?;
+    let placement = ReadPlacement::of(pdf, page_index, read)?;
+    let read_boxes: Vec<LineBox> = elements
+        .iter()
+        .filter(|element| element.level == OcrElementLevel::Word && is_iterator_word(element))
+        .filter_map(|word| placement.read_word(word).map(|(_, placed)| placed))
+        .collect();
+    let layer_boxes: Vec<LineBox> = native_words_with_boxes(&placement.lines)
+        .into_iter()
+        .filter(|(text, _)| !alnum_key(text).is_empty())
+        .map(|(_, placed)| placed)
+        .collect();
+    let comparisons = layer_boxes.len().saturating_mul(read_boxes.len());
+    if comparisons == 0 || comparisons > MAX_LAYER_BOX_COMPARISONS {
+        return None;
+    }
+    let on_read = layer_boxes
+        .iter()
+        .filter(|layer| read_boxes.iter().any(|read| boxes_coincide(layer, read)))
+        .count();
+    Some(on_read as f64 / layer_boxes.len() as f64)
+}
+
 fn single_placement_word(text: &str) -> Option<String> {
     let mut words = super::document::whole_words(text);
     let word = words.next()?;

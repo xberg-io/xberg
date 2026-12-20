@@ -19,14 +19,14 @@ pub(super) fn decode_handle(
     alt_text: Option<String>,
 ) -> Option<DecodedHandle> {
     crate::core::config::concurrency::run_parallel(|| {
-        let image = match handle.decode() {
+        let mut image = match handle.decode() {
             Ok(image) => image,
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
                 return None;
             }
         };
-        let soft_mask = handle.apply_soft_mask(&image).unwrap_or_else(|error| {
+        let soft_mask = handle.apply_soft_mask_taking(&mut image).unwrap_or_else(|error| {
             tracing::debug!(page = page_idx, "soft mask could not be applied: {error}");
             None
         });

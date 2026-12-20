@@ -5411,7 +5411,7 @@ fn png_height(bytes: &[u8]) -> Option<u32> {
         not(target_arch = "wasm32")
     )
 ))]
-fn two_page_native_text_pdf() -> Vec<u8> {
+pub(super) fn two_page_native_text_pdf() -> Vec<u8> {
     native_text_pdf_with_optional_annotation(false)
 }
 
@@ -10217,7 +10217,7 @@ fn build_two_page_text_pdf() -> Vec<u8> {
 /// Before the fix, `page_structure_was_implicitly_tracked` in `extraction.rs` discarded the
 /// page structure whenever `config.ocr` was `None`, regardless of the two settings GH#1752
 /// gave the near-empty-fallback and scanned-page-quality-gate behaviours. Both configs here
-/// set `pdf_options: None` and `pages: None` so `force_annotation_page_tracking` is `true`,
+/// set `pdf_options: None` and `pages: None` so `force_boundary_page_tracking` is `true`,
 /// the only condition under which this site is reachable. Config X (an `ocr` block) is
 /// checked first as a control -- asserting it is `Some` before checking config Y rules out a
 /// fixture that simply never produces page structure at all, which would make the Y

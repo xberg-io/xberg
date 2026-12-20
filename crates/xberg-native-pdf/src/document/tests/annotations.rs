@@ -265,3 +265,93 @@ fn warm_get_annotations_does_not_copy_cached_objects() {
         "a warm get_annotations must add no load_object copy beyond the page lookup"
     );
 }
+
+#[test]
+fn annotation_consumers_share_one_page_summary_and_raw_dictionary() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R 6 0 R] >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents (Stamped note) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /V (Typed value) /Rect [10 60 150 90] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /V (Second value) /Rect [10 100 150 130] >>",
+    ]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let read_all = |doc: &PdfDocument| {
+        let mut text = String::new();
+        doc.append_non_widget_annotation_text(0, &mut text);
+        let annotations = doc.get_annotations(0).unwrap();
+        (
+            text,
+            doc.annotation_content_spans(0).len(),
+            doc.extract_widget_spans(0).len(),
+            annotations
+                .iter()
+                .map(|annotation| annotation.contents.clone())
+                .collect::<Vec<_>>(),
+            annotations
+                .iter()
+                .map(|annotation| annotation.field_value.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let cold = read_all(&doc);
+    assert_eq!(cold.0.trim(), "Stamped note");
+    assert_eq!((cold.1, cold.2), (1, 2));
+    assert_eq!(cold.3, [Some("Stamped note".to_string()), None, None]);
+    assert_eq!(
+        cold.4,
+        [None, Some("Typed value".to_string()), Some("Second value".to_string())]
+    );
+    assert_eq!(
+        doc.annotation_summary_build_count_runtime(),
+        1,
+        "every annotation consumer must reuse the same per-page summary"
+    );
+
+    let first = doc.get_annotations(0).unwrap();
+    let second = doc.get_annotations(0).unwrap();
+    assert_eq!(doc.annotation_summary_build_count_runtime(), 1);
+    assert_eq!(read_all(&doc), cold);
+    assert_eq!(doc.annotation_summary_build_count_runtime(), 1);
+
+    let summary = doc.page_annotation_summary(0).unwrap();
+    for (index, entry) in summary.entries().iter().enumerate() {
+        let cached = entry.shared_raw_dict();
+        let first_dict = first[index].raw_dict.as_ref().expect("raw_dict is populated");
+        let second_dict = second[index].raw_dict.as_ref().expect("raw_dict is populated");
+        assert!(
+            Arc::ptr_eq(first_dict, second_dict),
+            "reading the same page twice must reuse the cached raw dictionary"
+        );
+        assert!(
+            Arc::ptr_eq(first_dict, &cached),
+            "get_annotations must share the cached annotation dictionary, not clone it per call"
+        );
+    }
+}
+
+#[test]
+fn limiting_pages_drops_cached_annotation_summaries() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents (First page) >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents (Second page) >>",
+    ]);
+    let mut doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.get_annotations(1).unwrap().len(), 1);
+    assert_eq!(doc.annotation_summary_build_count_runtime(), 1);
+
+    assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
+    assert!(doc.get_annotations(1).is_err(), "pages past the limit are refused");
+    assert_eq!(doc.get_annotations(0).unwrap().len(), 1);
+    assert_eq!(
+        doc.annotation_summary_build_count_runtime(),
+        2,
+        "limit_pages must drop annotation summaries cached for the previous page set"
+    );
+}
