@@ -3438,10 +3438,31 @@ mod tests {
         request
     }
 
+    const PROBE_CHILD_ROOT: &str = "XBERG_API_HANDLERS_PROBE_CHILD";
+
+    fn run_probe_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, PROBE_CHILD_ROOT, child, |_| {});
+    }
+
+    fn in_probe_child() -> bool {
+        crate::utils::test_support::child_test_root(PROBE_CHILD_ROOT).is_some()
+    }
+
+    #[cfg(feature = "api")]
+    #[test]
+    fn dropping_a_sync_request_cancels_its_extraction() {
+        run_probe_child("dropping_a_sync_request_cancels_its_extraction_child");
+    }
+
     #[cfg(feature = "api")]
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_a_sync_request_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_a_sync_request_cancels_its_extraction"]
+    async fn dropping_a_sync_request_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("api-sync");
         let router = Router::new()
             .route("/extract", post(extract_handler))
@@ -3456,9 +3477,18 @@ mod tests {
     }
 
     #[cfg(feature = "api")]
+    #[test]
+    fn deleting_an_async_job_cancels_its_extraction() {
+        run_probe_child("deleting_an_async_job_cancels_its_extraction_child");
+    }
+
+    #[cfg(feature = "api")]
     #[tokio::test]
-    #[serial_test::serial]
-    async fn deleting_an_async_job_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by deleting_an_async_job_cancels_its_extraction"]
+    async fn deleting_an_async_job_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("api-job");
         let router = test_router();
         let response = router

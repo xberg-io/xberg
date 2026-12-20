@@ -89,16 +89,10 @@ async fn run_doc_with_processor(
     processor: ChunkEditor,
     config: &ExtractionConfig,
 ) -> ExtractedDocument {
-    let name = processor.name;
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    registry.write().register(Arc::new(processor)).unwrap();
-    clear_processor_cache().unwrap();
-
-    let result = run_pipeline(doc, config).await;
-
-    registry.write().remove(name).unwrap();
-    clear_processor_cache().unwrap();
-    result.unwrap()
+    let state = Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(Arc::new(processor)).unwrap();
+    state.ensure_cache_current().unwrap();
+    run_pipeline_with_isolated_registry(doc, config, state).await.unwrap()
 }
 
 #[tokio::test]
@@ -408,13 +402,12 @@ mod vector_count {
                 translate: false,
                 rewrite_content: false,
             };
-            let registry = crate::plugins::registry::get_post_processor_registry();
-            registry.write().register(Arc::new(processor)).unwrap();
-            clear_processor_cache().unwrap();
-            let result = run_pipeline(two_topic_doc(), &config).await;
-            registry.write().remove("chunk-once-semantic-classifier").unwrap();
-            clear_processor_cache().unwrap();
-            result.unwrap()
+            let state = Arc::new(initialization::ProcessorRegistryState::new_isolated());
+            state.register(Arc::new(processor)).unwrap();
+            state.ensure_cache_current().unwrap();
+            run_pipeline_with_isolated_registry(two_topic_doc(), &config, state)
+                .await
+                .unwrap()
         } else {
             run_pipeline(two_topic_doc(), &config).await.unwrap()
         };
