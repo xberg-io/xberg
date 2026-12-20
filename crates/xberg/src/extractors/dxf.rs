@@ -753,7 +753,6 @@ fn parse_binary_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
         match reader.next_pair() {
             BinaryNext::End => break,
             BinaryNext::Truncated => {
-                parser.pending = None;
                 parser
                     .summary
                     .warnings

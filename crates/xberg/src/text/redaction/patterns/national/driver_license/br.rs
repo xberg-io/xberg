@@ -1,15 +1,12 @@
 //! Brazil: the CNH registration number (Carteira Nacional de Habilitação).
 //!
-//! Eleven digits; the tenth and eleventh are the DENATRAN check digits. The first is the sum of the
-//! first nine digits weighted 9 down to 1, modulo 11, with a remainder of 10 giving 0 and lowering
-//! the second sum's result by 2. The second weights the same digits 1 up to 9, modulo 11, minus that
-//! adjustment, wrapped into 0..=10 with 10 giving 0. The algorithm is the one circulated for
-//! validating the number; no specimen from DENATRAN is available to confirm it.
-//!
-//! Source for the length: CONTRAN Resolution 511/2014, art. 2, I (revoked by 598/2016; the same
-//! structure appeared in 192/2006) defines the Registro Nacional as 9 characters plus 2 check
-//! digits, <https://www.legisweb.com.br/legislacao/?id=286555>. The check-digit algorithm is not
-//! in that text.
+//! Source: CONTRAN Resolution No. 886/2021, art. 4, I,
+//! <https://www.in.gov.br/en/web/dou/-/resolucao-contran-n-886-de-13-de-dezembro-de-2021-*-369791135>,
+//! defines the Número do Registro Nacional as nine characters plus two security check digits:
+//! "9 (nove) ... mais 2 (dois) dígitos verificadores de segurança". No public specification states
+//! the check-digit algorithm (the widely circulated weights are a community algorithm), so only the
+//! eleven-digit shape is checked, behind a keyword. That means any eleven-digit run after `CNH` is
+//! redacted even when it is not a CNH number; a CNH number without the keyword is missed.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -30,21 +27,7 @@ pub(super) const KEYWORDS: &[&str] = &[
 ];
 
 pub(super) fn validate(raw: &str) -> bool {
-    let digits: Vec<u32> = raw.chars().filter_map(|c| c.to_digit(10)).collect();
-    if digits.len() != 11 || digits.windows(2).all(|pair| pair[0] == pair[1]) {
-        return false;
-    }
-    let descending: u32 = digits[..9].iter().zip((1..=9).rev()).map(|(d, w)| d * w).sum();
-    let ascending: u32 = digits[..9].iter().zip(1..=9).map(|(d, w)| d * w).sum();
-    let (first, adjustment) = match descending % 11 {
-        10 => (0, 2),
-        r => (r, 0),
-    };
-    let second = match (ascending % 11 + 11 - adjustment) % 11 {
-        10 => 0,
-        r => r,
-    };
-    digits[9] == first && digits[10] == second
+    raw.len() == 11 && raw.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -53,58 +36,21 @@ mod tests {
     use super::validate;
 
     #[test]
-    fn accepts_the_widely_cited_test_number() {
+    fn accepts_the_widely_cited_test_number_and_only_checks_the_eleven_digit_shape() {
         assert!(validate("02650306461"));
-    }
-
-    #[test]
-    fn rejects_a_changed_check_digit_a_changed_body_and_repeated_digits() {
-        assert!(!validate("02650306460"));
-        assert!(!validate("02650306471"));
-        assert!(!validate("12650306461"));
-        assert!(!validate("00000000000"));
+        assert!(validate("02650306460"));
+        assert!(validate("00000000000"));
         assert!(!validate("0265030646"));
+        assert!(!validate("026503064610"));
+        assert!(!validate("0265030646A"));
     }
 
     #[test]
     fn matches_only_after_a_keyword() {
         assert_eq!(found("CNH: 02650306461", "BR"), one("02650306461", "br.driver_license"));
+        assert_eq!(found("CNH: 02650306460", "BR"), one("02650306460", "br.driver_license"));
         assert_eq!(found("Número 02650306461", "BR"), vec![]);
-        assert_eq!(found("CNH: 02650306460", "BR"), vec![]);
-    }
-
-    // Vectors below are computed from the algorithm documented above, not from a DENATRAN specimen,
-    // so they share its "no specimen" caveat: they pin each branch of this implementation.
-    #[test]
-    fn accepts_a_first_remainder_of_ten_as_zero_with_the_second_sum_adjusted() {
-        // First weighted sum is 10 modulo 11; second sum is 6, so 6 + 11 - 2 = 15 gives 4.
-        assert!(validate("00000012304"));
-        assert!(!validate("00000012314"));
-        assert!(!validate("00000012305"));
-    }
-
-    #[test]
-    fn wraps_the_adjusted_second_sum_into_range() {
-        // Adjusted case with a second sum of 0: 0 + 11 - 2 = 9.
-        assert!(validate("00009812309"));
-        // Adjusted case with a second sum of 1: 1 + 11 - 2 = 10, which reads as 0.
-        assert!(validate("00002312300"));
-        assert!(!validate("00002312301"));
-    }
-
-    #[test]
-    fn reads_a_second_remainder_of_ten_as_zero_and_zero_remainders_as_they_are() {
-        // Unadjusted case with a second sum of 10.
-        assert!(validate("00000812390"));
-        assert!(!validate("00000812391"));
-        // Unadjusted case with a second sum of 0.
-        assert!(validate("00001012340"));
-    }
-
-    #[test]
-    fn rejects_a_number_longer_than_eleven_digits_even_with_valid_check_digits() {
-        assert!(!validate("026503064610"));
-        assert!(!validate("0265030646100"));
+        assert_eq!(found("CNH: 0265030646", "BR"), vec![]);
     }
 
     #[test]

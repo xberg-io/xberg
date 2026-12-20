@@ -298,6 +298,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **redaction:** national phone forms no longer redact the tail of hyphenated ISBN and DOI numbers, decimals, exponent tails, single-digit table lists or year/page ranges, including any four-digit-year date shape, while real North American and mixed dot/space international numbers keep their whole span (#4680).
+- **redaction:** driver-licence and VAT detection now uses only rules with a public specification: driver-licence sources are cited for GB, ES, IE, FR and BR, the unsourced BR check digits and Polish slash-layout detector are removed, BG VAT keeps the sourced nine-digit EIK and ten-digit EGN forms, and LV VAT follows the Register of Natural Persons personal-code format and the OECD legal-entity shape without an unpublished check digit (#4682).
 - **pdf:** embedded-image OCR flattens a transparent picture onto a contrasting background only when its visible pixels are one flat colour shaped only by its alpha; any other transparent picture is handed to the OCR backend as stored, restoring words that compositing changed, while `images.output_format = jpeg` keeps flattening as before (#4716).
 - **chunking:** plain-output Markdown chunks that open at a heading whose line repeats earlier text, such as the opening paragraph or an image alt, keep that heading in `heading_path` and `heading_context` instead of an empty or shortened path (#4684).
 - **docx:** Djot output keeps the italic of a bold-italic run in a paragraph with overlapping formatting, writing `*_text_*` instead of losing the emphasis; Markdown and HTML output is unchanged (#4712).
