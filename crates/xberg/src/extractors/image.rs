@@ -3649,6 +3649,21 @@ async fn recover_tall_strips(
     Ok(ocr_result)
 }
 
+/// The OCR pipeline a standalone image runs, or `None` for the ordinary single-backend route.
+///
+/// Only an explicit `ocr.pipeline` or a configured `vlm_fallback` selects a pipeline here.
+/// `OcrConfig::effective_pipeline` also synthesises a classical Tesseract+PaddleOCR pipeline for
+/// the default config, which the standalone image route must not adopt implicitly: the default
+/// read stays Tesseract with its own measured camera-photo fallback.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn standalone_image_ocr_pipeline(
+    ocr_config: &crate::core::config::OcrConfig,
+) -> Option<crate::core::config::OcrPipelineConfig> {
+    let configured =
+        ocr_config.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr_config.pipeline.is_some();
+    configured.then(|| ocr_config.effective_pipeline()).flatten()
+}
+
 impl ImageExtractor {
     /// Create a new image extractor.
     pub(crate) fn new() -> Self {
@@ -3816,12 +3831,8 @@ impl ImageExtractor {
         // path unchanged. The default (no fallback, no explicit pipeline) also keeps the
         // fast path, so ordinary image OCR is unaffected.
         #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-        {
-            let wants_pipeline = ocr_config.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled
-                || ocr_config.pipeline.is_some();
-            if wants_pipeline && let Some(pipeline) = ocr_config.effective_pipeline() {
-                return self.extract_with_ocr_pipeline(content, config, &pipeline).await;
-            }
+        if let Some(pipeline) = standalone_image_ocr_pipeline(ocr_config) {
+            return self.extract_with_ocr_pipeline(content, config, &pipeline).await;
         }
 
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -4382,6 +4393,7 @@ impl ImageExtractor {
             Some(crate::extractors::pdf::ocr::PageOcrHints {
                 source_dpi,
                 known_full_page_scan: true,
+                standalone_image: true,
                 single_block_pages: None,
                 native_page_layers: None,
                 ..Default::default()
@@ -5451,6 +5463,16 @@ mod image_table_tests;
 #[cfg(all(test, feature = "pdf", feature = "liter-llm"))]
 #[path = "image_vlm_markdown_tests.rs"]
 mod image_vlm_markdown_tests;
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "liter-llm",
+    not(target_arch = "wasm32")
+))]
+#[path = "image_vlm_fallback_tests.rs"]
+mod image_vlm_fallback_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
 #[path = "image_pipeline_reduced_tests.rs"]

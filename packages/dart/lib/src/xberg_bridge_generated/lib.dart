@@ -14999,6 +14999,9 @@ class OcrPipelineStage {
   final PaddleOcrConfig? paddleOcrSettings;
 
   /// VLM config override for this pipeline stage.
+  ///
+  /// When `None` and the stage backend is `vlm`, the stage inherits the parent
+  /// [`OcrConfig::vlm_config`].
   final LlmConfig? vlmConfig;
 
   /// Arbitrary per-call options passed through to the backend unchanged.
@@ -15508,17 +15511,20 @@ class OrientationResult {
           confidence == other.confidence;
 }
 
-/// Process-wide memory and threading options applied to the ONNX Runtime sessions of
-/// embeddings, reranking, sparse embeddings, late-interaction engines and PaddleOCR.
+/// Process-wide ONNX Runtime session options shared by every ORT-backed feature.
 ///
-/// The pure-Rust tract PaddleOCR backend ignores these options, and a build with neither
-/// `onnx-runtime` nor `paddle-ocr-ort` exposes them without having a session to apply them to.
+/// `memory_pattern` and `cpu_arena` apply to sessions xberg builds itself: embeddings,
+/// reranking, sparse embeddings, late-interaction, local classification/captioning and
+/// PaddleOCR. The pure-Rust tract PaddleOCR backend ignores them, and a build with neither
+/// `onnx-runtime` nor `paddle-ocr-ort` exposes these options without having a session to apply
+/// them to.
 ///
-/// PaddleOCR applies `memory_pattern` and `cpu_arena` only; its intra-op thread count
-/// is not changed by `max_threads`.
-///
-/// Other ORT users (layout detection, SLANet, TATR, the inference backend, Whisper,
-/// GLiNER) build their own sessions and are not affected.
+/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the
+/// process shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR,
+/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+/// table-classifier caches drop the per-session thread budget from their keys while the shared
+/// pool is active, so a changed budget reuses the resident session instead of rebuilding it.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
