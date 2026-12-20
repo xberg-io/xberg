@@ -153,30 +153,24 @@ def is_unsegmented(word: str) -> bool:
 
 
 def is_noise(word: str) -> bool:
-    """Whether a lost token is noise: OCR garbage that needs no word list to spot. A number is real.
-
-    Noise is a token that holds a digit or an underscore beside letters, repeats a character three times in a row,
-    changes from lower to upper case inside the word or mixes case beyond a capital first letter (Latin), is a single Latin letter (a run of an unsegmented script is a word at
-    any length, and a single letter of another script is a word), or is a Latin token of 2 or 3 letters that no word list rates at 4.0 or more. A longer Latin token
-    and a token of any other script is real, so a lost page in any language files.
+    """Whether a lost token is noise: an underscore, a token without a letter or digit, a repeated letter, or a
+    short Latin token the word lists do not know. A number is real, and so is a token with a letter beside a digit
+    (a part number, unit or identifier) and a mixed-case name (GitHub, PostgreSQL); digit mixing and case changes
+    are not noise.
     """
     if word.isdigit():
         return False
     if is_unsegmented(word):
         return False
-    if any(
-        c == "_" or c.isdigit() or not (c.isalpha() or unicodedata.category(c)[0] == "M")
-        for c in re.sub(r"(?<=\w)['’-](?=\w)", "", word)
-    ):
+    cleaned = re.sub(r"(?<=\w)['’-](?=\w)", "", word)
+    if any(c == "_" or not (c.isalpha() or c.isdigit() or unicodedata.category(c)[0] == "M") for c in cleaned):
         return True
-    if re.search(r"(.)\1\1", word.lower()) or any(
-        x.islower() and y.isupper() for x, y in zip(word, word[1:], strict=False)
-    ):
+    if any(c.isdigit() for c in cleaned) and any(c.isalpha() for c in cleaned):
+        return False
+    if re.search(r"(.)\1\1", word.lower()):
         return True
     letters = sum(c.isalpha() for c in word)
     if letters == 0 or (letters == 1 and is_latin(word)):
-        return True
-    if is_latin(word) and word not in (word.lower(), word.upper(), word.capitalize()):
         return True
     if is_latin(word) and letters <= SHORT_LETTERS:
         zipf = frequency()
@@ -189,9 +183,8 @@ def is_latin(word: str) -> bool:
 
 
 def counted_weight(word: str) -> int:
-    """How many counted tokens a lost token is worth: none for noise, a run of an unsegmented script by length, else one.
-
-    The rows of findings.json count each distinct token once, so a word lost many times is one counted token.
+    """How many counted tokens one occurrence of a lost token is worth: none for noise, a run of an unsegmented
+    script by length, else one.
     """
     if is_noise(word):
         return 0
@@ -532,7 +525,8 @@ def same_word(lost: str, gained: str) -> bool:
 
 
 def matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int | None = None) -> int:
-    """The counted tokens of `gained` that stand for a counted lost token, each token paired at most once.
+    """The counted tokens of `gained` that stand for counted lost tokens, each token paired at most once and each
+    pair credited for at most the occurrences that both sides hold.
 
     The pairing is a maximum bipartite matching over the `same_word` pairs, so a lost token that could take two gained
     tokens never starves another lost token of its only partner. The work (pair comparisons plus edges walked) is capped
@@ -584,7 +578,7 @@ def _matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int) -
                     partner[gg] = u
                 break
             path.append((partner[g], 0))
-    return sum(min(counted_weight(w), counted_weight(g)) for g, w in partner.items())
+    return sum(min(lost[w], gained[g]) * min(counted_weight(w), counted_weight(g)) for g, w in partner.items())
 
 
 def regression_row(
@@ -614,7 +608,7 @@ def regression_row(
         "kind": kind,
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
-        "lost_counted": sum(counted_weight(w) for w in lost),
+        "lost_counted": sum(n * counted_weight(w) for w, n in lost.items()),
         "gained_counted": matched_gain(lost, gained or {}) if gained else 0,
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
