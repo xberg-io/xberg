@@ -5039,7 +5039,24 @@ impl MixedOcrContext<'_> {
                                 )
                             }))
                 {
-                    accepted_replacements.remove(&page);
+                    // A read that adds words but lacks a native line keeps the page: the missing native
+                    // lines follow it. The noise prune that runs next still removes noise lines. ~keep
+                    let merged = accepted_replacements
+                        .get(&page)
+                        .filter(|_| !self.probing_hidden_layer)
+                        .and_then(|text| {
+                            self.native_text
+                                .get(boundary.byte_start..boundary.byte_end)
+                                .and_then(|native| super::hidden_layer::union_missing_native_lines(native, text))
+                        });
+                    match merged {
+                        Some(merged) => {
+                            accepted_replacements.insert(page, merged);
+                        }
+                        None => {
+                            accepted_replacements.remove(&page);
+                        }
+                    }
                 }
             }
         }
@@ -10477,6 +10494,9 @@ mod native_script_kept_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/band_page_tests.rs"]
 mod band_page_tests;
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/sparse_body_merge_tests.rs"]
+mod sparse_body_merge_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/second_site_clean_admission_tests.rs"]

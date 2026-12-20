@@ -21,6 +21,9 @@ const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
 const MIN_ROW_WIDTH_IN_HEIGHTS: f32 = 12.0;
 const BODY_CONTOUR_WIDTH_PT: std::ops::RangeInclusive<f32> = 1.0..=18.0;
 const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
+const MAX_CLUSTER_PAIR_CHECKS: usize = 4_000_000;
+const CLUSTER_GRID_PT: f32 = 20.0;
+const TOUCH_SLACK_PT: f32 = 0.25;
 
 /// Whether this run looks for outlined pages at all, before any page is read.
 pub(super) fn requested(config: &ExtractionConfig, text: &str) -> bool {
@@ -61,13 +64,14 @@ pub(super) fn candidates(
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
             let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
+            let stroked = !outlined && stroke_rows(doc, index, allowance).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
             // A page of one picture of prose whose text layer holds only margin text has no native text to
             // lose. The raster proof refuses the running header as text it has not audited, so for such a
             // page only the picture itself is judged. An outlined page qualifies without the picture, so it
             // does not spend the pixel budget that the raster proof shares between the pages. ~keep
             let scan =
                 !outlined && margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
-            (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
+            (outlined || stroked || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
                 .then_some((page, margin_only))
         })
     {
@@ -147,27 +151,7 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_
         return None;
     }
 
-    let native_boxes: Vec<_> = doc
-        .extract_chars(index)
-        .ok()?
-        .into_iter()
-        .filter(|glyph| !glyph.char.is_whitespace())
-        .map(|glyph| glyph.bbox)
-        .take(MAX_NATIVE_NONSPACE + 1)
-        .collect();
-    if !(1..=MAX_NATIVE_NONSPACE).contains(&native_boxes.len()) {
-        return None;
-    }
-
-    let rows = aligned_rows(contours)
-        .into_iter()
-        .filter(|(row, count)| {
-            *count >= MIN_CONTOURS_PER_ROW
-                && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
-                && page_bounds.contains_rect(row)
-                && native_boxes.iter().all(|bounds| !row.intersects(bounds))
-        })
-        .count();
+    let rows = clear_rows(doc, index, contours, page_bounds, false)?;
     // The strict read that proves the paths complete runs last, and only on a page whose filled paths
     // show rows of outlined text: such a page goes to OCR, which costs far more than this read. ~keep
     if rows >= MIN_PROSE_ROWS
@@ -178,6 +162,130 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_
         return None;
     }
     Some(rows)
+}
+
+/// Rows of at least `MIN_CONTOURS_PER_ROW` marks that no native character touches. `transpose` swaps the
+/// axes of the native characters, as the marks of a page turned a quarter already are. ~keep
+fn clear_rows(
+    doc: &PdfDocument,
+    index: usize,
+    contours: Vec<Rect>,
+    page_bounds: Rect,
+    transpose: bool,
+) -> Option<usize> {
+    let native_boxes: Vec<_> = doc
+        .extract_chars(index)
+        .ok()?
+        .into_iter()
+        .filter(|glyph| !glyph.char.is_whitespace())
+        .map(|glyph| if transpose { transposed(&glyph.bbox) } else { glyph.bbox })
+        .take(MAX_NATIVE_NONSPACE + 1)
+        .collect();
+    if !(1..=MAX_NATIVE_NONSPACE).contains(&native_boxes.len()) {
+        return None;
+    }
+    Some(
+        aligned_rows(contours)
+            .into_iter()
+            .filter(|(row, count)| {
+                *count >= MIN_CONTOURS_PER_ROW
+                    && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
+                    && page_bounds.contains_rect(row)
+                    && native_boxes.iter().all(|bounds| !row.intersects(bounds))
+            })
+            .count(),
+    )
+}
+
+/// The rows of lettering drawn as stroked lines. A mark is the rendered extent of an unfilled stroked path;
+/// marks that touch join into one glyph, so a letter drawn as several strokes counts once and a dotted
+/// leader or a hatch, whose marks do not join into glyph-sized shapes, counts for nothing. The same row
+/// test as `outline_rows` then applies. A page turned a quarter reads its columns as rows. ~keep
+fn stroke_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
+    let rotation = doc.get_page_rotation(index).ok()?;
+    let transpose = matches!(rotation, 90 | 270);
+    if doc.get_page_content_data(index).ok()?.len() > MAX_PAGE_BYTES {
+        return None;
+    }
+    let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
+    let mut page_bounds = Rect::new(left, bottom, right - left, top - bottom);
+    if transpose {
+        page_bounds = transposed(&page_bounds);
+    }
+    let marks: Vec<Rect> = doc
+        .extract_paths(index)
+        .ok()?
+        .iter()
+        .filter(|path| path.layer.is_none() && path.has_stroke() && !path.has_fill())
+        .map(PathContent::rendered_bbox)
+        .map(|bounds| if transpose { transposed(&bounds) } else { bounds })
+        .filter(|bounds| bounds.width.max(bounds.height) <= *BODY_CONTOUR_WIDTH_PT.end())
+        .collect();
+    let glyphs = stroke_glyphs(marks)?;
+    let min_glyphs = (MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS).max(native_nonspace * MIN_CONTOURS_PER_NATIVE_CHARACTER);
+    if glyphs.len() < min_glyphs {
+        return None;
+    }
+    clear_rows(doc, index, glyphs, page_bounds, transpose)
+}
+
+/// The rectangle with its axes swapped: the columns of a page turned a quarter are rows here.
+fn transposed(rect: &Rect) -> Rect {
+    Rect::new(rect.y, rect.x, rect.height, rect.width)
+}
+
+/// Joins marks whose extents touch into one glyph each and keeps the glyphs of body size. `None` when the
+/// pair checks pass `MAX_CLUSTER_PAIR_CHECKS`, which a page of dense hatching reaches.
+fn stroke_glyphs(marks: Vec<Rect>) -> Option<Vec<Rect>> {
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    let mut parent: Vec<usize> = (0..marks.len()).collect();
+    let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+    let mut checks = 0usize;
+    let cell = |value: f32| (value / CLUSTER_GRID_PT).floor() as i32;
+    for (index, mark) in marks.iter().enumerate() {
+        let touch = Rect::new(
+            mark.x - TOUCH_SLACK_PT,
+            mark.y - TOUCH_SLACK_PT,
+            mark.width + 2.0 * TOUCH_SLACK_PT,
+            mark.height + 2.0 * TOUCH_SLACK_PT,
+        );
+        for gx in cell(touch.x)..=cell(touch.x + touch.width) {
+            for gy in cell(touch.y)..=cell(touch.y + touch.height) {
+                let bucket = grid.entry((gx, gy)).or_default();
+                for &other in bucket.iter() {
+                    checks += 1;
+                    if checks > MAX_CLUSTER_PAIR_CHECKS {
+                        return None;
+                    }
+                    if touch.intersects(&marks[other]) {
+                        let (a, b) = (root(&mut parent, index), root(&mut parent, other));
+                        parent[a] = b;
+                    }
+                }
+                bucket.push(index);
+            }
+        }
+    }
+    let mut glyphs: std::collections::HashMap<usize, Rect> = std::collections::HashMap::new();
+    for (index, mark) in marks.iter().enumerate() {
+        let joined = root(&mut parent, index);
+        glyphs
+            .entry(joined)
+            .and_modify(|rect| *rect = rect.union(mark))
+            .or_insert(*mark);
+    }
+    Some(
+        glyphs
+            .into_values()
+            .filter(|rect| BODY_CONTOUR_WIDTH_PT.contains(&rect.width) && BODY_CONTOUR_HEIGHT_PT.contains(&rect.height))
+            .collect(),
+    )
 }
 
 fn filled_contours(paths: &[PathContent]) -> Vec<Rect> {
@@ -262,8 +370,12 @@ mod tests {
         page_with_xobjects(media_box, content, &[])
     }
 
-    /// A page whose resources name each XObject of `xobjects`, as objects 6 and up.
     fn page_with_xobjects(media_box: &str, content: &str, xobjects: &[(&str, String)]) -> PdfDocument {
+        page_with_rotation(media_box, content, xobjects, 0)
+    }
+
+    /// A page whose resources name each XObject of `xobjects`, as objects 6 and up, turned by `rotation`.
+    fn page_with_rotation(media_box: &str, content: &str, xobjects: &[(&str, String)], rotation: i32) -> PdfDocument {
         let names: Vec<_> = xobjects
             .iter()
             .enumerate()
@@ -273,7 +385,7 @@ mod tests {
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Contents 4 0 R \
+                "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Rotate {rotation} /Contents 4 0 R \
                  /Resources << /Font << /F1 5 0 R >> /XObject << {} >> >> >>",
                 names.join(" ")
             ),
@@ -749,5 +861,223 @@ mod tests {
                 "text drawn with `{hide}`"
             );
         }
+    }
+
+    /// `rows` rows of 16 letters, each two crossing strokes; `columns` draws the rows as columns of a turned page.
+    fn stroked_letters(rows: i32, columns: bool) -> String {
+        let mut content = String::new();
+        for row in 0..rows {
+            for letter in 0..16 {
+                let (x, y) = (72 + letter * 30, 400 - row * 30);
+                let (x, y) = if columns { (y, x) } else { (x, y) };
+                let (dx, dy) = if columns { (10, 8) } else { (8, 10) };
+                content += &format!(
+                    "{x} {y} m {} {} l S {x} {} m {} {y} l S\n",
+                    x + dx,
+                    y + dy,
+                    y + dy,
+                    x + dx
+                );
+            }
+        }
+        content
+    }
+
+    fn header(content: &str) -> String {
+        text_at(750, "Running header") + content
+    }
+
+    #[test]
+    fn rows_of_stroked_letters_are_read() {
+        let page = page_with_content(&header(&stroked_letters(3, false)));
+        assert_eq!(stroke_rows(&page, 0, 0), Some(3));
+    }
+
+    #[test]
+    fn rows_of_stroked_letters_are_read_on_a_page_turned_180_degrees() {
+        let page = page_with_rotation("0 0 612 792", &header(&stroked_letters(3, false)), &[], 180);
+        assert_eq!(stroke_rows(&page, 0, 0), Some(3));
+    }
+
+    #[test]
+    fn columns_of_stroked_letters_are_the_rows_of_a_page_turned_a_quarter() {
+        for rotation in [90, 270] {
+            let page = page_with_rotation("0 0 612 792", &header(&stroked_letters(3, true)), &[], rotation);
+            assert_eq!(stroke_rows(&page, 0, 0), Some(3), "turned {rotation}");
+        }
+        let upright = page_with_content(&header(&stroked_letters(3, true)));
+        assert_eq!(
+            stroke_rows(&upright, 0, 0),
+            Some(0),
+            "the same columns on an upright page"
+        );
+    }
+
+    #[test]
+    fn rows_of_stroked_letters_are_no_rows_on_a_page_turned_a_quarter_when_drawn_as_rows() {
+        let page = page_with_rotation("0 0 612 792", &header(&stroked_letters(3, false)), &[], 90);
+        assert_eq!(stroke_rows(&page, 0, 0), Some(0));
+    }
+
+    #[test]
+    fn two_rows_of_stroked_letters_are_not_prose() {
+        let page = page_with_content(&header(&stroked_letters(2, false)));
+        assert_eq!(stroke_rows(&page, 0, 0), None);
+    }
+
+    #[test]
+    fn stroked_letters_fewer_than_twice_the_native_characters_are_no_rows() {
+        let page = page_with_content(&header(&stroked_letters(3, false)));
+        let native = "Runningheader".len();
+        assert_eq!(stroke_rows(&page, 0, native), Some(3));
+        assert_eq!(
+            stroke_rows(&page, 0, 25),
+            None,
+            "25 characters need 50 letters, the page holds 48"
+        );
+    }
+
+    #[test]
+    fn a_native_character_inside_a_row_of_stroked_letters_drops_that_row() {
+        let page = page_with_content(&header(&(stroked_letters(3, false) + &text_at(405, "Label"))));
+        assert_eq!(
+            stroke_rows(&page, 0, 0),
+            Some(2),
+            "two rows remain, one fewer than a page needs"
+        );
+    }
+
+    #[test]
+    fn filled_marks_are_not_stroked_letters() {
+        let mut content = String::new();
+        for row in 0..3 {
+            for letter in 0..16 {
+                content += &format!("{} {} 8 10 re B\n", 72 + letter * 30, 400 - row * 30);
+            }
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), None);
+    }
+
+    #[test]
+    fn stroked_letters_in_an_optional_content_layer_are_not_read() {
+        let layered = format!(
+            "/OC << /Type /OCG /Name (Notes) >> BDC\n{}EMC\n",
+            stroked_letters(3, false)
+        );
+        assert_eq!(stroke_rows(&page_with_content(&header(&layered)), 0, 0), None);
+    }
+
+    #[test]
+    fn stroked_letters_of_zero_line_width_are_not_stroked_letters() {
+        let page = page_with_content(&header(&format!("0 w\n{}", stroked_letters(3, false))));
+        assert_eq!(stroke_rows(&page, 0, 0), None);
+    }
+
+    #[test]
+    fn a_ruled_line_under_each_row_of_stroked_letters_does_not_hide_the_letters() {
+        let mut content = stroked_letters(3, false);
+        for row in 0..3 {
+            let y = 400 - row * 30;
+            content += &format!("60 {y} m 560 {y} l S\n");
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn a_native_character_inside_a_column_of_a_page_turned_a_quarter_drops_that_row() {
+        let label = "BT /F1 10 Tf 401 300 Td (L) Tj ET\n";
+        let content = header(&(stroked_letters(3, true) + label));
+        let page = page_with_rotation("0 0 612 792", &content, &[], 90);
+        assert_eq!(stroke_rows(&page, 0, 0), Some(2));
+    }
+
+    #[test]
+    fn dotted_leaders_are_not_stroked_letters() {
+        let mut content = String::from("[1 3] 0 d\n");
+        for row in 0..6 {
+            content += &format!("72 {} m 540 {} l S\n", 400 - row * 20, 400 - row * 20);
+        }
+        for dot in 0..200 {
+            content += &format!("{} 300 m {} 300 l S\n", 72 + dot * 2, 73 + dot * 2);
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), None);
+    }
+
+    #[test]
+    fn hatching_is_not_stroked_letters() {
+        let mut content = String::new();
+        for row in 0..3 {
+            for line in 0..120 {
+                let x = 72 + line * 4;
+                content += &format!("{x} {} m {} {} l S\n", 400 - row * 30, x + 10, 410 - row * 30);
+            }
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), None);
+    }
+
+    #[test]
+    fn strokes_wider_than_a_letter_are_not_letters() {
+        let mut content = String::new();
+        for row in 0..3 {
+            for letter in 0..16 {
+                content += &format!(
+                    "{} {} m {} {} l S\n",
+                    72 + letter * 30,
+                    400 - row * 30,
+                    100 + letter * 30,
+                    410 - row * 30
+                );
+            }
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), None);
+    }
+
+    #[test]
+    fn touching_marks_join_into_one_glyph_and_distant_marks_stay_apart() {
+        let touching = vec![Rect::new(0.0, 0.0, 8.0, 10.0), Rect::new(8.0, 0.0, 8.0, 10.0)];
+        let joined = stroke_glyphs(touching).unwrap();
+        assert_eq!(joined.len(), 1);
+        assert_eq!((joined[0].width, joined[0].height), (16.0, 10.0));
+        let apart = vec![Rect::new(0.0, 0.0, 8.0, 10.0), Rect::new(30.0, 0.0, 8.0, 10.0)];
+        assert_eq!(stroke_glyphs(apart).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_cluster_larger_than_a_letter_is_no_glyph() {
+        let chain: Vec<Rect> = (0..10)
+            .map(|index| Rect::new(index as f32 * 8.0, 0.0, 9.0, 10.0))
+            .collect();
+        assert!(stroke_glyphs(chain).unwrap().is_empty());
+    }
+
+    #[test]
+    fn marks_past_the_pair_check_budget_give_no_glyphs() {
+        let pile: Vec<Rect> = (0..3000).map(|_| Rect::new(0.0, 0.0, 5.0, 5.0)).collect();
+        assert!(stroke_glyphs(pile).is_none());
+    }
+
+    #[test]
+    fn a_page_of_stroked_letters_under_a_margin_header_is_a_margin_only_candidate() {
+        let pages = pages_of(
+            &page_with_content(&header(&stroked_letters(3, false))),
+            "Running header",
+        );
+        assert_eq!(pages.margin_only, vec![1]);
+    }
+
+    #[test]
+    fn a_page_of_stroked_letters_beside_a_short_body_is_a_sparse_body_candidate() {
+        let body = "Sheet title of the drawing set number twelve";
+        let content = format!("{}{}", text_at(600, body), stroked_letters(5, false));
+        let pages = pages_of(&page_with_content(&content), body);
+        assert_eq!(pages.sparse_body, vec![1]);
+        assert!(pages.margin_only.is_empty());
+    }
+
+    #[test]
+    fn a_page_of_body_text_without_stroked_letters_is_no_candidate() {
+        let body = "Sheet title of the drawing set number twelve";
+        let pages = pages_of(&page_with_content(&text_at(600, body)), body);
+        assert!(pages.sparse_body.is_empty() && pages.margin_only.is_empty());
     }
 }

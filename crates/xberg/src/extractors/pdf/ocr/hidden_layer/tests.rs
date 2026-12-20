@@ -440,6 +440,39 @@ fn outlined_prose_may_be_added_between_native_lines_without_splitting_them() {
 }
 
 #[test]
+fn a_read_that_lacks_a_native_line_gains_that_line_after_it() {
+    let merged = super::union_missing_native_lines("Sheet title\nDrawing B12", "Sheet title\nnew prose here").unwrap();
+    assert_eq!(merged, "Sheet title\nnew prose here\nDrawing B12");
+}
+
+#[test]
+fn a_native_line_split_across_the_read_is_added_whole() {
+    let merged = super::union_missing_native_lines("North Gate 42", "North new Gate prose 42").unwrap();
+    assert_eq!(merged, "North new Gate prose 42\nNorth Gate 42");
+}
+
+#[test]
+fn a_read_that_holds_every_native_line_gains_none() {
+    let merged = super::union_missing_native_lines("Page 7", "intro words Page 7 more words").unwrap();
+    assert_eq!(merged, "intro words Page 7 more words");
+}
+
+#[test]
+fn a_read_that_adds_no_alphanumeric_word_has_no_union() {
+    assert_eq!(
+        super::union_missing_native_lines("Page 7\nNote A", "Page 7 --- ***"),
+        None
+    );
+    assert_eq!(super::union_missing_native_lines("Page 7", "7 Page"), None);
+}
+
+#[test]
+fn a_blank_native_line_is_never_added() {
+    let merged = super::union_missing_native_lines("Title\n\n  \nTail line", "Title new words").unwrap();
+    assert_eq!(merged, "Title new words\nTail line");
+}
+
+#[test]
 fn filtered_split_source_audit_accepts_hidden_text_and_paint_in_either_order() {
     use super::{
         Object,
