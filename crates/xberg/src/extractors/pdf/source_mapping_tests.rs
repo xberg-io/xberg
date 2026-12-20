@@ -210,6 +210,7 @@ fn the_native_engine_keeps_the_shared_source_it_was_given() {
         None,
         #[cfg(feature = "layout-detection")]
         None,
+        None,
     )
     .expect("the native extraction must succeed");
 
