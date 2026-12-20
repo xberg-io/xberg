@@ -657,7 +657,7 @@ fn is_not_english(text: &str) -> bool {
     }
     let stopwords = &*crate::stopwords::STOPWORDS;
     let hits = |words: &ahash::AHashSet<String>| tokens.iter().filter(|token| words.contains(**token)).count();
-    let english_hits = stopwords.get("en").map(|words| hits(words)).unwrap_or(0);
+    let english_hits = stopwords.get("en").map(&hits).unwrap_or(0);
     stopwords
         .iter()
         .any(|(language, words)| language != "en" && hits(words) > english_hits)

@@ -1,7 +1,7 @@
 {
   "name": "@xberg-io/langchain-xberg",
   "version": "2.0.0",
-  "description": "LangChain.js document loader for Xberg — extract text, tables, and metadata from 115 document formats with optional OCR.",
+  "description": "LangChain.js document loader for Xberg — extract text, tables, and metadata from 116 document formats with optional OCR.",
   "keywords": [
     "langchain",
     "langchainjs",

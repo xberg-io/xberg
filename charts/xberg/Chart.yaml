@@ -3,7 +3,7 @@ name: xberg
 description: >-
   A Helm chart for Xberg — polyglot document intelligence framework with
   a Rust core. Extract text, metadata, images, and structured information from
-  PDFs, Office documents, images, and 115 formats.
+  PDFs, Office documents, images, and 116 formats.
 type: application
 version: 2.0.0
 appVersion: "2.0.0"

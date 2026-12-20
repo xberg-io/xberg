@@ -706,12 +706,12 @@ enum CacheCommands {
         )]
         all_table_models: bool,
 
-        /// Also download the weights of this layout model: rt_detr (always included) or pp_doc_layout_v3 (~131MB)
+        /// Also download the weights of this layout model: rt_detr (always included), pp_doc_layout_v3 (~131MB) or pp_doc_layout_v4 (~137MB)
         #[cfg(feature = "layout-detection")]
         #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(
             long,
-            help = "Also download the weights of this layout model: rt_detr (always included) or pp_doc_layout_v3 (~131MB)"
+            help = "Also download the weights of this layout model: rt_detr (always included), pp_doc_layout_v3 (~131MB) or pp_doc_layout_v4 (~137MB)"
         )]
         layout_model: Option<String>,
 

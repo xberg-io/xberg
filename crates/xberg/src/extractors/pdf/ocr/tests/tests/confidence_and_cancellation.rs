@@ -825,6 +825,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
                 x2: 2.0,
                 y2: 2.0,
             },
+            quad: None,
         };
         (
             image::DynamicImage::new_rgb8(4, 4),
@@ -832,6 +833,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
                 page_width: 4,
                 page_height: 4,
                 detections: vec![detection],
+                deformation: None,
             },
         )
     };

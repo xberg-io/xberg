@@ -229,7 +229,7 @@ impl SubprocessAdapter {
 
         let content_str = parsed["content"].as_str().unwrap();
         if content_str.trim().is_empty() {
-            return Err(Error::EmptyContent("Framework returned empty content".to_string()));
+            return Err(Error::EmptyContent(super::support::empty_content_message(&parsed)));
         }
 
         if self.reject_layout_failures

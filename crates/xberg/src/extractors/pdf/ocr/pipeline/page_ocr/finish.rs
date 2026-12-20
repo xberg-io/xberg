@@ -886,17 +886,32 @@ impl PageOcrContext<'_> {
             warnings.extend(backend_page_warnings);
             let mut ocr_doc = attach_ocr_fallback_warnings(ocr_doc, &result, warnings);
             // A run that owns its pages' render publishes this document as it is, so its boxes
-            // leave the OCR raster here. A detached page's owner places them itself. ~keep
-            if !skip_document_global_heuristic
-                && let (Some(doc), Some((pdf, _, _))) = (ocr_doc.as_mut(), lazy_pdf_render_state.as_ref())
-            {
+            // leave the OCR raster here. A detached page's owner places them itself. The page
+            // frame comes from whichever source this route has: the render state it opened, the
+            // pre-rendered page geometry read from `content`, or the detached page's document. ~keep
+            if !skip_document_global_heuristic && let Some(doc) = ocr_doc.as_mut() {
+                let page_size_pt = |index: usize| -> Option<(f32, f32)> {
+                    if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
+                        return Some(page_dimensions_pt(pdf, index));
+                    }
+                    if let Some(&(width, height)) = external_image_page_geometry
+                        .as_ref()
+                        .and_then(|geometry| geometry.dimensions_pt.get(index))
+                    {
+                        return Some((width, height));
+                    }
+                    let source = detached_page?;
+                    let document_page = page_index_offset.checked_add(index)?;
+                    let page_count = source.document.page_count().ok()?;
+                    (document_page < page_count).then(|| page_dimensions_pt(source.document, document_page))
+                };
                 super::document::scale_assembled_ocr_bboxes(doc, |page| {
                     super::document::assembled_page_scale(
                         page,
                         public_ocr_pages.contains_key(&page),
                         page_index_offset,
                         &paragraph_rasters,
-                        |index| page_dimensions_pt(pdf, index),
+                        page_size_pt,
                     )
                 });
             }

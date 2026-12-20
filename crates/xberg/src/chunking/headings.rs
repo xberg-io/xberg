@@ -217,7 +217,6 @@ pub(crate) fn resolve_heading_context(
         preceding
             .checked_sub(1)
             .map(|index| heading_map.ends[index])
-            .filter(|&line_end| byte_start < line_end)
             .and_then(|line_end| pages.page_start_inside(byte_start, line_end))
             .or_else(|| pages.page_start(byte_start))
     });

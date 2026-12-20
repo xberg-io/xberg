@@ -13,8 +13,10 @@ candidates and their licences. Nothing here downloads or commits data.
 | line | one crop per gold PAGE XML `TextLine` | median and micro line CER | how well a line recognizer reads with perfect segmentation |
 
 The difference between a line engine's oracle-line CER and the page CER of the same recognizer
-behind a real line detector is the cost of segmentation. No real detector feeds TrOCR yet, so
-that leg waits on the decision in ADR 0028; the oracle leg bounds it from below.
+behind a real line detector is the cost of segmentation. `candle-trocr` now has an opt-in
+`full_page` path that segments a page into horizontal ink bands and feeds TrOCR each line crop;
+the `*-full-page` engines below measure that detector-fed page CER against the oracle-line leg,
+which bounds recognition accuracy from below. No real-weight baseline has been recorded here yet.
 
 Engines (`--engines`, default all local ones):
 
@@ -22,13 +24,16 @@ Engines (`--engines`, default all local ones):
 | --- | --- | --- |
 | `tesseract` | page | Tesseract, the control |
 | `paddle-ocr` | page | PP-OCR; PP-OCRv5 claims handwriting gains for Chinese and English |
-| `candle-trocr-page` | page | TrOCR `large-handwritten` on a whole page. Expected to fail: the backend rejects inputs taller than 300 px. It stays in the matrix to show that failure. |
+| `candle-trocr-page` | page | TrOCR `large-handwritten` on a whole page with `full_page` off. Expected to fail: the backend rejects inputs taller than 300 px. It stays in the matrix to show that failure. |
+| `candle-trocr-large-handwritten-full-page` | page | TrOCR `large-handwritten` with `full_page: true` (horizontal projection line crops) |
+| `candle-trocr-large-handwritten-german-full-page` | page | TrOCR `large-handwritten-german` with `full_page: true` |
 | `candle-paddleocr-vl` | page | PaddleOCR-VL 1.6 |
 | `candle-glm-ocr` | page | GLM-OCR |
 | `candle-deepseek-ocr` | page | DeepSeek-OCR |
 | `vlm` | page | a remote vision model through liter-llm; opt-in, see below |
 | `candle-trocr-base-handwritten-lines` | line | TrOCR `base-handwritten` per gold line |
 | `candle-trocr-large-handwritten-lines` | line | TrOCR `large-handwritten` per gold line |
+| `candle-trocr-large-handwritten-german-lines` | line | TrOCR `large-handwritten-german` per gold line |
 
 ## Datasets
 

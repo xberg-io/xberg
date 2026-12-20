@@ -574,6 +574,18 @@ pub struct ExtractionConfig {
     #[cfg_attr(alef, alef(skip))]
     pub vlm_escalation_budget: Option<std::sync::Arc<crate::extractors::security::VlmEscalationBudget>>,
 
+    /// Rust-only callback run before automatic mixed PDF OCR page rasterization with each page's
+    /// planned width and height in pixels.
+    ///
+    /// Return [`crate::core::config::RenderAdmissionDecision::Skip`] to omit the page from OCR
+    /// rendering, keeping any native text it already has. `None` renders every selected page as
+    /// before. Callers that budget memory can reserve only for pages the hook admits.
+    ///
+    /// Excluded from serialization and generated language bindings.
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub render_admission_hook: Option<super::super::render_admission::RenderAdmissionHook>,
+
     /// Transient source-filename hint for extension-based language detection.
     ///
     /// Set internally during extraction (from `ExtractInput::filename` or a
@@ -699,6 +711,7 @@ impl Default for ExtractionConfig {
             pdf_region_ocr_calls: None,
             archive_budget: None,
             vlm_escalation_budget: None,
+            render_admission_hook: None,
             source_name: None,
         }
     }
@@ -1603,6 +1616,18 @@ mod tests {
             .validate()
             .expect_err("V3 must not silently fall back to RT-DETR");
         assert!(error.to_string().contains("pp_doc_layout_v3"), "{error}");
+
+        let v4_config = ExtractionConfig {
+            layout: Some(LayoutDetectionConfig {
+                model: LayoutDetectionModel::PpDocLayoutV4,
+                ..LayoutDetectionConfig::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let error = v4_config
+            .validate()
+            .expect_err("V4 must not silently fall back to RT-DETR");
+        assert!(error.to_string().contains("pp_doc_layout_v4"), "{error}");
 
         let default_layout = ExtractionConfig {
             layout: Some(LayoutDetectionConfig::default()),

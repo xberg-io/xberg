@@ -19,7 +19,7 @@ Every model below is downloaded from a checksum-pinned `xberg-io` repository wit
 | ---------- | ---------- | ----- |
 | PaddleOCR — detection, classification, recognition (per-script + unified), text-line / document orientation | [`xberg-io/paddleocr-onnx-models`](https://huggingface.co/xberg-io/paddleocr-onnx-models) | PP-OCRv5 and PP-OCRv6 ONNX exports. |
 | Table structure — SLANeXt (wired/wireless), SLANet+, table classifier | [`xberg-io/paddleocr-onnx-models`](https://huggingface.co/xberg-io/paddleocr-onnx-models) | `v2/table/*`, `v2/classifiers/*`. |
-| Layout detection — RT-DETR, TATR, PP-DocLayout-V3 | [`xberg-io/layout-models`](https://huggingface.co/xberg-io/layout-models) | |
+| Layout detection — RT-DETR, TATR, PP-DocLayout-V3 | [`xberg-io/layout-models`](https://huggingface.co/xberg-io/layout-models) | PP-DocLayout-V4 is fetched from its official PaddlePaddle repository (below). |
 | PaddleOCR-VL 1.6 (candle vision-language OCR) | [`xberg-io/paddleocr-vl-1.6`](https://huggingface.co/xberg-io/paddleocr-vl-1.6) | Mirror of [`PaddlePaddle/PaddleOCR-VL-1.6`](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6) (Apache-2.0). SigLIP vision encoder + Ernie-4.5 text decoder; tasks `ocr`, `table`, `formula`, `chart`. |
 | Named-entity recognition (GLiNER) | [`xberg-io/gliner-models`](https://huggingface.co/xberg-io/gliner-models) | xberg-managed span-mode ONNX exports and tokenizer files. Source model lineage is [`gliner-community`](https://huggingface.co/gliner-community). |
 | Dense embeddings — gte-modernbert-base, arctic-embed-m-v2.0, qwen3-embedding-0.6b | [`xberg-io/embedding-models`](https://huggingface.co/xberg-io/embedding-models) | Mirrors of [`Alibaba-NLP/gte-modernbert-base`](https://huggingface.co/Alibaba-NLP/gte-modernbert-base) (Apache-2.0), [`Snowflake/snowflake-arctic-embed-m-v2.0`](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) (Apache-2.0), and [`Qwen/Qwen3-Embedding-0.6B`](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) (Apache-2.0). |
@@ -66,6 +66,7 @@ cache or running inference.
 | Capability | Repositories |
 | ---------- | ------------ |
 | PaddleOCR-VL 1.8 (candle, opt-in via `model_id`) | [`PaddlePaddle/PaddleOCR-VL-1.8`](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) (Apache-2.0), pinned to a revision and verified against a SHA-256 manifest |
+| Layout detection — PP-DocLayout-V4 | [`PaddlePaddle/PP-DocLayoutV4_onnx`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx) (Apache-2.0), `inference.onnx` pinned to revision `beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c` and SHA-256 `47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75` |
 | Embeddings | [`Xenova/all-MiniLM-L6-v2`](https://huggingface.co/Xenova/all-MiniLM-L6-v2), [`Xenova/bge-base-en-v1.5`](https://huggingface.co/Xenova/bge-base-en-v1.5), [`Xenova/bge-large-en-v1.5`](https://huggingface.co/Xenova/bge-large-en-v1.5), [`intfloat/multilingual-e5-base`](https://huggingface.co/intfloat/multilingual-e5-base) |
 | Reranking | [`BAAI/bge-reranker-base`](https://huggingface.co/BAAI/bge-reranker-base), [`rozgo/bge-reranker-v2-m3`](https://huggingface.co/rozgo/bge-reranker-v2-m3), [`jinaai/jina-reranker-v1-turbo-en`](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) |
 | Sparse embeddings (SPLADE) | [`prithivida/Splade_PP_en_v1`](https://huggingface.co/prithivida/Splade_PP_en_v1) |
@@ -109,6 +110,7 @@ artifacts), so prefer the environment variables when the warm and serving hosts 
 | ------- | ---------------------- | ------------ |
 | Layout detection and table structure — RT-DETR, TATR | Always | `XBERG_CACHE_DIR/layout/` |
 | Layout option — PP-DocLayout-V3 (~131 MB) | `--layout-model pp_doc_layout_v3` | `XBERG_CACHE_DIR/layout/` |
+| Layout option — PP-DocLayout-V4 (~137 MB) | `--layout-model pp_doc_layout_v4` | `XBERG_CACHE_DIR/layout/` |
 | Layout option — SLANeXt wired/wireless, SLANet+, table classifier (~730 MB) | `--all-table-models` | `XBERG_CACHE_DIR/layout/` |
 | Tesseract language data, `tessdata_fast` (~360 MB for all 126 languages) | Always (OCR builds); `--tessdata-languages` narrows it | `XBERG_CACHE_DIR/tessdata/fast/` |
 | Tesseract language data, `tessdata_best` (~1.15 GB for all 126 languages) | `--tessdata-model best` (or `fast,best`) | `XBERG_CACHE_DIR/tessdata/best/` |

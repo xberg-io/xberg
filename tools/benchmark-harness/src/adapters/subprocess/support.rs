@@ -260,6 +260,30 @@ pub(super) fn parse_batch_output(stdout: &str) -> Result<ParsedBatchOutput> {
     })
 }
 
+/// The empty-content failure message, extended with the status and errors a wrapper recorded in
+/// `metadata` (docling does) so the failed row says why the conversion produced nothing.
+pub(super) fn empty_content_message(item: &serde_json::Value) -> String {
+    let metadata = item.get("metadata");
+    let field = |key: &str| {
+        metadata
+            .and_then(|m| m.get(key))
+            .and_then(serde_json::Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    let mut details = Vec::new();
+    if let Some(status) = field("status") {
+        details.push(format!("status={status}"));
+    }
+    if let Some(errors) = field("partial_errors") {
+        details.push(format!("errors={errors}"));
+    }
+    if details.is_empty() {
+        "Framework returned empty content".to_string()
+    } else {
+        format!("Framework returned empty content ({})", details.join(", "))
+    }
+}
+
 pub(super) fn validate_batch_item(item: &serde_json::Value) -> (bool, Option<String>, ErrorKind) {
     if let Some(error_value) = item.get("error") {
         let error_message = error_value.as_str().unwrap_or("unknown error");
@@ -275,11 +299,7 @@ pub(super) fn validate_batch_item(item: &serde_json::Value) -> (bool, Option<Str
 
     match item.get("content").and_then(serde_json::Value::as_str) {
         Some(content) if !content.trim().is_empty() => (true, None, ErrorKind::None),
-        Some(_) => (
-            false,
-            Some("Framework returned empty content".to_string()),
-            ErrorKind::EmptyContent,
-        ),
+        Some(_) => (false, Some(empty_content_message(item)), ErrorKind::EmptyContent),
         None => (
             false,
             Some("No content extracted (unsupported format or empty result)".to_string()),

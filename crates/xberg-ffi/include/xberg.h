@@ -2022,6 +2022,17 @@ typedef struct XBERGPageConfig XBERGPageConfig;
  */
 typedef struct XBERGPageContent XBERGPageContent;
 /**
+ * Page-level geometric deformation predicted by a layout model.
+ *
+ * PP-DocLayout-V4 predicts a rectifying transform decomposed into a roll angle,
+ * a quadrant confidence, a shear angle and horizontal/vertical perspective
+ * (keystone) coefficients. The four geometric values describe the square
+ * network input (`keep_ratio = false`); with `rectify_pages` enabled the layout
+ * pipeline turns them into a page homography and rectifies image-route region
+ * crops before OCR.
+ */
+typedef struct XBERGPageDeformation XBERGPageDeformation;
+/**
  * Metadata for individual page/slide/sheet.
  *
  * Captures per-page information including dimensions, content counts,
@@ -2275,6 +2286,10 @@ typedef struct XBERGPlanRegionConfig XBERGPlanRegionConfig;
  * \endcode
  */
 typedef uint64_t XBERGPlugin;
+/**
+ * A point in image pixel coordinates (origin at the top-left, y down).
+ */
+typedef struct XBERGPoint2D XBERGPoint2D;
 /**
  * A Polygon annotation to append to an existing PDF.
  */
@@ -8579,6 +8594,17 @@ uintptr_t xberg_detection_result_detections_len(XBERGAlefHandle handle);
  * `handle` must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_detection_result_detections_get(XBERGAlefHandle handle, uintptr_t index);
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `deformation` field from a `DetectionResult`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_page_deformation_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_detection_result_deformation(XBERGAlefHandle handle);
+#endif
 
 #if defined(XBERG_FEATURE_DIFF)
 /**
@@ -16786,6 +16812,13 @@ int32_t xberg_image_preprocessing_config_invert_colors(XBERGAlefHandle handle);
 int32_t xberg_image_preprocessing_config_normalize_shaded_rows(XBERGAlefHandle handle);
 
 /**
+ * Get the `skip_upscale` field from a `ImagePreprocessingConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_preprocessing_config_skip_upscale(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -17739,6 +17772,17 @@ XBERGAlefHandle xberg_layout_detection_bbox(XBERGAlefHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
 /**
+ * Get the `quad` field from a `LayoutDetection`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_layout_detection_quad(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
  * Create a `LayoutDetectionConfig` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -17861,6 +17905,15 @@ XBERGAlefHandle xberg_layout_detection_config_acceleration(XBERGAlefHandle handl
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_layout_detection_config_enable_chart_understanding(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `rectify_pages` field from a `LayoutDetectionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_layout_detection_config_rectify_pages(XBERGAlefHandle handle);
 #endif
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -21448,6 +21501,10 @@ XBERGAlefHandle xberg_paddle_ocr_config_with_det_db_unclip_ratio(XBERGAlefHandle
 
 /**
  * Sets the maximum side length for detection images.
+ *
+ * `length` is clamped to `64..=4096` to bound detection memory. A value of `0`
+ * written through configuration disables downscaling in the engine; use the default
+ * or an explicit bound for large pages.
  * \param length Maximum side length in pixels
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
@@ -22034,6 +22091,80 @@ uintptr_t xberg_page_content_viewports_len(XBERGAlefHandle handle);
  * `handle` must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_page_content_viewports_get(XBERGAlefHandle handle, uintptr_t index);
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Create a `PageDeformation` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_page_deformation_free`.
+ */
+XBERGAlefHandle xberg_page_deformation_from_json(const char *json);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Serialize a `PageDeformation` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_page_deformation_to_json(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Free a `PageDeformation` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_page_deformation_free(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `roll_degrees` field from a `PageDeformation`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_page_deformation_roll_degrees(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `quadrant_confidence` field from a `PageDeformation`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_page_deformation_quadrant_confidence(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `shear_degrees` field from a `PageDeformation`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_page_deformation_shear_degrees(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `keystone_x` field from a `PageDeformation`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_page_deformation_keystone_x(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `keystone_y` field from a `PageDeformation`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_page_deformation_keystone_y(XBERGAlefHandle handle);
+#endif
 
 /**
  * Create a `PageDimensions` from a JSON string. Returns null on failure.
@@ -23914,6 +24045,53 @@ uintptr_t xberg_plan_region_config_max_segments(XBERGAlefHandle handle);
  * be freed with the appropriate free function.
  */
 XBERGAlefHandle xberg_plan_region_config_default(void);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Create a `Point2D` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_point2_d_free`.
+ */
+XBERGAlefHandle xberg_point2_d_from_json(const char *json);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Serialize a `Point2D` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_point2_d_to_json(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Free a `Point2D` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_point2_d_free(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `x` field from a `Point2D`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_point2_d_x(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `y` field from a `Point2D`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_point2_d_y(XBERGAlefHandle handle);
 #endif
 
 /**
@@ -29264,6 +29442,30 @@ char *xberg_trocr_backend_options_cache_dir(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_trocr_backend_options_hf_revision(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_CANDLE_OCR)
+/**
+ * Get the `full_page` field from a `TrocrBackendOptions`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_trocr_backend_options_full_page(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_CANDLE_OCR)
+/**
+ * Report whether the `full_page` field on a `TrocrBackendOptions` is `Some`.
+ *
+ * `xberg_trocr_backend_options_full_page` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_trocr_backend_options_has_full_page(XBERGAlefHandle handle);
 #endif
 
 /**

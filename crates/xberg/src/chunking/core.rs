@@ -124,6 +124,10 @@ pub(crate) enum HeadingScope {
 ///
 /// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
 /// its boundaries are the character-sizing ones and no chunk carries a token count.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this entry point"
+)]
 pub(crate) fn chunk_text_with_heading_source(
     text: &str,
     config: &ChunkingConfig,
@@ -164,6 +168,10 @@ pub(crate) fn chunk_text_with_heading_source(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this function"
+)]
 fn chunk_with_configured_sizing(
     text: &str,
     config: &ChunkingConfig,
@@ -193,10 +201,7 @@ fn chunk_with_configured_sizing(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
-    let failure_mark = tokenizer_failure_mark();
     let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
-    // Sizes measured while the backend was failing may be character counts, so count again.
-    measured_sizes = measured_sizes.filter(|_| tokenizer_failure_since(failure_mark).is_none());
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
