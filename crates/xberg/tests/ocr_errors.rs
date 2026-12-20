@@ -36,7 +36,6 @@ fn test_ocr_invalid_language_code() {
             language: vec!["invalid_lang_99999".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -81,7 +80,6 @@ fn test_ocr_invalid_psm_mode() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -123,7 +121,6 @@ fn test_ocr_invalid_backend_name() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -158,7 +155,7 @@ fn test_ocr_corrupted_image_data() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -188,7 +185,7 @@ fn test_ocr_empty_image() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -218,7 +215,7 @@ fn test_ocr_non_image_data() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -257,7 +254,6 @@ fn test_ocr_extreme_table_threshold() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -294,7 +290,6 @@ fn test_ocr_negative_psm() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -327,7 +322,6 @@ fn test_ocr_empty_whitelist() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -364,7 +358,6 @@ fn test_ocr_conflicting_whitelist_blacklist() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -396,7 +389,6 @@ fn test_ocr_empty_language() {
             language: vec![],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -428,7 +420,6 @@ fn test_ocr_malformed_multi_language() {
             language: vec!["eng++deu++fra".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -462,7 +453,6 @@ fn test_ocr_cache_disabled_then_enabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: false,
         ..Default::default()
     };
@@ -483,7 +473,6 @@ fn test_ocr_cache_disabled_then_enabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };
@@ -514,7 +503,6 @@ fn test_ocr_concurrent_same_file() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     });
@@ -587,7 +575,6 @@ fn test_ocr_concurrent_different_files() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     });
@@ -661,7 +648,6 @@ fn test_ocr_with_preprocessing_extreme_dpi() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -708,7 +694,6 @@ fn test_ocr_with_invalid_binarization_method() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -746,7 +731,6 @@ fn test_preprocessing_default_does_not_crash() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -780,7 +764,6 @@ fn test_auto_rotate_true_does_not_abort() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 

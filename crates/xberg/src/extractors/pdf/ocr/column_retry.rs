@@ -37,7 +37,9 @@ pub(super) async fn retry(
     retry_order_read(baseline, backend.name(), cancel, || async {
         let mut config = config.clone();
         config.tesseract_config.get_or_insert_default().psm = Some(3);
-        backend.process_image_owned(raster, &config).await
+        backend
+            .process_image_owned(crate::plugins::shared_image_bytes(&raster), &config)
+            .await
     })
     .await
 }
@@ -207,8 +209,8 @@ fn adopt(
 /// reads witnessed, and a forced whole-page read of a two-column scan interleaves its columns
 /// exactly as an automatic one does.
 pub(super) fn request_admits_retry(config: &crate::core::config::ExtractionConfig, ocr: &OcrConfig) -> bool {
-    config.ocr_strategy == crate::core::config::OcrStrategy::Auto
-        && config.force_ocr_pages.is_none()
+    !config.requests_scanned_pages()
+        && config.requested_ocr_pages().is_none()
         && ocr.auto_rotate.is_none()
         && ocr.pipeline.is_none()
         && ocr

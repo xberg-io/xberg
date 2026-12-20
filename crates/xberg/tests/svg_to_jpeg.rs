@@ -32,7 +32,7 @@ fn config_jpeg(quality: u8) -> ExtractionConfig {
             output_format: ImageOutputFormat::Jpeg { quality },
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }

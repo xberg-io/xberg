@@ -768,7 +768,7 @@ impl FontHashTraversal {
 }
 
 /// A page's merged spans with the raw read's MC-scope /ActualText entry.
-pub(crate) type PageSpans = (Vec<crate::layout::TextSpan>, Option<HashSet<u32>>);
+pub(crate) type PageSpans = (std::sync::Arc<[crate::layout::TextSpan]>, Option<HashSet<u32>>);
 
 /// PDF document.
 ///

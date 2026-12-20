@@ -44,15 +44,21 @@ impl PageRenderer {
             return self.draw_text(dest, text, ctx, colors.as_ref());
         }
 
-        let mask = self.paint_mask_snapshots(dest, ctx.gs, PixelRect::of(dest))?;
         let staged = sides.into_iter().any(|(fill, paints)| {
             paints && (self.cmyk_compose_active(ctx.gs, ctx.doc, fill) || source_for_overprint(ctx.gs, fill).is_some())
         });
         let process_group = self.cmyk_sidecar.is_some() && self.knockout_resources.active();
-        let advance = if process_group || (staged && sides.into_iter().all(|(_, paints)| paints)) {
+        let composited = process_group || (staged && sides.into_iter().all(|(_, paints)| paints));
+        // Glyph by glyph compositing crops each glyph itself; the soft mask and the one-sided
+        // staged paint snapshot the run, so its box is found before it paints. ~keep
+        let bounds = (ctx.gs.smask.is_some() || (staged && !composited))
+            .then(|| self.text_paint_bounds(dest, text, ctx))
+            .flatten();
+        let mask = self.paint_mask_snapshots(dest, ctx.gs, bounds)?;
+        let advance = if composited {
             self.draw_composited_glyphs(dest, text, ctx, colors.as_ref())?
         } else if staged {
-            self.draw_text_side(dest, text, ctx, colors.as_ref(), sides[0].1)?
+            self.draw_text_side(dest, text, ctx, colors.as_ref(), (sides[0].1, bounds))?
         } else {
             let advance = self.draw_text(dest, text, ctx, colors.as_ref())?;
             for (fill, paints) in sides {
@@ -182,7 +188,7 @@ impl PageRenderer {
                 paint.coverage.draw_side(scratch, path, glyph, user, ctx.clip, fill);
                 Self::extract_alpha_as_coverage(scratch)
             });
-            let snapshots = self.text_side_snapshots(dest, ctx, fill);
+            let snapshots = self.text_side_snapshots(dest, ctx, fill, PixelRect::of(dest));
             paint.visible.draw_side(dest, path, glyph, user, ctx.clip, fill);
             self.apply_text_side(dest, coverage.as_deref(), snapshots, ctx, fill)?;
         }
@@ -194,12 +200,13 @@ impl PageRenderer {
         dest: &Pixmap,
         ctx: GroupTextPaint<'_>,
         fill: bool,
+        bounds: Option<PixelRect>,
     ) -> SidecarPaintModulatorSnapshots {
         SidecarPaintModulatorSnapshots {
-            cmyk_compose: self.cmyk_compose_snapshot(dest, ctx.gs, ctx.doc, fill, PixelRect::of(dest)),
-            overprint: self.overprint_snapshot(dest, ctx.gs, ctx.doc, fill, PixelRect::of(dest)),
-            cmyk_sidecar: self.cmyk_sidecar_snapshot(dest, ctx.gs, fill, PixelRect::of(dest)),
-            rgb_sidecar: self.cmyk_sidecar_snapshot_for_rgb_paint(dest, ctx.gs, fill, PixelRect::of(dest)),
+            cmyk_compose: self.cmyk_compose_snapshot(dest, ctx.gs, ctx.doc, fill, bounds),
+            overprint: self.overprint_snapshot(dest, ctx.gs, ctx.doc, fill, bounds),
+            cmyk_sidecar: self.cmyk_sidecar_snapshot(dest, ctx.gs, fill, bounds),
+            rgb_sidecar: self.cmyk_sidecar_snapshot_for_rgb_paint(dest, ctx.gs, fill, bounds),
             smask: None,
         }
     }
@@ -234,12 +241,12 @@ impl PageRenderer {
         text: TextRun<'_>,
         ctx: GroupTextPaint<'_>,
         colors: Option<&ResolvedColors>,
-        fill: bool,
+        (fill, bounds): (bool, Option<PixelRect>),
     ) -> Result<f32> {
         let mut side = ctx.gs.clone();
         side.render_mode = u8::from(!fill);
         let coverage = self.text_side_coverage(text, ctx, fill)?;
-        let snapshots = self.text_side_snapshots(dest, ctx, fill);
+        let snapshots = self.text_side_snapshots(dest, ctx, fill, bounds);
         let advance = self.draw_text(dest, text, GroupTextPaint { gs: &side, ..ctx }, colors)?;
         self.apply_text_side(dest, coverage.as_deref(), snapshots, ctx, fill)?;
         Ok(advance)
@@ -268,6 +275,34 @@ impl PageRenderer {
         paint.render_mode = u8::from(!fill);
         self.draw_text(&mut scratch, text, GroupTextPaint { gs: &paint, ..ctx }, None)?;
         Ok(Some(Self::extract_alpha_as_coverage(&scratch)))
+    }
+
+    /// The pixels the run's glyphs can change in `dest`, found by laying it out without painting:
+    /// the union of each glyph's box. `None` when it reaches no pixel; the whole raster when the
+    /// layout fails.
+    pub(super) fn text_paint_bounds(
+        &self,
+        dest: &Pixmap,
+        text: TextRun<'_>,
+        ctx: GroupTextPaint<'_>,
+    ) -> Option<PixelRect> {
+        let mut bounds = None;
+        let laid_out = self.text_rasterizer.visit_text_glyphs(
+            text,
+            ctx.transform,
+            ctx.gs,
+            ctx.doc,
+            &self.fonts,
+            &mut |path, glyph, user| {
+                if let Some(rect) = glyph_rect(dest, path, glyph, user, ctx.gs) {
+                    bounds = Some(PixelRect::including(bounds, rect));
+                }
+            },
+        );
+        match laid_out {
+            Ok(_) => bounds,
+            Err(_) => PixelRect::of(dest),
+        }
     }
 
     pub(super) fn draw_text(
@@ -484,5 +519,29 @@ mod tests {
         gs.render_mode = 2;
         let fill = glyph_rect(&canvas, &path, singular, singular, &gs).expect("fill-only device bounds");
         assert_eq!((fill.width(), fill.height()), (2, 16));
+    }
+
+    #[test]
+    fn stroked_glyph_bounds_reach_a_miter_tip_past_one_line_width() {
+        let canvas = Pixmap::new(64, 64).expect("canvas");
+        let mut path = tiny_skia::PathBuilder::new();
+        path.move_to(32.0, 40.0);
+        path.line_to(35.53, 60.0);
+        path.line_to(28.47, 60.0);
+        path.close();
+        let path = path.finish().expect("glyph outline");
+        let gs = GraphicsState {
+            render_mode: 1,
+            line_width: 2.0,
+            miter_limit: 10.0,
+            ..Default::default()
+        };
+        let bounds = glyph_rect(&canvas, &path, Transform::identity(), Transform::identity(), &gs).expect("bounds");
+        // A 20 degree apex under a 2 wide stroke miters 1 / sin(10 degrees) = 5.76 past the apex. ~keep
+        assert!(
+            bounds.y() <= 34,
+            "the miter tip at y 34.24 is inside the bounds, got top {}",
+            bounds.y()
+        );
     }
 }

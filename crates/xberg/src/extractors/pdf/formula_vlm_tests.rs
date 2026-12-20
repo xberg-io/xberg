@@ -112,6 +112,7 @@ async fn recognize(
         model: layout.formula_model,
         vlm: Some(llm),
         content: &bytes::Bytes::copy_from_slice(&content),
+        reopen: Default::default(),
         cancel_token: None,
     };
     super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context)
@@ -327,7 +328,7 @@ fn a_vlm_formula_model_is_in_effect_exactly_when_a_vlm_config_is_set() {
     let read = [
         with_vlm.clone(),
         ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..with_vlm.clone()
         },
         ExtractionConfig {
@@ -340,7 +341,7 @@ fn a_vlm_formula_model_is_in_effect_exactly_when_a_vlm_config_is_set() {
     }
     let latex_ocr = ExtractionConfig {
         layout: layout(Some(FormulaModel::LatexOcr)),
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..with_vlm
     };
     assert_eq!(in_effect(&latex_ocr), Some(FormulaModel::LatexOcr));
@@ -366,7 +367,7 @@ async fn a_formula_is_read_by_the_vlm_exactly_when_a_vlm_config_is_set() {
             vlm_config: Some(vlm_config(server.uri())),
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let no_vlm_config = crate::core::config::ExtractionConfig {

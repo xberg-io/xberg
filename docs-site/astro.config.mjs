@@ -42,7 +42,7 @@ export default defineConfig({
         title: "Xberg",
         description:
           "Full content intelligence engine: extract text, tables, entities, and embeddings from " +
-          "112 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
+          "115 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
           "bindings for 15 languages.",
         githubUrl: "https://github.com/xberg-io/xberg",
         editBaseUrl: "https://github.com/xberg-io/xberg/edit/main/docs-site/",
@@ -312,6 +312,10 @@ export default defineConfig({
               {
                 label: "Migration",
                 items: [
+                  {
+                    label: "From Xberg 1.x",
+                    slug: "migration/from-xberg-v1",
+                  },
                   {
                     label: "From Kreuzberg v4",
                     slug: "migration/from-kreuzberg-v4",

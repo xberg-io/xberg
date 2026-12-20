@@ -11,7 +11,7 @@
 mod helpers;
 
 use std::sync::Arc;
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -79,7 +79,6 @@ fn read(source: &[u8]) -> Vec<String> {
             pipeline: Some(serde_json::from_value(pipeline).unwrap()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     };
     let document = helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap();

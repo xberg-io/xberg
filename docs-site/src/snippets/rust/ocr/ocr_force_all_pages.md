@@ -1,5 +1,5 @@
 ```rust title="Rust"
-use xberg::{extract, ExtractionConfig, ExtractInput, OcrConfig};
+use xberg::{extract, ExtractionConfig, ExtractInput, OcrConfig, OcrMode};
 
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
@@ -8,7 +8,7 @@ async fn main() -> xberg::Result<()> {
             backend: "tesseract".to_string(),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: OcrMode::Force,
         ..Default::default()
     };
 

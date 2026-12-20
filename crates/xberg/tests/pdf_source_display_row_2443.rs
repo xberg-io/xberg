@@ -28,7 +28,7 @@ fn extract_source(page: u8, sha: &str) -> ExtractedDocument {
     let pdf = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).unwrap();
     assert_eq!(pdf.page_count().unwrap(), 1);
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

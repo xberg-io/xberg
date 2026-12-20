@@ -4,7 +4,7 @@ from xberg import ExtractInput, extract, ExtractionConfig, OcrConfig, LlmConfig
 
 async def main() -> None:
     config = ExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(
             backend="vlm",
             vlm_config=LlmConfig(model="openai/gpt-4o-mini"),

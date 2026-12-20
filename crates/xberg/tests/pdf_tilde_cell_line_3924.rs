@@ -24,7 +24,7 @@ const DECOMPOSED: &[u8] = include_bytes!("fixtures/pdf_tilde_cell_line_3924/deco
 
 fn extract(pdf: &[u8], result_format: ResultFormat) -> ExtractedDocument {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         result_format,
         output_format: OutputFormat::Markdown,

@@ -394,7 +394,7 @@ fn ocr_runs_before_reencode() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         images: Some(ImageExtractionConfig {
             extract_images: true,
             output_format: ImageOutputFormat::Jpeg { quality: 85 },

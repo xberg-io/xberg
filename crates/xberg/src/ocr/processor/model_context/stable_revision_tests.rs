@@ -244,7 +244,7 @@ async fn zero_mode_rejected_by_engine(batch: bool) {
         calls: AtomicUsize::new(0),
     });
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             tesseract_config: Some(crate::types::TesseractConfig {
                 psm: Some(0),
@@ -284,7 +284,7 @@ async fn stable_osd_change_preserves_zero_mode_validation_batch() {
 
 fn revision_config(root: &std::path::Path, psm: i32, pipeline: bool) -> ExtractionConfig {
     let mut config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         use_cache: true,
         enable_quality_processing: false,
         cache_namespace: Some(root.file_name().unwrap().to_str().unwrap().replace('.', "-")),

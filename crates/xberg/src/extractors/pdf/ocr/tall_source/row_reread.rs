@@ -214,7 +214,7 @@ pub(super) async fn reread(
             return Ok(None);
         };
         let read_config = if index == 1 { &verification } else { config };
-        let read = backend.process_image_owned(Arc::new(png), read_config).await;
+        let read = backend.process_image_owned(bytes::Bytes::from(png), read_config).await;
         if cancelled() || matches!(read, Err(crate::XbergError::Cancelled)) {
             return Err(crate::XbergError::Cancelled);
         }

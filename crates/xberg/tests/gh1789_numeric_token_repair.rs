@@ -56,7 +56,7 @@ fn config_with_numeric_repair(numeric_repair: bool) -> ExtractionConfig {
             numeric_repair,
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     }

@@ -27,7 +27,7 @@ func (processor *pdfOnlyProcessor) EstimatedDurationMs(_ xberg.ExtractedDocument
 	return 1
 }
 func (processor *pdfOnlyProcessor) Process(
-	result xberg.ExtractedDocument,
+	result *xberg.ExtractedDocument,
 	_ xberg.ExtractionConfig,
 ) error {
 	log.Printf("Processing PDF with %d tables", len(result.Tables))

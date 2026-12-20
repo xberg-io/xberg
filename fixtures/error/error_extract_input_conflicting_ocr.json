@@ -34,7 +34,7 @@
 		}
 	],
 	"config": {
-		"force_ocr": true,
-		"disable_ocr": true
+		"ocr_mode": { "mode": "force" },
+		"ocr": { "enabled": false }
 	}
 }

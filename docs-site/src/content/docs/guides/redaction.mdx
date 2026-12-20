@@ -63,14 +63,14 @@ Redaction runs as the Late stage. After it runs, the original content is dropped
 | `PiiCategory` | Detection | Notes |
 |---|---|---|
 | `Email` | Pattern | RFC-5322-ish. |
-| `Phone` | Pattern | E.164 + national formats. |
+| `Phone` | Pattern | E.164 + North American formats; with `countries` set, each country's own grouping. |
 | `Ssn` | Pattern | US SSN with 000/666/9xx exclusions. |
 | `CreditCard` | Pattern | 13–19 digits + Luhn check. |
-| `PostalCode` | Pattern | Multi-locale. |
+| `PostalCode` | Pattern | US ZIP, UK postcode, German PLZ, French CP, Canadian FSA+LDU; with `countries` set, more locales (see [Context PII](#context-pii)). |
 | `IpAddress` | Pattern | IPv4 + IPv6. |
 | `Iban` | Pattern | ISO country code + length + checksum. |
 | `SwiftBic` | Pattern | See "Known limitations" — current regex over-matches plain English words. |
-| `DateOfBirth` | — | Not yet implemented. Accepted in config but never fires — see "Known limitations". |
+| `DateOfBirth` | Pattern + keyword | Opt-in. A date reported only after a birth keyword; see [Context PII](#context-pii). |
 | `Person` | NER | Requires `RedactionConfig.ner = Some(NerConfig)`. |
 | `Organization` | NER | Same. |
 | `Location` | NER | Same. |
@@ -82,9 +82,9 @@ Redaction runs as the Late stage. After it runs, the original content is dropped
 | `IdentityDocument` | Pattern + check digit or keyword | Opt-in. Identity card numbers; the printed serial has no check digit. |
 | `PassportNumber` | Pattern + check digit or keyword | Opt-in. Passport numbers; the printed serial has no check digit. |
 | `DriverLicense` | Pattern + check digit | Opt-in. No detectors yet. |
-| `VatId` | Pattern + check digit | Opt-in. No detectors yet. |
+| `VatId` | Pattern + check digit | Opt-in. EU member state and UK VAT numbers with their country prefix. |
 
-An empty `categories` set selects the eight pattern categories, plus the NER categories when `ner` is set. The national identifier categories run only when listed.
+An empty `categories` set selects the eight pattern categories, plus the NER categories when `ner` is set. `DateOfBirth` and the national identifier categories run only when listed.
 
 ## National Identifiers
 
@@ -94,7 +94,7 @@ The national identifier categories are generic: one category, such as `tax_id`, 
 { "start": 11, "end": 22, "category": "tax_id", "strategy": "mask", "replacement_token": "[REDACTED]", "country": "DE", "identifier": "de.tax_id" }
 ```
 
-`RedactionConfig.countries` narrows the detectors to ISO 3166-1 alpha-2 codes. Codes are case-insensitive, `UK` is read as `GB` and `EL` as `GR`, and an empty list means every country. A malformed code, or a code with no detectors yet, fails validation with the list of supported codes.
+`RedactionConfig.countries` narrows the detectors to ISO 3166-1 alpha-2 codes. Codes are case-insensitive, `UK` is read as `GB` and `EL` as `GR`, and an empty list means every country. The supported codes are the union of the countries that have a national identifier, phone, postal code or birth keyword table. A malformed code, or one with none of these, fails validation (`has no country-specific detectors`) with the list of supported codes.
 
 ```toml
 [redaction]
@@ -150,6 +150,55 @@ The NIR follows the INSEE schema: sex `1` or `2`, a birth month of 01-12, a depa
 | `se.personal_number` | `national_id` | personnummer or samordningsnummer, `640823-3234`, `6408233234` or `196408233234` | Contextual | personnummer, samordningsnummer |
 
 The Belgian check number is 97 minus the first nine digits modulo 97, with a `2` written before them for births from 2000, and the order number is 001-998 (SPF Intérieur, instruction T.I. 000). The birth date must exist; unknown month and day are `00`, and with month `00` a day above 31 is also accepted (KSZ/BCSS). The Finnish control character is the nine digits of the date and individual number (002-899) modulo 31, looked up in `0123456789ABCDEFHJKLMNPRSTUVWXY`; the century separator is `+`, `-`, `U`-`Y` or `A`-`F`, and the date must exist (Digital and Population Data Services Agency). The Swedish check digit is the modulus-10 method with weights 2 and 1 over the last ten digits (Skatteverket, SKV 704); a coordination number adds 60 to the day. Not detected: Belgian BIS numbers, enterprise and VAT numbers, Finnish temporary codes (900-999) and the Swedish organisationsnummer.
+
+### United Kingdom, rest of the EU and EU VAT
+
+| Identifier | Category | Tier |
+|---|---|---|
+| `gb.nino` | `social_security_id` | Strong |
+| `gb.nhs_number` | `health_insurance_id` | Contextual |
+| `gb.utr` | `tax_id` | Contextual |
+| `ro.cnp`, `si.emso` | `national_id` | Strong |
+| `bg.egn`, `cz.birth_number`, `dk.cpr`, `ee.personal_code`, `lt.personal_code`, `lv.personal_code`, `lu.matricule`, `sk.birth_number` | `national_id` | Contextual |
+| `cy.tax_id`, `gr.afm`, `hr.oib`, `hu.tax_id`, `pt.nif`, `si.tax_number` | `tax_id` | Contextual |
+| `gr.amka`, `ie.pps_number`, `pt.niss` | `social_security_id` | Contextual |
+| `hu.taj` | `health_insurance_id` | Contextual |
+| `mt.id_card`, `pt.citizen_card` | `identity_document` | Contextual |
+| `<cc>.vat_id` for the 27 member states and `GB` | `vat_id` | Strong, except `ro.vat_id` (Contextual) |
+
+VAT numbers are matched with their country prefix (`DE123456789`) and checked by each country's rule. Contextual detectors need a keyword in the local language or English nearby, as above.
+
+### Americas
+
+| Identifier | Category | Tier |
+|---|---|---|
+| `mx.curp` | `national_id` | Strong |
+| `mx.rfc` | `tax_id` | Strong |
+| `br.cpf`, `br.cnpj`, `cl.rut`, `co.nit`, `ar.cuit` | `tax_id` | Strong when punctuated, Contextual as a bare digit run |
+| `us.itin`, `us.ein` | `tax_id` | Contextual |
+| `us.passport` | `passport_number` | Contextual |
+| `ca.sin` | `social_security_id` | Contextual |
+| `co.cedula`, `ar.dni` | `national_id` | Contextual |
+
+The US Social Security number keeps its own `Ssn` category.
+
+### Asia-Pacific, South Africa, Israel and Turkey
+
+| Identifier | Category | Tier |
+|---|---|---|
+| `cn.resident_id`, `sg.nric`, `tw.national_id`, `kr.resident_registration_number` | `national_id` | Strong |
+| `cn.unified_social_credit_code` | `tax_id` | Strong |
+| `hk.identity_card` | `national_id` | Strong (punctuated); `hk.identity_card_bare` is Contextual |
+| `kr.resident_registration_number_unchecked` | `national_id` | Contextual (no valid check digit) |
+| `au.tax_file_number`, `au.business_number`, `nz.ird_number`, `in.pan` | `tax_id` | Contextual |
+| `au.medicare` | `health_insurance_id` | Contextual |
+| `in.aadhaar`, `jp.my_number`, `il.teudat_zehut`, `tr.tc_kimlik`, `za.id_number` | `national_id` | Contextual |
+
+## Context PII
+
+`DateOfBirth` is opt-in and keyword-gated: a numeric (`12.03.1980`), written (`12 March 1980`) or CJK (`1990年1月2日`) date is reported only when a birth keyword (`born`, `geboren am`, `né le`, `nato il`, `生年月日` and others) precedes it on the same line with only filler words between. English keywords are always active; `countries` selects further languages, and an empty list activates every language.
+
+`countries` also activates extra formats for the `Phone` and `PostalCode` categories. Phone: each requested country's own shape (French `01 23 45 67 89`, German `030/12345678`), with its calling code and number length checked; a national form needs a separator. Postal code: unmistakable formats (Dutch `1234 AB`, Brazilian CEP, Irish Eircode, `〒`-prefixed Japanese codes, `CH-8001`) stand alone, while bare digit shapes (four-digit codes, Polish `00-950`, Swedish `113 52`) need a postal-code keyword directly before them. With no `countries`, nothing is added.
 
 ## Strategies
 
@@ -373,7 +422,8 @@ deleting these entries satisfies an erasure request in your jurisdiction is your
 
 - **SWIFT/BIC over-matches plain English words.** The current regex (`[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?`) accepts arbitrary 8/11-letter all-caps tokens after the engine uppercases the input. Until a country-allowlist lands, scope `RedactionConfig.categories` to the subset you actually need rather than redacting everything.
 - **PERSON / ORGANIZATION / LOCATION require NER.** Without `RedactionConfig.ner`, those categories are silently skipped.
-- **`DateOfBirth` is not yet implemented.** The pattern engine has no DOB detector — the category is accepted in config for forward compatibility but never produces a match. Do not rely on it to remove dates of birth.
+- **`DateOfBirth` needs a birth keyword.** A date without a keyword before it on the same line is not reported, so a bare date in a table cell stays.
+- **Redaction fails closed.** An extraction that sets `redaction` returns a validation error when the redaction post-processor will not run (`postprocessor.enabled = false`, `redaction` in `disabled_processors`, an `enabled_processors` list without it, or the processor unregistered); it never returns the original text. Leave `redaction` unset to turn it off.
 
 ## Related
 

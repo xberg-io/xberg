@@ -11,3 +11,12 @@ The cohort is performance-only for the four `perf_*` members (no ground truth); 
 Not included, because no fixture exists in the tree: the 55 MB `ground_truth/structured/parsebench/text_content.jsonl`,
 `ground_truth/corpus_manifest.json`, a generated ~200k x 20 XLSX and a large PST (only `email/empty.pst` exists).
 Generate those locally as untracked files and pass them to `ab-rss.sh` directly.
+
+## Probes outside the cohort
+
+| Question | Probe |
+| --- | --- |
+| Peak RSS of the generative reranker head (32 documents at 512 tokens) | `crates/xberg/tests/reranker_peak_rss.rs` (ignored; run the release test binary under `/usr/bin/time`) |
+| Extra input copies the Python binding makes for bytes input | `scripts/benchmarks/input-copy-rss.py FILE` |
+| Server RSS and `GET /jobs/{id}` latency after 200 async image jobs | `scripts/benchmarks/api-job-store-rss.py XBERG_BINARY IMAGE...` |
+| WASM `extract` time on in-memory bytes | `scripts/benchmarks/wasm-extract-timing.mjs PACKAGE_DIR FILE...` |

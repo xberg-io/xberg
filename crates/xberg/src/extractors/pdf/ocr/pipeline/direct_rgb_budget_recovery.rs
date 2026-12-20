@@ -14,7 +14,7 @@ pub(super) async fn try_recovery(
         return Ok(None);
     }
     let Some(content) = content else { return Ok(None) };
-    let Ok((document, page_count, _)) = super::open_pdf_for_full_ocr_limited(content, super::pdf_page_limit(config))
+    let Ok((document, page_count, _)) = super::open_pdf_for_full_ocr_limited(content, &super::pdf_reopen(config))
     else {
         return Ok(None);
     };

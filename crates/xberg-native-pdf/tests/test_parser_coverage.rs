@@ -6,12 +6,8 @@
 //! - xref_reconstruction.rs (49% → higher)
 //! - structure/parser.rs (6.6% → higher)
 
-#![allow(deprecated)]
-
 use xberg_native_pdf::content::operators::Operator;
-use xberg_native_pdf::content::parser::{
-    parse_content_stream, parse_content_stream_images_only, parse_content_stream_text_only,
-};
+use xberg_native_pdf::content::parser::{parse_content_stream, parse_content_stream_images_only};
 use xberg_native_pdf::document::PdfDocument;
 use xberg_native_pdf::xref::{CrossRefTable, XRefEntry};
 
@@ -160,30 +156,6 @@ fn test_parse_do_operator() {
     let ops = parse_content_stream(stream).unwrap();
     let has_do = ops.iter().any(|op| matches!(op, Operator::Do { .. }));
     assert!(has_do, "Should have Do operator");
-}
-
-#[test]
-fn test_parse_text_only_basic() {
-    let stream = b"BT /F1 12 Tf 72 720 Td (Hello) Tj ET q 100 200 m 300 400 l S Q";
-    let ops = parse_content_stream_text_only(stream).unwrap();
-
-    let has_tf = ops.iter().any(|op| matches!(op, Operator::Tf { .. }));
-    let has_tj = ops.iter().any(|op| matches!(op, Operator::Tj { .. }));
-    assert!(has_tf);
-    assert!(has_tj);
-}
-
-#[test]
-fn test_parse_text_only_skips_path() {
-    let stream = b"100 200 m 300 400 l S";
-    let ops = parse_content_stream_text_only(stream).unwrap();
-    assert!(ops.is_empty() || ops.iter().all(|op| !matches!(op, Operator::Other { .. })));
-}
-
-#[test]
-fn test_parse_text_only_empty() {
-    let ops = parse_content_stream_text_only(b"").unwrap();
-    assert!(ops.is_empty());
 }
 
 #[test]

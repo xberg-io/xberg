@@ -52,7 +52,7 @@ fn list_pdf(marker: u16) -> Vec<u8> {
 fn arrow_and_round_bullets_become_list_items() {
     for marker in [0x27A2, 0x2022] {
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             include_document_structure: true,

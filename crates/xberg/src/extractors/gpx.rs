@@ -469,7 +469,7 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
 
 /// Decode a GPX source to UTF-8: UTF-16 by its byte-order mark, anything else by its XML
 /// declaration. Returns whether bytes were replaced by U+FFFD.
-fn decode_gpx_source(content: &[u8]) -> (String, bool) {
+pub(crate) fn decode_gpx_source(content: &[u8]) -> (String, bool) {
     let utf16 = if content.starts_with(&[0xFF, 0xFE]) {
         Some(encoding_rs::UTF_16LE)
     } else if content.starts_with(&[0xFE, 0xFF]) {
@@ -488,7 +488,7 @@ fn decode_gpx_source(content: &[u8]) -> (String, bool) {
 
 /// Rewrite the XML declaration's `encoding` to UTF-8. The text is already decoded, and the
 /// XML extractor would otherwise decode it a second time by the original label.
-fn declare_utf8(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn declare_utf8(text: &str) -> std::borrow::Cow<'_, str> {
     let Some(prolog_end) = text.strip_prefix('\u{FEFF}').unwrap_or(text).find("?>") else {
         return std::borrow::Cow::Borrowed(text);
     };

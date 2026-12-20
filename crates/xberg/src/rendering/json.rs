@@ -302,7 +302,7 @@ impl TreeBuilder {
                 self.close_sections_to_level(level);
 
                 self.section_stack.push(OpenSection {
-                    heading: elem.text.clone(),
+                    heading: elem.text_with_source_label().into_owned(),
                     level,
                     body: Vec::new(),
                 });

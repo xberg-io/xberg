@@ -70,7 +70,6 @@ fn ocr_config_with_every_non_flag_field_set() -> OcrConfig {
                 priority: 100,
                 language: Some(vec!["eng".to_string()]),
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,

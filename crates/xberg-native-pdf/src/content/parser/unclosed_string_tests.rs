@@ -169,7 +169,7 @@ fn ctm_scan_and_restore_check_scan_each_byte_a_bounded_number_of_times() {
     data.extend_from_slice(b"Q\n");
     // The text position is the last byte, so the scan reads every string before it. ~keep
     let per_byte = scan_steps_per_byte(&data, |data| {
-        forward_scan_ctm(data, &[data.len() - 1]).expect("the scan runs");
+        forward_scan_ctm(data, &[data.len() - 1], &mut |_| false).expect("the scan runs");
     });
     assert!(
         (1..=4).contains(&per_byte),
@@ -217,7 +217,7 @@ fn tj_array_with_an_unclosed_string_is_left_to_the_resync() {
 #[test]
 fn ctm_forward_scan_resumes_after_an_unclosed_string() {
     let data = b"(broken words\n1 0 0 1 5 6 cm\nBT\n(x) Tj\nET\n";
-    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!(states[0].ctm, (1.0, 0.0, 0.0, 1.0, 5.0, 6.0));
 }
 
@@ -312,7 +312,7 @@ fn text_only_parser_resumes_after_a_recovered_string_inside_a_text_block() {
 }
 
 fn fill_at_bt(data: &[u8]) -> Option<Operator> {
-    let mut states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let mut states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     states.remove(0).fill_op
 }
 
@@ -333,7 +333,7 @@ fn ctm_forward_scan_drops_the_operands_before_a_recovered_string() {
 #[test]
 fn ctm_forward_scan_keeps_the_operands_before_a_closed_string() {
     let data = b"0.1 0.2 (shown) \"\nBT\n(x) Tj\nET\n";
-    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!((states[0].text.word_spacing, states[0].text.char_spacing), (0.1, 0.2));
 }
 
@@ -697,7 +697,8 @@ fn ctm_forward_scan_ends_a_dictionary_or_hex_string_at_the_stop_line() {
 fn ctm_forward_scan_takes_the_matrix_from_the_stop_line_of_a_dictionary_or_hex_string() {
     for opener in ["1 0 << /K (broken", "1 0 << /K 1", "1 0 <4142"] {
         let data = format!("{opener}\n1 0 0 1 5 6 cm\nBT\n(x) Tj\nET\n");
-        let states = forward_scan_ctm(data.as_bytes(), &[at(data.as_bytes(), "BT")]).expect("the scan runs");
+        let states =
+            forward_scan_ctm(data.as_bytes(), &[at(data.as_bytes(), "BT")], &mut |_| false).expect("the scan runs");
         assert_eq!(states[0].ctm, (1.0, 0.0, 0.0, 1.0, 5.0, 6.0), "{opener}");
     }
 }
@@ -707,21 +708,21 @@ fn ctm_forward_scan_keeps_a_dictionary_or_hex_string_that_closes() {
     // The closed string holds a `>>` and a colour setter; neither ends the dictionary or sets the fill.
     assert_eq!(fill_after("/Span << /K (a >> 0.9 g) >> BDC", "0.5 sc"), sc_half());
     let data = b"/Span << /K (a >> 0.9 g) >> BDC\nBT\n(x) Tj\nET\n";
-    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
     // A later `>>` closes a dictionary while the recovery budget lasts: the stop line inside it is no colour setter.
     let data = b"<< /K 1\n0.5 sc\n>> BDC\nBT\n(x) Tj\nET\n";
-    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
     let data = b"<4142\n0.5 sc\n<4344>\nBT\n(x) Tj\nET\n";
-    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(data, &[at(data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
 }
 
 #[test]
 fn ctm_forward_scan_without_a_stop_line_in_the_window_skips_the_rest() {
     let data = stop_line_at("0.2 << /K 1", 33_000, "0.5 sc\nBT\n(x) Tj\nET\n");
-    let states = forward_scan_ctm(&data, &[at(&data, "BT")]).expect("the scan runs");
+    let states = forward_scan_ctm(&data, &[at(&data, "BT")], &mut |_| false).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
 }
 
@@ -794,7 +795,7 @@ fn ctm_scan_reads_each_byte_a_bounded_number_of_times_after_many_dictionary_and_
         data.extend(std::iter::repeat_n(format!("{opener}\n0 0 m\n").into_bytes(), 2000).flatten());
         data.extend_from_slice(b"ET\nQ\n");
         let per_byte = scan_steps_per_byte(&data, |data| {
-            forward_scan_ctm(data, &[data.len() - 1]).expect("the scan runs");
+            forward_scan_ctm(data, &[data.len() - 1], &mut |_| false).expect("the scan runs");
         });
         assert!((1..=4).contains(&per_byte), "{opener}: {per_byte} scan steps per byte");
     }
@@ -888,7 +889,7 @@ fn every_scanner_reads_a_hostile_stream_of_unclosed_openers_in_bounded_time() {
             rest_after_et(data);
         });
         assert_scan_is_bounded(&format!("{name} ctm scan"), &data, |data| {
-            forward_scan_ctm(data, &[data.len() - 1]);
+            forward_scan_ctm(data, &[data.len() - 1], &mut |_| false);
         });
         assert_scan_is_bounded(&format!("{name} restore check"), &data, |data| {
             has_unbalanced_restore(data, 0, data.len());

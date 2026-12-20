@@ -205,7 +205,7 @@ fn benchmark_config_disables_extraction_cache() {
 #[test]
 fn tesseract_benchmark_config_forces_ocr_without_pinning_psm() {
     let config = merged_benchmark_config(true);
-    assert!(config.force_ocr);
+    assert!(config.ocr_mode.forces_all());
     let ocr = config.ocr.unwrap();
 
     assert!(ocr.enabled);
@@ -228,7 +228,7 @@ fn native_benchmark_config_does_not_enable_ocr() {
     assert!(config.ocr.is_none());
     // A non-OCR cohort's result contract requires OcrStatus::NotUsed, so the fallback must be
     // hard-disabled, not merely left unconfigured. ~keep
-    assert!(config.disable_ocr);
+    assert!(config.ocr_mode.is_disabled());
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn steady_baseline_and_layout_configs_match_cli_semantics() {
     assert_eq!(layout.output_format, xberg::OutputFormat::Markdown);
     assert!(layout.layout.is_some());
     assert!(layout.use_layout_for_markdown);
-    assert!(layout.force_ocr);
+    assert!(layout.ocr_mode.forces_all());
     assert_eq!(layout.concurrency.as_ref().and_then(|value| value.max_threads), Some(3));
     assert_eq!(layout.ocr.as_ref().map(|ocr| ocr.backend.as_str()), Some("tesseract"));
 }
@@ -518,7 +518,7 @@ fn auto_ocr_variants_configure_ocr_without_forcing_it() {
         assert!(!args.iter().any(|arg| arg == "--force-ocr"), "{name}: {args:?}");
         let config_json = &args[args.iter().position(|arg| arg == "--config-json").unwrap() + 1];
         let config: xberg::ExtractionConfig = serde_json::from_str(config_json).unwrap();
-        assert!(!config.force_ocr, "{name}");
+        assert!(!config.ocr_mode.forces_all(), "{name}");
         match backend {
             AutoOcrBackend::Tesseract => {
                 let ocr = config.ocr.expect("tesseract auto-ocr enables OCR in the config");
@@ -549,7 +549,7 @@ fn forced_ocr_variants_still_force_ocr() {
         assert!(forces_ocr(pipeline), "{pipeline} must keep forcing OCR");
     }
     assert!(
-        merged_benchmark_config(true).force_ocr,
+        merged_benchmark_config(true).ocr_mode.forces_all(),
         "the tesseract baseline forces OCR"
     );
 }
@@ -666,8 +666,8 @@ fn steady_and_cold_probe_share_forced_tesseract_config() {
     let cold: xberg::ExtractionConfig =
         serde_json::from_str(&benchmark_config_json(true, default_extraction_timeout_secs())).unwrap();
 
-    assert!(steady.force_ocr);
-    assert!(cold.force_ocr);
+    assert!(steady.ocr_mode.forces_all());
+    assert!(cold.ocr_mode.forces_all());
     assert_eq!(steady.ocr.as_ref().map(|ocr| ocr.backend.as_str()), Some("tesseract"));
     assert_eq!(cold.ocr.as_ref().map(|ocr| ocr.backend.as_str()), Some("tesseract"));
     let steady_ocr = steady.ocr.as_ref().expect("warm in-process OCR config");

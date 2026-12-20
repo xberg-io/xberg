@@ -38,7 +38,11 @@ fn fixture_language_applies_to_materialized_implicit_ocr_without_forcing_it() {
             "either field would switch xberg off its default OCR route"
         );
         assert!(!config.use_cache, "request-level use_cache=false keeps OCR cold");
-        assert!(!config.force_ocr, "{} must retain fallback-only OCR", pipeline.name());
+        assert!(
+            !config.ocr_mode.forces_all(),
+            "{} must retain fallback-only OCR",
+            pipeline.name()
+        );
     }
 }
 

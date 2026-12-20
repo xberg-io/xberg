@@ -7,7 +7,7 @@ use super::layout_failures::layout_failure_in_document;
 
 use crate::adapter::FrameworkAdapter;
 use crate::adapters::subprocess::SubprocessAdapter;
-use crate::extract_xberg_file;
+use crate::extract_xberg_file_with_options;
 use crate::monitoring::{ResourceMonitor, ResourceStats};
 use crate::types::{
     BatchCapability, BatchEntryPoint, BatchTimingScope, BenchmarkResult, ErrorKind, FrameworkCapabilities,
@@ -473,7 +473,7 @@ fn determine_ocr_status(result: &ExtractedDocument, config: &ExtractionConfig) -
     match &result.metadata.format {
         Some(FormatMetadata::Ocr(_)) => OcrStatus::Used,
         Some(FormatMetadata::Image(_)) => {
-            if config.ocr.is_some() || config.force_ocr {
+            if config.ocr.is_some() || config.ocr_mode.forces_all() {
                 OcrStatus::Used
             } else {
                 OcrStatus::NotUsed
@@ -529,7 +529,9 @@ impl NativeAdapter {
     /// Clone the adapter's base config and apply the per-fixture OCR overrides.
     fn extraction_config_for(&self, force_ocr: bool, ocr_language: Option<&str>) -> ExtractionConfig {
         let mut config = self.config.clone();
-        config.force_ocr |= force_ocr;
+        if force_ocr {
+            config.ocr_mode = xberg::OcrMode::Force;
+        }
         if let Some(language) = ocr_language {
             apply_ocr_language(config.ocr.get_or_insert_with(Default::default), language);
         }
@@ -680,15 +682,16 @@ impl FrameworkAdapter for NativeAdapter {
     ) -> Result<BenchmarkResult> {
         let file_size = std::fs::metadata(file_path).map_err(Error::Io)?.len();
 
-        let mut config = self.extraction_config_for(force_ocr, ocr_language);
+        let config = self.extraction_config_for(force_ocr, ocr_language);
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        config.cancel_token = Some(cancel_token.clone());
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
 
         let start = Instant::now();
 
         let extraction_start = Instant::now();
 
-        let timed_result = tokio::time::timeout(timeout, extract_xberg_file(file_path, &config)).await;
+        let timed_result =
+            tokio::time::timeout(timeout, extract_xberg_file_with_options(file_path, &config, &options)).await;
         let timed_out = timed_result.is_err();
         let extraction_result = match timed_result {
             Ok(inner) => inner.map_err(|e| Error::Benchmark(format!("Extraction failed: {}", e))),
@@ -772,9 +775,9 @@ impl FrameworkAdapter for NativeAdapter {
         if file_paths.is_empty() {
             return Ok(Vec::new());
         }
-        let mut config = self.config.clone();
+        let config = self.config.clone();
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        config.cancel_token = Some(cancel_token.clone());
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
         let inputs = build_batch_inputs(file_paths, force_ocr, ocr_languages, &config)?;
 
         reject_zero_timeout(timeout, &cancel_token)?;
@@ -787,7 +790,11 @@ impl FrameworkAdapter for NativeAdapter {
 
         let start = Instant::now();
 
-        let timed_result = tokio::time::timeout(timeout, self.engine.extract_batch(inputs, &config)).await;
+        let timed_result = tokio::time::timeout(
+            timeout,
+            self.engine.extract_batch_with_options(inputs, &config, &options),
+        )
+        .await;
         let timed_out = timed_result.is_err();
         // Keep the whole envelope: output.errors carries per-input failures (with
         // their original index) that must not be dropped, or successful results
@@ -901,7 +908,7 @@ impl FrameworkAdapter for NativeAdapter {
 /// batch `base` config.
 ///
 /// Semantics that keep the batch honest:
-/// - `force_ocr` is folded as `base.force_ocr || per_file` so a per-file `false`
+/// - `force_ocr` is folded as `base.ocr_mode.forces_all() || per_file` so a per-file `false`
 ///   never disables OCR the base forced on (mirrors the single-file `|=`).
 /// - a per-file language clones the base `OcrConfig` and overrides only the
 ///   (canonicalized) `language`, so backend/pipeline/cache survive — a Paddle/VLM
@@ -917,7 +924,7 @@ fn build_batch_input(
     let mut input = xberg::ExtractInput::from_uri(path.to_string_lossy());
     if force_ocr || ocr_language.is_some() {
         let mut file_config = xberg::FileExtractionConfig {
-            force_ocr: Some(base.force_ocr || force_ocr),
+            ocr_mode: (base.ocr_mode.forces_all() || force_ocr).then_some(xberg::OcrMode::Force),
             ..Default::default()
         };
         if let Some(language) = ocr_language {

@@ -540,7 +540,7 @@ async fn recover(
         let Some(png) = source.encode_rows(rows.clone()) else {
             return Ok(None);
         };
-        let result = backend.process_image_owned(Arc::new(png), &config).await;
+        let result = backend.process_image_owned(bytes::Bytes::from(png), &config).await;
         if cancelled() {
             return Err(crate::XbergError::Cancelled);
         }

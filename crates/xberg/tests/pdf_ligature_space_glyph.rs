@@ -102,7 +102,7 @@ fn page_with(show: &str) -> String {
 fn extract(show: &str, output_format: OutputFormat, to_unicode: bool) -> String {
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };

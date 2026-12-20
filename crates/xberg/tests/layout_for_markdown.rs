@@ -181,7 +181,7 @@ fn test_auto_layout_avoids_coreml_failure() {
 
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         layout: Some(accelerated_layout(ExecutionProviderType::Auto)),
         use_layout_for_markdown: true,
         ..Default::default()
@@ -207,7 +207,7 @@ fn test_explicit_coreml_layout_failure_emits_processing_warning() {
 
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         layout: Some(accelerated_layout(ExecutionProviderType::CoreMl)),
         use_layout_for_markdown: true,
         ..Default::default()
@@ -232,7 +232,7 @@ fn test_explicit_coreml_ocr_layout_failure_emits_processing_warning() {
     }
 
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         layout: Some(accelerated_layout(ExecutionProviderType::CoreMl)),
         ..Default::default()
     };
@@ -279,10 +279,10 @@ fn test_use_layout_for_markdown_skipped_when_force_ocr() {
         output_format: OutputFormat::Markdown,
         layout: Some(LayoutDetectionConfig::default()),
         use_layout_for_markdown: true,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
     assert!(config.use_layout_for_markdown);
-    assert!(config.force_ocr);
+    assert!(config.ocr_mode.forces_all());
     assert!(config.layout.is_some());
 }

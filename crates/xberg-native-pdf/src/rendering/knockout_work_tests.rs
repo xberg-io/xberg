@@ -784,6 +784,79 @@ fn text_shows(content: &str, initial: Option<u8>) -> usize {
 }
 
 #[test]
+fn an_ext_g_state_font_raises_the_floor_as_the_equivalent_tf_does() {
+    let resources = "/Font << /F1 4 0 R /F3 5 0 R >> \
+        /ExtGState << /Type1 << /Font [4 0 R 8] >> /Type3 << /Font [5 0 R 8] >> >>";
+    let doc = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << {resources} >> >>"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] /CharProcs << >> \
+         /Encoding << /Type /Encoding /Differences [] >> /FirstChar 0 /LastChar 0 /Widths [0] >>"
+            .to_string(),
+    ]);
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let resources = doc.get_page_resources(0).expect("page resources");
+    for (content, expected) in [
+        ("BT /Type1 gs (M) Tj ET", 1),
+        ("BT /F1 8 Tf /Type3 gs (M) Tj ET", 0),
+        ("BT /F3 8 Tf /Type1 gs (M) Tj ET", 1),
+        ("BT /F1 8 Tf /Missing gs (M) Tj ET", 1),
+    ] {
+        let operators = crate::content::parse_content_stream(content.as_bytes()).expect("operators");
+        assert_eq!(
+            renderer.painting_text_shows(&operators, &doc, &resources, Some(0)),
+            expected,
+            "{content}"
+        );
+    }
+}
+
+/// A scan that copies the `/ExtGState` dictionary for each `gs` makes 100 million entry copies
+/// here; reading it in place takes milliseconds, so the bound is far from both.
+#[test]
+fn a_gs_does_not_copy_the_ext_g_state_dictionary() {
+    let states: String = (0..10_000).map(|i| format!("/S{i} << /ca 1 >> ")).collect();
+    let resources = format!("/ExtGState << {states}>>");
+    let doc = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << {resources} >> >>"),
+    ]);
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let resources = doc.get_page_resources(0).expect("page resources");
+    let content: String = (0..10_000).map(|i| format!("/S{i} gs ")).collect();
+    let operators = crate::content::parse_content_stream(content.as_bytes()).expect("operators");
+    let started = std::time::Instant::now();
+    assert_eq!(renderer.painting_text_shows(&operators, &doc, &resources, Some(0)), 0);
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+}
+
+/// A `/Font` array of 100,000 entries read once per `gs` is 10 billion entry copies if each read
+/// clones it; borrowed in place it is a length check. ~keep
+#[test]
+fn a_gs_does_not_copy_a_large_ext_g_state_font_value() {
+    let padding = "0 ".repeat(100_000);
+    let resources = format!("/Font << /F1 4 0 R >> /ExtGState << /GS0 << /Font [4 0 R 12 {padding}] >> >>");
+    let doc = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << {resources} >> >>"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ]);
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let resources = doc.get_page_resources(0).expect("page resources");
+    let content = "/GS0 gs ".repeat(100_000);
+    let operators = crate::content::parse_content_stream(content.as_bytes()).expect("operators");
+    let started = std::time::Instant::now();
+    renderer.painting_text_shows(&operators, &doc, &resources, Some(0));
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+}
+
+#[test]
 fn only_text_that_certainly_paints_a_side_raises_the_floor() {
     let show = "(M) Tj (M) Tj";
     let cases: [(&str, Option<u8>, usize); 14] = [

@@ -102,7 +102,7 @@ fn extract(pdf: &[u8], output_format: OutputFormat) -> ExtractedDocument {
         pdf,
         "application/pdf",
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             output_format,
             pages: Some(PageConfig {

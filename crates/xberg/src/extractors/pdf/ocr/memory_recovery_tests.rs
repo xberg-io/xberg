@@ -44,15 +44,19 @@ impl OcrBackend for RecoveryBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn page_orientation_handling(&self) -> PageOrientationHandling {
-        PageOrientationHandling::RequiresUpright
-    }
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        match self.mean_text_conf {
-            Some(_) => crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
-            None => crate::plugins::ConfidenceSemantics::Uncalibrated,
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            page_orientation_handling: PageOrientationHandling::RequiresUpright,
+            confidence_semantics: {
+                match self.mean_text_conf {
+                    Some(_) => crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                    None => crate::plugins::ConfidenceSemantics::Uncalibrated,
+                }
+            },
+            ..Default::default()
         }
     }
+
     async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert!(

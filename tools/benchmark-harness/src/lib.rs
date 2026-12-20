@@ -90,7 +90,17 @@ pub async fn extract_xberg_file(
     path: &Path,
     config: &xberg::ExtractionConfig,
 ) -> xberg::Result<xberg::ExtractedDocument> {
-    let output = xberg::extract(xberg::ExtractInput::from_uri(path.to_string_lossy()), config).await?;
+    extract_xberg_file_with_options(path, config, &xberg::cancellation::ExtractOptions::new()).await
+}
+
+/// [`extract_xberg_file`] with per-call options.
+pub async fn extract_xberg_file_with_options(
+    path: &Path,
+    config: &xberg::ExtractionConfig,
+    options: &xberg::cancellation::ExtractOptions,
+) -> xberg::Result<xberg::ExtractedDocument> {
+    let input = xberg::ExtractInput::from_uri(path.to_string_lossy());
+    let output = xberg::extract_with_options(input, config, options).await?;
     output
         .results
         .into_iter()

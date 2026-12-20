@@ -245,12 +245,12 @@ class FilingTests(Base):
         assert sorted(titles) == sorted([EPIC_TITLE, NIGHT17, "bug(epub): 3 EPUB documents lose words"]), titles
         group = next(c for c in creates if c["input"]["title"] not in (EPIC_TITLE, NIGHT17))
         assert TITLE.match(group["input"]["title"])
-        assert set(group["input"]["labels"]) == {"bug", "testing"}
+        assert set(group["input"]["labels"]) == {"bug", "testing", "P1"}
         n, epic, (night,) = self.group_of(), self.epic(), self.nights()
         attach = [c for c in self.writes() if c["path"] == f"/issues/{night}/sub_issues"]
         assert [c["input"]["sub_issue_id"] for c in attach] == [ID_BASE + n * 13], "the id of the issue, not its number"
         assert self.state()["parents"] == {str(n): night, str(night): epic}
-        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
+        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic", "P2"}
 
     def test_should_write_the_summary_the_table_the_collapsed_lists_the_steps_and_the_marker(self) -> None:
         self.ok(part(docs(3, words=(("alpha", 2), ("beta", 1), ("zzz", 4)))))
@@ -565,7 +565,7 @@ class RunFailureTests(Base):
         assert titles == sorted([EPIC_TITLE, NIGHT17, f"{RUN_TITLE} failed on 17 Dec 2026"]), titles
         run_issue = self.issue(self.by_title(RUN_TITLE)[0])
         assert TITLE.match(run_issue["title"])
-        assert set(run_issue["labels"]) == {"bug", "testing"}
+        assert set(run_issue["labels"]) == {"bug", "testing", "P1"}
         assert "only 1 of 40 documents read ok" in run_issue["body"]
         assert self.groups() == []
 
@@ -1273,7 +1273,7 @@ class NightTests(Base):
         self.ok(part([*docs(3), *docs(2, PDF, "pdf")]))
         epic = self.night_of(NIGHT17)
         assert self.nights() == [epic]
-        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
+        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic", "P2"}
         assert self.parent(epic) == self.epic()
         assert [self.parent(self.group_of(m)) for m in (EPUB, PDF)] == [epic, epic]
 
@@ -1764,6 +1764,86 @@ class ReadableTests(Base):
         assert "(16 Dec).** 2 real words and 3 noise tokens are lost." in issue["body"]
         assert "The trend" not in issue["body"]
 
+    def with_state_without(self, n: int, *keys: str) -> None:
+        """Write the state of group `n` again as an earlier reporter wrote it: without these keys."""
+        issue = self.issue(n)
+        state = CORPUS.decode_state(issue["body"])
+        assert set(keys) <= set(state), f"the state of a fresh group holds {sorted(state)}"
+        stripped = {k: v for k, v in state.items() if k not in keys}
+        mark = f"<!-- corpus-regression-state: {CORPUS.encode_state(stripped)} -->"
+        old = CORPUS.STATE_MARK.sub(mark, issue["body"])
+        self.seed(issues={**self.state()["issues"], str(n): {**issue, "body": old}})
+
+    def write_again_without(self, *lacking: str) -> None:
+        self.ok(part([row("books/b0.epub"), row("books/b1.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, *lacking)
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),)), row("books/b1.epub")]), commit=H2)
+        assert self.issue(n)["body"].startswith("**2 EPUB documents lose words since ["), lacking
+
+    def test_should_write_a_group_again_when_its_state_has_no_night(self) -> None:
+        self.write_again_without("night")
+
+    def test_should_write_a_group_again_when_its_state_has_no_since(self) -> None:
+        self.write_again_without("since")
+
+    def test_should_write_a_group_again_when_its_state_has_neither_since_nor_night(self) -> None:
+        self.write_again_without("night", "since")
+
+    def test_should_write_a_group_again_when_its_state_has_no_trend(self) -> None:
+        self.write_again_without("trend")
+
+    def test_should_write_a_group_again_when_its_state_has_no_rows(self) -> None:
+        self.write_again_without("rows")
+
+    def test_should_write_a_group_again_when_its_state_has_no_counts(self) -> None:
+        self.write_again_without("counts")
+
+    def test_should_write_a_group_again_when_its_state_has_only_the_first_form_of_keys(self) -> None:
+        self.write_again_without("counts", "night", "since", "trend")
+
+    def test_should_date_a_group_with_a_night_and_no_since_by_the_night_and_not_by_the_compare(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "since")
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
+    def test_should_date_a_group_with_no_day_in_its_state_by_its_first_bad_commit(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(15 Dec).**" in self.issue(n)["body"]
+
+    def test_should_date_a_group_with_no_day_in_its_state_by_the_run_when_the_compare_lists_no_commit(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
+    def test_should_date_a_group_with_no_day_in_its_state_by_the_run_when_the_compare_lists_zero_commits(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.seed(compare_total=0, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
+    def test_should_keep_the_day_of_a_group_state_that_holds_one_when_the_compare_names_another(self) -> None:
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        state = CORPUS.decode_state(self.issue(n)["body"])
+        assert (state["since"], state["night"]) == ("2026-12-15", "2026-12-17"), state
+        self.seed(compare_date="2026-12-16T22:10:00Z")
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        body = self.issue(n)["body"]
+        assert "(15 Dec).**" in body, body.splitlines()[0]
+
 
 class NoiseTests(unittest.TestCase):
     """The split of a lost token into a real word and noise."""
@@ -1773,7 +1853,7 @@ class NoiseTests(unittest.TestCase):
 
     def with_lists(self, zipf: dict[tuple[str, str], float]) -> Any:
         """Replace the word lists with the Zipf values of the table, by language and lower-case word."""
-        return unittest.mock.patch.object(CORPUS, "frequency", lambda: lambda w, lang: zipf.get((lang, w), 0.0))
+        return unittest.mock.patch.object(CORPUS, "frequency", return_value=lambda w, lang: zipf.get((lang, w), 0.0))
 
     def test_should_call_a_token_real_when_a_list_of_any_of_the_seven_languages_knows_it(self) -> None:
         languages = ("en", "de", "fr", "es", "it", "pt", "nl")
@@ -1837,7 +1917,7 @@ class NoiseTests(unittest.TestCase):
     def test_should_stop_with_the_install_command_when_wordfreq_is_missing(self) -> None:
         with (
             unittest.mock.patch.dict(sys.modules, {"wordfreq": None}),
-            self.assertRaises(SystemExit) as stop,
+            self.assertRaises(SystemExit) as stop,  # noqa: PT027
         ):
             REAL_FREQUENCY.__wrapped__()
         assert "python-requirements.txt" in str(stop.exception)
