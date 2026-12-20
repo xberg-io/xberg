@@ -157,57 +157,122 @@ fn write_batch_documents(
     config: &ExtractionConfig,
     output_dir: &Path,
 ) -> Result<()> {
-    write_batch_documents_tracked(
-        uris,
-        results,
-        config,
-        output_dir,
-        &mut std::collections::HashSet::with_capacity(results.len()),
-    )
+    let mut files = ContentFiles::new(false);
+    files.write(uris, results, config, output_dir)
 }
 
-/// Write `results` under `output_dir`, rejecting a destination already in `seen`; the caller keeps
-/// `seen` across calls so a streamed batch detects collisions between windows.
-pub(super) fn write_batch_documents_tracked(
-    uris: &[String],
-    results: &[ExtractedDocument],
-    config: &ExtractionConfig,
-    output_dir: &Path,
-    seen: &mut std::collections::HashSet<PathBuf>,
-) -> Result<()> {
-    let mut destinations = Vec::with_capacity(results.len());
-    for result in results {
-        let source_index = result
-            .metadata
-            .additional
-            .get("source_index")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .context("Batch extraction result has no valid source_index for file output")?;
-        let stem = output_stem(uris, source_index)?;
-        let extension = content_extension(result, config);
-        let destination = output_dir.join(format!("{stem}.{extension}"));
-        if !seen.insert(destination.clone()) {
-            anyhow::bail!(
-                "Batch output name collision for '{}'; rename the inputs so each output name is unique",
-                destination.display()
-            );
+/// Content files of a batch written under `--content-output-dir`.
+///
+/// Every destination of a call is validated before its first byte is written, and `seen` carries
+/// across calls so a streamed batch detects collisions between windows. With `defer` set the files
+/// are written under temporary names and only renamed into place by [`ContentFiles::commit`], so a
+/// collision or failure found late (a discovered document, a driver error) leaves no content files
+/// behind, as the buffered writer guaranteed by checking every destination before writing any.
+pub(super) struct ContentFiles {
+    seen: std::collections::HashSet<PathBuf>,
+    defer: bool,
+    /// `(temporary name, final destination)` of files written but not yet committed.
+    staged: Vec<(PathBuf, PathBuf)>,
+}
+
+impl ContentFiles {
+    pub(super) fn new(defer: bool) -> Self {
+        Self {
+            seen: std::collections::HashSet::new(),
+            defer,
+            staged: Vec::new(),
         }
-        if destination.exists() {
-            anyhow::bail!("Output file already exists: '{}'", destination.display());
-        }
-        destinations.push(destination);
     }
 
-    for (result, destination) in results.iter().zip(destinations) {
-        let binary_format = result
-            .metadata
-            .output_format
-            .as_deref()
-            .filter(|name| *name == super::DOCX_CONTENT_FORMAT || *name == super::PDF_CONTENT_FORMAT);
-        super::write_document_file(result, binary_format, &destination)?;
+    pub(super) fn write(
+        &mut self,
+        uris: &[String],
+        results: &[ExtractedDocument],
+        config: &ExtractionConfig,
+        output_dir: &Path,
+    ) -> Result<()> {
+        let mut destinations = Vec::with_capacity(results.len());
+        let mut claimed = Vec::with_capacity(results.len());
+        for result in results {
+            let source_index = result
+                .metadata
+                .additional
+                .get("source_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .context("Batch extraction result has no valid source_index for file output")?;
+            let stem = output_stem(uris, source_index)?;
+            let extension = content_extension(result, config);
+            let destination = output_dir.join(format!("{stem}.{extension}"));
+            if self.seen.contains(&destination) || claimed.contains(&destination) {
+                anyhow::bail!(
+                    "Batch output name collision for '{}'; rename the inputs so each output name is unique",
+                    destination.display()
+                );
+            }
+            if destination.exists() {
+                anyhow::bail!("Output file already exists: '{}'", destination.display());
+            }
+            claimed.push(destination.clone());
+            destinations.push(destination);
+        }
+        self.seen.extend(claimed);
+
+        for (result, destination) in results.iter().zip(destinations) {
+            let binary_format = result
+                .metadata
+                .output_format
+                .as_deref()
+                .filter(|name| *name == super::DOCX_CONTENT_FORMAT || *name == super::PDF_CONTENT_FORMAT);
+            if self.defer {
+                let name = destination
+                    .file_name()
+                    .map(|name| name.to_string_lossy())
+                    .unwrap_or_default();
+                let staging = destination.with_file_name(format!(".{name}.xberg-partial"));
+                // Registered first so a failed write still removes what it created.
+                self.staged.push((staging.clone(), destination));
+                super::write_document_file(result, binary_format, &staging)?;
+            } else {
+                super::write_document_file(result, binary_format, &destination)?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Move every staged file to its destination. Fails, leaving nothing behind, if a
+    /// destination appeared since it was validated.
+    pub(super) fn commit(&mut self) -> Result<()> {
+        if let Some((_, destination)) = self.staged.iter().find(|(_, destination)| destination.exists()) {
+            anyhow::bail!("Output file already exists: '{}'", destination.display());
+        }
+        let staged = std::mem::take(&mut self.staged);
+        for (position, (staging, destination)) in staged.iter().enumerate() {
+            if let Err(error) = std::fs::rename(staging, destination) {
+                for (staging, _) in &staged[position..] {
+                    let _ = std::fs::remove_file(staging);
+                }
+                for (_, done) in &staged[..position] {
+                    let _ = std::fs::remove_file(done);
+                }
+                return Err(error).with_context(|| format!("Failed to write output file '{}'", destination.display()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove every file staged but not committed.
+    pub(super) fn discard(&mut self) {
+        for (staging, _) in std::mem::take(&mut self.staged) {
+            let _ = std::fs::remove_file(staging);
+        }
+    }
+}
+
+impl Drop for ContentFiles {
+    fn drop(&mut self) {
+        self.discard();
+    }
 }
 
 fn output_format_name(format: &xberg::OutputFormat) -> &str {

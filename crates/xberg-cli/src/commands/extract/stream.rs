@@ -11,9 +11,7 @@ use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, Extrac
 
 use crate::{WireFormat, output::write_processing_warnings, style};
 
-use super::batch::{
-    check_output_destinations, refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors,
-};
+use super::batch::{ContentFiles, check_output_destinations, refuse_binary_text_output, write_batch_errors};
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
 use super::runtime::{BatchStream, block_on_extract_batch_streaming};
@@ -82,13 +80,24 @@ impl TimingRecorder {
         Ok(())
     }
 
-    fn finish(self) -> Result<Vec<Option<f64>>> {
+    /// Fails when an input that did not fail has no timing.
+    fn check(&self) -> Result<()> {
         for (index, (timing, failed)) in self.timings.iter().zip(&self.failed).enumerate() {
             if timing.is_none() && !failed {
                 anyhow::bail!("Batch extraction omitted timing for input {index}");
             }
         }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<Option<f64>>> {
+        self.check()?;
         Ok(self.timings)
+    }
+
+    /// The timings gathered so far, aligned with the inputs, `None` where none was measured.
+    fn into_partial(self) -> Vec<Option<f64>> {
+        self.timings
     }
 }
 
@@ -128,14 +137,14 @@ fn stream_json(
     let mut out = std::io::BufWriter::new(std::io::stdout());
     // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
     let mut diagnostics = std::io::stderr();
-    let mut destinations = std::collections::HashSet::new();
+    let mut content_files = ContentFiles::new(false);
     let (mut result_count, mut error_count) = (0, 0);
     let mut timings = TimingRecorder::new(input_count);
 
     block_on_extract_batch_streaming(inputs, config, |item| {
         timings.record(&item)?;
         if let Some(dir) = content_output_dir {
-            write_batch_documents_tracked(uris, &item.results, config, dir, &mut destinations)?;
+            content_files.write(uris, &item.results, config, dir)?;
         }
         for result in &item.results {
             write_line(&mut out, &StreamLine::Result(result))?;
@@ -187,7 +196,9 @@ pub(super) fn stream_text(
     let dir: PathBuf = output_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
     let mut diagnostics = std::io::stderr();
-    let mut destinations = std::collections::HashSet::new();
+    // A batch printed in input order is also committed as a unit: its content files are staged and
+    // only renamed into place once every document, discovered ones included, was written. ~keep
+    let mut content_files = ContentFiles::new(in_input_order);
     let mut document_number = 0;
     let mut error_count = 0;
 
@@ -195,7 +206,7 @@ pub(super) fn stream_text(
     let mut ordering = in_input_order.then(|| InputOrder::new(input_count));
     let mut emit = |item: ExtractionResult| -> Result<()> {
         if let Some(content_dir) = content_output_dir {
-            write_batch_documents_tracked(uris, &item.results, config, content_dir, &mut destinations)?;
+            content_files.write(uris, &item.results, config, content_dir)?;
         }
         for result in &item.results {
             document_number += 1;
@@ -223,20 +234,33 @@ pub(super) fn stream_text(
     if let Some(order) = ordering {
         order.finish().into_iter().try_for_each(&mut emit)?;
     }
+    content_files.commit()?;
     fail_error_count(error_count)
 }
 
-/// Releases streamed items in input order: an item is held only until every lower-indexed
-/// input has been delivered, so memory is bounded by the out-of-order window, not the batch.
-/// An item that covers several inputs (a combined window) is keyed by its lowest index and, once
-/// released, advances the cursor past its highest, so it never stalls the items after it.
-/// Items that name no input below `input_count` (discovered URLs, empty outputs) are held to the end.
+/// Most items [`InputOrder`] holds back waiting for a lower-indexed input before it gives up on
+/// that input and releases the lowest held item. An input that yields no item at all (no result,
+/// no error) names itself nowhere, so only this bound stops its absence from holding every later
+/// result until the batch ends.
+const MAX_HELD_ITEMS: usize = 64;
+
+/// Releases streamed items in input order, bounded by [`MAX_HELD_ITEMS`] rather than the batch.
+///
+/// An item is keyed by the lowest input it covers and is released once every lower input is
+/// accounted for, either released already or covered by an earlier item. Coverage is tracked per
+/// input, so an item naming sparse or overlapping indices (`{0, 5}`) marks exactly those inputs
+/// and never skips the uncovered ones between them. Documents and errors of URLs discovered by
+/// following links (indices at or past `input_count`) are split off and released last, after every
+/// original input, as the buffered path orders them. Items naming no input are released with them.
 struct InputOrder {
     input_count: usize,
+    /// Lowest input not yet released or covered.
     next: usize,
-    /// Keyed by the lowest input index; the value carries the exclusive end of the covered range.
-    held: std::collections::BTreeMap<usize, (usize, ExtractionResult)>,
+    covered: Vec<bool>,
+    /// Keyed by the lowest input index the item covers.
+    held: std::collections::BTreeMap<usize, (Vec<usize>, ExtractionResult)>,
     unkeyed: Vec<ExtractionResult>,
+    discovered: Vec<ExtractionResult>,
 }
 
 impl InputOrder {
@@ -244,49 +268,107 @@ impl InputOrder {
         Self {
             input_count,
             next: 0,
+            covered: vec![false; input_count],
             held: std::collections::BTreeMap::new(),
             unkeyed: Vec::new(),
+            discovered: Vec::new(),
         }
     }
 
-    /// The half-open range of inputs the item covers, `None` when it names none below `input_count`.
-    fn key(&self, item: &ExtractionResult) -> Option<(usize, usize)> {
-        let indices = || {
-            item.results
-                .iter()
-                .filter_map(|result| {
-                    let index = result.metadata.additional.get("source_index")?.as_u64()?;
-                    usize::try_from(index).ok()
-                })
-                .chain(item.errors.iter().map(|error| error.index))
-                .filter(|index| *index < self.input_count)
+    fn source_index(result: &ExtractedDocument) -> Option<usize> {
+        let index = result.metadata.additional.get("source_index")?.as_u64()?;
+        usize::try_from(index).ok()
+    }
+
+    /// Move the documents and errors of discovered URLs out of `item` into their own item.
+    fn split_discovered(&self, item: &mut ExtractionResult) -> Option<ExtractionResult> {
+        let is_discovered =
+            |result: &ExtractedDocument| Self::source_index(result).is_some_and(|index| index >= self.input_count);
+        let (discovered_results, results) = std::mem::take(&mut item.results)
+            .into_iter()
+            .partition::<Vec<_>, _>(|result| is_discovered(result));
+        item.results = results;
+        let (discovered_errors, errors) = std::mem::take(&mut item.errors)
+            .into_iter()
+            .partition::<Vec<_>, _>(|error| error.index >= self.input_count);
+        item.errors = errors;
+        if discovered_results.is_empty() && discovered_errors.is_empty() {
+            return None;
+        }
+        item.summary.results = item.results.len();
+        item.summary.errors = item.errors.len();
+        let mut discovered = ExtractionResult {
+            results: discovered_results,
+            errors: discovered_errors,
+            ..Default::default()
         };
-        Some((indices().min()?, indices().max()? + 1))
+        discovered.summary.results = discovered.results.len();
+        discovered.summary.errors = discovered.errors.len();
+        Some(discovered)
+    }
+
+    /// The sorted original inputs the item covers.
+    fn covered_inputs(&self, item: &ExtractionResult) -> Vec<usize> {
+        let mut indices: Vec<usize> = item
+            .results
+            .iter()
+            .filter_map(Self::source_index)
+            .chain(item.errors.iter().map(|error| error.index))
+            .filter(|index| *index < self.input_count)
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
+    fn release(&mut self, indices: Vec<usize>, item: ExtractionResult, ready: &mut Vec<ExtractionResult>) {
+        for index in indices {
+            self.covered[index] = true;
+        }
+        ready.push(item);
     }
 
     /// Accept one finished item and return the items now releasable, in input order.
-    fn push(&mut self, item: ExtractionResult) -> Vec<ExtractionResult> {
-        match self.key(&item) {
-            Some((start, end)) if start >= self.next && !self.held.contains_key(&start) => {
-                self.held.insert(start, (end, item));
+    fn push(&mut self, mut item: ExtractionResult) -> Vec<ExtractionResult> {
+        if let Some(discovered) = self.split_discovered(&mut item) {
+            self.discovered.push(discovered);
+        }
+        let indices = self.covered_inputs(&item);
+        match indices.first() {
+            Some(&start) if !self.covered[start] && !self.held.contains_key(&start) => {
+                self.held.insert(start, (indices, item));
             }
             _ => self.unkeyed.push(item),
         }
         let mut ready = Vec::new();
-        while let Some((end, item)) = self.held.remove(&self.next) {
-            ready.push(item);
-            self.next = end;
+        loop {
+            while self.next < self.input_count && self.covered[self.next] {
+                self.next += 1;
+            }
+            if let Some((indices, item)) = self.held.remove(&self.next) {
+                self.release(indices, item, &mut ready);
+            } else if self.held.len() > MAX_HELD_ITEMS {
+                // The lowest uncovered input produced nothing: stop waiting for it.
+                let Some((start, (indices, item))) = self.held.pop_first() else {
+                    break;
+                };
+                self.next = self.next.max(start);
+                self.release(indices, item, &mut ready);
+            } else {
+                break;
+            }
         }
         ready
     }
 
-    /// Everything still held once the batch ended, in input order.
+    /// Everything still held once the batch ended: original inputs in order, then discovered URLs.
     fn finish(mut self) -> Vec<ExtractionResult> {
         let mut rest: Vec<_> = std::mem::take(&mut self.held)
             .into_values()
             .map(|(_, item)| item)
             .collect();
         rest.append(&mut self.unkeyed);
+        rest.append(&mut self.discovered);
         rest
     }
 }
@@ -315,17 +397,18 @@ pub(super) fn write_json_envelope<W: Write>(
             released: std::collections::VecDeque::new(),
             documents: std::collections::VecDeque::new(),
             errors: Vec::new(),
-            destinations: std::collections::HashSet::new(),
+            content_files: ContentFiles::new(true),
             failure: None,
+            driver_failure: None,
             order_finished: false,
         }),
     };
     let mut out = std::io::BufWriter::new(out);
     let written = serde_json::to_writer_pretty(&mut out, &live);
     let LiveState {
-        stream,
         errors,
         failure,
+        mut content_files,
         ..
     } = live.state.into_inner();
     // A failure inside the stream outranks the serializer error it provoked. The envelope was
@@ -341,9 +424,9 @@ pub(super) fn write_json_envelope<W: Write>(
     writeln!(out).context("Failed to write batch extraction results to stdout")?;
     out.flush()
         .context("Failed to write batch extraction results to stdout")?;
-    if let Some(stream) = stream {
-        stream.finish()?;
-    }
+    // The driver was joined when the stream ended; only now is every destination known to be
+    // writable, so the staged content files are moved into place.
+    content_files.commit()?;
     // Dropped before the diagnostics so a closed stdout cannot hide the extraction errors.
     drop(out);
     let mut diagnostics = std::io::stderr().lock();
@@ -360,8 +443,10 @@ struct LiveState {
     /// Documents of the current item, not yet serialised.
     documents: std::collections::VecDeque<ExtractedDocument>,
     errors: Vec<ExtractionErrorItem>,
-    destinations: std::collections::HashSet<PathBuf>,
+    content_files: ContentFiles,
     failure: Option<anyhow::Error>,
+    /// The driver's own failure, kept apart so the results it did deliver are still released.
+    driver_failure: Option<anyhow::Error>,
     order_finished: bool,
 }
 
@@ -385,6 +470,11 @@ impl LiveEnvelope<'_> {
             match state.stream.as_ref().and_then(BatchStream::next_item) {
                 Some(item) => state.released.extend(state.order.push(item)),
                 None => {
+                    // The channel closed: join the driver now so its own failure (cancellation,
+                    // validation) is reported, not the timing gap that failure leaves behind.
+                    if let Some(stream) = state.stream.take() {
+                        state.driver_failure = stream.finish().err();
+                    }
                     state.order_finished = true;
                     let order = std::mem::replace(&mut state.order, InputOrder::new(0));
                     state.released.extend(order.finish());
@@ -398,8 +488,7 @@ impl LiveEnvelope<'_> {
             timings.record(&item)?;
         }
         if let Some(dir) = self.content_output_dir {
-            let LiveState { destinations, .. } = state;
-            write_batch_documents_tracked(self.uris, &item.results, self.config, dir, destinations)?;
+            state.content_files.write(self.uris, &item.results, self.config, dir)?;
         }
         state.errors.extend(item.errors);
         state.documents.extend(item.results);
@@ -444,12 +533,19 @@ impl Serialize for LiveEnvelope<'_> {
         envelope.serialize_field("results", &LiveResults(self))?;
         let mut state = self.state.borrow_mut();
         envelope.serialize_field("total_ms", &(self.total_t0.elapsed().as_secs_f64() * 1000.0))?;
-        let per_file_ms = match state.timings.take().map(TimingRecorder::finish) {
-            _ if state.failure.is_some() => Vec::new(),
-            Some(Ok(timings)) => timings,
-            Some(Err(error)) => {
-                state.failure = Some(error);
-                Vec::new()
+        if state.failure.is_none() {
+            state.failure = state.driver_failure.take();
+        }
+        // On failure the timings measured so far stay aligned with the inputs (`null` for the
+        // rest) instead of being dropped, so the envelope keeps its one-entry-per-input shape.
+        let per_file_ms = match state.timings.take() {
+            Some(timings) => {
+                if state.failure.is_none()
+                    && let Err(error) = timings.check()
+                {
+                    state.failure = Some(error);
+                }
+                timings.into_partial()
             }
             None => Vec::new(),
         };
@@ -693,5 +789,148 @@ mod tests {
                 .unwrap()
                 .contains("name collision")
         );
+        // Partial timings stay aligned with the inputs rather than being dropped.
+        assert_eq!(envelope["per_file_ms"].as_array().unwrap().len(), BATCH);
+        // Nothing was committed: the collision was found after earlier documents were staged.
+        let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().collect();
+        assert!(left.is_empty(), "content files leaked after a failed batch: {left:?}");
+    }
+
+    #[test]
+    fn a_successful_envelope_commits_every_staged_content_file() {
+        let dir = tempdir().unwrap();
+        let out = tempdir().unwrap();
+        let (uris, inputs) = text_inputs(dir.path(), 3);
+
+        let mut written = Vec::new();
+        write_json_envelope(
+            &mut written,
+            &uris,
+            inputs,
+            &ExtractionConfig::default(),
+            Some(out.path()),
+        )
+        .unwrap();
+
+        let mut names: Vec<_> = std::fs::read_dir(out.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["doc00.md", "doc01.md", "doc02.md"]);
+    }
+
+    #[test]
+    fn a_driver_failure_is_reported_instead_of_a_timing_gap() {
+        let dir = tempdir().unwrap();
+        let (uris, inputs) = text_inputs(dir.path(), 3);
+        let token = xberg::cancellation::CancellationToken::new();
+        token.cancel();
+        #[allow(deprecated)]
+        let config = ExtractionConfig {
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+
+        let mut written = Vec::new();
+        let error = write_json_envelope(&mut written, &uris, inputs, &config, None).unwrap_err();
+
+        let message = format!("{error:#}");
+        assert!(!message.contains("omitted timing"), "{message}");
+        let envelope: serde_json::Value = serde_json::from_slice(&written).expect("stdout must stay valid JSON");
+        let errors = envelope["errors"].as_array().unwrap();
+        let failure = errors.last().unwrap();
+        assert_eq!(failure["error_type"], "batch_failed");
+        assert!(
+            !failure["message"].as_str().unwrap().contains("omitted timing"),
+            "{failure}"
+        );
+        assert_eq!(envelope["per_file_ms"], serde_json::json!([null, null, null]));
+    }
+
+    fn doc_item(indices: &[usize]) -> ExtractionResult {
+        ExtractionResult {
+            results: indices
+                .iter()
+                .map(|index| {
+                    let mut document = ExtractedDocument::default();
+                    document
+                        .metadata
+                        .additional
+                        .insert("source_index".into(), (*index).into());
+                    document
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn released_indices(items: &[ExtractionResult]) -> Vec<Vec<u64>> {
+        items
+            .iter()
+            .map(|item| {
+                item.results
+                    .iter()
+                    .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn discovered_documents_are_released_after_every_original_input() {
+        // 17 inputs: the first recursive window holds inputs 0..16 and a document discovered
+        // from them (numbered 17); input 16 arrives in the second window.
+        let mut order = InputOrder::new(17);
+        let first = order.push(doc_item(&(0..16).chain([17]).collect::<Vec<_>>()));
+        assert_eq!(released_indices(&first), vec![(0..16).collect::<Vec<u64>>()]);
+        let second = order.push(doc_item(&[16]));
+        assert_eq!(released_indices(&second), vec![vec![16]]);
+        assert_eq!(released_indices(&order.finish()), vec![vec![17]]);
+    }
+
+    #[test]
+    fn discovered_errors_are_deferred_with_the_discovered_documents() {
+        let mut order = InputOrder::new(2);
+        let mut item = doc_item(&[0]);
+        item.errors.push(ExtractionErrorItem {
+            index: 2,
+            code: 0,
+            error_type: "x".into(),
+            source: "s".into(),
+            message: "m".into(),
+        });
+        let released = order.push(item);
+        assert_eq!(released.len(), 1);
+        assert!(released[0].errors.is_empty());
+        order.push(doc_item(&[1]));
+        let rest = order.finish();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].errors.len(), 1);
+    }
+
+    #[test]
+    fn sparse_index_ranges_do_not_skip_uncovered_inputs() {
+        let mut order = InputOrder::new(8);
+        assert_eq!(released_indices(&order.push(doc_item(&[0, 5]))), vec![vec![0, 5]]);
+        // Inputs 1..4 were not covered by the item above and must still release as they arrive.
+        for index in 1..5 {
+            assert_eq!(
+                released_indices(&order.push(doc_item(&[index]))),
+                vec![vec![index as u64]]
+            );
+        }
+        assert!(order.held.is_empty() && order.unkeyed.is_empty());
+    }
+
+    #[test]
+    fn an_input_with_no_item_does_not_hold_every_later_result() {
+        let mut order = InputOrder::new(1000);
+        let mut released = 0;
+        for index in 1..500 {
+            released += order.push(doc_item(&[index])).len();
+        }
+        assert!(order.held.len() <= MAX_HELD_ITEMS, "held {}", order.held.len());
+        assert!(released > 400, "released only {released}");
     }
 }
