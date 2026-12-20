@@ -6750,6 +6750,9 @@ pub(crate) struct PageOcrHints {
     /// `true` is authoritative; `false` means the detached caller has no positive scan signal,
     /// so a content-backed whole-document route still performs its normal per-page detection.
     pub(crate) known_full_page_scan: bool,
+    /// The inputs are one standalone picture read through the image extractor, not a PDF page.
+    /// Lets that route defer a suspected-noise local read to an explicitly configured VLM stage.
+    pub(crate) standalone_image: bool,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) detached_recognition_recovery: Option<super::orientation_retry::RecognitionRecovery>,
     /// One-indexed document page numbers selected by automatic fabricated-map routing.
@@ -9351,7 +9354,11 @@ async fn run_ocr_pipeline_stages(
             stage_ocr.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
         }
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
-        stage_ocr.vlm_config = stage.vlm_config.clone();
+        stage_ocr.vlm_config = if stage.backend.eq_ignore_ascii_case("vlm") {
+            stage.vlm_config.clone().or_else(|| ocr_config.vlm_config.clone())
+        } else {
+            stage.vlm_config.clone()
+        };
         stage_ocr.backend_options = stage.backend_options.clone();
         default_vlm_output_format(&mut stage_ocr, &stage.backend, config);
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
@@ -9503,7 +9510,36 @@ async fn run_ocr_pipeline_stages(
                 {
                     return Err(sparse_glyph_read::declined());
                 }
-                if score >= pipeline.quality_thresholds.pipeline_min_quality || (skip_automatic_paddle && !sparse_trial)
+                // A standalone picture whose local read is itself suspected recognition noise (low
+                // calibrated confidence or fragmented output) must not satisfy an OnLowQuality gate on
+                // the blended text score alone: that score still rewards long-looking garbage tokens, so
+                // a degraded photo would skip the explicitly configured VLM fallback it asked for.
+                // Defer this read to the later VLM stage instead of accepting it early. Scoped to the
+                // standalone-image route (PDF pages keep their calibrated stage selection) and to
+                // pipelines that actually carry a later VLM stage.
+                let later_vlm_stage = available_stages
+                    .iter()
+                    .skip(stage_position + 1)
+                    .any(|later| crate::plugins::registry::ocr_backend_answers_in_markdown(&later.backend));
+                let noisy_standalone_read = inputs
+                    .page_ocr_hints
+                    .as_ref()
+                    .is_some_and(|hints| hints.standalone_image)
+                    && later_vlm_stage
+                    && !crate::plugins::registry::ocr_backend_answers_in_markdown(&stage.backend)
+                    && stage_recognition_noise_verdicts
+                        .iter()
+                        .any(|verdict| !verdict.discarded && (verdict.low_confidence || verdict.fragmented_noise));
+                if noisy_standalone_read {
+                    tracing::debug!(
+                        backend = %stage.backend,
+                        score,
+                        threshold = pipeline.quality_thresholds.pipeline_min_quality,
+                        "Pipeline: deferring a suspected-noise standalone image read to the later VLM stage"
+                    );
+                }
+                if (score >= pipeline.quality_thresholds.pipeline_min_quality && !noisy_standalone_read)
+                    || (skip_automatic_paddle && !sparse_trial)
                 {
                     let (text, stage_page_texts, stage_doc) = with_run_layers_first(
                         run_layers,

@@ -276,7 +276,11 @@ fn stage_backend_config(parent: &OcrConfig, stage: &OcrPipelineStage) -> OcrConf
     if stage.paddle_ocr_settings.is_some() {
         config.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
     }
-    config.vlm_config = stage.vlm_config.clone();
+    config.vlm_config = if stage.backend.eq_ignore_ascii_case("vlm") {
+        stage.vlm_config.clone().or_else(|| parent.vlm_config.clone())
+    } else {
+        stage.vlm_config.clone()
+    };
     config.backend_options = stage.backend_options.clone();
     config.pipeline = None;
     config
