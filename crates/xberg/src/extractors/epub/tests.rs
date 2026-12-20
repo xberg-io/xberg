@@ -72,6 +72,74 @@ async fn should_not_cache_markdown_before_spine_image_ocr_runs() {
     assert_eq!(doc.images.len(), 1);
 }
 
+#[tokio::test]
+async fn should_not_read_image_bytes_nobody_asked_for() {
+    let extract = |config: ExtractionConfig| async move {
+        EpubExtractor::new()
+            .extract_content(&epub_with_inline_image(), "application/epub+zip", &config)
+            .await
+            .expect("EPUB extraction must succeed")
+    };
+
+    let unasked = extract(ExtractionConfig::default()).await;
+    assert_eq!(unasked.images.len(), 1, "the image is still recorded");
+    assert!(
+        unasked.images[0].data.is_empty(),
+        "its member is not inflated into memory"
+    );
+
+    let asked = extract(ExtractionConfig {
+        images: Some(crate::core::config::ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(&asked.images[0].data[..], b"\x89PNG");
+}
+
+/// The join the extractor wrote before the fragments were streamed into one buffer.
+fn joined_then_trimmed(fragments: &[String]) -> String {
+    fragments
+        .join("\n\n")
+        .lines()
+        .map(|line| line.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn should_join_fragments_like_the_two_pass_join() {
+    let fragments = |parts: &[&str]| parts.iter().map(|part| (*part).to_string()).collect::<Vec<_>>();
+    for case in [
+        fragments(&["one  \ntwo\t", "three   ", "", "four \u{a0}\r\nfive\r"]),
+        fragments(&["", "", "only"]),
+        fragments(&["trailing blank   \n   \n", "next"]),
+        fragments(&["a\u{2003}", "\u{2003}b", "c \r d"]),
+        fragments(&[]),
+        fragments(&["  "]),
+    ] {
+        let expected = joined_then_trimmed(&case);
+        let joined = join_fragments_trimming_line_ends(case.clone());
+        assert_eq!(joined.trim_end(), expected.trim_end(), "fragments {case:?}");
+        assert!(joined.lines().all(|line| line == line.trim_end()), "fragments {case:?}");
+    }
+}
+
+#[test]
+fn should_trim_trailing_newlines_in_place() {
+    let text = String::from("chapter\r\n\n");
+    let pointer = text.as_ptr();
+    let trimmed = trim_trailing_newlines(text);
+    assert_eq!(trimmed, "chapter");
+    assert_eq!(
+        trimmed.as_ptr(),
+        pointer,
+        "the chapter text is cut where it is, not copied"
+    );
+}
+
 #[test]
 fn test_epub_extractor_supported_mime_types() {
     let extractor = EpubExtractor::new();

@@ -357,7 +357,7 @@ impl DocumentStructureBuilder {
 
     /// Push a raw `NodeContent` with full control over content layer and annotations.
     /// Nests under current section unless the content type is a root-level type.
-    #[cfg(any(feature = "office", test))]
+    #[cfg(test)]
     pub(crate) fn push_raw(
         &mut self,
         content: NodeContent,
@@ -489,8 +489,7 @@ fn cells_to_grid(cells: &[Vec<String>], first_row_is_header: bool) -> TableGrid 
 }
 
 /// Check if a content type should always be root-level (not nested under sections).
-#[cfg(any(feature = "office", feature = "email"))]
-#[cfg(any(feature = "office", test))]
+#[cfg(test)]
 fn is_always_root(content: &NodeContent) -> bool {
     matches!(content, NodeContent::PageBreak)
 }
