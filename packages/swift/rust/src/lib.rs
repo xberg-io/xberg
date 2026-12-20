@@ -13564,7 +13564,7 @@ impl ExtractedDocument {
             .map(|w| ExtractionMethod::from(w).to_string())
     }
     pub fn tables(&self) -> Vec<Table> {
-        self.0.tables.iter().map(|elem| Table(elem.clone())).collect()
+        self.0.tables.iter().map(|elem| Table((**elem).clone())).collect()
     }
     pub fn counts(&self) -> DocumentCounts {
         DocumentCounts(self.0.counts.clone())

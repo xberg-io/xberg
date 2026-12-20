@@ -28692,7 +28692,7 @@ impl TryFrom<JsExtractedDocument> for xberg::ExtractedDocument {
             }
             __result.extraction_method = val.extraction_method.map(Into::into);
             if let Some(__v) = val.tables {
-                __result.tables = __v.into_iter().map(Into::into).collect();
+                __result.tables = __v.into_iter().map(|v| std::sync::Arc::new(v.into())).collect();
             }
             if let Some(__v) = val.counts {
                 __result.counts = __v.into();
@@ -28779,7 +28779,7 @@ impl From<xberg::ExtractedDocument> for JsExtractedDocument {
             mime_type: Some(val.mime_type.to_string()),
             metadata: Some(val.metadata.into()),
             extraction_method: val.extraction_method.map(Into::into),
-            tables: Some(val.tables.into_iter().map(Into::into).collect()),
+            tables: Some(val.tables.into_iter().map(|v| (*v).clone().into()).collect()),
             counts: Some(val.counts.into()),
             detected_languages: val.detected_languages.map(|v| v.into_iter().collect()),
             detected_language_confidences: val

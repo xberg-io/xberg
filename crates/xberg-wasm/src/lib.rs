@@ -57622,7 +57622,7 @@ impl From<WasmAlefExtractedDocumentData> for xberg::ExtractedDocument {
         __result.mime_type = val.mime_type.into();
         __result.metadata = val.metadata.into();
         __result.extraction_method = val.extraction_method.map(Into::into);
-        __result.tables = val.tables.into_iter().map(Into::into).collect();
+        __result.tables = val.tables.into_iter().map(|v| std::sync::Arc::new(v.into())).collect();
         __result.counts = val.counts.into();
         __result.detected_languages = val.detected_languages.map(|v| v.into_iter().collect());
         __result.detected_language_confidences = val
@@ -57685,7 +57685,7 @@ impl From<xberg::ExtractedDocument> for WasmAlefExtractedDocumentData {
             mime_type: val.mime_type.to_string(),
             metadata: val.metadata.into(),
             extraction_method: val.extraction_method.map(Into::into),
-            tables: val.tables.into_iter().map(Into::into).collect(),
+            tables: val.tables.into_iter().map(|v| (*v).clone().into()).collect(),
             counts: val.counts.into(),
             detected_languages: val.detected_languages.map(|v| v.into_iter().collect()),
             detected_language_confidences: val
