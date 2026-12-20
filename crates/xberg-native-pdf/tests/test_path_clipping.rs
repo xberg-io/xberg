@@ -341,3 +341,28 @@ fn a_rotated_rectangle_with_an_area_still_clips() {
     let bbox = paths[0].bbox;
     assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (-50.0, 0.0, 50.0, 100.0));
 }
+
+#[test]
+fn flat_rectangle_clips_in_every_position_hide_no_path() {
+    // Painted before the flat rectangle, repeated, and followed by a path that a real clip cuts.
+    for (content, expected) in [
+        (
+            &b"0 0 200 100 re f 0 0 100 0 re W n 0 0 200 40 re f\n"[..],
+            vec![100.0, 40.0],
+        ),
+        (
+            &b"0 0 100 0 re W n 0 0 0 100 re W* n 0 0 200 100 re f\n"[..],
+            vec![100.0],
+        ),
+        (&b"0 0 100 0 re W n 0 0 50 50 re W n 0 0 200 100 re f\n"[..], vec![50.0]),
+    ] {
+        let paths = paths_of(content);
+        assert_eq!(heights(&paths), expected, "`{}`", String::from_utf8_lossy(content));
+    }
+}
+
+#[test]
+fn a_flat_rectangle_clip_inside_a_form_hides_no_path() {
+    let paths = paths_with_form("/Fm Do 0 0 200 50 re f", "0 0 100 0 re W n 0 0 200 100 re f");
+    assert_eq!(heights(&paths), [100.0, 50.0]);
+}
