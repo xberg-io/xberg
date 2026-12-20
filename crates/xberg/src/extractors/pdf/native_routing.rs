@@ -76,8 +76,9 @@ pub(super) struct MarkdownLayoutInputs<'a> {
     pub(super) detections: &'a mut Option<Vec<crate::layout::DetectionResult>>,
     pub(super) acceleration_override: &'a mut Option<crate::core::config::acceleration::AccelerationConfig>,
     pub(super) rendered_pages: &'a mut Vec<bool>,
-    /// A page raster omitted an image that exceeded the image budget, so OCR must render its own.
-    pub(super) degraded_rasters: bool,
+    /// Positions of the pages whose raster omitted an image that exceeded the image budget: OCR
+    /// renders its own, and no native reader crops them.
+    pub(super) degraded_pages: &'a [usize],
     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
     pub(super) native_only: &'a mut Option<NativeOnlyLayoutInputs>,
 }
@@ -488,7 +489,7 @@ pub(super) fn withhold_unreusable_layout(
     // The markdown rasters ignore the `images` block (#4300); OCR renders at the DPI it asks for. ~keep
     if config.images.is_some()
         || rasters_pruned
-        || layout.degraded_rasters
+        || !layout.degraded_pages.is_empty()
         || !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations)
     {
         // The held rasters keep the provider that their layout run ended on; OCR reuses neither. ~keep
@@ -501,8 +502,12 @@ pub(super) fn withhold_unreusable_layout(
         {
             // Keep the rasters only when this run configures a native reader of them.
             if native_layout_readers_configured(config) {
-                *layout.native_only =
-                    usable_native_layout_inputs(native_inputs, markdown_layout_hints, &markdown_page_rotations);
+                *layout.native_only = usable_native_layout_inputs(
+                    native_inputs,
+                    markdown_layout_hints,
+                    &markdown_page_rotations,
+                    layout.degraded_pages,
+                );
             }
         }
         #[cfg(not(any(feature = "formula-recognition", feature = "liter-llm")))]
@@ -523,16 +528,21 @@ pub(super) fn usable_native_layout_inputs(
     (mut images, mut detections, acceleration): NativeOnlyLayoutInputs,
     mut hints: Option<&mut [Vec<LayoutHint>]>,
     page_rotations: &[u32],
+    degraded_pages: &[usize],
 ) -> Option<NativeOnlyLayoutInputs> {
+    let usable = |page_index: usize, rotation: u32| {
+        markdown_layout_page_usable_for_native(rotation) && !degraded_pages.contains(&page_index)
+    };
     if !page_rotations
         .iter()
-        .any(|&rotation| markdown_layout_page_usable_for_native(rotation))
+        .enumerate()
+        .any(|(page_index, &rotation)| usable(page_index, rotation))
     {
         return None;
     }
     let mut withheld_pages = 0usize;
     for (page_index, &rotation) in page_rotations.iter().enumerate() {
-        if markdown_layout_page_usable_for_native(rotation) {
+        if usable(page_index, rotation) {
             continue;
         }
         withheld_pages += 1;
@@ -557,7 +567,7 @@ pub(super) fn usable_native_layout_inputs(
         tracing::debug!(
             withheld_pages,
             pages = page_rotations.len(),
-            "rotated pages withheld from layout formula recognition and region VLM"
+            "rotated and image-omitted pages withheld from layout formula recognition and region VLM"
         );
     }
     Some((images, detections, acceleration))

@@ -101,9 +101,9 @@ pub(super) struct LayoutRunOutput {
     pub gate_decisions: Option<Vec<PageGateDecision>>,
     pub raster_dpis: crate::pdf::render::OcrRasterDpis,
     pub rendered_pages: Vec<bool>,
-    /// A page raster was rendered without an image that exceeded the image budget: layout may read
-    /// it, but OCR must not take it as its input.
-    pub degraded_rasters: bool,
+    /// Positions of the pages whose raster was rendered without an image that exceeded the image
+    /// budget: layout geometry may use them, but OCR and the readers of raster crops must not.
+    pub degraded_pages: Vec<usize>,
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -495,7 +495,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
         gate_decisions: None,
         raster_dpis: Default::default(),
         rendered_pages,
-        degraded_rasters: false,
+        degraded_pages: Vec::new(),
     }
 }
 
@@ -529,7 +529,7 @@ fn test_selected_page_layout(
         gate_decisions: Some(explicit_page_decisions(selection, 1)),
         raster_dpis: Default::default(),
         rendered_pages: vec![true],
-        degraded_rasters: false,
+        degraded_pages: Vec::new(),
     };
     (
         LayoutAttempt {
@@ -776,6 +776,8 @@ struct ChunkedLayout {
     detections: Vec<crate::layout::DetectionResult>,
     render_failures: Vec<String>,
     degraded_renders: Vec<String>,
+    /// Positions of the pages in `degraded_renders`, in raster order.
+    degraded_pages: Vec<usize>,
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     rendered_pages: Vec<bool>,
     prune_unread_rasters: bool,
@@ -837,12 +839,16 @@ impl ChunkedLayout {
             detections: Vec::with_capacity(page_count),
             render_failures: Vec::new(),
             degraded_renders: Vec::new(),
+            degraded_pages: Vec::new(),
             raster_dpis: crate::pdf::render::OcrRasterDpis::new(),
             rendered_pages: Vec::with_capacity(page_count),
         }
     }
 
     fn record_render(&mut self, page: &RenderedLayoutPage) {
+        if page.degraded_render.is_some() {
+            self.degraded_pages.push(self.rendered_pages.len());
+        }
         self.rendered_pages.push(page.image.is_some());
         self.raster_dpis
             .extend(page.raster_dpi.map(|dpi| (page.page_index, dpi)));
@@ -1616,7 +1622,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions: None,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
-                degraded_rasters: false,
+                degraded_pages: Vec::new(),
             },
             None,
         ));
@@ -1638,7 +1644,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
-                degraded_rasters: false,
+                degraded_pages: Vec::new(),
             },
             None,
         ));
@@ -1678,11 +1684,11 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         detections,
         render_failures,
         degraded_renders,
+        degraded_pages,
         raster_dpis,
         rendered_pages,
         ..
     } = chunked?;
-    let degraded_rasters = !degraded_renders.is_empty();
 
     let render_warning = combine_layout_warnings(
         (!render_failures.is_empty()).then(|| page_render_failure_warning(&render_failures)),
@@ -1695,7 +1701,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
             gate_decisions,
             raster_dpis,
             rendered_pages,
-            degraded_rasters,
+            degraded_pages,
         },
         render_warning,
     ))
@@ -1731,7 +1737,7 @@ type LayoutForMarkdownOptional = (
     Option<AccelerationConfig>,
     Vec<crate::types::ProcessingWarning>,
     Vec<bool>,
-    bool,
+    Vec<usize>,
 );
 
 /// The warning for a document extracted without its failed layout pass, which also keeps that
@@ -1764,13 +1770,46 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> LayoutForMarkdownOptional {
     if !config.use_layout_for_markdown {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let Some(layout_config) = config.resolved_layout_config() else {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     };
     if config.ocr_mode.forces_all() {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
@@ -1799,7 +1838,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                         gate_decisions,
                         raster_dpis,
                         rendered_pages,
-                        degraded_rasters,
+                        degraded_pages,
                     },
                 acceleration_override,
                 warning,
@@ -1823,7 +1862,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 acceleration_override,
                 glyph_drop_warnings,
                 rendered_pages,
-                degraded_rasters,
+                degraded_pages,
             )
         }
         Ok((
@@ -1852,7 +1891,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 glyph_drop_warnings,
                 Vec::new(),
-                false,
+                Vec::new(),
             )
         }
         Err(error) => {
@@ -1871,7 +1910,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 Vec::new(),
                 Vec::new(),
-                false,
+                Vec::new(),
             )
         }
     }
@@ -2550,6 +2589,19 @@ mod tests {
 
         assert_eq!(layout.raster_stats.retained_bytes, layout.raster_stats.rendered_bytes);
         assert_eq!(layout.raster_stats.pruned_pages, 0);
+    }
+
+    #[test]
+    fn degraded_pages_are_recorded_by_raster_position() {
+        let mut layout = super::ChunkedLayout::with_capacity(3, false);
+        for (position, degraded) in [(0, false), (1, true), (2, false)] {
+            let mut page = rendered_page(position + 5, 20, 100.0);
+            page.degraded_render = degraded.then(|| "omitted".to_string());
+            layout.record_render(&page);
+        }
+
+        assert_eq!(layout.degraded_pages, vec![1]);
+        assert_eq!(layout.degraded_renders, vec!["omitted".to_string()]);
     }
 
     #[test]

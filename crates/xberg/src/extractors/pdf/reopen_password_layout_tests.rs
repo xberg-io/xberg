@@ -69,7 +69,7 @@ fn the_layout_reuse_gate_reads_the_rotations_of_a_user_password_pdf_with_the_con
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
-                degraded_rasters: false,
+                degraded_pages: &[],
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
