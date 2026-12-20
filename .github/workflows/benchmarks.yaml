@@ -959,9 +959,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.EasyOCR
-          key: docling-easyocr-en-ko-ja-v2-${{ runner.os }}-${{ runner.arch }}
+          key: docling-easyocr-en-latin-ko-ja-ch_sim-v3-${{ runner.os }}-${{ runner.arch }}
 
-      - name: Prefetch EasyOCR language models (en, latin, ko, ja)
+      - name: Prefetch EasyOCR language models (en, latin, ko, ja, ch_sim)
         if: steps.easyocr-cache.outputs.cache-hit != 'true'
         env:
           UV_NO_SYNC: "1"
@@ -969,14 +969,22 @@ jobs:
           set -euo pipefail
           # docling_extract.py pins EasyOCR (Docling's own default is auto-selection, which varies by
           # host) and maps `eng` to ["en"]
-          # (english_g2) and leaves unmapped languages such as `deu` on Docling's default
-          # ["fr", "de", "es", "en"] (latin_g2); the image cohort forwards Korean/Japanese.
+          # (english_g2), `kor`/`jpn_vert` to Korean/Japanese, `chi_sim`/`chi_sim+eng` to
+          # Simplified Chinese (zh_sim_g2; omnidocbench-ocr-v1), and leaves unmapped languages
+          # such as `deu` on Docling's default ["fr", "de", "es", "en"] (latin_g2).
           # Prefetch each recognition model (plus the shared detection model) into ~/.EasyOCR
           # to keep the download out of the timed run.
           uv run --no-sync python - <<'PY'
           import easyocr
 
-          for langs in (["en"], ["fr", "de", "es", "en"], ["en", "ko"], ["ja", "en"]):
+          for langs in (
+              ["en"],
+              ["fr", "de", "es", "en"],
+              ["en", "ko"],
+              ["ja", "en"],
+              ["ch_sim"],
+              ["ch_sim", "en"],
+          ):
               easyocr.Reader(langs, gpu=False, verbose=False)
           PY
 
@@ -1852,11 +1860,13 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
       # lit downloads tessdata for a language on first use; fetch every language the OCR cohorts
-      # declare before the timed run, so no download is measured as extraction time. ~keep
+      # declare (ocr-pdf-fast-b4 deu, ocr-images-fast eng/jpn_vert, omnidocbench-ocr-v1
+      # chi_sim/chi_sim+eng) before the timed run, so no download is measured as extraction
+      # time. ~keep
       - name: Pre-warm liteparse OCR languages
         run: |
           set -euo pipefail
-          for language in eng deu jpn_vert; do
+          for language in eng deu jpn_vert chi_sim chi_sim+eng; do
             lit parse test_documents/pdf/non_searchable.pdf --format text --ocr-backend tesseract \
               --ocr-language "$language" --quiet > /dev/null
           done

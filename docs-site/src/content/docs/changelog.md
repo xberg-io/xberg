@@ -210,6 +210,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **json:** JSON, JSONL, YAML and TOML extraction moves the flattened fields, parser metadata and the GeoJSON summary into `metadata.additional` instead of copying them; output is unchanged (#3866).
 - **chunking:** chunking a formatted rendering no longer locates the pages in the plain text it never reads; chunks and page numbers are unchanged. (#3880)
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
+- **chunking:** page-boundary recomputation matches a page's trimmed paragraphs directly instead of building a normalised copy of every page, and reuses the first-line position already found in the search window; boundaries are unchanged. (#3880)
 - **chunking:** with tokenizer sizing, `token_count` is taken from the size the splitter already measured for each chunk instead of tokenizing every chunk a second time; chunks and counts are unchanged (#3879).
 - **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
 - **pdf:** `XBERG_PDF_FONT_CACHE_ENTRIES` sets the entry cap of the process-wide parsed-font cache (default 1024, `0` disables), applied once when the first PDF is opened; `set_global_font_cache_capacity` was previously not reachable from xberg (#3855).
@@ -297,6 +298,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **docx:** Djot output keeps the italic of a bold-italic run in a paragraph with overlapping formatting, writing `*_text_*` instead of losing the emphasis; Markdown and HTML output is unchanged (#4712).
 - **pdf:** paragraph text is built line by line and lines are joined from the last and first word, so hyphen welds, CJK joins, line-break spaces and raised note-number gaps no longer depend on which paragraph holds a line, and moving a paragraph break leaves the words unchanged (#4666).
 - **pdf:** a middle-dot ellipsis (`· · ·`) in a subscripted formula row such as `a21 a22 · · · a2n` stays in its paragraph instead of splitting into a middle-dot list item, keeping all dots in plain and Markdown output (#4676).
 - **pdf:** long repeated running headers and footers are classified on every page as header and footer nodes and keep their furniture layer when the page furniture budget would otherwise clear it, so default output no longer repeats them in the body; shorter lines keep their existing deletion rule and `include_headers`/`include_footers` still select whether retained furniture is rendered (#4674).
