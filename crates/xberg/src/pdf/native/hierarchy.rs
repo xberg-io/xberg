@@ -63,6 +63,9 @@ const INLINE_SCRIPT_MIN_FONT_RATIO: f32 = 0.5;
 const INLINE_SCRIPT_MAX_FONT_RATIO: f32 = 0.8;
 const INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM: f32 = 0.08;
 const INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.35;
+/// Turned-table cells keep their scripts as inline markup, so a script can sit as far as half an
+/// em off the base line (NIST SP 811's `m²` superscript sits 0.45 em up).
+const TABLE_SCRIPT_MAX_BASELINE_SHIFT_EM: f32 = 0.55;
 const INLINE_SCRIPT_MAX_SUFFIX_GAP_EM: f32 = 0.12;
 const INLINE_SCRIPT_SAME_BASELINE_TOLERANCE_EM: f32 = 0.02;
 const INLINE_SCRIPT_MAX_CHARS: usize = 4;
@@ -74,7 +77,20 @@ const INLINE_SYMBOL_ALIGNMENT_TOLERANCE_PTS: f32 = 0.5;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScriptGeometry {
     Flatten,
+    /// Flatten scripts to the base line while keeping their sub/superscript range as private table
+    /// cell sentinels for heuristic table reconstruction.
+    FlattenTableScripts,
     Preserve,
+}
+
+impl ScriptGeometry {
+    fn flattens(self) -> bool {
+        !matches!(self, Self::Preserve)
+    }
+
+    fn marks_table_scripts(self) -> bool {
+        matches!(self, Self::FlattenTableScripts)
+    }
 }
 
 /// ~keep Pagination artifacts must honor content-filter opt-ins before hierarchy extraction drops them.
@@ -815,13 +831,17 @@ fn find_inline_script_base(
     }
 
     let start = script_index.saturating_sub(INLINE_SCRIPT_LOOKBACK);
-    (start..if script_geometry == ScriptGeometry::Preserve {
+    (start..if script_geometry == ScriptGeometry::Preserve || script_geometry.marks_table_scripts() {
         spans.len().min(script_index + INLINE_SCRIPT_LOOKBACK + 1)
     } else {
         script_index
     })
         .filter(|base_index| *base_index != script_index && !attached[*base_index])
-        .filter(|base_index| *base_index < script_index || has_displaced_script_geometry(&spans[*base_index], script))
+        .filter(|base_index| {
+            *base_index < script_index
+                || has_displaced_script_geometry(&spans[*base_index], script)
+                || (script_geometry.marks_table_scripts() && table_script_is_displaced(&spans[*base_index], script))
+        })
         .filter_map(|base_index| {
             let base = &spans[base_index];
             inline_script_insertion(base, script, base_index + 1 == script_index, script_geometry).map(|insertion| {
@@ -854,7 +874,7 @@ fn inline_script_insertion(
         || !is_horizontal_ltr(base)
         || !base.text.is_ascii()
         || (!base.text.chars().any(|character| character.is_ascii_alphabetic())
-            && (script_geometry == ScriptGeometry::Flatten || !has_displaced_script_geometry(base, script)))
+            && (script_geometry.flattens() || !has_displaced_script_geometry(base, script)))
         || !has_valid_span_geometry(base)
         || !has_valid_span_geometry(script)
     {
@@ -867,8 +887,13 @@ fn inline_script_insertion(
 
     let base_right = base.bbox.x + base.bbox.width;
     let gap = script.bbox.x - base_right;
+    let max_baseline_shift = if script_geometry.marks_table_scripts() {
+        TABLE_SCRIPT_MAX_BASELINE_SHIFT_EM
+    } else {
+        INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM
+    };
     let baseline_shift = (script.bbox.y - base.bbox.y).abs();
-    if baseline_shift > base.font_size * INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM {
+    if baseline_shift > base.font_size * max_baseline_shift {
         return None;
     }
     let same_baseline_suffix = immediately_follows
@@ -876,10 +901,10 @@ fn inline_script_insertion(
         && gap <= base.font_size * INLINE_SCRIPT_MAX_SUFFIX_GAP_EM
         && baseline_shift <= base.font_size * INLINE_SCRIPT_SAME_BASELINE_TOLERANCE_EM;
     let shifted_script = baseline_shift >= base.font_size * INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM
-        && baseline_shift <= base.font_size * INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM;
+        && baseline_shift <= base.font_size * max_baseline_shift;
     let normalized_rise = script.text_rise.abs() * script.font_size / base.font_size;
     let explicit_rise = normalized_rise.is_finite()
-        && (INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM..=INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM).contains(&normalized_rise);
+        && (INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM..=max_baseline_shift).contains(&normalized_rise);
     if !same_baseline_suffix && !shifted_script && !explicit_rise {
         return None;
     }
@@ -888,7 +913,7 @@ fn inline_script_insertion(
     }
 
     let char_count = base.text.chars().count();
-    if script.bbox.x >= base_right {
+    if script.bbox.x >= base_right || base_right - script.bbox.x <= base.font_size * 0.05 {
         return Some(char_count);
     }
     character_origins(base).map(|origins| origins.partition_point(|origin| *origin < script.bbox.x))
@@ -898,13 +923,29 @@ fn has_displaced_script_geometry(
     base: &xberg_native_pdf::layout::TextSpan,
     script: &xberg_native_pdf::layout::TextSpan,
 ) -> bool {
-    if base.is_monospace || script.is_monospace || base.font_size <= 0.0 {
+    displaced_with_max_shift(base, script, INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM, false)
+}
+
+fn table_script_is_displaced(
+    base: &xberg_native_pdf::layout::TextSpan,
+    script: &xberg_native_pdf::layout::TextSpan,
+) -> bool {
+    displaced_with_max_shift(base, script, TABLE_SCRIPT_MAX_BASELINE_SHIFT_EM, true)
+}
+
+fn displaced_with_max_shift(
+    base: &xberg_native_pdf::layout::TextSpan,
+    script: &xberg_native_pdf::layout::TextSpan,
+    max_shift: f32,
+    allow_monospace: bool,
+) -> bool {
+    if (!allow_monospace && (base.is_monospace || script.is_monospace)) || base.font_size <= 0.0 {
         return false;
     }
     let shift =
         ((script.bbox.y + script.text_rise * script.font_size) - (base.bbox.y + base.text_rise * base.font_size)).abs()
             / base.font_size;
-    (INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM..=INLINE_SCRIPT_MAX_BASELINE_SHIFT_EM).contains(&shift)
+    (INLINE_SCRIPT_MIN_BASELINE_SHIFT_EM..=max_shift).contains(&shift)
 }
 
 fn is_compact_horizontal_ascii_span(span: &xberg_native_pdf::layout::TextSpan) -> bool {
@@ -1020,6 +1061,24 @@ fn emit_base_with_scripts(
             for offset in &mut normalized.inferred_space_offsets {
                 *offset += 1;
             }
+            normalized.char_x_offsets.clear();
+            normalized.char_widths.clear();
+        } else if script_geometry.marks_table_scripts() && !normalized.text.is_empty() {
+            let base_y = base.bbox.y + base.text_rise * base.font_size;
+            let script_y = original.bbox.y + original.text_rise * original.font_size;
+            let (open, close) = if script_y >= base_y {
+                (
+                    crate::rendering::table_scripts::SUPERSCRIPT_OPEN,
+                    crate::rendering::table_scripts::SUPERSCRIPT_CLOSE,
+                )
+            } else {
+                (
+                    crate::rendering::table_scripts::SUBSCRIPT_OPEN,
+                    crate::rendering::table_scripts::SUBSCRIPT_CLOSE,
+                )
+            };
+            normalized.text = format!("{open}{}{close}", normalized.text);
+            normalized.inferred_space_offsets.clear();
             normalized.char_x_offsets.clear();
             normalized.char_widths.clear();
         }
@@ -1202,7 +1261,7 @@ fn extract_final_spans_from_page_with_primes(
         // Preserved geometry puts a raised mark above its line; the column and row passes would cut
         // it out of its sentence, so they order on the base line and the raw baseline is restored. ~keep
         match script_geometry {
-            ScriptGeometry::Flatten => reorder(&mut page_text_data.spans),
+            ScriptGeometry::Flatten | ScriptGeometry::FlattenTableScripts => reorder(&mut page_text_data.spans),
             ScriptGeometry::Preserve => {
                 xberg_native_pdf::document::order_on_script_base_lines(&mut page_text_data.spans, reorder);
             }
@@ -1972,8 +2031,9 @@ pub(crate) fn extract_all_segments(
     extract_all_segments_inner(doc, artifacts, ScriptGeometry::Preserve, &|_: usize| false)
 }
 
-// Heuristic tables have plain cell strings, not annotation carriers. Preserve
-// their existing script flattening until table annotations are implemented. ~keep
+/// Heuristic table cells carry their sub/superscripts as table-cell sentinels until table
+/// reconstruction lifts them into `cell_annotations`.
+///
 /// Pages for which `skip_page` (0-based) holds get an empty segment list without
 /// being read, so the result still has one slot per page.
 pub(crate) fn extract_all_segments_for_tables(
@@ -1981,7 +2041,7 @@ pub(crate) fn extract_all_segments_for_tables(
     artifacts: ArtifactRetention,
     skip_page: impl Fn(usize) -> bool + Sync,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
-    extract_all_segments_inner(doc, artifacts, ScriptGeometry::Flatten, &skip_page)
+    extract_all_segments_inner(doc, artifacts, ScriptGeometry::FlattenTableScripts, &skip_page)
 }
 
 fn extract_all_segments_inner(

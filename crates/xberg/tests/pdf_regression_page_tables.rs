@@ -121,3 +121,72 @@ fn wrapped_measure_records_read_as_one_row_each() {
         assert!(found, "{stem}: no measure table; tables:\n{}", describe(&tables));
     }
 }
+
+#[test]
+fn rotated_page_table_headers_keep_their_stacked_column_labels() {
+    for (stem, first_row, expected_rows) in [("usgs-dr1160-p17", "1", 33), ("usgs-dr1160-p18", "21", 33)] {
+        let Some(tables) = page_tables(stem) else {
+            continue;
+        };
+        assert_eq!(tables.len(), 1, "{stem}: tables:\n{}", describe(&tables));
+        let cells = &tables[0].cells;
+        assert_eq!(cells.len(), expected_rows, "{stem}: rows");
+        let header = trimmed(&cells[0]).join(" ");
+        for label in [
+            "Site number",
+            "Sampling site",
+            "Station number",
+            "Station name",
+            "Latitude",
+            "Longitude",
+        ] {
+            assert!(header.contains(label), "{stem}: header {header:?} lacks {label}");
+        }
+        assert_eq!(cells[0].len(), 6, "{stem}: header:\n{}", describe(&tables));
+        assert_eq!(cells[1][0].trim(), first_row, "{stem}: first data row");
+    }
+
+    let stem = "usgs-dr1160-p21";
+    let Some(tables) = page_tables(stem) else {
+        return;
+    };
+    assert_eq!(tables.len(), 1, "{stem}: tables:\n{}", describe(&tables));
+    let header = trimmed(&tables[0].cells[0]);
+    assert!(header.iter().any(|cell| cell.contains("Site number")), "{header:?}");
+    assert!(
+        header.iter().any(|cell| cell.contains("USGS station number")),
+        "{header:?}"
+    );
+    assert_eq!(trimmed(&tables[0].cells[1]), ["22", "01100475"]);
+}
+
+#[test]
+fn footnote_marker_stays_with_the_specifications_header() {
+    let stem = "fr-2026-08190-hcbs-p12";
+    let Some(tables) = page_tables(stem) else {
+        return;
+    };
+    let header = trimmed(&tables[0].cells[0]);
+    assert!(
+        header.iter().any(|cell| cell.contains("Technical specifications 33")),
+        "{stem}: header {header:?} lost the footnote marker"
+    );
+    assert!(
+        !header.iter().any(|cell| cell.contains("reporting 33")),
+        "{stem}: marker landed in the next header: {header:?}"
+    );
+}
+
+#[test]
+fn nist_conversion_table_keeps_script_markup_in_cells() {
+    let stem = "nist-sp811-2008-p57";
+    let Some(tables) = page_tables(stem) else {
+        return;
+    };
+    let markdown = describe(&tables);
+    assert!(
+        markdown.contains("Btu<sub>IT</sub>"),
+        "{stem}: subscript lost:\n{markdown}"
+    );
+    assert!(!markdown.contains("IT IT"), "{stem}: stray script row:\n{markdown}");
+}

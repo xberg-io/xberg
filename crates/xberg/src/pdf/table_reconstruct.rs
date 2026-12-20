@@ -35,6 +35,9 @@ const MAX_MERGED_HEADER_ROWS: usize = 2;
 /// Most label rows a record table's header may hold: the Federal Register sets `CMIT ID`,
 /// `Measure steward`, `Measure name`, ... over three or four lines.
 const MAX_RECORD_TABLE_HEADER_ROWS: usize = 4;
+/// Most rows of a multi-line column-header block whose labels stack over several columns, as on a
+/// rotated table page (`Site number` / `Latitude (decimal degrees)` span several lines).
+const MAX_LABEL_HEADER_ROWS: usize = 5;
 const REPEATED_DATA_ROW_COUNT: usize = 3;
 const ROW_SHAPE_MIN_OVERLAP_PERCENT: usize = 80;
 const DENSE_SCALAR_MIN_DATA_ROWS: usize = 20;
@@ -144,7 +147,7 @@ fn split_segment_to_words_lifted(
     }
 
     let text = &seg.text;
-    let total_bytes = text.len() as f32;
+    let total_bytes = crate::rendering::table_scripts::script_free_byte_len(text) as f32;
     if total_bytes <= 0.0 {
         return Vec::new();
     }
@@ -158,23 +161,38 @@ fn split_segment_to_words_lifted(
     let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
     let seg_height = seg.height.round().max(0.0) as u32;
 
-    let mut words = Vec::new();
     let mut search_start = 0;
-    for word in text.split_whitespace() {
-        let byte_offset = text[search_start..].find(word).map(|pos| search_start + pos);
-        let Some(offset) = byte_offset else {
-            continue;
-        };
-        search_start = offset + word.len();
-
-        let frac_start = offset as f32 / total_bytes;
-        let frac_width = word.len() as f32 / total_bytes;
-
+    let spans: Vec<(&str, usize)> = text
+        .split_whitespace()
+        .filter_map(|word| {
+            let offset = text[search_start..].find(word).map(|pos| search_start + pos)?;
+            search_start = offset + word.len();
+            Some((word, offset))
+        })
+        .collect();
+    let mut words = Vec::with_capacity(spans.len());
+    for (index, &(word, offset)) in spans.iter().enumerate() {
+        let visible_offset = crate::rendering::table_scripts::script_free_byte_len(&text[..offset]);
+        let visible_width = crate::rendering::table_scripts::script_free_byte_len(word);
+        let frac_start = visible_offset as f32 / total_bytes;
+        let frac_width = visible_width as f32 / total_bytes;
+        let left = (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32;
+        let mut width = (frac_width * seg.width).round().max(1.0) as u32;
+        // A turned run's words are placed proportionally by byte count, where the whitespace
+        // between them takes an average glyph's width. That overstates the real space so a
+        // multi-word cell in a turned table can split into columns. Give each word but the
+        // last half the following whitespace run, which stays inside its own segment.
+        if !seg.is_unrotated()
+            && let Some(&(_, next_offset)) = spans.get(index + 1)
+        {
+            let gap = next_offset.saturating_sub(offset + word.len()) as f32;
+            width += (gap * 0.5 * seg.width / total_bytes).round().max(0.0) as u32;
+        }
         words.push(HocrWord {
             text: word.to_string(),
-            left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+            left,
             top: top_image,
-            width: (frac_width * seg.width).round().max(1.0) as u32,
+            width,
             height: seg_height,
             confidence: 95.0,
         });
@@ -735,8 +753,13 @@ fn post_process_table_inner(
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
+        let labelled_stack = header_rows.len() <= MAX_LABEL_HEADER_ROWS
+            && header_rows.iter().all(|row| row_reads_as_labels(row))
+            && header_rows_span_columns(&header_rows, col_count) >= 2;
         let max_header_rows = if record_key.is_some() && header_rows.iter().all(|row| row_reads_as_labels(row)) {
             MAX_RECORD_TABLE_HEADER_ROWS
+        } else if labelled_stack {
+            MAX_LABEL_HEADER_ROWS
         } else {
             MAX_MERGED_HEADER_ROWS
         };
@@ -1463,9 +1486,11 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
 
+    let col_count = table.first().map_or(0, Vec::len);
+    let required_digit_cells = DEFAULT_MIN_DATA_ROW_DIGIT_CELLS.min(col_count.max(1));
     let first_numeric_row = table
         .iter()
-        .position(|row| digit_cell_count(row) >= DEFAULT_MIN_DATA_ROW_DIGIT_CELLS)
+        .position(|row| digit_cell_count(row) >= required_digit_cells)
         .unwrap_or(0);
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
@@ -3096,7 +3121,14 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
         .iter()
         .take_while(|row| {
             let populated = row.iter().filter(|cell| !cell.trim().is_empty()).count();
-            populated >= 2 && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
+            let outside_key_label = populated == 1
+                && row
+                    .iter()
+                    .enumerate()
+                    .any(|(index, cell)| index != column && !cell.trim().is_empty())
+                && row_reads_as_labels(row);
+            (populated >= 2 || outside_key_label)
+                && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
         })
         .count()
 }
@@ -3104,6 +3136,17 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
 /// Whether a row holds only labels: at least one cell, each carrying letters except at most one
 /// bare superscript (`33`). A header may name a year (`for 2028`); a record row opens with an
 /// identifier, which the record-key detection already reads as data.
+/// How many distinct columns the label rows populate. A title block whose rows fill one column is
+/// not a stacked column header; a block that sets labels over at least two columns is.
+fn header_rows_span_columns(rows: &[Vec<String>], column_count: usize) -> usize {
+    (0..column_count)
+        .filter(|&column| {
+            rows.iter()
+                .any(|row| row.get(column).is_some_and(|cell| !cell.trim().is_empty()))
+        })
+        .count()
+}
+
 fn row_reads_as_labels(row: &[String]) -> bool {
     let mut labels = 0;
     let mut bare = 0;
@@ -3722,6 +3765,18 @@ fn merge_header_only_column(
 
     if !trimmed.is_empty() {
         if col > 0 {
+            let immediate = col - 1;
+            let immediate_has_data = table[1..]
+                .iter()
+                .any(|row| row.get(immediate).is_some_and(|cell| !cell.trim().is_empty()));
+            if table[0][immediate].trim().is_empty() && immediate_has_data {
+                table[0][immediate] = trimmed.to_string();
+                for row in table.iter_mut() {
+                    row.remove(col);
+                }
+                drop_column_position(column_positions, col);
+                return;
+            }
             let mut target = col - 1;
             while target > 0 && table[0][target].trim().is_empty() {
                 target -= 1;

@@ -7,11 +7,97 @@ use crate::types::{AnnotationKind, TextAnnotation};
 
 pub(crate) const TABLE_CELL_SCRIPTS_ATTRIBUTE: &str = "xberg:internal:table-cell-scripts";
 
+/// Private delimiters that carry a PDF table cell's sub/superscript ranges through table
+/// reconstruction as plain cell text. They are removed again into [`CellScriptAnnotation`]s
+/// before the grid reaches validation or output. They sit beyond the math sentinels'
+/// U+FDD0..U+FDD3 range so the two never collide.
+pub(crate) const SUPERSCRIPT_OPEN: char = '\u{FDD4}';
+pub(crate) const SUPERSCRIPT_CLOSE: char = '\u{FDD5}';
+pub(crate) const SUBSCRIPT_OPEN: char = '\u{FDD6}';
+pub(crate) const SUBSCRIPT_CLOSE: char = '\u{FDD7}';
+
+pub(crate) fn is_script_sentinel(character: char) -> bool {
+    matches!(
+        character,
+        SUPERSCRIPT_OPEN | SUPERSCRIPT_CLOSE | SUBSCRIPT_OPEN | SUBSCRIPT_CLOSE
+    )
+}
+
+pub(crate) fn contains_script_sentinel(text: &str) -> bool {
+    text.contains(is_script_sentinel)
+}
+
+/// Length of `text` in bytes with the script sentinels left out, for box interpolation.
+pub(crate) fn script_free_byte_len(text: &str) -> usize {
+    text.chars()
+        .filter(|&character| !is_script_sentinel(character))
+        .map(char::len_utf8)
+        .sum()
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct CellScriptAnnotation {
     pub row: usize,
     pub col: usize,
     pub annotation: TextAnnotation,
+}
+
+/// Lift script sentinels out of `cells` into annotations, leaving plain cell text.
+///
+/// An unmatched sentinel is dropped rather than left in the text; a range that would be empty is
+/// ignored. The returned annotations point into the stripped cell strings.
+pub(crate) fn take_cell_script_markup(cells: &mut [Vec<String>]) -> Vec<CellScriptAnnotation> {
+    let mut annotations: Vec<CellScriptAnnotation> = Vec::new();
+    for (row, cells) in cells.iter_mut().enumerate() {
+        for (col, cell) in cells.iter_mut().enumerate() {
+            if !contains_script_sentinel(cell) {
+                continue;
+            }
+            let mut text = String::with_capacity(cell.len());
+            let mut open: Option<(usize, AnnotationKind)> = None;
+            for character in cell.chars() {
+                match character {
+                    SUPERSCRIPT_OPEN | SUBSCRIPT_OPEN => {
+                        let kind = if character == SUPERSCRIPT_OPEN {
+                            AnnotationKind::Superscript
+                        } else {
+                            AnnotationKind::Subscript
+                        };
+                        open = Some((text.len(), kind));
+                    }
+                    SUPERSCRIPT_CLOSE | SUBSCRIPT_CLOSE => {
+                        if let Some((start, kind)) = open.take()
+                            && start < text.len()
+                        {
+                            let end = text.len();
+                            match annotations.last_mut() {
+                                Some(last)
+                                    if last.row == row
+                                        && last.col == col
+                                        && last.annotation.kind == kind
+                                        && last.annotation.end as usize == start =>
+                                {
+                                    last.annotation.end = end as u32;
+                                }
+                                _ => annotations.push(CellScriptAnnotation {
+                                    row,
+                                    col,
+                                    annotation: TextAnnotation {
+                                        start: start as u32,
+                                        end: end as u32,
+                                        kind,
+                                    },
+                                }),
+                            }
+                        }
+                    }
+                    _ => text.push(character),
+                }
+            }
+            *cell = text;
+        }
+    }
+    annotations
 }
 
 pub(crate) fn read_annotations(
