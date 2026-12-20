@@ -1010,4 +1010,83 @@ mod tests {
             .collect();
         assert_eq!(words, ["alpha", "bravo"]);
     }
+
+    /// The page a merged read becomes once its single table is known, as the processor rebuilds it.
+    fn rebuilt_page(
+        first: &str,
+        second: &str,
+        first_text: &str,
+        cells: Vec<Vec<String>>,
+        table_box: (u32, u32, u32, u32),
+    ) -> super::super::PageAssembly {
+        let inputs = MergeInputs {
+            first_hocr: first.to_owned(),
+            second_hocr: second.to_owned(),
+            first_text: first_text.to_owned(),
+            page_offset: 0,
+            markdown: false,
+            first_filtered: false,
+        };
+        let (left, top, right, bottom) = table_box;
+        let mut page = super::super::PageAssembly {
+            content: String::new(),
+            mime_type: "text/plain".to_owned(),
+            metadata: HashMap::new(),
+            tables: vec![crate::types::OcrTable {
+                markdown: String::new(),
+                cells,
+                page_number: 1,
+                bounding_box: Some(crate::types::OcrTableBoundingBox {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }),
+            }],
+            ocr_elements: None,
+            hocr_document: None,
+            retained_hocr_read: None,
+        };
+        let filter = DictionaryLineFilter {
+            is_valid_word: &|_| None,
+            max_invalid_ratio: 1.0,
+        };
+        assert!(super::super::rebuild_merged_page(&mut page, &inputs, &filter, &[]));
+        page
+    }
+
+    #[test]
+    fn a_line_inside_the_table_box_that_the_cells_do_not_hold_stays_on_the_rebuilt_page() {
+        let first_lines = [
+            ([10, 10, 210, 40], 40, "CONTENTS"),
+            ([10, 100, 210, 130], 40, "alpha 12"),
+            ([10, 200, 210, 230], 40, "bravo 34"),
+        ];
+        let first = hocr(&first_lines);
+        let second = hocr(&[
+            ([12, 12, 212, 42], 40, "CONTENTS"),
+            ([12, 102, 212, 132], 90, "alpha 12"),
+            ([12, 202, 212, 232], 90, "bravo 34"),
+        ]);
+        let cells = vec![
+            vec!["alpha".to_owned(), "12".to_owned()],
+            vec!["bravo".to_owned(), "34".to_owned()],
+        ];
+        let page = rebuilt_page(&first, &second, &text_of(&first_lines), cells, (0, 0, 300, 260));
+        let texts: Vec<&str> = page
+            .hocr_document
+            .as_ref()
+            .expect("the rebuilt page holds the merged document")
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert!(texts.contains(&"CONTENTS"), "the heading is in no cell: {texts:?}");
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains("alpha") || text.contains("bravo")),
+            "the rows the table carries are not on the page twice: {texts:?}"
+        );
+    }
 }
