@@ -103,7 +103,7 @@ pub(super) fn stream_batch(
         WireFormat::Json => stream_json(uris, inputs, config, content_output_dir),
         WireFormat::Text => {
             refuse_binary_text_output(config, &inputs, content_output_dir.is_some())?;
-            stream_text(uris, inputs, config, output_dir, content_output_dir)
+            stream_text(uris, inputs, config, output_dir, content_output_dir, false)
         }
         WireFormat::Toon => anyhow::bail!(
             "--stream supports --format json (one JSON object per line) and --format text; \
@@ -168,12 +168,13 @@ fn write_line<W: Write>(out: &mut W, line: &StreamLine<'_>) -> Result<()> {
     clippy::print_stdout,
     reason = "batch extraction results are the command's stdout result output"
 )]
-fn stream_text(
+pub(super) fn stream_text(
     uris: &[String],
     inputs: Vec<ExtractInputWithOptions>,
     config: &ExtractionConfig,
     output_dir: Option<&Path>,
     content_output_dir: Option<&Path>,
+    in_input_order: bool,
 ) -> Result<()> {
     let dir: PathBuf = output_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
@@ -182,7 +183,9 @@ fn stream_text(
     let mut document_number = 0;
     let mut error_count = 0;
 
-    block_on_extract_batch_streaming(inputs, config, |item| {
+    let input_count = inputs.len();
+    let mut ordering = in_input_order.then(|| InputOrder::new(input_count));
+    let mut emit = |item: ExtractionResult| -> Result<()> {
         if let Some(content_dir) = content_output_dir {
             write_batch_documents_tracked(uris, &item.results, config, content_dir, &mut destinations)?;
         }
@@ -203,8 +206,72 @@ fn stream_text(
         write_batch_errors(&item.errors, &mut diagnostics).context("Failed to write batch errors")?;
         error_count += item.errors.len();
         Ok(())
+    };
+
+    block_on_extract_batch_streaming(inputs, config, |item| match ordering.as_mut() {
+        Some(order) => order.push(item).into_iter().try_for_each(&mut emit),
+        None => emit(item),
     })?;
+    if let Some(order) = ordering {
+        order.finish().into_iter().try_for_each(&mut emit)?;
+    }
     fail_error_count(error_count)
+}
+
+/// Releases streamed items in input order: an item is held only until every lower-indexed
+/// input has been delivered, so memory is bounded by the out-of-order window, not the batch.
+/// Items that name no input below `input_count` (discovered URLs, empty outputs) are held to the end.
+struct InputOrder {
+    input_count: usize,
+    next: usize,
+    held: std::collections::BTreeMap<usize, ExtractionResult>,
+    unkeyed: Vec<ExtractionResult>,
+}
+
+impl InputOrder {
+    fn new(input_count: usize) -> Self {
+        Self {
+            input_count,
+            next: 0,
+            held: std::collections::BTreeMap::new(),
+            unkeyed: Vec::new(),
+        }
+    }
+
+    fn key(&self, item: &ExtractionResult) -> Option<usize> {
+        item.results
+            .iter()
+            .filter_map(|result| {
+                let index = result.metadata.additional.get("source_index")?.as_u64()?;
+                usize::try_from(index).ok()
+            })
+            .chain(item.errors.iter().map(|error| error.index))
+            .min()
+            .filter(|index| *index < self.input_count)
+    }
+
+    /// Accept one finished item and return the items now releasable, in input order.
+    fn push(&mut self, item: ExtractionResult) -> Vec<ExtractionResult> {
+        match self.key(&item) {
+            Some(index) if index >= self.next && !self.held.contains_key(&index) => {
+                self.held.insert(index, item);
+            }
+            _ => self.unkeyed.push(item),
+        }
+        let mut ready = Vec::new();
+        while let Some(item) = self.held.remove(&self.next) {
+            ready.push(item);
+            self.next += 1;
+        }
+        ready
+    }
+
+    /// Everything still held once the batch ended, in input order.
+    fn finish(mut self) -> Vec<ExtractionResult> {
+        let mut rest: Vec<_> = std::mem::take(&mut self.held).into_values().collect();
+        rest.append(&mut self.unkeyed);
+        rest
+    }
 }
 
 fn fail_error_count(error_count: usize) -> Result<()> {
@@ -280,6 +347,34 @@ mod tests {
         let per_file = timings.finish().unwrap();
         assert_eq!(per_file[BATCH - 1], None);
         assert!(per_file[..BATCH - 1].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn input_order_releases_items_as_the_gap_closes() {
+        let item = |index: usize| {
+            let mut document = ExtractedDocument::default();
+            document.metadata.additional.insert("source_index".into(), index.into());
+            ExtractionResult {
+                results: vec![document],
+                ..Default::default()
+            }
+        };
+        let indices = |items: &[ExtractionResult]| -> Vec<u64> {
+            items
+                .iter()
+                .map(|item| item.results[0].metadata.additional["source_index"].as_u64().unwrap())
+                .collect()
+        };
+        let mut order = InputOrder::new(4);
+        assert!(order.push(item(2)).is_empty());
+        assert!(order.push(item(1)).is_empty());
+        assert_eq!(indices(&order.push(item(0))), vec![0, 1, 2]);
+        assert_eq!(order.push(item(3)).len(), 1);
+        assert!(order.finish().is_empty());
+
+        let mut order = InputOrder::new(3);
+        assert!(order.push(item(2)).is_empty());
+        assert_eq!(indices(&order.finish()), vec![2]);
     }
 
     #[test]

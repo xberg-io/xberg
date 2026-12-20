@@ -99,30 +99,11 @@ fn batch_text_output(
 ) -> Result<()> {
     let inputs = build_batch_inputs(uris, file_configs_map)?;
     refuse_binary_text_output(config, &inputs, content_output_dir.is_some())?;
-    let batch_result = run_batch_sync(inputs, config)?;
-    if let Some(dir) = content_output_dir {
-        write_batch_documents(uris, &batch_result.results, config, dir)?;
-    }
-    let dir = output_dir.unwrap_or(Path::new("."));
-    let mut diagnostics = std::io::stderr().lock();
-    for (i, result) in batch_result.results.iter().enumerate() {
-        if let Some(images) = &result.images {
-            write_extracted_images(images, dir)?;
-        }
-        if content_output_dir.is_none() {
-            println!("{}", style::header(&format!("=== Document {} ===", i + 1)));
-            println!("{} {}", style::label("MIME Type:"), style::success(&result.mime_type));
-            println!("{}\n{}", style::label("Content:"), result.content);
-            println!();
-        }
-        // Warnings go to `stderr` for the same reason as in `extract_command`: the
-        // batch text stream is content, not diagnostics.
-        write_processing_warnings(&result.processing_warnings, &mut diagnostics)
-            .context("Failed to write processing warnings")?;
-    }
-    write_batch_errors(&batch_result.errors, &mut diagnostics).context("Failed to write batch errors")?;
-    fail_batch_errors(&batch_result.errors)?;
-    Ok(())
+    // Items are written as they finish (in input order), so peak memory is the inputs in flight
+    // plus any out-of-order backlog rather than the whole batch.
+    let input_count = inputs.len();
+    super::stream::stream_text(uris, inputs, config, output_dir, content_output_dir, true)
+        .with_context(|| format!("Failed to batch extract {input_count} inputs"))
 }
 
 #[expect(
@@ -285,14 +266,6 @@ fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &
         "pdf" => "pdf",
         _ => "txt",
     }
-}
-
-/// Run batch extraction using the synchronous batch API for non-JSON output paths.
-fn run_batch_sync(inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let input_count = inputs.len();
-    // Describe the attempted operation only; the returned `ExtractionResult` retains every
-    // per-input failure with its original source and index. ~keep
-    block_on_extract_batch(inputs, config).with_context(|| format!("Failed to batch extract {input_count} inputs"))
 }
 
 #[cfg(test)]
