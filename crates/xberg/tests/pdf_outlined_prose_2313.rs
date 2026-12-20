@@ -456,28 +456,44 @@ async fn vector_inventory_abstains_at_an_inline_image() {
     stays_native(&page).await;
 }
 
-#[tokio::test]
-async fn vector_inventory_abstains_at_a_clip() {
-    let page = outlined_rows_behind("0 0 612 792 re W n");
-    assert_eq!(page_local_paths(&page), 0, "the audit stops at a clip");
+#[test]
+fn the_page_local_path_list_stops_at_a_clip() {
+    for clip in ["W n", "W* n"] {
+        assert_eq!(
+            page_local_paths(&outlined_rows_behind(&format!("0 0 612 792 re {clip}"))),
+            0,
+            "the list stops at `{clip}`"
+        );
+    }
     assert_eq!(
         page_local_paths(&outlined_rows_behind("0 0 612 792 re n")),
         1,
         "the same rectangle ended without a clip leaves the outline readable"
     );
-    stays_native(&page).await;
 }
 
 #[tokio::test]
-async fn vector_inventory_abstains_at_an_even_odd_clip() {
-    let page = outlined_rows_behind("0 0 612 792 re W* n");
-    assert_eq!(page_local_paths(&page), 0, "the audit stops at an even-odd clip");
-    assert_eq!(
-        page_local_paths(&outlined_rows_behind("0 0 612 792 re n")),
-        1,
-        "the same rectangle ended without a clip leaves the outline readable"
-    );
-    stays_native(&page).await;
+async fn auto_ocr_recovers_outlined_rows_inside_a_page_clip() {
+    for clip in ["0 0 612 792 re W n", "0 0 612 792 re W* n"] {
+        let document = read(&outlined_rows_behind(clip), false, None).await;
+        assert_eq!(
+            document.extraction_method,
+            Some(xberg::types::ExtractionMethod::Mixed),
+            "clip `{clip}`"
+        );
+        for line in std::iter::once(HEADER).chain(PROSE).chain(std::iter::once("Page 7")) {
+            assert!(
+                document.content.contains(line),
+                "missing {line:?} in {:?} under `{clip}`",
+                document.content
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_clip_that_hides_the_outlined_rows_keeps_the_page_native() {
+    stays_native(&outlined_rows_behind("0 0 50 50 re W n")).await;
 }
 
 #[test]

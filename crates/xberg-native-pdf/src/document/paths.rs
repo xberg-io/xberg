@@ -56,6 +56,25 @@ enum FormRead {
     FollowPainting,
 }
 
+/// Whether the bounded page-local scan accepts a clip in the page stream. A read that keeps filled paths
+/// tracks the clips itself; the read that returns every path of the page does not, so it refuses them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipRead {
+    Refuse,
+    Pass,
+}
+
+/// Which paths a walk of the page stream keeps, and what the page clip does to them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathKeep {
+    /// Every path, as the clip does not touch it.
+    All,
+    /// Every path, with its bounding box cut to the page clip.
+    CutToClip,
+    /// The filled paths the page clip leaves visible.
+    VisibleFills,
+}
+
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
 const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
 
@@ -120,7 +139,13 @@ impl PdfDocument {
         byte_limit: usize,
         operator_limit: usize,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        if !self.bounded_page_local_scan(page_index, byte_limit, operator_limit, FormRead::StopAtPainting)? {
+        if !self.bounded_page_local_scan(
+            page_index,
+            byte_limit,
+            operator_limit,
+            FormRead::StopAtPainting,
+            ClipRead::Refuse,
+        )? {
             return Ok(Vec::new());
         }
         self.extract_paths(page_index)
@@ -145,7 +170,7 @@ impl PdfDocument {
         } else {
             FormRead::StopAtPainting
         };
-        self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read)
+        self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read, ClipRead::Pass)
     }
 
     fn bounded_page_local_scan(
@@ -154,6 +179,7 @@ impl PdfDocument {
         byte_limit: usize,
         operator_limit: usize,
         read: FormRead,
+        clips: ClipRead,
     ) -> Result<bool> {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
@@ -180,7 +206,8 @@ impl PdfDocument {
                     });
                     scope.is_some_and(|scope| self.paint_passes(scope, &name, &mut forms, 0).is_some())
                 }
-                Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
+                Operator::InlineImage { .. } => false,
+                Operator::ClipNonZero | Operator::ClipEvenOdd => clips == ClipRead::Pass,
                 _ => true,
             }
         });
@@ -414,14 +441,32 @@ impl PdfDocument {
         form_budget: FormPathBudget,
         bottom_pagination: Option<&mut BottomPaginationSeparators>,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, false)
+        self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, PathKeep::All)
+    }
+
+    /// Every painted path of the page, as [`Self::extract_paths`] returns them, with the bounding box of
+    /// each cut to the page clip: the clip is the bounding box of its path, cut to the clips that enclose
+    /// it. A path the clip hides keeps its box. A clip inside a form stays in the form.
+    pub fn extract_paths_cut_to_clip(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
+        self.walk_page_paths_kept(
+            page_index,
+            FormPathBudget::new(
+                MAX_FORM_VISITS_PER_PAGE,
+                MAX_FORM_BYTES_PER_PAGE,
+                MAX_FORM_OPERATORS_PER_PAGE,
+            ),
+            None,
+            PathKeep::CutToClip,
+        )
     }
 
     /// The filled paths of the page, as [`Self::extract_paths`] builds them, in one read of the page
     /// stream with the fast path parser. A path painted without a visible fill is dropped as soon as it
-    /// is painted, and the read gives no paths at all for a page stream longer than `byte_limit` or at
-    /// the first clip or inline image of the page stream, which [`Self::bounded_page_local_read_passes`]
-    /// refuses too. Forms are read under the page budget of [`Self::extract_paths`]. ~keep
+    /// is painted. So is a fill that lies outside the page clip: the clip is the bounding box of its
+    /// path, cut to the clips that enclose it, and a fill is kept when its bounding box meets it. The read
+    /// gives no paths at all for a page stream longer than `byte_limit` or at the first inline image of the
+    /// page stream, which [`Self::bounded_page_local_read_passes`] refuses too. A clip inside a form stays
+    /// in the form. Forms are read under the page budget of [`Self::extract_paths`]. ~keep
     #[doc(hidden)]
     pub fn extract_bounded_page_filled_paths(
         &self,
@@ -439,7 +484,7 @@ impl PdfDocument {
                 MAX_FORM_OPERATORS_PER_PAGE,
             ),
             None,
-            true,
+            PathKeep::VisibleFills,
         )
     }
 
@@ -448,7 +493,7 @@ impl PdfDocument {
         page_index: usize,
         mut form_budget: FormPathBudget,
         mut bottom_pagination: Option<&mut BottomPaginationSeparators>,
-        fills_only: bool,
+        keep: PathKeep,
     ) -> Result<Vec<crate::elements::PathContent>> {
         let _warnings = self.warning_scope();
         use crate::content::Operator;
@@ -489,8 +534,11 @@ impl PdfDocument {
         };
 
         let mut extractor = PathExtractor::new();
-        if fills_only {
-            extractor.keep_fills_only();
+        let fills_only = keep == PathKeep::VisibleFills;
+        match keep {
+            PathKeep::All => {}
+            PathKeep::CutToClip => extractor.cut_boxes_to_clip(),
+            PathKeep::VisibleFills => extractor.keep_fills_only(),
         }
         let mut refused = false;
         let mut state_stack = PathGraphicsStateStack::new();
@@ -508,12 +556,7 @@ impl PdfDocument {
             if let Some(evidence) = bottom_pagination.as_deref_mut() {
                 evidence.observe(&op, &extractor);
             }
-            if fills_only
-                && matches!(
-                    op,
-                    Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd
-                )
-            {
+            if fills_only && matches!(op, Operator::InlineImage { .. }) {
                 refused = true;
                 return ControlFlow::Break(Error::LayoutAnalysis("bounded path read refused".into()));
             }

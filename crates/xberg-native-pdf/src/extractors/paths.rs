@@ -291,6 +291,8 @@ pub struct PathExtractor {
     painted: usize,
     /// Whether a path painted without a visible fill is dropped instead of kept.
     fills_only: bool,
+    /// Whether a path the page clip hides is kept with its own bounding box instead of dropped.
+    keeps_hidden: bool,
     /// Current path being constructed
     current_operations: Vec<PathOperation>,
     /// Current point (set by MoveTo, LineTo, CurveTo, etc.)
@@ -356,6 +358,7 @@ impl PathExtractor {
             paths: Vec::new(),
             painted: 0,
             fills_only: false,
+            keeps_hidden: false,
             current_operations: Vec::new(),
             current_point: None,
             subpath_start: None,
@@ -678,6 +681,11 @@ impl PathExtractor {
         self.fills_only = true;
     }
 
+    /// Keep every path, as [`Self::new`] does, and keep one the page clip hides with its own bounding box.
+    pub(crate) fn cut_boxes_to_clip(&mut self) {
+        self.keeps_hidden = true;
+    }
+
     /// Push an XObject and its inherited paint state before entering the Form.
     pub(crate) fn push_xobject(&mut self, xobject_ref: crate::object::ObjectRef) {
         self.xobject_processing_stack.push(self.form_path_key(xobject_ref));
@@ -958,6 +966,9 @@ impl PathExtractor {
     }
 
     /// Set clipping path using non-zero winding rule (W operator).
+    ///
+    /// The clip is not content. A read that tracks clips cuts the page clip to the bounding box of the path
+    /// when the path ends.
     pub fn clip_non_zero(&mut self) {
         self.apply_clip();
     }
@@ -993,7 +1004,7 @@ impl PathExtractor {
         }
 
         let active_clip = self.active_clip();
-        if active_clip == ClipRegion::Empty {
+        if active_clip == ClipRegion::Empty && !self.keeps_hidden {
             self.end_path();
             return;
         }
@@ -1034,11 +1045,14 @@ impl PathExtractor {
                 }
                 clip_bbox(path.rendered_bbox(), clip).or_else(|| clip_bbox(miter_reach_bbox(&path), clip))
             });
-            let Some(bbox) = clipped else {
-                self.end_path();
-                return;
-            };
-            path.bbox = bbox;
+            match clipped {
+                Some(bbox) => path.bbox = bbox,
+                None if self.keeps_hidden => {}
+                None => {
+                    self.end_path();
+                    return;
+                }
+            }
         }
 
         // Attach the active Optional Content Group (PDF "layer") name, if

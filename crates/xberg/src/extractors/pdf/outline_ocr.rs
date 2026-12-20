@@ -8,7 +8,6 @@ use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
 const MAX_NATIVE_NONSPACE: usize = 200;
-const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
 // budget keeps that much with room.
@@ -59,7 +58,6 @@ pub(super) fn candidates(
                 .contains(&nonspace)
                 .then_some((boundary.page_number, nonspace))
         })
-        .take(MAX_CANDIDATE_PAGES)
         .filter_map(|(page, nonspace)| {
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
@@ -393,6 +391,11 @@ mod tests {
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
         objects.extend(xobjects.iter().map(|(_, body)| body.clone()));
+        pdf_of_objects(&objects)
+    }
+
+    /// The document whose objects are `objects`, numbered from 1 in order, with the first as the catalog.
+    fn pdf_of_objects(objects: &[String]) -> PdfDocument {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -1079,5 +1082,142 @@ mod tests {
         let body = "Sheet title of the drawing set number twelve";
         let pages = pages_of(&page_with_content(&text_at(600, body)), body);
         assert!(pages.sparse_body.is_empty() && pages.margin_only.is_empty());
+    }
+
+    /// A document with one page for each of `contents`, all sharing one Helvetica font.
+    fn document_of_pages(contents: &[String]) -> PdfDocument {
+        let kids: Vec<_> = (0..contents.len())
+            .map(|page| format!("{} 0 R", 4 + 2 * page))
+            .collect();
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {} >>",
+                kids.join(" "),
+                contents.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        for (page, content) in contents.iter().enumerate() {
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+                 /Resources << /Font << /F1 3 0 R >> >> >>",
+                5 + 2 * page
+            ));
+            objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+        }
+        pdf_of_objects(&objects)
+    }
+
+    const BODY_LINE: &str = "Body line";
+
+    /// The candidates of a document whose pages each hold the native text `BODY_LINE`.
+    fn candidates_of_pages(contents: &[String], config: &ExtractionConfig) -> OutlinedPages {
+        let text = vec![BODY_LINE; contents.len()].join("\n");
+        let boundaries: Vec<PageBoundary> = (0..contents.len())
+            .map(|page| PageBoundary {
+                byte_start: page * (BODY_LINE.len() + 1),
+                byte_end: page * (BODY_LINE.len() + 1) + BODY_LINE.len(),
+                page_number: page as u32 + 1,
+            })
+            .collect();
+        candidates(&document_of_pages(contents), config, &text, &boundaries)
+    }
+
+    fn ocr_config() -> ExtractionConfig {
+        ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        }
+    }
+
+    /// Body text above three outlined rows: the page of outlined prose that the check finds.
+    fn outlined_page() -> String {
+        text_at(600, BODY_LINE) + &outlined_rows_ops()
+    }
+
+    #[test]
+    fn every_outlined_page_of_a_long_document_is_a_candidate() {
+        let pages = candidates_of_pages(&vec![outlined_page(); 40], &ocr_config());
+        assert_eq!(pages.sparse_body, (1..=40).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn a_page_that_does_not_qualify_takes_no_rank() {
+        let plain = text_at(600, BODY_LINE);
+        let mut contents = vec![plain; 40];
+        contents.extend(vec![outlined_page(); 3]);
+        let pages = candidates_of_pages(&contents, &ocr_config());
+        assert_eq!(pages.sparse_body, vec![41, 42, 43]);
+    }
+
+    #[test]
+    fn a_cancelled_run_reads_no_page() {
+        let token = crate::cancellation::CancellationToken::new();
+        let config = ExtractionConfig {
+            cancel_token: Some(token.clone()),
+            ..ocr_config()
+        };
+        let contents = vec![outlined_page(); 3];
+        assert_eq!(candidates_of_pages(&contents, &config).sparse_body, vec![1, 2, 3]);
+        token.cancel();
+        let pages = candidates_of_pages(&contents, &config);
+        assert!(pages.sparse_body.is_empty() && pages.margin_only.is_empty());
+    }
+
+    /// The page of `outlined_rows_page` with its rows drawn after `clips`. The three rows span 340 to 410 pt:
+    /// the lowest holds 340 to 350, the highest 400 to 410.
+    fn outlined_rows_after(clips: &str) -> PdfDocument {
+        page_with_content(&(text_at(750, "Running header") + clips + "\n" + &outlined_rows_ops()))
+    }
+
+    fn rows_after(clips: &str) -> Option<usize> {
+        outline_rows(&outlined_rows_after(clips), 0, 0, false)
+    }
+
+    #[test]
+    fn rows_that_a_page_clip_holds_or_meets_are_read() {
+        for clip in [
+            "0 0 612 792 re W",
+            "50 300 500 200 re W*",
+            "0 330 612 100 re W",
+            "0 345 612 100 re W",
+        ] {
+            assert_eq!(rows_after(&format!("q {clip} n")), Some(3), "clip `{clip}`");
+        }
+    }
+
+    #[test]
+    fn rows_that_a_page_clip_hides_are_not_read() {
+        for clip in [
+            "0 0 50 50 re W",
+            "0 420 612 100 re W",
+            "0 0 612 200 re W*",
+            "0 360 612 100 re W",
+        ] {
+            assert_eq!(rows_after(&format!("q {clip} n")), None, "clip `{clip}`");
+        }
+    }
+
+    #[test]
+    fn a_clip_ends_with_the_save_that_holds_it() {
+        assert_eq!(rows_after("q 0 0 50 50 re W n Q"), Some(3));
+        assert_eq!(rows_after("q 0 0 612 792 re W n q 0 0 50 50 re W n Q"), Some(3));
+    }
+
+    #[test]
+    fn a_clip_inside_a_clip_keeps_only_their_overlap() {
+        assert_eq!(rows_after("q 0 360 612 100 re W n q 0 0 612 792 re W n"), None);
+        assert_eq!(rows_after("q 0 0 612 792 re W n q 0 360 612 100 re W n"), None);
+        assert_eq!(rows_after("q 0 0 50 50 re W n q 0 0 612 792 re W n"), None);
+        assert_eq!(rows_after("q 0 0 612 792 re W n q 40 300 540 150 re W n"), Some(3));
+    }
+
+    #[test]
+    fn a_clipped_outlined_page_is_a_candidate() {
+        let page = outlined_rows_after("q 0 0 612 792 re W n");
+        let pages = pages_of(&page, "Running header");
+        assert_eq!(pages.margin_only, vec![1]);
+        assert!(pages.sparse_body.is_empty());
     }
 }
