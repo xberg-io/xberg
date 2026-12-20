@@ -21,8 +21,22 @@ use regex::Regex;
 /// followed by a time), not a phone number. A two-digit year must not run into another separated group,
 /// so `01.23.45.67.89` stays a phone number.
 static RE_DATE_SHAPE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"^(?:(?:0[1-9]|[12]\d|3[01])[./\-](?:0[1-9]|1[0-2])[./\-]\d{4}(?:[^0-9]|$)|\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])[./\-](?:0[1-9]|1[0-2])[./\-]\d{2}(?:[^./\-0-9]|$))")
-        .expect("date shape regex compiles")
+    Regex::new(concat!(
+        // A date anywhere in the span, day and month in either order (`07/22/2015`, `22.07.2015`).
+        r"(?:^|[^0-9])\d{1,2}[./\-]\d{1,2}[./\-](?:19|20)\d{2}(?:[^0-9]|$)",
+        // `yyyy-mm-dd` at the start, possibly followed by a time.
+        r"|^\d{4}-\d{2}-\d{2}",
+        // `dd.mm.yy` that does not run into another separated group.
+        r"|^\d{2}[./\-]\d{2}[./\-]\d{2}(?:[^./\-0-9]|$)",
+    ))
+    .expect("date shape regex compiles")
+});
+
+/// The grouping of a North American national number: `(212) 555-1234`, `212-555-1234`,
+/// optionally behind `1-`. Any other 10-digit run (a decimal list, an ISBN) is not a phone number.
+static RE_NANP_SHAPE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^(?:1[ .\-])?(?:\([2-9]\d{2}\)[ .\-]?|[2-9]\d{2}[ .\-])\d{3}[ .\-]\d{4}$")
+        .expect("nanp shape regex compiles")
 });
 
 static RE_PHONE: Lazy<Regex> = Lazy::new(|| {
@@ -548,6 +562,9 @@ fn national_number_ok(text: &str, m: &regex::Captures<'_>, country: &Country) ->
         return false;
     }
     let international = whole.as_str().starts_with('+') || whole.as_str().starts_with("00");
+    if country.nanp && !international && !RE_NANP_SHAPE.is_match(whole.as_str()) {
+        return false;
+    }
     if !international && RE_DATE_SHAPE.is_match(whole.as_str()) {
         return false;
     }
@@ -762,10 +779,23 @@ mod tests {
 
     #[test]
     fn day_and_month_ranges_keep_hyphenated_numbers_out_of_the_date_shape() {
+        assert_eq!(phones("Filed 07/22/2015 here", &["DE"]), vec![]);
+        assert_eq!(phones("Filed 09/16/2015 here", &["AT"]), vec![]);
+        for text in [
+            "x 590.89 460.25 y",
+            "ISBN 978-84-87334",
+            "ids 36640/36640 ok",
+            "590.89 460.25",
+        ] {
+            assert_eq!(phones(text, &["US"]), vec![], "{text}");
+            assert_eq!(phones(text, &["CA"]), vec![], "{text}");
+        }
         assert!(!super::RE_DATE_SHAPE.is_match("06-30-1234567"));
         assert!(!super::RE_DATE_SHAPE.is_match("06-12-345678"));
         assert!(!super::RE_DATE_SHAPE.is_match("01.23.4567"));
         assert!(super::RE_DATE_SHAPE.is_match("30.06.2024 12:00"));
+        assert!(super::RE_DATE_SHAPE.is_match("07/22/2015"));
+        assert!(super::RE_DATE_SHAPE.is_match("0 7/22/2015"));
     }
 
     /// `(country, international form, national form)`; an empty national form
