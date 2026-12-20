@@ -228,7 +228,7 @@ fn accepted_mixed_ocr_tables(structured_pages: &ahash::AHashMap<u32, InternalDoc
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn accepted_mixed_ocr_coordinate_frames(
     structured_pages: &ahash::AHashMap<u32, InternalDocument>,
-) -> Vec<crate::types::internal::OcrPageCoordinateFrame> {
+) -> Vec<crate::types::OcrPageCoordinateFrame> {
     let mut page_numbers = structured_pages.keys().copied().collect::<Vec<_>>();
     page_numbers.sort_unstable();
     page_numbers

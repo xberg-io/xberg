@@ -323,7 +323,7 @@ typedef struct XBERGChunkType XBERGChunkType;
  *   lower = more splits). Without an embedding, falls back to a
  *   structural-boundary heuristic (ALL-CAPS headers, numbered sections,
  *   blank-line paragraphs) and merges groups into chunks capped at
- *   `max_characters` (default 1000). `topic_threshold` has no effect in the
+ *   `max_size` (default 1000). `topic_threshold` has no effect in the
  *   fallback path. For best results, pair with an embedding model.
  */
 typedef struct XBERGChunkerType XBERGChunkerType;
@@ -336,7 +336,7 @@ typedef struct XBERGChunkerType XBERGChunkerType;
  * Use `..Default::default()` when constructing to allow for future field additions:
  * ```rust
  * let config = ChunkingConfig {
- *     max_characters: 500,
+ *     max_size: 500,
  *     ..Default::default()
  * };
  * ```
@@ -516,6 +516,14 @@ typedef struct XBERGContributorRole XBERGContributorRole;
  * \endcode
  */
 typedef struct XBERGConversionOptions XBERGConversionOptions;
+/**
+ * Origin corner of a coordinate frame's y axis.
+ */
+typedef struct XBERGCoordinateOrigin XBERGCoordinateOrigin;
+/**
+ * Unit of a page coordinate frame's coordinates.
+ */
+typedef struct XBERGCoordinateUnit XBERGCoordinateUnit;
 /**
  * Dublin Core metadata from docProps/core.xml
  *
@@ -972,8 +980,10 @@ typedef struct XBERGExtractInputKind XBERGExtractInputKind;
 /**
  * An extraction input with additional per-input options.
  *
- * The contained input retains its existing file overrides. An omitted layout
- * option inherits the batch setting; an explicit boolean selects it for this input.
+ * The contained input retains its existing file overrides and its own
+ * `ExtractInput.use_layout_for_markdown`. An omitted wrapper layout option
+ * inherits the nested input's option (or the batch setting when both are omitted);
+ * an explicit wrapper boolean overrides it for this input.
  * Construct with `Self.new` or `Default` to allow future options to be added.
  */
 typedef struct XBERGExtractInputWithOptions XBERGExtractInputWithOptions;
@@ -1816,6 +1826,16 @@ typedef struct XBERGOcrMetadata XBERGOcrMetadata;
  */
 typedef struct XBERGOcrMode XBERGOcrMode;
 /**
+ * One OCR page's authoritative processed-raster coordinate frame (GH#1645).
+ *
+ * `OcrElement` geometry lives in the processed raster's pixel space even when the rest of a
+ * PDF page's document is normalized into PDF page points. The document-wide
+ * `ocr_processed_image_width/height` metadata pair cannot describe differently sized,
+ * preprocessed, or rotated pages. This per-page record is what a multi-page consumer joins
+ * to an `OcrElement` through the element's own `page_number`.
+ */
+typedef struct XBERGOcrPageCoordinateFrame XBERGOcrPageCoordinateFrame;
+/**
  * A page whose OCR failed while extraction of the document continued.
  *
  * The warning in `ExtractedDocument::processing_warnings` stays available. One warning
@@ -2170,6 +2190,23 @@ typedef struct XBERGPdfFormField XBERGPdfFormField;
  * are at the `Metadata` level.
  */
 typedef struct XBERGPdfMetadata XBERGPdfMetadata;
+/**
+ * One PDF page's raw MediaBox coordinate frame (GH#1653 + GH#1654).
+ *
+ * GH#1653: `origin_x`/`origin_y` are the MediaBox `llx`/`lly`, which can be non-zero and
+ * negative -- a consumer that assumes `(0, 0)` mis-places every geometry field the page
+ * reports. GH#1654: `clockwise_rotation` is the page `/Rotate`. Both gaps are one record,
+ * not two, because a consumer needs the origin and the rotation together to place a page's
+ * geometry in display space.
+ *
+ * `width`/`height` are the MediaBox *extent* (`urx - llx`, `ury - lly`) and are deliberately
+ * NOT swapped for a 90/270 rotation: this describes raw PDF user space, the space
+ * `Table::bounding_box` (super::Table::bounding_box), `HierarchicalBlock.bbox` and other segment
+ * geometry actually live in
+ * (`pdf::structure::types`), not the displayed/rotated frame. This is the opposite of
+ * `OcrPageCoordinateFrame` above, which reports the already-rotated processed raster.
+ */
+typedef struct XBERGPdfPageCoordinateFrame XBERGPdfPageCoordinateFrame;
 /**
  * PII categories the pattern engine recognises.
  *
@@ -5749,11 +5786,11 @@ char *xberg_chunking_config_to_json(XBERGAlefHandle handle);
 void xberg_chunking_config_free(XBERGAlefHandle handle);
 
 /**
- * Get the `max_characters` field from a `ChunkingConfig`.
+ * Get the `max_size` field from a `ChunkingConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-uintptr_t xberg_chunking_config_max_characters(XBERGAlefHandle handle);
+uintptr_t xberg_chunking_config_max_size(XBERGAlefHandle handle);
 
 /**
  * Get the `overlap` field from a `ChunkingConfig`.
@@ -11830,6 +11867,26 @@ char *xberg_extract_input_filename(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extract_input_config(XBERGAlefHandle handle);
 
 /**
+ * Get the `use_layout_for_markdown` field from a `ExtractInput`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_extract_input_use_layout_for_markdown(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `use_layout_for_markdown` field on a `ExtractInput` is `Some`.
+ *
+ * `xberg_extract_input_use_layout_for_markdown` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_extract_input_has_use_layout_for_markdown(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -12138,6 +12195,24 @@ uintptr_t xberg_extracted_document_pages_len(XBERGAlefHandle handle);
  * `handle` must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_extracted_document_pages_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
+ * Get the `pdf_page_coordinate_frames` field from a `ExtractedDocument`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_extracted_document_pdf_page_coordinate_frames(XBERGAlefHandle handle);
+
+/**
+ * Get the `ocr_page_coordinate_frames` field from a `ExtractedDocument`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_extracted_document_ocr_page_coordinate_frames(XBERGAlefHandle handle);
 
 /**
  * Get the `elements` field from a `ExtractedDocument`.
@@ -12862,15 +12937,6 @@ uintptr_t xberg_extracted_image_qr_codes_len(XBERGAlefHandle handle);
  * `handle` must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_extracted_image_qr_codes_get(XBERGAlefHandle handle, uintptr_t index);
-
-/**
- * Get the `data_base64` field from a `ExtractedImage`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_extracted_image_data_base64(XBERGAlefHandle handle);
 
 /**
  * Create a `ExtractedUri` from a JSON string. Returns null on failure.
@@ -13708,7 +13774,7 @@ XBERGAlefHandle xberg_extraction_config_effective_tessdata_model(XBERGAlefHandle
  * Checks:
  * - `ocr`: backend name, VLM backend/model requirements, language codes, and the
  *   `vlm_fallback` quality threshold.
- * - `chunking`: `max_characters` is non-zero and `overlap` is smaller than it.
+ * - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
  *   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
  * - `token_reduction`: `mode` is one of the recognized reduction levels.
  * - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
@@ -16274,22 +16340,6 @@ double xberg_image_dpi_horizontal(XBERGAlefHandle handle);
 double xberg_image_dpi_vertical(XBERGAlefHandle handle);
 
 /**
- * Create a `ImageExtractionConfig` from a JSON string. Returns null on failure.
- * # Safety
- * JSON string must be valid UTF-8 and null-terminated.
- * Returned handle must be freed with `xberg_image_extraction_config_free`.
- */
-XBERGAlefHandle xberg_image_extraction_config_from_json(const char *json);
-
-/**
- * Serialize a `ImageExtractionConfig` to a JSON string. Returns null on failure.
- * # Safety
- * `handle` must be a valid, non-zero handle returned by a `xberg` function.
- * The returned string must be freed with `xberg_free_string`.
- */
-char *xberg_image_extraction_config_to_json(XBERGAlefHandle handle);
-
-/**
  * Free a `ImageExtractionConfig` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
@@ -16482,13 +16532,6 @@ XBERGAlefHandle xberg_image_extraction_config_output_format(XBERGAlefHandle hand
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_image_extraction_config_svg(XBERGAlefHandle handle);
-
-/**
- * Get the `include_data_base64` field from a `ImageExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_image_extraction_config_include_data_base64(XBERGAlefHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
@@ -20421,6 +20464,68 @@ uint32_t xberg_ocr_metadata_table_cols(XBERGAlefHandle handle);
 int32_t xberg_ocr_metadata_has_table_cols(XBERGAlefHandle handle);
 
 /**
+ * Create a `OcrPageCoordinateFrame` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_ocr_page_coordinate_frame_free`.
+ */
+XBERGAlefHandle xberg_ocr_page_coordinate_frame_from_json(const char *json);
+
+/**
+ * Serialize a `OcrPageCoordinateFrame` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_ocr_page_coordinate_frame_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `OcrPageCoordinateFrame` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_ocr_page_coordinate_frame_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `page_number` field from a `OcrPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_ocr_page_coordinate_frame_page_number(XBERGAlefHandle handle);
+
+/**
+ * Get the `width` field from a `OcrPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_ocr_page_coordinate_frame_width(XBERGAlefHandle handle);
+
+/**
+ * Get the `height` field from a `OcrPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_ocr_page_coordinate_frame_height(XBERGAlefHandle handle);
+
+/**
+ * Get the `unit` field from a `OcrPageCoordinateFrame`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_coordinate_unit_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_page_coordinate_frame_unit(XBERGAlefHandle handle);
+
+/**
+ * Get the `origin` field from a `OcrPageCoordinateFrame`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_coordinate_origin_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_page_coordinate_frame_origin(XBERGAlefHandle handle);
+
+/**
  * Create a `OcrPageFailure` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -23529,6 +23634,104 @@ char *xberg_pdf_metadata_layout_gated_pages(XBERGAlefHandle handle);
  */
 char *xberg_pdf_metadata_layout_gate_reasons(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Create a `PdfPageCoordinateFrame` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_pdf_page_coordinate_frame_free`.
+ */
+XBERGAlefHandle xberg_pdf_page_coordinate_frame_from_json(const char *json);
+
+/**
+ * Serialize a `PdfPageCoordinateFrame` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_pdf_page_coordinate_frame_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `PdfPageCoordinateFrame` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_pdf_page_coordinate_frame_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `page_number` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_pdf_page_coordinate_frame_page_number(XBERGAlefHandle handle);
+
+/**
+ * Get the `origin_x` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_pdf_page_coordinate_frame_origin_x(XBERGAlefHandle handle);
+
+/**
+ * Get the `origin_y` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_pdf_page_coordinate_frame_origin_y(XBERGAlefHandle handle);
+
+/**
+ * Get the `width` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_pdf_page_coordinate_frame_width(XBERGAlefHandle handle);
+
+/**
+ * Get the `height` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+float xberg_pdf_page_coordinate_frame_height(XBERGAlefHandle handle);
+
+/**
+ * Get the `unit` field from a `PdfPageCoordinateFrame`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_coordinate_unit_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pdf_page_coordinate_frame_unit(XBERGAlefHandle handle);
+
+/**
+ * Get the `origin` field from a `PdfPageCoordinateFrame`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_coordinate_origin_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pdf_page_coordinate_frame_origin(XBERGAlefHandle handle);
+
+/**
+ * Get the `clockwise_rotation` field from a `PdfPageCoordinateFrame`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_pdf_page_coordinate_frame_clockwise_rotation(XBERGAlefHandle handle);
+
+/**
+ * Returns `None` for a MediaBox that does not yield a usable extent.
+ *
+ * A MediaBox is not guaranteed well-ordered -- the margin filter at this record's own
+ * call site defensively takes `min`/`max` over the same y pair -- so an inverted or
+ * degenerate box produces a zero or negative extent. Publishing that as an authoritative
+ * frame is worse than publishing nothing, so the page is omitted instead, matching the
+ * fail-closed convention `OcrPageCoordinateFrame` uses for invalid raster dimensions.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_pdf_page_coordinate_frame_from_media_box(uint32_t page_number, float llx,
+                                                               float lly, float urx, float ury,
+                                                               int32_t clockwise_rotation);
 
 /**
  * Create a `PixelDimensions` from a JSON string. Returns null on failure.
@@ -30353,6 +30556,34 @@ int32_t xberg_content_layer_from_i32(int32_t value);
 int32_t xberg_content_layer_from_str(const char *name);
 
 /**
+ * Convert an integer to a `CoordinateOrigin` variant. Returns -1 on invalid input.
+ * # Safety
+ * Caller must ensure all pointer arguments are valid or null.
+ * Returned pointers must be freed with the appropriate free function.
+ */
+int32_t xberg_coordinate_origin_from_i32(int32_t value);
+
+/**
+ * Convert a `CoordinateOrigin` serde wire value (C string) to its integer discriminant. Returns -1
+ * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
+ */
+int32_t xberg_coordinate_origin_from_str(const char *name);
+
+/**
+ * Convert an integer to a `CoordinateUnit` variant. Returns -1 on invalid input.
+ * # Safety
+ * Caller must ensure all pointer arguments are valid or null.
+ * Returned pointers must be freed with the appropriate free function.
+ */
+int32_t xberg_coordinate_unit_from_i32(int32_t value);
+
+/**
+ * Convert a `CoordinateUnit` serde wire value (C string) to its integer discriminant. Returns -1 on
+ * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
+ */
+int32_t xberg_coordinate_unit_from_str(const char *name);
+
+/**
  * Convert an integer to a `CrawlStrategyKind` variant. Returns -1 on invalid input.
  * # Safety
  * Caller must ensure all pointer arguments are valid or null.
@@ -32154,6 +32385,56 @@ char *xberg_content_layer_to_json(XBERGAlefHandle handle);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_content_layer_to_string(XBERGAlefHandle handle);
+
+/**
+ * Free a `CoordinateOrigin` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_coordinate_origin_free(XBERGAlefHandle handle);
+
+/**
+ * Serialize a `CoordinateOrigin` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_coordinate_origin_to_json(XBERGAlefHandle handle);
+
+/**
+ * Render a `CoordinateOrigin` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_coordinate_origin_to_string(XBERGAlefHandle handle);
+
+/**
+ * Free a `CoordinateUnit` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_coordinate_unit_free(XBERGAlefHandle handle);
+
+/**
+ * Serialize a `CoordinateUnit` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_coordinate_unit_to_json(XBERGAlefHandle handle);
+
+/**
+ * Render a `CoordinateUnit` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_coordinate_unit_to_string(XBERGAlefHandle handle);
 
 /**
  * Free a `CrawlStrategyKind` handle.

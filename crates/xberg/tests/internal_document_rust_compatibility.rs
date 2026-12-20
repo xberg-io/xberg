@@ -33,6 +33,8 @@ fn downstream_callers_can_construct_internal_document_exhaustively() {
         form_fields: Vec::new(),
         formulas: Vec::new(),
         recorded_formulas: Vec::new(),
+        pdf_page_coordinate_frames: Vec::new(),
+        ocr_page_coordinate_frames: Vec::new(),
         #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
         ocr_coordinate_frame: None,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

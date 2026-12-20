@@ -8,6 +8,7 @@ use crate::types::internal::{ElementKind, InternalDocument, RelationshipTarget};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementLevel, Table};
 
 use super::caption_grid_proof::{CaptionPaintProof, MAX_ELEMENTS, certify_figure_caption_rows};
+use super::rendering::PageBoxPt;
 
 pub(super) struct CaptionRewrite {
     grid: String,
@@ -147,14 +148,15 @@ fn has_complete_iterator_words(elements: &[OcrElement], inventory: WordInventory
 }
 
 impl CaptionRewrite {
-    pub(super) fn bind_page(mut self, raster: (u32, u32), points: (f32, f32)) -> Option<Self> {
+    pub(super) fn bind_page(mut self, raster: (u32, u32), page_box: PageBoxPt) -> Option<Self> {
+        let (page_width, page_height) = (page_box.width(), page_box.height());
         if self.frame != raster
             || raster.0 == 0
             || raster.1 == 0
-            || !points.0.is_finite()
-            || !points.1.is_finite()
-            || points.0 <= 0.0
-            || points.1 <= 0.0
+            || !page_width.is_finite()
+            || !page_height.is_finite()
+            || page_width <= 0.0
+            || page_height <= 0.0
         {
             return None;
         }
@@ -162,13 +164,12 @@ impl CaptionRewrite {
             bounding_box: Some(self.bounds),
             ..Default::default()
         };
-        super::document::rescale_ocr_bboxes_to_page_points(
+        super::document::rescale_ocr_bboxes_to_page_box(
             None,
             std::slice::from_mut(&mut geometry),
             raster.0,
             raster.1,
-            points.0,
-            points.1,
+            page_box,
         );
         self.bounds = geometry.bounding_box?;
         Some(self)

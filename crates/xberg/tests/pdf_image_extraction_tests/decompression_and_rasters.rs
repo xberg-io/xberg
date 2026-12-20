@@ -607,7 +607,7 @@ fn test_chunk_image_indices_empty_when_images_disabled() {
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             ..Default::default()
         }),
         ..Default::default()

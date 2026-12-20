@@ -1371,6 +1371,7 @@ pub struct OcrConfig {
     /// Skipped by serde to keep config files small — supply via the typed API
     /// at runtime.
     #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
     pub tessdata_bytes: Option<std::collections::HashMap<String, bytes::Bytes>>,
 
     /// Runtime override for tessdata directory path.

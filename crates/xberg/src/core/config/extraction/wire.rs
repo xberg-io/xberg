@@ -1,11 +1,13 @@
-//! Deserialization shapes for [`ExtractionConfig`] and [`FileExtractionConfig`].
+//! Deserialization shapes for [`ExtractionConfig`], [`FileExtractionConfig`] and
+//! [`ImageExtractionConfig`].
 //!
 //! The four 1.x OCR switches (`force_ocr`, `force_ocr_pages`, `disable_ocr`, `ocr_strategy`)
 //! fold into one `ocr_mode`, which serde's field attributes cannot express, so both configs
-//! deserialize through these mirrors. Adding a field to a config without adding it here fails
-//! to compile: the conversions below name every field.
+//! deserialize through these mirrors. Image configs also keep reading the removed 1.x
+//! `include_data_base64` switch as an ignored key. Adding a field to a config without adding
+//! it here fails to compile: the conversions below name every field.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use super::super::acceleration::AccelerationConfig;
 use super::super::content_filter::ContentFilterConfig;
@@ -18,10 +20,79 @@ use super::super::processing::{ChunkingConfig, PostProcessorConfig};
 use super::core::{ExtractionConfig, default_true};
 use super::file_config::{FileExtractionConfig, LegacyOcrSwitches};
 use super::ocr_switches::OcrSwitches;
+#[cfg(feature = "svg")]
+use super::types::SvgOptions;
 use super::types::{
-    ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions, UrlExtractionConfig,
+    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions,
+    UrlExtractionConfig,
 };
 use crate::{Result, XbergError};
+
+/// Deserialization shape for [`ImageExtractionConfig`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageExtractionConfigWire {
+    #[serde(default = "default_true")]
+    extract_images: bool,
+    #[serde(default)]
+    target_dpi: Option<i32>,
+    #[serde(default)]
+    max_image_dimension: Option<i32>,
+    #[serde(default = "default_true")]
+    inject_placeholders: bool,
+    #[serde(default)]
+    auto_adjust_dpi: Option<bool>,
+    #[serde(default)]
+    min_dpi: Option<i32>,
+    #[serde(default)]
+    max_dpi: Option<i32>,
+    #[serde(default)]
+    max_images_per_page: Option<u32>,
+    #[serde(default)]
+    classify: bool,
+    #[serde(default)]
+    include_page_rasters: bool,
+    #[serde(default = "default_true")]
+    run_ocr_on_images: bool,
+    #[serde(default)]
+    ocr_text_only: bool,
+    #[serde(default = "default_true")]
+    append_ocr_text: bool,
+    #[serde(default)]
+    output_format: ImageOutputFormat,
+    #[cfg(feature = "svg")]
+    #[serde(default)]
+    svg: SvgOptions,
+    #[serde(default, rename = "include_data_base64")]
+    _legacy_include_data_base64: Option<bool>,
+}
+
+impl<'de> Deserialize<'de> for ImageExtractionConfig {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = ImageExtractionConfigWire::deserialize(deserializer)?;
+        Ok(Self {
+            extract_images: wire.extract_images,
+            target_dpi: wire.target_dpi,
+            max_image_dimension: wire.max_image_dimension,
+            inject_placeholders: wire.inject_placeholders,
+            auto_adjust_dpi: wire.auto_adjust_dpi,
+            min_dpi: wire.min_dpi,
+            max_dpi: wire.max_dpi,
+            max_images_per_page: wire.max_images_per_page,
+            classify: wire.classify,
+            include_page_rasters: wire.include_page_rasters,
+            run_ocr_on_images: wire.run_ocr_on_images,
+            ocr_text_only: wire.ocr_text_only,
+            append_ocr_text: wire.append_ocr_text,
+            output_format: wire.output_format,
+            #[cfg(feature = "svg")]
+            svg: wire.svg,
+        })
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

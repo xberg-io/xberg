@@ -1290,11 +1290,12 @@ pub(crate) fn detect_or_validate_bytes(
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) async fn resolve_owned_bytes_mime(
-    content: Vec<u8>,
+    content: impl Into<bytes::Bytes>,
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
+    let content = content.into();
     if let Some(explicit) = mime_type.as_deref().filter(|mime| !is_generic_mime_type(mime)) {
         return validate_mime_type(explicit).map(|validated| (content, validated));
     }
@@ -1319,11 +1320,12 @@ pub(crate) async fn resolve_owned_bytes_mime(
 
 #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
 pub(crate) async fn resolve_owned_bytes_mime(
-    content: Vec<u8>,
+    content: impl Into<bytes::Bytes>,
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
+    let content = content.into();
     let detected = detect_or_validate_bytes(&content, filename.as_deref(), mime_type.as_deref(), policy)?;
     Ok((content, detected))
 }

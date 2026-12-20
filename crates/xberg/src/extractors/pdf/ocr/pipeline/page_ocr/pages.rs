@@ -677,7 +677,7 @@ impl PageOcrContext<'_> {
             let frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                 PublicOcrOutputFrame::PdfPage {
                     raster: (width, height),
-                    points: page_dimensions_pt(pdf, page_idx),
+                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
                 }
             } else if xobject_document.is_some() {
                 // ~keep A detached stage has no PDF bytes/lazy render state, but its
@@ -690,7 +690,7 @@ impl PageOcrContext<'_> {
             } else if let Some(points) = layout_page_points {
                 PublicOcrOutputFrame::PdfPage {
                     raster: (width, height),
-                    points,
+                    page_box: PageBoxPt::from_size(points),
                 }
             } else {
                 PublicOcrOutputFrame::ImagePixels
@@ -751,11 +751,13 @@ impl PageOcrContext<'_> {
             detached_mixed_frame::scale_tables_into_render(&mut backend_tables, processed, render);
         }
         #[cfg(feature = "pdf")]
-        if let Some((page_width_pt, page_height_pt)) = lazy_pdf_render_state
-            .as_ref()
-            .map(|(doc, _, _)| page_dimensions_pt(doc, page_idx))
-            .or(layout_page_points)
-        {
+        let table_page_box = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
+            Some(PageBoxPt::from_pdf(pdf, page_idx))
+        } else {
+            layout_page_points.map(PageBoxPt::from_size)
+        };
+        #[cfg(feature = "pdf")]
+        if let Some(page_box) = table_page_box {
             // ~keep A backend table's rect is in the pixel space the backend OCR'd, which
             // preprocessing may have resized away from the render raster -- Tesseract
             // normalizes to `target_dpi` by default. Passing the render dims here scaled
@@ -764,14 +766,7 @@ impl PageOcrContext<'_> {
             // (xberg-io/xberg#1813).
             let (table_px_width, table_px_height) =
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
-            rescale_ocr_bboxes_to_page_points(
-                None,
-                &mut backend_tables,
-                table_px_width,
-                table_px_height,
-                page_width_pt,
-                page_height_pt,
-            );
+            rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
         collected_tables.append(&mut backend_tables);
 
@@ -1195,7 +1190,7 @@ impl PageOcrContext<'_> {
             let table_frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                 RecognizedTableFrame::PdfPage {
                     raster: (ocr_render_width, ocr_render_height),
-                    points: page_dimensions_pt(pdf, page_idx),
+                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
                 }
             } else if xobject_document.is_some() {
                 RecognizedTableFrame::DetachedPdfRaster {
@@ -1204,7 +1199,7 @@ impl PageOcrContext<'_> {
             } else if let Some(points) = layout_page_points {
                 RecognizedTableFrame::PdfPage {
                     raster: (ocr_render_width, ocr_render_height),
-                    points,
+                    page_box: PageBoxPt::from_size(points),
                 }
             } else {
                 RecognizedTableFrame::ImagePixels

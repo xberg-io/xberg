@@ -273,7 +273,7 @@ Token budgets only protect the embedder when they are counted with the tokenizer
 
 1. Register the backend once at startup via `xberg::plugins::register_tokenizer_backend(Arc::new(MyTokenizer))`. The backend implements `TokenizerBackend` (a `Plugin`-inheriting trait with a synchronous `count_tokens(text) -> usize` — it runs inside the splitter's boundary search, so keep it cheap).
 2. Reference it by name in the chunking config: `{ "sizing": { "type": "tokenizer", "model": "my-tokenizer" } }`. A registered name takes precedence over a HuggingFace id; unregistered names fall back to the Hub as before.
-3. `max_characters` is then the chunk budget in that backend's tokens.
+3. `max_size` is then the chunk budget in that backend's tokens.
 
 Language bindings register through the same API — implement the trait's methods (`name`, `initialize`, `shutdown`, `count_tokens`) on a host-language object and pass it to `register_tokenizer_backend`.
 

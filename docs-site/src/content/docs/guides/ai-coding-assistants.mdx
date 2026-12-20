@@ -145,7 +145,7 @@ The plugin also bundles an Xberg MCP server, so a harness that speaks [Model Con
 When your AI coding assistant discovers the skill, it knows:
 
 - All extraction functions and their correct signatures across languages
-- Configuration field names (for example, `max_chars` not `max_characters` in Python)
+- Configuration field names (for example, `max_size` and `overlap`; 1.x `max_chars`/`max_overlap` keys remain accepted as aliases)
 - Rust feature gates (for example, `tokio-runtime` for sync functions)
 - Language-specific conventions (snake_case in Python/Rust, camelCase in Node.js)
 - Error handling patterns for each language

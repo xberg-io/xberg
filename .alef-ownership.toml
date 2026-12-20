@@ -403,6 +403,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/typescript/contract/api_extract_with_external_redaction.md",
   "docs-site/src/snippets-generated/typescript/contract/api_extract_with_external_redaction_default_encoding.md",
   "docs-site/src/snippets-generated/typescript/contract/api_extract_with_external_redaction_invalid_encoding.md",
+  "docs-site/src/snippets-generated/typescript/contract/config_embedding_plugin.md",
   "docs-site/src/snippets-generated/typescript/contract/config_llm_max_concurrency.md",
   "docs-site/src/snippets-generated/typescript/contract/config_ocr_pipeline_nested_types.md",
   "docs-site/src/snippets-generated/typescript/contract/metadata_access.md",

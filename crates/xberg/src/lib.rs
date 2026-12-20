@@ -34,8 +34,7 @@
 //!
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
 //! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
-//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits, their in-crate implementations and
-//!   `ProgressEvent`
+//!   `ProgressSink` and `LlmClient` traits, their in-crate implementations and `ProgressEvent`
 //! - `core::config`: the configuration types it exports; in `core::config::layout`,
 //!   `FormulaModel` and `TableOverlapPreference`
 //! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`

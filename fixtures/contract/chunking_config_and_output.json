@@ -56,7 +56,7 @@
   ],
   "config": {
     "chunking": {
-      "max_characters": 300,
+      "max_size": 300,
       "overlap": 40,
       "trim": true,
       "chunker_type": "text"

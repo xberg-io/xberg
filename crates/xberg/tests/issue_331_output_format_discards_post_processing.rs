@@ -58,7 +58,7 @@ async fn extract_with_redaction(output_format: OutputFormat) -> ExtractedDocumen
         ..Default::default()
     };
     let outcome = extract(
-        ExtractInput::from_bytes(SOURCE_TEXT.as_bytes(), "text/plain", None),
+        ExtractInput::from_bytes(SOURCE_TEXT.as_bytes().to_vec(), "text/plain", None),
         &config,
     )
     .await;
@@ -162,7 +162,7 @@ mod maintains_both_surfaces {
             ..Default::default()
         };
         let outcome = extract(
-            ExtractInput::from_bytes(SOURCE_TEXT.as_bytes(), "text/plain", None),
+            ExtractInput::from_bytes(SOURCE_TEXT.as_bytes().to_vec(), "text/plain", None),
             &config,
         )
         .await;

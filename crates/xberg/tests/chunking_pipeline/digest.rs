@@ -74,12 +74,12 @@ pub const ALL_CHUNKERS: &[(&str, ChunkerType)] = &[
     ("yaml", ChunkerType::Yaml),
 ];
 
-/// `(max_characters, overlap)` pairs exercised by every corpus-wide test.
+/// `(max_size, overlap)` pairs exercised by every corpus-wide test.
 pub const CAPACITIES: &[(usize, usize)] = &[(120, 0), (500, 100), (1_000, 200), (4_000, 0)];
 
-pub fn config(chunker_type: ChunkerType, max_characters: usize, overlap: usize) -> ChunkingConfig {
+pub fn config(chunker_type: ChunkerType, max_size: usize, overlap: usize) -> ChunkingConfig {
     ChunkingConfig {
-        max_characters,
+        max_size,
         overlap,
         trim: true,
         chunker_type,

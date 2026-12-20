@@ -882,7 +882,7 @@ async fn test_pipeline_with_chunking() {
     );
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1001,7 +1001,7 @@ async fn test_pipeline_with_all_features() {
     let config = ExtractionConfig {
         enable_quality_processing: true,
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 50,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1545,7 +1545,7 @@ async fn test_middle_postprocessors_run_after_explicit_chunking() {
     let doc = make_doc(&"chunk me ".repeat(100), "text/plain");
     let config = ExtractionConfig {
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 80,
+            max_size: 80,
             overlap: 0,
             trim: true,
             chunker_type: crate::ChunkerType::Text,
@@ -1668,7 +1668,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
         }),
         redaction: Some(RedactionConfig::default()),
         chunking: Some(crate::ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             ..Default::default()
         }),
@@ -2280,7 +2280,7 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             ..Default::default()
         }),
         ..Default::default()
@@ -2321,7 +2321,7 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -2394,7 +2394,6 @@ fn test_append_ocr_text_for_pptx_images() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     });
 
     let inline_images = super::images_without_an_element(&doc);
@@ -3173,90 +3172,6 @@ mod output_format_pass_tests {
                 .message
                 .contains("security_limits.max_content_size")
         );
-    }
-}
-
-/// Unit tests for `apply_data_base64_pass`.
-///
-/// Directly exercises the private pass without going through the full extractor,
-/// mirroring the approach used by `output_format_pass_tests` above.
-mod data_base64_pass_tests {
-    use std::borrow::Cow;
-
-    use base64::Engine as _;
-    use bytes::Bytes;
-
-    use crate::core::config::extraction::ImageExtractionConfig;
-    use crate::types::{ExtractedDocument, ExtractedImage};
-
-    use super::apply_data_base64_pass;
-
-    fn make_image(data: Bytes) -> ExtractedImage {
-        ExtractedImage {
-            data,
-            format: Cow::Borrowed("png"),
-            ..Default::default()
-        }
-    }
-
-    /// When `include_data_base64` is `true` every image's `data_base64` must be
-    /// `Some(base64::STANDARD.encode(image.data))`.
-    #[test]
-    fn include_data_base64_true_encodes_all_images() {
-        let first_bytes = Bytes::from_static(b"\x89PNG\r\n\x1a\n");
-        let second_bytes = Bytes::from_static(b"\xff\xd8\xff");
-
-        let mut result = ExtractedDocument {
-            images: Some(vec![make_image(first_bytes.clone()), make_image(second_bytes.clone())]),
-            ..Default::default()
-        };
-
-        let cfg = ImageExtractionConfig {
-            include_data_base64: true,
-            ..Default::default()
-        };
-
-        apply_data_base64_pass(&mut result, &cfg);
-
-        let images = result.images.as_ref().expect("images must be present");
-        assert_eq!(
-            images[0].data_base64,
-            Some(base64::engine::general_purpose::STANDARD.encode(&first_bytes)),
-            "first image data_base64 must be the STANDARD-encoded bytes"
-        );
-        assert_eq!(
-            images[1].data_base64,
-            Some(base64::engine::general_purpose::STANDARD.encode(&second_bytes)),
-            "second image data_base64 must be the STANDARD-encoded bytes"
-        );
-    }
-
-    /// When `include_data_base64` is `false` (the default) no image must have
-    /// its `data_base64` field populated.
-    #[test]
-    fn include_data_base64_false_leaves_field_none() {
-        let mut result = ExtractedDocument {
-            images: Some(vec![
-                make_image(Bytes::from_static(b"\x89PNG\r\n\x1a\n")),
-                make_image(Bytes::from_static(b"\xff\xd8\xff")),
-            ]),
-            ..Default::default()
-        };
-
-        let cfg = ImageExtractionConfig {
-            include_data_base64: false,
-            ..Default::default()
-        };
-
-        apply_data_base64_pass(&mut result, &cfg);
-
-        let images = result.images.as_ref().expect("images must be present");
-        for (idx, image) in images.iter().enumerate() {
-            assert_eq!(
-                image.data_base64, None,
-                "image[{idx}].data_base64 must remain None when include_data_base64 is false"
-            );
-        }
     }
 }
 

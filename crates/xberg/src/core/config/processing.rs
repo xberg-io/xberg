@@ -42,7 +42,7 @@ pub enum TableChunkingMode {
 ///   lower = more splits). Without an embedding, falls back to a
 ///   structural-boundary heuristic (ALL-CAPS headers, numbered sections,
 ///   blank-line paragraphs) and merges groups into chunks capped at
-///   `max_characters` (default 1000). `topic_threshold` has no effect in the
+///   `max_size` (default 1000). `topic_threshold` has no effect in the
 ///   fallback path. For best results, pair with an embedding model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -178,7 +178,7 @@ impl Default for PostProcessorConfig {
 /// ```rust
 /// # use xberg::ChunkingConfig;
 /// let config = ChunkingConfig {
-///     max_characters: 500,
+///     max_size: 500,
 ///     ..Default::default()
 /// };
 /// ```
@@ -191,13 +191,13 @@ pub struct ChunkingConfig {
     /// When using token-based sizing, this is the max token count.
     ///
     /// Default: 1000
-    #[serde(default = "default_chunk_size", rename = "max_chars", alias = "max_characters")]
-    pub max_characters: usize,
+    #[serde(default = "default_chunk_size", alias = "max_chars", alias = "max_characters")]
+    pub max_size: usize,
 
     /// Overlap between chunks (in units determined by `sizing`).
     ///
     /// Default: 200
-    #[serde(default = "default_chunk_overlap", rename = "max_overlap", alias = "overlap")]
+    #[serde(default = "default_chunk_overlap", alias = "max_overlap")]
     pub overlap: usize,
 
     /// Whether to trim whitespace from chunk boundaries.
@@ -294,7 +294,7 @@ impl ChunkingConfig {
 
     /// Resolve a preset name into concrete chunking and embedding configuration.
     ///
-    /// When `preset` is set (e.g., `"balanced"`), this overrides `max_characters` and
+    /// When `preset` is set (e.g., `"balanced"`), this overrides `max_size` and
     /// `overlap` from the preset definition, and configures the embedding model if
     /// no embedding config was explicitly provided.
     ///
@@ -323,7 +323,7 @@ impl ChunkingConfig {
         };
 
         let mut resolved = self.clone();
-        resolved.max_characters = preset.chunk_size;
+        resolved.max_size = preset.chunk_size;
         resolved.overlap = preset.overlap;
         resolved
     }
@@ -341,7 +341,7 @@ impl ChunkingConfig {
 impl Default for ChunkingConfig {
     fn default() -> Self {
         Self {
-            max_characters: 1000,
+            max_size: 1000,
             overlap: 200,
             trim: true,
             chunker_type: ChunkerType::Text,
@@ -490,9 +490,9 @@ pub enum EmbeddingModelType {
     /// `show_download_progress`, `acceleration`) are ignored — the host owns the
     /// model lifecycle, so there is no download to report progress for.
     ///
-    /// Semantic chunking falls back to [`ChunkingConfig::max_characters`] when this variant
+    /// Semantic chunking falls back to [`ChunkingConfig::max_size`] when this variant
     /// is used, since there is no preset to look a chunk-size ceiling up against — size your
-    /// context window via `max_characters` directly.
+    /// context window via `max_size` directly.
     ///
     /// See [`crate::plugins::register_embedding_backend`].
     Plugin {

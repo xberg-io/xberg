@@ -1159,6 +1159,26 @@ fn derive(
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 
+    // Typed per-page coordinate frames: keep a 1.x document readable by folding its
+    // `metadata.additional` arrays into the typed fields when the typed carrier is empty,
+    // then dual-write both keys so 1.x consumers still see them through 2.0.
+    let legacy_frames = crate::types::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
+    let mut pdf_page_coordinate_frames = std::mem::take(&mut doc.pdf_page_coordinate_frames);
+    if pdf_page_coordinate_frames.is_empty() {
+        pdf_page_coordinate_frames = legacy_frames.1;
+    }
+    let mut ocr_page_coordinate_frames = std::mem::take(&mut doc.ocr_page_coordinate_frames);
+    if ocr_page_coordinate_frames.is_empty() {
+        ocr_page_coordinate_frames = legacy_frames.0;
+    }
+    crate::types::coordinate_frame::dual_write_coordinate_frames(
+        &mut doc.metadata,
+        &ocr_page_coordinate_frames,
+        &pdf_page_coordinate_frames,
+    );
+    let pdf_page_coordinate_frames = (!pdf_page_coordinate_frames.is_empty()).then_some(pdf_page_coordinate_frames);
+    let ocr_page_coordinate_frames = (!ocr_page_coordinate_frames.is_empty()).then_some(ocr_page_coordinate_frames);
+
     let metadata = doc.metadata;
 
     let extraction_method = metadata
@@ -1181,6 +1201,8 @@ fn derive(
         images,
         pages,
         ocr_elements,
+        pdf_page_coordinate_frames,
+        ocr_page_coordinate_frames,
         document,
         processing_warnings: std::mem::take(&mut doc.processing_warnings),
         annotations: std::mem::take(&mut doc.annotations),
