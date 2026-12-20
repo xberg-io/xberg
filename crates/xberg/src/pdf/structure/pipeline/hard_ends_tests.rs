@@ -290,6 +290,25 @@ fn hard_end_stops_reading_the_edge_at_a_line_with_no_upright_position() {
 }
 
 #[test]
+fn hard_end_skips_lines_whose_font_size_is_not_a_positive_number() {
+    for size in [0.0, f32::NAN, f32::INFINITY, -10.0] {
+        let mut lines = vec![
+            edge_line(),
+            text_line("Alpha.", 150.0, None),
+            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        ];
+        for line in &mut lines {
+            for segment in &mut line.segments {
+                segment.font_size = size;
+            }
+        }
+        let mut page = vec![paragraph(lines)];
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false, false], "font size {size}");
+    }
+}
+
+#[test]
 fn hard_end_does_not_read_the_edge_from_an_indented_line() {
     let mut page = vec![paragraph(vec![
         at("An indented line that ends at the edge", 20.0, 180.0, None),
