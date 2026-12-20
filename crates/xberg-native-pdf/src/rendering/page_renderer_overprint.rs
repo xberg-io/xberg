@@ -44,6 +44,10 @@ impl PageRenderer {
         let process = sidecar
             .filter(|_| group)
             .map(|sidecar| RgbaSnapshot::of(sidecar.cmyk(), sidecar.dims(), plane_bounds));
+        #[cfg(test)]
+        self.charge_sidecar_snapshot(
+            spots.as_ref().map_or(0, RegionSnapshot::byte_len) + process.as_ref().map_or(0, RgbaSnapshot::byte_len),
+        );
         Ok(Some(PaintMaskSnapshots {
             rgba: self.rgba_snapshot(pixmap, bounds),
             spots,
