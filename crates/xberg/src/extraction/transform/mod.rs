@@ -662,7 +662,6 @@ mod tests {
                 vec!["Header1".to_string(), "Header2".to_string()],
                 vec!["Cell1".to_string(), "Cell2".to_string()],
             ],
-            markdown: "| Header1 | Header2 |\n| Cell1 | Cell2 |".to_string(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()

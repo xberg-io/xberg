@@ -8825,11 +8825,11 @@ class ExtractionConfig {
   /// `security_limits.max_archive_size` as the only guard).
   final BigInt? maxEmbeddedFileBytes;
 
-  /// Content text format (default: Plain).
+  /// Content text format (default: Markdown).
   ///
   /// Controls the format of the extracted content:
-  /// - `Plain`: Raw extracted text (default)
-  /// - `Markdown`: Markdown formatted output
+  /// - `Plain`: Raw extracted text
+  /// - `Markdown`: Markdown formatted output (default)
   /// - `Djot`: Djot markup format (requires djot feature)
   /// - `Html`: HTML formatted output
   ///
@@ -14279,6 +14279,9 @@ class OcrConfig {
   /// Tesseract backend prefers these bytes over its compile-time-bundled
   /// English data.
   ///
+  /// Values are `bytes::Bytes`, so cloning a config or a map entry does not copy
+  /// the model data.
+  ///
   /// Skipped by serde to keep config files small — supply via the typed API
   /// at runtime.
   final Map<String, Uint8List>? tessdataBytes;
@@ -15392,10 +15395,10 @@ class OrtSessionOptions {
 sealed class OutputFormat with _$OutputFormat {
   const OutputFormat._();
 
-  /// Plain text content only (default)
+  /// Plain text content only
   const factory OutputFormat.plain() = OutputFormat_Plain;
 
-  /// Markdown format
+  /// Markdown format (default)
   const factory OutputFormat.markdown() = OutputFormat_Markdown;
 
   /// Djot markup format
@@ -19926,9 +19929,6 @@ class Table {
   /// Table cells as a 2D vector (rows × columns)
   final List<List<String>> cells;
 
-  /// Markdown representation of the table
-  final String markdown;
-
   /// Page number where the table was found (1-indexed)
   final PlatformInt64 pageNumber;
 
@@ -20013,7 +20013,6 @@ class Table {
 
   const Table({
     required this.cells,
-    required this.markdown,
     required this.pageNumber,
     this.boundingBox,
     this.tableId,
@@ -20026,7 +20025,6 @@ class Table {
   @override
   int get hashCode =>
       cells.hashCode ^
-      markdown.hashCode ^
       pageNumber.hashCode ^
       boundingBox.hashCode ^
       tableId.hashCode ^
@@ -20041,7 +20039,6 @@ class Table {
       other is Table &&
           runtimeType == other.runtimeType &&
           cells == other.cells &&
-          markdown == other.markdown &&
           pageNumber == other.pageNumber &&
           boundingBox == other.boundingBox &&
           tableId == other.tableId &&

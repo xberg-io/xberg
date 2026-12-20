@@ -105,9 +105,9 @@ fn extracted_table_keeps_decoded_entities() {
         cells.iter().any(|cell| cell.contains("R&D <x>")),
         "table cell lost its entities: {cells:?}"
     );
+    let table_markdown = xberg::table_to_markdown(table);
     assert!(
-        unescaped(&table.markdown).contains("R&D <x>"),
-        "table markdown lost its entities: {:?}",
-        table.markdown
+        unescaped(&table_markdown).contains("R&D <x>"),
+        "table markdown lost its entities: {table_markdown:?}"
     );
 }

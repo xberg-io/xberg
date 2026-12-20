@@ -89,9 +89,9 @@ def make_entity(category: str, text: str, start: int, end: int, confidence: floa
     return Entity(category=EntityCategory(category), text=text, start=start, end=end, confidence=confidence)
 
 
-def make_table(markdown: str, page_number: int, cells: list[list[str]]) -> Table:
+def make_table(page_number: int, cells: list[list[str]]) -> Table:
     """Build a real ``Table`` for table persistence tests."""
-    return Table(markdown=markdown, page_number=page_number, cells=cells)
+    return Table(page_number=page_number, cells=cells)
 
 
 @pytest.fixture

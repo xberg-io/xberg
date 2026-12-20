@@ -21,13 +21,12 @@ enum Payload {
     MarkdownTableOnly,
     MarkdownWithTrailingProse,
     MarkdownWithUnmatchedTable,
-    MarkdownWithEmptyTableMarkdown,
 }
 
 impl Payload {
     fn text(self) -> String {
         match self {
-            Self::MarkdownAndTable | Self::MarkdownWithEmptyTableMarkdown => format!("{PROSE}\n\n{GFM}"),
+            Self::MarkdownAndTable => format!("{PROSE}\n\n{GFM}"),
             Self::MarkdownTableOnly => GFM.to_owned(),
             Self::MarkdownWithTrailingProse => {
                 format!("{PROSE}\n\n{GFM}\n\nThe unchanged final inventory note remains here.")
@@ -46,11 +45,6 @@ impl Payload {
         }
         vec![Table {
             cells: expected_cells(),
-            markdown: if self == Self::MarkdownWithEmptyTableMarkdown {
-                String::new()
-            } else {
-                GFM.to_owned()
-            },
             page_number: 1,
             ..Default::default()
         }]
@@ -111,7 +105,6 @@ impl OcrBackend for FixedBackend {
                         | Payload::MarkdownTableOnly
                         | Payload::MarkdownWithTrailingProse
                         | Payload::MarkdownWithUnmatchedTable
-                        | Payload::MarkdownWithEmptyTableMarkdown
                 )
             },
             ..Default::default()
@@ -329,10 +322,4 @@ async fn should_keep_unmatched_legacy_markdown_table_content() {
         assert_eq!(content.matches("29").count(), 1);
     }
     assert_table_payload_and_rendering(result, payload);
-}
-
-#[tokio::test]
-async fn should_render_table_cells_once_when_legacy_sidecar_has_no_markdown() {
-    let payload = Payload::MarkdownWithEmptyTableMarkdown;
-    assert_table_payload_and_rendering(run("ci-legacy-markdown-empty-sidecar", payload).await, payload);
 }

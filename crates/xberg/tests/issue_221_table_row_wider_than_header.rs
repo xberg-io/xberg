@@ -19,7 +19,7 @@ fn render(cells: &[Vec<String>]) -> String {
     builder.push_table_from_cells(cells, None, None);
     let doc = builder.build();
     assert_eq!(doc.tables.len(), 1, "expected exactly one table");
-    doc.tables[0].markdown.clone()
+    xberg::table_to_markdown(&doc.tables[0])
 }
 
 /// Build a grid from string literals without the `to_string()` noise.

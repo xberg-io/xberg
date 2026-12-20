@@ -362,9 +362,6 @@ fn repair_numeric_tokens_in_table(table: &mut crate::types::Table) {
             }
         }
     }
-    if let Cow::Owned(repaired) = repair_ocr_numeric_tokens(&table.markdown) {
-        table.markdown = repaired;
-    }
 }
 
 /// Page-failure text for `error`: its display plus the variant names of its `source()` chain.
@@ -7756,7 +7753,7 @@ fn plain_budget_recovery_list_document(
         recovery
             .tables
             .iter()
-            .filter(|table| table.markdown.trim().is_empty())
+            .filter(|table| crate::table_to_markdown(table).trim().is_empty())
             .cloned(),
     );
     Some(document)
@@ -7772,6 +7769,7 @@ mod plain_budget_recovery_list_document_tests {
         let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
         recovery.page_texts[0] = NOTES.to_owned();
         let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(crate::core::config::OcrConfig {
                 backend: backend.to_owned(),
                 ..Default::default()
@@ -7833,7 +7831,6 @@ mod recovered_document_tests {
     fn table_on(page_number: u32) -> crate::types::Table {
         crate::types::Table {
             cells: vec![vec!["Item".to_owned()]],
-            markdown: "| Item |\n|---|".to_owned(),
             page_number,
             ..Default::default()
         }

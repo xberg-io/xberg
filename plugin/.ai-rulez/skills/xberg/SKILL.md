@@ -298,7 +298,7 @@ config = ExtractionConfig(force_ocr=True)  # OCR even if text is extractable
 | Text content | `content`              | `content`             | `content`               | Extracted text (str/String)                   |
 | MIME type    | `mime_type`            | `mimeType`            | `mime_type`             | Input document MIME type                      |
 | Metadata     | `metadata`             | `metadata`            | `metadata`              | Document metadata (flat mapping)              |
-| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells + markdown        |
+| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells (render with `table_to_markdown`)        |
 | Languages    | `detected_languages`   | `detectedLanguages`   | `detected_languages`    | Detected languages (if enabled)               |
 | Chunks       | `chunks`               | `chunks`              | `chunks`                | Text chunks (if chunking enabled)             |
 | Images       | `images`               | `images`             | `images`                | Extracted images (if enabled)                 |

@@ -1,4 +1,5 @@
 import { Document } from "@langchain/core/documents";
+import { tableToMarkdown } from "@xberg-io/xberg";
 import type { DocumentCounts, ExtractionConfig, Keyword, Metadata, ProcessingWarning, Table } from "@xberg-io/xberg";
 
 // Metadata fields (from Xberg Metadata) that carry JSON-friendly scalar/list values,
@@ -109,7 +110,7 @@ export function assembleContent(content: string | undefined, tables: Table[] | u
   if (!tables || tables.length === 0) {
     return text;
   }
-  const parts = tables.map((table) => table.markdown ?? "").filter((markdown) => markdown.length > 0);
+  const parts = tables.map((table) => tableToMarkdown(table).trim()).filter((markdown) => markdown.length > 0);
   if (parts.length === 0) {
     return text;
   }
@@ -143,7 +144,7 @@ export function buildMetadata(document: ExtractedDoc, source: string): Record<st
   if (tables.length > 0) {
     metadata.tables = tables.map((table) => ({
       cells: table.cells,
-      markdown: table.markdown,
+      markdown: tableToMarkdown(table),
       page_number: table.pageNumber,
     }));
   }

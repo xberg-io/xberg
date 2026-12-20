@@ -92,19 +92,11 @@ pub(super) fn assemble_mixed_ocr_page_document(
         );
         copy_source_strip_frames(&doc.metadata, &mut assembled.metadata);
         assembled.processing_warnings = std::mem::take(&mut doc.processing_warnings);
-        // PDF assembly skips empty Markdown. Keep OCR cell data in the page inventory. ~keep
-        assembled
-            .tables
-            .extend(doc.tables.into_iter().filter(is_cell_only_ocr_table));
         doc = assembled;
     }
 
     normalize_mixed_ocr_document_page(&mut doc, page_number);
     (doc, paragraphs, outcome)
-}
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-fn is_cell_only_ocr_table(table: &crate::types::Table) -> bool {
-    table.markdown.trim().is_empty() && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
 }
 
 /// Flat OCR-text document for a page whose backend produced tables or OCR elements
@@ -1169,17 +1161,18 @@ fn ocr_page_matches_read_text_and_tables(
             && element.layer == crate::types::document_structure::ContentLayer::Body
             && element.annotations.is_empty()
     };
+    let table_markdowns: Vec<String> = doc.tables.iter().map(crate::table_to_markdown).collect();
     let block_text = doc
         .elements
         .iter()
         .filter(|element| !table_element(element))
         .map(|element| element.text.as_str())
-        .chain(doc.tables.iter().map(|table| table.markdown.as_str()))
+        .chain(table_markdowns.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ");
-    let cells_match_markdown = doc.tables.iter().all(|table| {
+    let cells_match_markdown = doc.tables.iter().zip(&table_markdowns).all(|(table, markdown)| {
         sorted_ocr_table_words(&table.cells.iter().flatten().cloned().collect::<Vec<_>>().join(" "))
-            == sorted_ocr_table_words(&table.markdown)
+            == sorted_ocr_table_words(markdown)
     });
     let block_words = sorted_ocr_table_words(&block_text);
     let read_words = sorted_ocr_table_words(read);
@@ -2971,14 +2964,6 @@ pub(super) fn carry_page_ocr_payload_forward(
     existing: &crate::types::internal::InternalDocument,
     new_page_doc: &mut crate::types::internal::InternalDocument,
 ) {
-    // Both rebuild paths skip cell-only tables. Final native yield and output still need them. ~keep
-    new_page_doc.tables.extend(
-        existing
-            .tables
-            .iter()
-            .filter(|table| is_cell_only_ocr_table(table))
-            .cloned(),
-    );
     new_page_doc.prebuilt_ocr_elements = existing.prebuilt_ocr_elements.clone();
     new_page_doc.processing_warnings = existing.processing_warnings.clone();
     new_page_doc.ocr_coordinate_frame = existing.ocr_coordinate_frame;
@@ -5522,7 +5507,9 @@ fn restructured_document_retains_prose(
         .iter()
         .flatten()
         .any(|paragraph| !paragraph.text.trim().is_empty() || !paragraph.lines.is_empty())
-        || collected_tables.iter().any(|table| !table.markdown.trim().is_empty());
+        || collected_tables
+            .iter()
+            .any(|table| !crate::table_to_markdown(table).trim().is_empty());
     if !had_prose {
         return true;
     }
@@ -5680,7 +5667,6 @@ pub(super) fn recognized_table_to_public_table(
 ) -> crate::types::Table {
     crate::types::Table {
         cells: recognized.cells.clone(),
-        markdown: recognized.markdown.clone(),
         page_number,
         bounding_box: Some(crate::types::BoundingBox {
             x0: recognized.detection_bbox.x1 as f64,
@@ -5749,7 +5735,6 @@ mod public_ocr_handoff_tests {
         doc.append_ocr_text = true;
         doc.tables.push(Table {
             cells: vec![vec!["native inventory cell".into()]],
-            markdown: "| native inventory cell |".into(),
             page_number: 1,
             ..Default::default()
         });
@@ -6251,7 +6236,10 @@ mod tests {
     fn should_treat_recognized_table_markdown_as_retained_baseline_text() {
         let pages: Vec<Vec<PdfParagraph>> = vec![vec![]];
         let table = crate::types::Table {
-            markdown: "| Samples | Status |\n| --- |\n| 6 | Complete |".to_string(),
+            cells: vec![
+                vec!["Samples".to_string(), "Status".to_string()],
+                vec!["6".to_string(), "Complete".to_string()],
+            ],
             page_number: 1,
             ..Default::default()
         };

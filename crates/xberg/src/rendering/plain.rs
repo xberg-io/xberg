@@ -306,7 +306,7 @@ fn render_plain_table(doc: &InternalDocument, elem: &InternalElement, index: u32
     } else if !table.cells.is_empty() {
         render_table_plain(&table.cells)
     } else {
-        table.markdown.clone()
+        crate::table_to_markdown(table)
     };
     if !text.trim().is_empty() {
         out.push_str(&text);

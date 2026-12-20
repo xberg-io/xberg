@@ -96,7 +96,6 @@ mod tests {
     fn test_arc_table_serialization_format() {
         let table = Table {
             cells: vec![vec!["A".to_string(), "B".to_string()]],
-            markdown: "| A | B |\n|---|---|\n".to_string(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()
@@ -105,7 +104,7 @@ mod tests {
         let json = serde_json::to_value(&table).unwrap();
 
         assert_eq!(json.get("cells").unwrap()[0][0], "A");
-        assert_eq!(json.get("markdown").unwrap(), "| A | B |\n|---|---|\n");
+        assert!(json.get("markdown").is_none());
         assert_eq!(json.get("page_number").unwrap(), 1);
     }
 
@@ -116,7 +115,6 @@ mod tests {
                 vec!["X".to_string(), "Y".to_string()],
                 vec!["1".to_string(), "2".to_string()],
             ],
-            markdown: "| X | Y |\n|---|---|\n| 1 | 2 |\n".to_string(),
             page_number: 5,
             bounding_box: None,
             ..Default::default()
@@ -126,7 +124,6 @@ mod tests {
         let deserialized: Table = serde_json::from_str(&json).unwrap();
 
         assert_eq!(deserialized.cells, original.cells);
-        assert_eq!(deserialized.markdown, original.markdown);
         assert_eq!(deserialized.page_number, original.page_number);
     }
 
@@ -134,7 +131,6 @@ mod tests {
     fn test_arc_sharing_preserved_before_serialization() {
         let shared_table = Arc::new(Table {
             cells: vec![vec!["shared".to_string()]],
-            markdown: "| shared |".to_string(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()
@@ -151,14 +147,12 @@ mod tests {
         let tables = vec![
             Table {
                 cells: vec![vec!["A".to_string()]],
-                markdown: "| A |".to_string(),
                 page_number: 1,
                 bounding_box: None,
                 ..Default::default()
             },
             Table {
                 cells: vec![vec!["B".to_string()]],
-                markdown: "| B |".to_string(),
                 page_number: 2,
                 bounding_box: None,
                 ..Default::default()
@@ -182,14 +176,12 @@ mod tests {
             tables: vec![
                 Arc::new(Table {
                     cells: vec![vec!["Table1".to_string()]],
-                    markdown: "| Table1 |".to_string(),
                     page_number: 3,
                     bounding_box: None,
                     ..Default::default()
                 }),
                 Arc::new(Table {
                     cells: vec![vec!["Table2".to_string()]],
-                    markdown: "| Table2 |".to_string(),
                     page_number: 3,
                     bounding_box: None,
                     ..Default::default()
@@ -253,7 +245,6 @@ mod tests {
     fn test_arc_sharing_loss_with_page_content() {
         let shared_table = Arc::new(Table {
             cells: vec![vec!["shared across pages".to_string()]],
-            markdown: "| shared across pages |".to_string(),
             page_number: 0,
             bounding_box: None,
             ..Default::default()
@@ -338,7 +329,6 @@ mod tests {
     fn test_serde_vec_arc_module_behavior() {
         let table1 = Table {
             cells: vec![vec!["A".to_string()]],
-            markdown: "| A |".to_string(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()
@@ -346,7 +336,6 @@ mod tests {
 
         let table2 = Table {
             cells: vec![vec!["B".to_string()]],
-            markdown: "| B |".to_string(),
             page_number: 2,
             bounding_box: None,
             ..Default::default()

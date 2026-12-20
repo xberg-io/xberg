@@ -209,7 +209,7 @@ async fn url_markdown_page_runs_through_pipeline_and_preserves_source_mime() {
     .unwrap();
 
     assert_eq!(result.mime_type, "text/html");
-    assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
+    assert_eq!(result.metadata.output_format.as_deref(), Some("markdown"));
     assert_eq!(result.uris.as_ref().map(Vec::len), Some(1));
 }
 
@@ -327,7 +327,10 @@ async fn scrape_and_crawl_pages_pin_content_source_for_markdown_empty_markdown_a
             ..Default::default()
         });
         let expected = (expected_content.to_string(), "text/html".to_string(), links.clone());
-        let config = ExtractionConfig::default();
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        };
 
         let scrape = ScrapeResult {
             final_url: "https://example.com/".to_string(),

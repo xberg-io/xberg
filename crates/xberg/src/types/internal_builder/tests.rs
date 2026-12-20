@@ -290,7 +290,6 @@ fn test_push_table() {
     let mut b = InternalDocumentBuilder::new("html");
     let table = Table {
         cells: vec![vec!["A".to_string(), "B".to_string()]],
-        markdown: "| A | B |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

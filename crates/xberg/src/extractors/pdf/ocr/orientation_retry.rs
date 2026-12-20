@@ -670,9 +670,10 @@ fn complete_table_text(
     matches: impl Fn(&[Vec<String>], &[OcrElement], BoundingBox, f64) -> bool,
 ) -> Option<String> {
     let (table, bbox, _) = single_table(result)?;
+    let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
-        || (table.markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
+        || (markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
     {
         return None;
     }
@@ -1055,15 +1056,12 @@ mod tests {
         assert!(retry.accepts(&candidate, confidence, 0.5));
 
         let mut markdown_table = candidate.clone();
-        markdown_table.tables[0].markdown =
-            "| Cash 100 | 31,290 |\n| --- | --- |\n| Rent 107 | 77,078 |\n| Fuel 114 | 71,433 |".into();
-        markdown_table.content = markdown_table.tables[0].markdown.clone();
+        markdown_table.content = crate::table_to_markdown(&markdown_table.tables[0]);
         assert!(retry.accepts(&markdown_table, confidence, 0.5));
 
         let mut substituted = markdown_table.clone();
         substituted.tables[0].cells[0][1] = "31,299".into();
-        substituted.tables[0].markdown = substituted.tables[0].markdown.replace("31,290", "31,299");
-        substituted.content = substituted.tables[0].markdown.clone();
+        substituted.content = crate::table_to_markdown(&substituted.tables[0]);
         assert!(
             !retry.accepts(&substituted, confidence, 0.5),
             "rendered markup cannot vouch for its own cells"

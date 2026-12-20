@@ -3105,7 +3105,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.mime_type, "application/geo+json");
-        assert_eq!(result.content, "type: Point\n\ncoordinates\n13.4\n52.5");
+        assert_eq!(result.content, "type: Point\n\n# coordinates\n\n- 13.4\n- 52.5\n");
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

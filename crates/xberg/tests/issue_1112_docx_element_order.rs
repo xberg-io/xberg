@@ -44,7 +44,6 @@ fn test_internal_document_walk_preserves_reading_order() {
             vec!["Header A".to_string(), "Header B".to_string()],
             vec!["Cell 1".to_string(), "Cell 2".to_string()],
         ],
-        markdown: "| Header A | Header B |\n| Cell 1 | Cell 2 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

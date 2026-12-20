@@ -53,7 +53,7 @@ fn trimmed(row: &[String]) -> Vec<&str> {
 fn describe(tables: &[Table]) -> String {
     tables
         .iter()
-        .map(|table| format!("page {}:\n{}", table.page_number, table.markdown))
+        .map(|table| format!("page {}:\n{}", table.page_number, xberg::table_to_markdown(table)))
         .collect::<Vec<_>>()
         .join("\n---\n")
 }
@@ -111,7 +111,7 @@ fn ledger_amounts_sit_under_their_debit_or_credit_header() {
             ["Narration", "Debit", "Credit", "Balance"],
             "page {} table header:\n{}",
             table.page_number,
-            table.markdown
+            xberg::table_to_markdown(table)
         );
         let column = header
             .iter()

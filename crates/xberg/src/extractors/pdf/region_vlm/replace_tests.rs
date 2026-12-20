@@ -32,7 +32,6 @@ pub(super) fn paragraph_at(page: u32, text: &str, bottom: f64, top: f64) -> Inte
 pub(super) fn table_at(document: &mut InternalDocument, page: u32, id: &str, bottom: f64, top: f64) -> InternalElement {
     let table_index = document.push_table(crate::types::Table {
         cells: vec![vec![id.to_string()]],
-        markdown: format!("| {id} |"),
         page_number: page,
         bounding_box: Some(page_box(bottom, top)),
         ..Default::default()
@@ -56,7 +55,10 @@ pub(super) fn texts(document: &InternalDocument) -> Vec<String> {
         .iter()
         .map(|element| match element.kind {
             ElementKind::Table { table_index } => {
-                format!("table:{}", document.tables[table_index as usize].markdown)
+                format!(
+                    "table:{}",
+                    crate::table_to_markdown(&document.tables[table_index as usize])
+                )
             }
             ElementKind::PageBreak => "break".to_string(),
             _ => element.text.clone(),
@@ -117,7 +119,7 @@ fn should_replace_native_content_inside_table_and_other_regions_with_the_answer(
                 "VLM native-1 row read as text",
                 "below",
                 "break",
-                "table:| native-2 |"
+                "table:| native-2 |\n| --- |\n"
             ],
             "{class_name:?}"
         );
@@ -152,11 +154,11 @@ fn should_keep_native_content_beside_a_picture_answer() {
         [
             "caption",
             "VLM FIGURE",
-            "table:| native-1 |",
+            "table:| native-1 |\n| --- |\n",
             "row read as text",
             "below",
             "break",
-            "table:| native-2 |"
+            "table:| native-2 |\n| --- |\n"
         ]
     );
     assert_eq!(document.tables.len(), 2);
@@ -184,7 +186,7 @@ fn should_keep_elements_and_tables_mostly_outside_the_region() {
     assert_eq!(
         texts(&document),
         [
-            "table:| straddling |",
+            "table:| straddling |\n| --- |\n",
             "half inside",
             "straddling half inside mostly inside"
         ],
@@ -364,7 +366,7 @@ fn should_keep_a_table_split_evenly_between_two_regions() {
     );
     assert_eq!(
         texts(&document),
-        ["UPPER split", "table:| split |", "LOWER split"],
+        ["UPPER split", "table:| split |\n| --- |\n", "LOWER split"],
         "a table split evenly between two regions belongs to neither"
     );
 }
@@ -374,7 +376,6 @@ fn should_find_a_flat_table_element_by_its_table_page_and_box() {
     let mut document = InternalDocument::default();
     let table_index = document.push_table(crate::types::Table {
         cells: vec![vec!["flat".to_string()]],
-        markdown: "| flat |".to_string(),
         page_number: 1,
         bounding_box: Some(page_box(340.0, 580.0)),
         ..Default::default()
@@ -401,7 +402,6 @@ fn should_place_an_answer_replacing_an_unpaged_table_element_after_its_page() {
     let mut document = InternalDocument::default();
     let table_index = document.push_table(crate::types::Table {
         cells: vec![vec!["flat".to_string()]],
-        markdown: "| flat |".to_string(),
         page_number: 1,
         bounding_box: Some(page_box(340.0, 580.0)),
         ..Default::default()
@@ -528,7 +528,10 @@ fn should_keep_a_native_table_beside_a_degenerate_answer() {
         None,
     );
 
-    assert_eq!(texts(&document), ["| 0000000000 |", "table:| native |", "below"]);
+    assert_eq!(
+        texts(&document),
+        ["| 0000000000 |", "table:| native |\n| --- |\n", "below"]
+    );
 }
 
 const CELL_WORDS: [&str; 10] = [
@@ -555,7 +558,7 @@ fn should_keep_a_native_table_the_answer_misses_and_replace_a_paragraph_it_carri
 
     assert_eq!(
         texts(&document),
-        ["table:| native |", answer],
+        ["table:| native |\n| --- |\n", answer],
         "the answer takes the paragraph's slot"
     );
 }
@@ -582,7 +585,7 @@ fn should_replace_a_native_table_only_when_the_answer_carries_nine_tenths_of_its
             None,
         );
 
-        let kept = (!replaced).then(|| "table:| ten |".to_string());
+        let kept = (!replaced).then(|| "table:| north | south | east | west | units |\n| --- | --- | --- | --- | --- |\n| total | 2023 | 2024 | 12 | 40 |\n".to_string());
         let expected: Vec<String> = std::iter::once(answer).chain(kept).collect();
         assert_eq!(texts(&document), expected, "{carried} of 10 cell words");
     }
@@ -613,7 +616,9 @@ fn should_replace_a_native_table_whose_values_the_answer_writes_as_inline_math()
             None,
         );
 
-        let kept = texts(&document).contains(&"table:| native |".to_string());
+        let kept = texts(&document).contains(
+            &"table:| Area | hm 2 |\n| --- | --- |\n| Persons | 5 18,100 |\n| Group | Asian-American |\n".to_string(),
+        );
         assert_eq!(kept, !replaced, "answer {answer:?}");
     }
 }
@@ -1386,7 +1391,11 @@ async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_nativ
         [first_pixel, first_pixel],
         "both requests belong to the same admitted page"
     );
-    assert!(texts(&document).iter().any(|text| text == "table:| native-2 |"));
+    assert!(
+        texts(&document)
+            .iter()
+            .any(|text| text == "table:| native-2 |\n| --- |\n")
+    );
     assert!(document.processing_warnings.iter().any(|warning| {
         warning.source == "ocr_pipeline"
             && warning

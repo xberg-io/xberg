@@ -27354,15 +27354,6 @@ void xberg_table_free(XBERGAlefHandle handle);
 char *xberg_table_cells(XBERGAlefHandle handle);
 
 /**
- * Get the `markdown` field from a `Table`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_table_markdown(XBERGAlefHandle handle);
-
-/**
  * Get the `page_number` field from a `Table`.
  * # Safety
  * Pointer must be a valid handle returned by this library.

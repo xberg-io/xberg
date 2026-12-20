@@ -55,7 +55,6 @@ impl RecognizedTablesOutcome {
             .flatten();
         let table = Table {
             cells: recognized.cells.clone(),
-            markdown: recognized.markdown.clone(),
             page_number,
             bounding_box: Some(BoundingBox {
                 x0: f64::from(recognized.detection_bbox.x1),

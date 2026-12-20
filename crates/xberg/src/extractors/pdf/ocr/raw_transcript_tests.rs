@@ -15,7 +15,6 @@ fn backend_table() -> Table {
             .into_iter()
             .map(|row| row.into_iter().map(str::to_owned).collect())
             .collect(),
-        markdown: GFM.to_owned(),
         page_number: 1,
         table_id: Some("raw-source-table".to_owned()),
         columns: Some(vec![
@@ -127,7 +126,7 @@ async fn should_preserve_raw_markdown_transcripts_while_rendering_the_legacy_tab
     assert_eq!(tables.len(), 1);
     let expected = backend_table();
     assert_eq!(tables[0].cells, expected.cells);
-    assert_eq!(tables[0].markdown, expected.markdown);
+    assert_eq!(crate::table_to_markdown(&tables[0]).trim_end(), GFM);
     assert_eq!(tables[0].page_number, expected.page_number);
     assert_eq!(tables[0].table_id, expected.table_id);
     assert_eq!(tables[0].columns, expected.columns);

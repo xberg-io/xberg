@@ -117,7 +117,7 @@ use crate::model_download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
-use crate::table_core::{reconstruct_table, table_to_markdown};
+use crate::table_core::reconstruct_table;
 #[cfg(test)]
 use crate::types::OcrElementLevel;
 use crate::types::{ExtractedDocument, FormatMetadata, Metadata, OcrElement, OcrElementConfig, OcrMetadata, Table};
@@ -1852,11 +1852,8 @@ impl PaddleOcrBackend {
                 table_cols = cells.first().map(|row| row.len() as u32);
             }
 
-            let table_markdown = table_to_markdown(&cells);
-
             tables.push(Table {
                 cells,
-                markdown: table_markdown,
                 // `process_image` OCRs a single image/page at a time and has no
                 // document-level page context to draw from here — Tesseract's own
                 // equivalent push site (`ocr::processor::execution::process_ocr_result`)

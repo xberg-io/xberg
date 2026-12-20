@@ -178,7 +178,6 @@ mod tests {
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
             tables: vec![Table {
                 cells: vec![vec!["hola".to_string()]],
-                markdown: String::new(),
                 ..Table::default()
             }],
             ..Default::default()

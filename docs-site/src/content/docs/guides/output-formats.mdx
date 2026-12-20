@@ -17,7 +17,7 @@ Choose the format that matches your downstream processing. See the [Configuratio
 ## Available Formats
 
 - **Content Format** — `output_format` controls the `content` field: Plain, Markdown, Djot, HTML, JSON, [DocTags](/guides/doctags-output/), or a registered custom renderer such as [DOT](/guides/diagram-dot-output/), [DOCX](/guides/docx-output/) or [PDF](/guides/pdf-output/)
-- **Unified (default)** — Plain text/Markdown, for LLM prompts and full-text search
+- **Unified (default)** — Markdown (default; `Plain` returns raw text), for LLM prompts and full-text search
 - **Element-Based** — Flat array of typed elements with metadata, for RAG chunking and semantic search
 - **Document Structure** — Hierarchical tree with explicit parent-child references, for knowledge graphs and structured apps
 - **PDF Hierarchy** — Font-size classification into heading levels (H1–H6) for PDFs
@@ -94,15 +94,15 @@ table_anchors = true
 
 **Structure contract.** `output_format = Plain` skips the structure heuristic entirely and returns raw
 text. Any other `output_format` always runs the heuristic; when layout detection is also enabled, its
-detections are layered on top. Layout detection is off by default, and `Plain` is the default
+detections are layered on top. Layout detection is off by default, and `Markdown` is the default
 `output_format`. The two are not currently linked: enabling layout detection while `output_format`
-stays `Plain` still runs the layout model, but its result is computed and then discarded rather than
+is `Plain` still runs the layout model, but its result is computed and then discarded rather than
 forcing a non-`Plain` output.
 
 | `OutputFormat`    | Description                                                              |
 | ----------------- | ----------------------------------------------------------------------- |
-| `Plain` (default) | Raw extracted text with minimal formatting                              |
-| `Markdown`        | Markdown-formatted content                                              |
+| `Plain`           | Raw extracted text with minimal formatting                              |
+| `Markdown` (default) | Markdown-formatted content                                           |
 | `Djot`            | Djot markup                                                            |
 | `Html`            | HTML-formatted content                                                  |
 | `Json`            | JSON tree with heading-driven sections                                  |

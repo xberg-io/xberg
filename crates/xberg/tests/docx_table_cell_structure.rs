@@ -265,12 +265,10 @@ fn should_keep_a_line_break_between_the_paragraphs_of_a_cell() {
         assert_eq!(result.tables[0].cells[1][0], names, "{format:?}");
         assert_eq!(grids(&result)[0].cells[2].content, names, "{format:?}");
         assert!(result.content.contains(expected), "{format:?}: {}", result.content);
+        let markdown = xberg::table_to_markdown(&result.tables[0]);
         assert!(
-            result.tables[0]
-                .markdown
-                .contains("| Daily One<br>Morning Post<br>Evening Star |"),
-            "{}",
-            result.tables[0].markdown
+            markdown.contains("| Daily One<br>Morning Post<br>Evening Star |"),
+            "{markdown}"
         );
     }
 }

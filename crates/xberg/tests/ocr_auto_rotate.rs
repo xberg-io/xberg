@@ -627,7 +627,7 @@ fn assert_detached_table(
     assert_eq!(table.cells.len(), 48);
     assert!(table.cells.iter().all(|row| row.len() == 8));
     assert_eq!(table.cells, direct.cells);
-    assert_eq!(table.markdown, direct.markdown);
+    assert_eq!(xberg::table_to_markdown(&table), xberg::table_to_markdown(&direct));
     // Plain output renders the recovered table as plain rows, not Markdown (#2903). ~keep
     let plain_rows = table
         .cells

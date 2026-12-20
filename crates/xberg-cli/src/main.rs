@@ -893,9 +893,9 @@ impl std::str::FromStr for WireFormat {
 /// Controls the format of the extracted content (not the CLI output format).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum ContentOutputFormatArg {
-    /// Plain text (default)
+    /// Plain text
     Plain,
-    /// Markdown format
+    /// Markdown format (default)
     Markdown,
     /// Djot markup format
     Djot,

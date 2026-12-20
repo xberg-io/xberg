@@ -54,7 +54,6 @@ fn should_report_exactly_as_many_findings_as_replacements_applied() {
     document.content = format!("{SUBJECT} mailed qq-user@invalid.example and {SUBJECT} replied.");
     document.tables = vec![Table {
         cells: vec![vec!["Owner".to_string(), SUBJECT.to_string()]],
-        markdown: String::new(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

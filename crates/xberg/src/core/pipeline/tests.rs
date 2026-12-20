@@ -215,7 +215,7 @@ async fn test_run_pipeline_basic() {
     };
 
     let processed = run_pipeline(doc, &config).await.unwrap();
-    assert_eq!(processed.content, "test");
+    assert_eq!(processed.content, "test\n");
 }
 
 #[tokio::test]
@@ -955,7 +955,6 @@ async fn test_pipeline_preserves_tables() {
 
     let table = Table {
         cells: vec![vec!["A".to_string(), "B".to_string()]],
-        markdown: "| A | B |".to_string(),
         page_number: 0,
         bounding_box: None,
         ..Default::default()

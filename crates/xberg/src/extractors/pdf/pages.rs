@@ -188,7 +188,7 @@ mod tests {
         first.native_content = Some("original text".into());
         let stale = crate::types::Table {
             page_number: 3,
-            markdown: "stale candidate".into(),
+            cells: vec![vec!["stale candidate".into()]],
             ..Default::default()
         };
         first.tables = vec![std::sync::Arc::new(stale)];
