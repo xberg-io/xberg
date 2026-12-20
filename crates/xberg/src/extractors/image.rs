@@ -2757,6 +2757,7 @@ pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
 };
 #[cfg(all(
+    feature = "pdf",
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
@@ -2865,6 +2866,7 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
 /// primary read and every retry read its pixels directly, and a PNG is encoded only if a backend
 /// or a retry that needs the encoded form actually runs.
 #[cfg(all(
+    any(test, feature = "pdf"),
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
@@ -2891,6 +2893,7 @@ pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
 /// The first read of a page: through the standalone Tesseract policy when one applies, else as it is.
 /// Kept out of the caller's frame, which already holds every retry's state.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
 async fn read_primary_page(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     page: &ocr_page::OcrPage,

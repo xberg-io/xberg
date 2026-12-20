@@ -139,6 +139,7 @@ impl OcrProcessor {
         )
     }
 
+    #[cfg(any(test, all(feature = "pdf", not(target_arch = "wasm32"))))]
     pub(crate) fn process_image_with_retry(
         &self,
         image_bytes: &[u8],

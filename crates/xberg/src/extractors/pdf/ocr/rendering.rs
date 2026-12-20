@@ -32,6 +32,23 @@ impl PageSource {
         }
     }
 
+    /// The page's PNG for a caller that returns it to users: stored bytes as they are, a raster
+    /// encoded at default compression (see [`crate::plugins::OcrRaster::encoded_png_for_output`]).
+    pub(super) fn png_for_output(&self) -> crate::Result<std::sync::Arc<Vec<u8>>> {
+        match self {
+            Self::Png(png) => Ok(std::sync::Arc::clone(png)),
+            Self::Raster(raster) => raster.encoded_png_for_output(),
+        }
+    }
+
+    /// [`Self::png_for_output`] off the async executor.
+    pub(super) async fn png_for_output_async(&self) -> crate::Result<std::sync::Arc<Vec<u8>>> {
+        match self {
+            Self::Png(png) => Ok(std::sync::Arc::clone(png)),
+            Self::Raster(raster) => raster.encoded_png_for_output_async().await,
+        }
+    }
+
     /// The page as an OCR read input, without encoding it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn ocr_page(&self) -> crate::extractors::image::OcrPage {
@@ -458,6 +475,10 @@ pub(super) fn rgb_for_png_encode<'a>(
         .map_or_else(|| std::borrow::Cow::Owned(image.to_rgb8()), std::borrow::Cow::Borrowed))
 }
 /// The page `image` as a raster page, borrowing nothing: its RGB8 pixels are copied.
+///
+/// The copy is inherent: the raster is shared (`Arc`) beyond the caller's borrowed pages. It is
+/// one RGB8 copy per page of a batch, charged by [`rgb_for_png_encode`] before it is taken (a
+/// non-RGB8 page is converted once, directly into the owned buffer, not copied twice).
 ///
 /// Admitted exactly as the PNG encode of the same page was ([`rgb_for_png_encode`]), so the raw
 /// route never takes a page the encoded route would refuse. ~keep
@@ -1400,7 +1421,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
         }
     })?;
     let rotation = page_rotations.get(page_idx).copied().unwrap_or(0);
-    let upright = upright_rgb8_page(rendered, rotation, security_limits, page_idx)?.into_rgb8();
+    let upright = upright_rgb8_page(rendered, rotation, security_limits, page_idx, true)?.into_rgb8();
     let (width, height) = upright.dimensions();
     Ok((
         (
@@ -1530,7 +1551,10 @@ pub(super) fn render_one_selected_page(
             source: Some(render_error_source(error, exceeded)),
         }
     })?;
-    Ok(((idx, upright_rgb8_page(rendered, rotation, security_limits, idx)?), dpi))
+    Ok((
+        (idx, upright_rgb8_page(rendered, rotation, security_limits, idx, false)?),
+        dpi,
+    ))
 }
 
 /// Admit turning a held `width` x `height` RGB8 page of `held` bytes a quarter turn.
@@ -1562,6 +1586,7 @@ fn upright_rgb8_page(
     rotation: u32,
     security_limits: &crate::extractors::security::SecurityLimits,
     idx: usize,
+    charge_png_turn: bool,
 ) -> crate::Result<image::DynamicImage> {
     let (width, height) = (rendered.width, rendered.height);
     let img = image::RgbImage::from_raw(width, height, rendered.data).ok_or_else(|| crate::XbergError::Parsing {
@@ -1570,7 +1595,14 @@ fn upright_rgb8_page(
     })?;
     let correction = crate::pdf::render::ocr_page_correction_degrees(rotation);
     if correction != 0 {
-        validate_page_turn(width, height, img.as_raw().len(), security_limits)?;
+        if charge_png_turn {
+            // The full-OCR route held the page as a PNG that was decoded, turned and re-encoded.
+            validate_page_turn(width, height, img.as_raw().len(), security_limits)?;
+        } else {
+            // The selected-page route only ever held the raster beside its turned copy. ~keep
+            let live = u64::try_from(img.as_raw().len()).unwrap_or(u64::MAX);
+            crate::extraction::image_decode::validate_image_live_bytes(width, height, live, live, security_limits)?;
+        }
     }
     Ok(crate::pdf::render::rotate_dynamic_image(
         image::DynamicImage::ImageRgb8(img),

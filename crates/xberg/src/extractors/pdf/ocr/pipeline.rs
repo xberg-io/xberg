@@ -3546,8 +3546,12 @@ impl MixedOcrContext<'_> {
         .await?;
 
         if self.capture_rasters {
-            for (page_idx, png_arc, w, h) in &encoded {
-                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
+            // Captured rasters are returned to users, so they get the default-compression PNG
+            // (not the fast transient one backends decode), encoded across the thread pool as
+            // the eager encode was. ~keep
+            let pngs = encode_pages_for_output(&encoded)?;
+            for ((page_idx, _, w, h), png) in encoded.iter().zip(pngs) {
+                let png_bytes = crate::plugins::shared_image_bytes(&png);
                 self.captured_rasters
                     .push(build_page_raster_image(*page_idx, png_bytes, *w, *h));
             }
@@ -4718,6 +4722,25 @@ fn encode_selected_pages(
         page_images
             .into_iter()
             .map(|(page_idx, image)| raster_page_from_owned_image(page_idx, image, security_limits))
+            .collect()
+    }
+}
+
+/// The batch's output PNGs (default compression), in parallel where OS threads exist.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn encode_pages_for_output(encoded: &[EncodedPage]) -> crate::Result<Vec<std::sync::Arc<Vec<u8>>>> {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    {
+        encoded
+            .par_iter()
+            .map(|(_, source, _, _)| source.png_for_output())
+            .fork_safe_collect()
+    }
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    {
+        encoded
+            .iter()
+            .map(|(_, source, _, _)| source.png_for_output())
             .collect()
     }
 }
@@ -7115,6 +7138,12 @@ pub(super) const UNMEASURED_OCR_PAGE_WORKING_SET_BYTES: usize = 150 * 1024 * 102
 /// buffer, which is what a batch holds per page while it runs. Falls back to
 /// [`UNMEASURED_OCR_PAGE_WORKING_SET_BYTES`] when the dimensions overflow the estimate.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+///
+/// A batch now holds each page as raw RGB8 (3 bytes a pixel) plus, once a consumer asks, a lazily
+/// built transient PNG (at most [`OCR_PNG_ENCODE_BYTES_PER_PIXEL`] bytes a pixel). That sustained
+/// footprint is below this render-time peak (4 + 3 + 3 + the PNG buffer per pixel), so the batch
+/// width computed from it still bounds raw retention; the lazy PNG is added to a page's retained
+/// reservation through `PageSource::retained_bytes` once it exists. ~keep
 pub(super) fn ocr_page_working_set_bytes(
     page_width_pt: f64,
     page_height_pt: f64,

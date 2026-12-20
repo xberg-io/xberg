@@ -116,6 +116,37 @@ impl OcrRaster {
         Ok(Arc::clone(self.png.get_or_init(|| png)))
     }
 
+    /// The raster as PNG bytes meant to leave the library (a captured page raster): the default
+    /// compression and adaptive filtering, so the result is as small as the PNG the pipeline
+    /// encoded eagerly before pages were handed to backends as raw pixels.
+    ///
+    /// Unlike [`Self::encoded_png`] this is not cached: the fast transient encode stays what a
+    /// backend decodes, and the caller owns the output form. The bytes are not charged to any
+    /// retained-memory budget; they exist only until the caller moves them into its result.
+    ///
+    /// # Errors
+    ///
+    /// `XbergError::Other` when encoding fails or PNG encoding is not compiled in.
+    pub fn encoded_png_for_output(&self) -> Result<Arc<Vec<u8>>> {
+        encode_rgb8_png_for_output(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)
+    }
+
+    /// [`Self::encoded_png_for_output`] without stalling an async executor.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::encoded_png_for_output`], plus `XbergError::Other` if the blocking task fails.
+    pub async fn encoded_png_for_output_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+            let raster = Arc::clone(self);
+            return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
+                .await
+                .map_err(|error| crate::XbergError::Other(format!("PNG encode task failed: {error}")))?;
+        }
+        self.encoded_png_for_output()
+    }
+
     /// [`Self::encoded_png`] without stalling an async executor: a raster large enough for the
     /// encode to take noticeable time is encoded on the blocking pool.
     ///
@@ -155,6 +186,22 @@ fn encode_rgb8_png(rgb: &[u8], width: u32, height: u32) -> std::result::Result<A
     .write_image(rgb, width, height, image::ExtendedColorType::Rgb8)
     .map_err(|error| format!("Failed to encode raster as PNG: {error}"))?;
     Ok(Arc::new(png.into_inner()))
+}
+
+#[cfg(feature = "image-encode")]
+fn encode_rgb8_png_for_output(rgb: &[u8], width: u32, height: u32) -> std::result::Result<Arc<Vec<u8>>, String> {
+    use image::ImageEncoder;
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|error| format!("Failed to encode raster as PNG: {error}"))?;
+    Ok(Arc::new(png.into_inner()))
+}
+
+#[cfg(not(feature = "image-encode"))]
+fn encode_rgb8_png_for_output(_: &[u8], _: u32, _: u32) -> std::result::Result<Arc<Vec<u8>>, String> {
+    Err("PNG encoding requires the image-encode feature".to_string())
 }
 
 #[cfg(not(feature = "image-encode"))]

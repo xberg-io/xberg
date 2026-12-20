@@ -142,17 +142,15 @@ impl Preparation<'_> {
 
     fn decode_raw(&self, raw: RgbPixels<'_>, assessment: &Assessment) -> crate::Result<DecodedOcrImage> {
         let pixels = u64::from(raw.width) * u64::from(raw.height);
-        let image = (raw.pixels.len() as u64 == pixels * 3)
-            .then(|| image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec()))
-            .flatten()
-            .ok_or_else(|| {
-                crate::XbergError::validation(format!(
-                    "raw RGB page of {} bytes does not match {}x{} pixels",
-                    raw.pixels.len(),
-                    raw.width,
-                    raw.height
-                ))
-            })?;
+        if raw.pixels.len() as u64 != pixels * 3 {
+            return Err(crate::XbergError::validation(format!(
+                "raw RGB page of {} bytes does not match {}x{} pixels",
+                raw.pixels.len(),
+                raw.width,
+                raw.height
+            )));
+        }
+        // Admit before copying: the checks must refuse a page before its working copy exists.
         if pixels > assessment.maximum_pixels {
             return Err(self.native_error("OCR raw image workspace", false));
         }
@@ -164,6 +162,8 @@ impl Preparation<'_> {
             0,
             self.limits,
         )?;
+        let image = image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec())
+            .ok_or_else(|| crate::XbergError::validation("raw RGB page does not match its dimensions".to_string()))?;
         Ok(DecodedOcrImage {
             image,
             original_width: raw.width,

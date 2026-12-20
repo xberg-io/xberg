@@ -1415,7 +1415,7 @@ impl PageOcrContext<'_> {
 
             if capture_rasters {
                 let (_, png_arc, w, h) = &encoded_batch[offset];
-                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
+                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png_for_output_async().await?);
                 captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
             }
             let dict_invalid_word_ratio = ocr_result
@@ -1749,7 +1749,7 @@ impl PageOcrContext<'_> {
         let _ = page_idx;
         if capture_rasters {
             let (_, png_arc, w, h) = &encoded_batch[offset];
-            let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png()?);
+            let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png_for_output_async().await?);
             captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
         }
         let dict_invalid_word_ratio = ocr_result

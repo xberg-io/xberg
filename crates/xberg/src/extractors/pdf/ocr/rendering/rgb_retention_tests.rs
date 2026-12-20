@@ -148,3 +148,65 @@ fn raster_blank_probe_agrees_with_the_png_probe() {
         assert_eq!(from_png.needs_fallback, from_raster.needs_fallback);
     }
 }
+
+/// A captured page raster is returned to users, so it is encoded as the eager encode always was
+/// (default compression, adaptive filtering), not with the fast transient settings a backend
+/// decodes. Same pixels either way, but the user-facing PNG must be the smaller one.
+#[test]
+fn output_png_uses_the_default_encoding_not_the_transient_one() {
+    let limits = crate::extractors::security::SecurityLimits::default();
+    let rgb = image::RgbImage::from_fn(256, 256, |x, y| image::Rgb([x as u8, y as u8, (x / 2 + y / 2) as u8]));
+    let expected = encode_for_backend(&image::DynamicImage::ImageRgb8(rgb.clone()), &limits);
+    let source = PageSource::from_rgb8(rgb.clone().into_raw(), 256, 256).unwrap();
+
+    let output = source.png_for_output().unwrap();
+    assert_eq!(*output, expected, "output PNG must match the default PngEncoder bytes");
+    let transient = source.png().unwrap();
+    assert!(
+        output.len() < transient.len(),
+        "output {} bytes must be smaller than the fast transient {} bytes",
+        output.len(),
+        transient.len()
+    );
+    assert_eq!(image::load_from_memory(&output).unwrap().to_rgb8(), rgb);
+    // A stored PNG is handed through untouched.
+    let stored = PageSource::Png(std::sync::Arc::new(expected.clone()));
+    assert_eq!(*stored.png_for_output().unwrap(), expected);
+}
+
+#[tokio::test]
+async fn output_png_async_matches_sync_and_does_not_populate_the_transient_cache() {
+    let rgb = image::RgbImage::from_fn(600, 600, |x, y| image::Rgb([x as u8, y as u8, 7]));
+    let source = PageSource::from_rgb8(rgb.into_raw(), 600, 600).unwrap();
+    let sync = source.png_for_output().unwrap();
+    let asynchronous = source.png_for_output_async().await.unwrap();
+    assert_eq!(*sync, *asynchronous);
+    assert_eq!(
+        source.retained_bytes(),
+        600 * 600 * 3,
+        "the output encode is not retained"
+    );
+}
+
+/// The selected-page route charges a turn as it always did (the raster beside its turned copy),
+/// not as the full-OCR route's decode-turn-encode of a held PNG.
+#[test]
+fn selected_page_turn_is_charged_as_the_raster_and_its_copy_only() {
+    let (width, height) = (600u32, 800u32);
+    let raster = || xberg_native_pdf::rendering::Rgb8Raster {
+        width,
+        height,
+        data: vec![255; (width * height * 3) as usize],
+    };
+    let limits = crate::extractors::security::SecurityLimits {
+        max_content_size: 4_000_000,
+        ..Default::default()
+    };
+    // Rotation 90 needs a quarter turn back.
+    assert_ne!(crate::pdf::render::ocr_page_correction_degrees(90), 0);
+    upright_rgb8_page(raster(), 90, &limits, 0, false).expect("selected route admits the raster beside its copy");
+    assert!(
+        upright_rgb8_page(raster(), 90, &limits, 0, true).is_err(),
+        "the full-OCR route still charges the PNG decode, turn and re-encode"
+    );
+}

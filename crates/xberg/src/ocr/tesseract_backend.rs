@@ -3048,4 +3048,56 @@ mod probe_tests {
         );
         assert!(table.has_header);
     }
+
+    /// The sparse-retry read (`allow_bounded_inferred_upscale = true`) of an uncompressed raster
+    /// must agree with the read of the same page as a PNG: the raw route may not change the text.
+    #[tokio::test]
+    async fn bounded_upscale_read_of_a_raster_matches_the_png_read() {
+        let png = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/images/test_hello_world.png"
+        ))
+        .expect("fixture image");
+        let rgb = image::load_from_memory(&png).expect("decode fixture").to_rgb8();
+        let (width, height) = rgb.dimensions();
+        let mut normalized = std::io::Cursor::new(Vec::new());
+        rgb.write_to(&mut normalized, image::ImageFormat::Png)
+            .expect("re-encode as RGB8 PNG");
+        let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(rgb.into_raw(), width, height).expect("raster"));
+
+        let tessdata = tempfile::tempdir().expect("private tessdata");
+        // The bundled model when built in, else a cached one; with neither there is nothing to read with.
+        let model = xberg_tesseract::bundled_eng_traineddata()
+            .map(|bytes| bytes.to_vec())
+            .or_else(|| {
+                let home = std::env::var_os("HOME")?;
+                std::fs::read(std::path::Path::new(&home).join(".cache/xberg/tessdata/fast/eng.traineddata")).ok()
+            });
+        let Some(model) = model else {
+            eprintln!("skipped: no English tessdata model available");
+            return;
+        };
+        std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");
+        let config = OcrConfig {
+            tessdata_path: Some(tessdata.path().to_path_buf()),
+            language: vec!["eng".to_string()],
+            tesseract_config: Some(crate::types::TesseractConfig {
+                language: vec!["eng".to_string()],
+                use_cache: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let backend = TesseractBackend::new();
+        let from_png = backend
+            .process_image_with_dpi_policy(bytes::Bytes::from(normalized.into_inner()), &config, true)
+            .await
+            .expect("PNG read");
+        let from_raster = backend
+            .process_raster_with_dpi_policy(raster, &config, true)
+            .await
+            .expect("raster read");
+        assert_eq!(from_raster.content, from_png.content);
+        assert!(!from_png.content.trim().is_empty(), "the fixture must be readable");
+    }
 }

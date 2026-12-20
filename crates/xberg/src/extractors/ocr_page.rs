@@ -38,6 +38,7 @@ impl From<Arc<OcrRaster>> for OcrPage {
 
 impl OcrPage {
     /// The encoded form: the bytes themselves, or the raster's lazily encoded PNG.
+    #[cfg(any(test, feature = "pdf"))]
     pub(crate) fn encoded(&self) -> crate::Result<Bytes> {
         match self {
             Self::Encoded(bytes) => Ok(bytes.clone()),
@@ -54,6 +55,7 @@ impl OcrPage {
     }
 
     /// Bytes this page keeps live: the encoded image, or the raster's pixels and any PNG made from them.
+    #[cfg(any(test, feature = "pdf"))]
     pub(crate) fn held_bytes(&self) -> usize {
         match self {
             Self::Encoded(bytes) => bytes.len(),
