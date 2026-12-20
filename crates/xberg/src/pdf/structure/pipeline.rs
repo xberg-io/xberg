@@ -3439,11 +3439,16 @@ fn blocks_to_paragraphs_with_column_breaks(
             // grouper broke there, and the merge would join that opener onto an unfinished right-hand
             // paragraph, welding `specified-` and `control` into one word (#4499). A read-back line
             // that opens in no lowercase letter, such as an icon glyph set beside the paragraph,
-            // is no such opener: the merge stays free to join across it.
+            // is no such opener: the merge stays free to join across it. The right-hand paragraph is
+            // unfinished only when its column runs on under `prev` past the line read back; on a page
+            // of one column, or of rows that line up, nothing does, and the join stands.
             // A break whose key is no paragraph boundary keeps nothing apart, so recording one for
             // a join that stands is harmless, and no test tells the two apart. ~keep
             let read_back_into_left = corridor_sides.is_some_and(|(_, onto_left)| onto_left)
-                && super::paragraphs::text_starts_lowercase(&line.text);
+                && super::paragraphs::text_starts_lowercase(&line.text)
+                && column_corridor.is_some_and(|(_, corridor_right)| {
+                    column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
+                });
             if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }

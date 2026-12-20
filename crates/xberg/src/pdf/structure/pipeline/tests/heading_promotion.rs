@@ -1878,6 +1878,116 @@ fn a_right_column_paragraph_is_not_joined_to_the_left_line_listed_after_it_4499(
     );
 }
 
+/// A page read in the order of #4499: two lines of the left column, a line of the right column that ends
+/// in a hyphen and starts at `prev_left`, then a left line that opens in lowercase, which is read back
+/// after it. `beside` is whatever else stands in the window under that right-hand line.
+fn read_back_page(prev_left: f32, beside: Vec<SegmentData>) -> Vec<SegmentData> {
+    let mut page = vec![
+        left_line(
+            "feedback gain that guarantees the response for a",
+            COLUMN_JOIN_FULL,
+            151.0,
+        ),
+        left_line(
+            "given the limit, with maximum noise, and minimum",
+            COLUMN_JOIN_FULL,
+            140.0,
+        ),
+        column_seg(
+            "controller is able to achieve the user specified-",
+            prev_left,
+            558.0 - prev_left,
+            140.0,
+        ),
+        left_line(
+            "control magnitude and rate, is given by the following convex",
+            COLUMN_JOIN_FULL,
+            129.0,
+        ),
+        left_line("optimization problem,", 100.0, 118.0),
+    ];
+    page.extend(beside);
+    page
+}
+
+/// Whether the continuation merge puts the right-hand line and the line read back into one paragraph.
+fn read_back_line_is_joined(prev_left: f32, beside: Vec<SegmentData>) -> (bool, Vec<String>) {
+    let texts: Vec<String> = segments_to_paragraphs(
+        read_back_page(prev_left, beside),
+        &[],
+        &[],
+        &TextRepairWitnesses::default(),
+    )
+    .iter()
+    .map(paragraph_segment_text)
+    .collect();
+    let joined = texts
+        .iter()
+        .any(|text| text.contains("user specified") && text.contains("control magnitude"));
+    (joined, texts)
+}
+
+/// #4499: the right column runs on under its line, between the two lines of the left column, so the
+/// paragraph of the right column is not finished: the read-back line stays apart from it.
+#[test]
+fn a_right_column_that_runs_on_under_its_line_keeps_the_read_back_line_apart_4499() {
+    let (joined, texts) = read_back_line_is_joined(307.0, vec![column_seg("norms of the plant", 307.0, 90.0, 124.0)]);
+
+    assert!(
+        !joined,
+        "the right column runs on, so the lines stay apart, got {texts:?}"
+    );
+}
+
+/// #4499: the next line of the right column lies two rows under its line, as on a page of one column or
+/// of rows that line up. Nothing runs on within two font sizes, so the join stands.
+#[test]
+fn a_right_line_two_rows_under_leaves_the_read_back_line_joined_4499() {
+    let (joined, texts) = read_back_line_is_joined(307.0, vec![column_seg("norms of the plant", 307.0, 90.0, 110.0)]);
+
+    assert!(joined, "a line two rows under is no run-on, got {texts:?}");
+}
+
+/// #4499: a margin caption of two lines, the second level with the line read back, is no run-on: the
+/// caption stands beside the line, not under it.
+#[test]
+fn a_right_line_level_with_the_read_back_line_leaves_it_joined_4499() {
+    let (joined, texts) = read_back_line_is_joined(307.0, vec![column_seg("beside the line", 307.0, 90.0, 129.0)]);
+
+    assert!(
+        joined,
+        "a line level with the read-back line is no run-on, got {texts:?}"
+    );
+}
+
+/// #4499: a line as wide as the page, a running note, say, straddles the corridor and starts left of it.
+/// It lies in the window and shares the extent of the line before it, but it is no line of the right column.
+#[test]
+fn a_page_wide_line_under_the_right_line_is_no_run_on_4499() {
+    let (joined, texts) = read_back_line_is_joined(307.0, vec![column_seg("a wide note", 38.0, 520.0, 124.0)]);
+
+    assert!(joined, "a line across the corridor is no run-on, got {texts:?}");
+}
+
+/// #4499: a line that starts at the right edge of the line before it, a third column, shares none of its
+/// extent from that side, so it is no run-on of that line though it lies in the window.
+#[test]
+fn a_line_starting_past_the_right_line_is_no_run_on_4499() {
+    let (joined, texts) = read_back_line_is_joined(307.0, vec![column_seg("third column", 560.0, 60.0, 124.0)]);
+
+    assert!(joined, "a line from a third column is no run-on, got {texts:?}");
+}
+
+/// #4499: the line before starts a little right of its column, as the first line of a paragraph does. A
+/// narrow figure number in the margin of the column, ending before that line begins, shares none of its
+/// extent, so it is no run-on.
+#[test]
+fn a_line_ending_before_an_indented_right_line_is_no_run_on_4499() {
+    let (joined, texts) = read_back_line_is_joined(320.0, vec![column_seg("12", 307.0, 8.0, 124.0)]);
+
+    assert!(joined, "a line that ends before the indent is no run-on, got {texts:?}");
+}
+
 /// #4499: an icon glyph set in the left column beside a right-hand paragraph is read back into that
 /// column, but it opens in no lowercase letter, so the merge has nothing to weld. The sentence of the
 /// right-hand column stays one paragraph across the glyph (redp5110, p. 3).
