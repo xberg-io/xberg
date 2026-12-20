@@ -86,8 +86,29 @@ fn image_page(color_space: &str, image_entries: &str, extra_objects: Vec<Vec<u8>
     pdf
 }
 
-/// Render the page and return how many raster-sized allocations that took. Decoding the image
-/// stream takes one.
+/// Render a page with the given image entries and extra objects, returning how many
+/// raster-sized allocations that took. Decoding the image stream takes one.
+fn raster_sized_allocations_for(
+    color_space: &str,
+    image_entries: &str,
+    extra_objects: Vec<Vec<u8>>,
+    samples: &[u8],
+    channels: u32,
+) -> usize {
+    let len = (WIDTH * HEIGHT * channels) as usize;
+    let doc = PdfDocument::from_bytes(image_page(color_space, image_entries, extra_objects, samples)).expect("open");
+    let options = RenderOptions::with_dpi(72).as_raw();
+
+    RASTER_SIZE.with(|size| size.set(len));
+    RASTER_SIZED.with(|count| count.set(0));
+    render_page(&doc, 0, &options).expect("render");
+    RASTER_SIZE.with(|size| size.set(usize::MAX));
+
+    let count = RASTER_SIZED.with(Cell::get);
+    println!("{image_entries}: {count} allocations of {len} bytes");
+    count
+}
+
 fn raster_sized_allocations(color_space: &str, channels: u32) -> usize {
     let len = (WIDTH * HEIGHT * channels) as usize;
     let samples: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
@@ -117,6 +138,75 @@ fn rendering_an_rgb_image_does_not_copy_its_raster() {
 #[test]
 fn rendering_a_gray_image_does_not_copy_its_raster() {
     assert_eq!(raster_sized_allocations("DeviceGray", 1), 1);
+}
+
+/// A stencil `/Mask` reads a separate plane, so the base image's raster still moves.
+#[test]
+fn rendering_a_stencil_masked_image_does_not_copy_its_raster() {
+    let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3).map(|i| (i % 251) as u8).collect();
+    let stencil = vec![0x00u8; (WIDTH.div_ceil(8) * HEIGHT) as usize];
+    let mut mask = format!(
+        "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} /ImageMask true \
+         /BitsPerComponent 1 /Length {} >>\nstream\n",
+        stencil.len()
+    )
+    .into_bytes();
+    mask.extend_from_slice(&stencil);
+    mask.extend_from_slice(b"\nendstream");
+    assert_eq!(
+        raster_sized_allocations_for("/DeviceRGB", "/Mask 6 0 R", vec![mask], &samples, 3),
+        1
+    );
+}
+
+/// A soft mask reads a separate image, so the base image's raster still moves.
+#[test]
+fn rendering_a_soft_masked_image_does_not_copy_its_raster() {
+    let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3).map(|i| (i % 251) as u8).collect();
+    let mask_samples = vec![0x80u8; (WIDTH * HEIGHT) as usize];
+    let mut smask = format!(
+        "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} \
+         /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n",
+        mask_samples.len()
+    )
+    .into_bytes();
+    smask.extend_from_slice(&mask_samples);
+    smask.extend_from_slice(b"\nendstream");
+    assert_eq!(
+        raster_sized_allocations_for("/DeviceRGB", "/SMask 6 0 R", vec![smask], &samples, 3),
+        1
+    );
+}
+
+/// A gray base and its gray soft mask each decode into the one plane they keep; the compositing
+/// step moves the mask through `into_luma8` instead of copying it into a second gray plane.
+#[test]
+fn rendering_a_gray_soft_masked_image_does_not_copy_mask_or_base() {
+    let samples = vec![123u8; (WIDTH * HEIGHT) as usize];
+    let mask_samples = vec![0x80u8; (WIDTH * HEIGHT) as usize];
+    let mut smask = format!(
+        "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} \
+         /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n",
+        mask_samples.len()
+    )
+    .into_bytes();
+    smask.extend_from_slice(&mask_samples);
+    smask.extend_from_slice(b"\nendstream");
+    assert_eq!(
+        raster_sized_allocations_for("/DeviceGray", "/SMask 6 0 R", vec![smask], &samples, 1),
+        2,
+        "one allocation for the base decode and one for the mask decode"
+    );
+}
+
+/// A color-key `/Mask` tests the samples carried by the decoded image after the move.
+#[test]
+fn rendering_a_color_keyed_image_does_not_copy_its_raster() {
+    let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3).map(|i| (i % 251) as u8).collect();
+    assert_eq!(
+        raster_sized_allocations_for("/DeviceRGB", "/Mask [0 0 0 0 0 0]", Vec::new(), &samples, 3),
+        1
+    );
 }
 
 fn render_pixel(pdf: Vec<u8>, x: u32, y: u32) -> [u8; 3] {
@@ -169,5 +259,46 @@ fn a_color_keyed_image_is_not_painted_through_the_moved_raster() {
         render_pixel(pdf, 10, 550),
         [255, 255, 255],
         "every keyed sample left the page blank"
+    );
+}
+
+/// A colour-key range that does not match keeps the image painted at its own RGB values after the
+/// raster was moved into the decoded image.
+#[test]
+fn a_moved_color_keyed_image_keeps_unmasked_pixels() {
+    let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3)
+        .map(|i| match i % 3 {
+            0 => 200,
+            1 => 100,
+            _ => 50,
+        })
+        .collect();
+    let pdf = image_page("/DeviceRGB", "/Mask [0 0 0 0 0 0]", Vec::new(), &samples);
+    assert_eq!(render_pixel(pdf, 10, 550), [200, 100, 50]);
+}
+
+/// A colour-key range that matches every pixel still masks it after the move.
+#[test]
+fn a_moved_color_keyed_image_hides_matching_pixels() {
+    let samples: Vec<u8> = (0..WIDTH * HEIGHT * 3)
+        .map(|i| match i % 3 {
+            0 => 200,
+            1 => 100,
+            _ => 50,
+        })
+        .collect();
+    let pdf = image_page("/DeviceRGB", "/Mask [200 200 100 100 50 50]", Vec::new(), &samples);
+    assert_eq!(render_pixel(pdf, 10, 550), [255, 255, 255]);
+}
+
+/// A DeviceGray colour-key mask reads the moved DeviceGray raster, not only RGB samples.
+#[test]
+fn a_moved_gray_color_keyed_image_still_masks() {
+    let samples = vec![0u8; (WIDTH * HEIGHT) as usize];
+    let pdf = image_page("/DeviceGray", "/Mask [0 0]", Vec::new(), &samples);
+    assert_eq!(
+        render_pixel(pdf, 10, 550),
+        [255, 255, 255],
+        "every zero sample stays masked"
     );
 }

@@ -730,7 +730,9 @@ impl SessionPool {
 /// (file or memory), so tests never touch the process-global options.
 #[cfg(any(
     test,
-    all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction"))
+    all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction")),
+    feature = "classification-onnx",
+    feature = "captioning-onnx"
 ))]
 pub(crate) fn build_session_with(
     options: &OrtSessionOptions,
