@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 308565527; // alef:dart-schema-salt original=-1795604121
+  int get rustContentHash => 399318196; // alef:dart-schema-salt original=-1795604121
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -27027,18 +27027,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Table dco_decode_table(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return Table(
       cells: dco_decode_list_list_String(arr[0]),
-      markdown: dco_decode_String(arr[1]),
-      pageNumber: dco_decode_i_64(arr[2]),
-      boundingBox: dco_decode_opt_box_autoadd_bounding_box(arr[3]),
-      tableId: dco_decode_opt_String(arr[4]),
-      cellStyles: dco_decode_list_table_cell_style(arr[5]),
-      columns: dco_decode_opt_list_String(arr[6]),
-      hasHeader: dco_decode_bool(arr[7]),
-      cellAnnotations: dco_decode_list_table_cell_annotation(arr[8]),
+      pageNumber: dco_decode_i_64(arr[1]),
+      boundingBox: dco_decode_opt_box_autoadd_bounding_box(arr[2]),
+      tableId: dco_decode_opt_String(arr[3]),
+      cellStyles: dco_decode_list_table_cell_style(arr[4]),
+      columns: dco_decode_opt_list_String(arr[5]),
+      hasHeader: dco_decode_bool(arr[6]),
+      cellAnnotations: dco_decode_list_table_cell_annotation(arr[7]),
     );
   }
 
@@ -39372,7 +39371,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Table sse_decode_table(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_cells = sse_decode_list_list_String(deserializer);
-    var var_markdown = sse_decode_String(deserializer);
     var var_pageNumber = sse_decode_i_64(deserializer);
     var var_boundingBox = sse_decode_opt_box_autoadd_bounding_box(deserializer);
     var var_tableId = sse_decode_opt_String(deserializer);
@@ -39384,7 +39382,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     return Table(
       cells: var_cells,
-      markdown: var_markdown,
       pageNumber: var_pageNumber,
       boundingBox: var_boundingBox,
       tableId: var_tableId,
@@ -50592,7 +50589,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_table(Table self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_list_String(self.cells, serializer);
-    sse_encode_String(self.markdown, serializer);
     sse_encode_i_64(self.pageNumber, serializer);
     sse_encode_opt_box_autoadd_bounding_box(self.boundingBox, serializer);
     sse_encode_opt_String(self.tableId, serializer);

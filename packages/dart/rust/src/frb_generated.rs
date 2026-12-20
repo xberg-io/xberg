@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 308565527; // alef:dart-schema-salt original=-1795604121
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 399318196; // alef:dart-schema-salt original=-1795604121
 
 // Section: executor
 
@@ -16237,7 +16237,6 @@ const _: fn() = || {
     {
         let Table = None::<crate::Table>.unwrap();
         let _: Vec<Vec<String>> = Table.cells;
-        let _: String = Table.markdown;
         let _: i64 = Table.page_number;
         let _: Option<crate::BoundingBox> = Table.bounding_box;
         let _: Option<String> = Table.table_id;
@@ -27753,7 +27752,6 @@ impl SseDecode for crate::Table {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_cells = <Vec<Vec<String>>>::sse_decode(deserializer);
-        let mut var_markdown = <String>::sse_decode(deserializer);
         let mut var_pageNumber = <i64>::sse_decode(deserializer);
         let mut var_boundingBox = <Option<crate::BoundingBox>>::sse_decode(deserializer);
         let mut var_tableId = <Option<String>>::sse_decode(deserializer);
@@ -27763,7 +27761,6 @@ impl SseDecode for crate::Table {
         let mut var_cellAnnotations = <Vec<crate::TableCellAnnotation>>::sse_decode(deserializer);
         return crate::Table {
             cells: var_cells,
-            markdown: var_markdown,
             page_number: var_pageNumber,
             bounding_box: var_boundingBox,
             table_id: var_tableId,
@@ -36648,7 +36645,6 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::Table> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.0.cells.into_into_dart().into_dart(),
-            self.0.markdown.into_into_dart().into_dart(),
             self.0.page_number.into_into_dart().into_dart(),
             self.0.bounding_box.into_into_dart().into_dart(),
             self.0.table_id.into_into_dart().into_dart(),
@@ -46022,7 +46018,6 @@ impl SseEncode for crate::Table {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<Vec<String>>>::sse_encode(self.cells, serializer);
-        <String>::sse_encode(self.markdown, serializer);
         <i64>::sse_encode(self.page_number, serializer);
         <Option<crate::BoundingBox>>::sse_encode(self.bounding_box, serializer);
         <Option<String>>::sse_encode(self.table_id, serializer);
