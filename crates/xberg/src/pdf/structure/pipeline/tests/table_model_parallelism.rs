@@ -3,16 +3,34 @@ use super::*;
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 #[test]
 fn table_page_workers_cap_at_pool_thread_budget_and_shared_pool() {
-    assert_eq!(table_page_workers_for(8, 8, None), 2);
-    assert_eq!(table_page_workers_for(8, 4, None), 2);
-    assert_eq!(table_page_workers_for(8, 1, None), 1);
-    assert_eq!(table_page_workers_for(1, 8, None), 1);
-    assert_eq!(table_page_workers_for(8, 0, None), 1);
-    assert_eq!(table_page_workers_for(8, 8, Some(1)), 1);
-    assert_eq!(table_page_workers_for(8, 8, Some(2)), 2);
+    assert_eq!(table_page_workers_for(8, 8, None, 2), 2);
+    assert_eq!(table_page_workers_for(8, 4, None, 2), 2);
+    assert_eq!(table_page_workers_for(8, 1, None, 2), 1);
+    assert_eq!(table_page_workers_for(1, 8, None, 2), 1);
+    assert_eq!(table_page_workers_for(8, 0, None, 2), 1);
+    assert_eq!(table_page_workers_for(8, 8, Some(1), 2), 1);
+    assert_eq!(table_page_workers_for(8, 8, Some(2), 2), 2);
+    assert_eq!(table_page_workers_for(8, 8, None, 1), 1);
     assert_eq!(table_page_thread_budget(8, 2), 4);
     assert_eq!(table_page_thread_budget(3, 2), 1);
     assert_eq!(table_page_thread_budget(8, 1), 8);
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn explicit_slanet_variants_use_the_two_session_pool_while_auto_stays_serial() {
+    use crate::core::config::layout::TableModel;
+
+    assert_eq!(table_model_pool_capacity(TableModel::Tatr), 2);
+    for model in [
+        TableModel::SlanetWired,
+        TableModel::SlanetWireless,
+        TableModel::SlanetPlus,
+    ] {
+        assert_eq!(table_model_pool_capacity(model), 2, "{model:?}");
+    }
+    assert_eq!(table_model_pool_capacity(TableModel::SlanetAuto), 1);
+    assert_eq!(table_model_pool_capacity(TableModel::Disabled), 1);
 }
 
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
@@ -133,4 +151,79 @@ fn parallel_table_model_failure_warns_once_and_preserves_output() {
     assert!(warnings[0].contains("TATR"), "got {warnings:?}");
     assert_eq!(table_contents(&document), table_contents(&expected));
     assert_eq!(document.elements, expected.elements);
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf", not(target_arch = "wasm32")))]
+mod slanet {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    static MAX_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+    fn load_counted_slanet(
+        variant: &str,
+        _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+        _thread_budget: usize,
+    ) -> Option<crate::layout::SlanetLease> {
+        let current = ACTIVE.fetch_add(1, Ordering::SeqCst) + 1;
+        MAX_ACTIVE.fetch_max(current, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+        (variant == "slanet_wired").then(crate::layout::test_slanet_lease)
+    }
+
+    const PARALLEL_SLANET: TableModelLoaders = TableModelLoaders {
+        available: |_, _, _| true,
+        tatr: |_, _| None,
+        slanet: load_counted_slanet,
+        classifier: |_, _| None,
+    };
+
+    #[test]
+    #[serial_test::serial]
+    fn slanet_wired_table_pages_overlap_and_preserve_page_order() {
+        use crate::core::config::layout::TableModel;
+
+        ACTIVE.store(0, Ordering::SeqCst);
+        MAX_ACTIVE.store(0, Ordering::SeqCst);
+        let expected =
+            table_hint_document_with_budget(TableModel::Disabled, LayoutHintClass::Table, NO_TABLE_MODELS, true, 8);
+        let document = table_hint_document_with_budget(
+            TableModel::SlanetWired,
+            LayoutHintClass::Table,
+            PARALLEL_SLANET,
+            true,
+            8,
+        );
+        assert!(
+            MAX_ACTIVE.load(Ordering::SeqCst) >= 2,
+            "SLANeXT table pages did not overlap"
+        );
+        assert_eq!(table_contents(&document), table_contents(&expected));
+        assert_eq!(document.elements, expected.elements);
+        assert!(table_warnings(&document).is_empty());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn parallel_slanet_failure_warns_once_in_page_order_and_preserves_output() {
+        use crate::core::config::layout::TableModel;
+
+        let expected =
+            table_hint_document_with_budget(TableModel::Disabled, LayoutHintClass::Table, NO_TABLE_MODELS, true, 8);
+        let document = table_hint_document_with_budget(
+            TableModel::SlanetWired,
+            LayoutHintClass::Table,
+            LOADS_FAIL_AFTER_PREFLIGHT,
+            true,
+            8,
+        );
+        let warnings = table_warnings(&document);
+        assert_eq!(warnings.len(), 1, "got {warnings:?}");
+        assert!(warnings[0].contains("SLANeXT"), "got {warnings:?}");
+        assert_eq!(table_contents(&document), table_contents(&expected));
+        assert_eq!(document.elements, expected.elements);
+    }
 }
