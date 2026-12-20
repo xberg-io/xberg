@@ -444,7 +444,7 @@ impl ExcelExtractor {
     /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
     /// already has one, which a blocking task takes by handle instead of a copy.
     #[cfg_attr(feature = "otel", tracing::instrument(
-        skip(self, content, config),
+        skip(self, content, owned, config),
         fields(
             extractor.name = self.name(),
             content.size_bytes = content.len(),
