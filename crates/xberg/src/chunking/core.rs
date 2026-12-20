@@ -193,10 +193,7 @@ fn chunk_with_configured_sizing(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
-    let failure_mark = tokenizer_failure_mark();
     let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
-    // Sizes measured while the backend was failing may be character counts, so count again.
-    measured_sizes = measured_sizes.filter(|_| tokenizer_failure_since(failure_mark).is_none());
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
