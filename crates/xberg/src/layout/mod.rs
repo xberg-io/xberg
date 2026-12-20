@@ -97,9 +97,10 @@ use crate::model_cache::{ModelCache, ModelLease};
 
 /// Bound retained layout sessions by model size and primary-path concurrency.
 ///
-/// Layout detection and the primary TATR path retain two sessions for batch
-/// overlap. Large optional SLANet models retain one session per variant, and
-/// additional callers wait for an RAII lease to keep RSS bounded.
+/// Layout detection and the primary table-structure paths retain two sessions
+/// for batch overlap. Large optional SLANet models also retain two sessions so
+/// table pages overlap, and additional callers wait for an RAII lease to keep
+/// RSS bounded.
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
@@ -111,7 +112,7 @@ const LAYOUT_ENGINE_POOL_CAPACITY: usize = 2;
 ))]
 pub(crate) const TATR_MODEL_POOL_CAPACITY: usize = 2;
 #[cfg(all(feature = "layout-detection", feature = "pdf"))]
-const SLANET_MODEL_POOL_CAPACITY: usize = 1;
+pub(crate) const SLANET_MODEL_POOL_CAPACITY: usize = 2;
 #[cfg(all(feature = "layout-detection", feature = "pdf"))]
 const TABLE_CLASSIFIER_POOL_CAPACITY: usize = 1;
 

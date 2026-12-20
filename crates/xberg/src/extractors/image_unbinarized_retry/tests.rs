@@ -9,6 +9,8 @@ use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use std::sync::{Arc, Mutex};
 
+type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
+
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
     let [left, top, right, bottom] = bounds;
     OcrElement {
@@ -40,7 +42,7 @@ fn line(text: &str, bounds: [u32; 4]) -> OcrElement {
 }
 
 /// One OCR line with its word boxes, as the Tesseract backend returns them.
-fn document(lines: &[(&str, [u32; 4], &[(&str, [u32; 4])])]) -> ExtractedDocument {
+fn document(lines: &[LineSpec]) -> ExtractedDocument {
     let mut elements = Vec::new();
     for (text, bounds, _) in lines {
         elements.push(line(text, *bounds));
@@ -163,7 +165,7 @@ fn adds_a_line_only_the_second_read_has_in_reading_order() {
 
 #[test]
 fn leaves_the_default_read_unchanged_when_the_second_read_has_no_new_words() {
-    let lines: &[(&str, [u32; 4], &[(&str, [u32; 4])])] = &[(
+    let lines: &[LineSpec] = &[(
         "alpha bravo",
         [10, 10, 200, 40],
         &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],

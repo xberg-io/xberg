@@ -2962,14 +2962,14 @@ fn merge_boundary_annotations(
         let start = annotation.start as usize + offset;
         let end = annotation.end as usize + offset;
         let mut merged = false;
-        if runs_continue && annotation.start == 0 {
-            if let Some(previous) = annotations
+        if runs_continue
+            && annotation.start == 0
+            && let Some(previous) = annotations
                 .iter_mut()
                 .find(|previous| previous.end as usize == previous_end && previous.kind == annotation.kind)
-            {
-                previous.end = end as u32;
-                merged = true;
-            }
+        {
+            previous.end = end as u32;
+            merged = true;
         }
         if !merged {
             shifted.push(TextAnnotation {
@@ -3368,21 +3368,21 @@ fn merge_split_line_paragraphs<'a>(
     }
     let mut merged: Vec<PdfParagraph> = Vec::with_capacity(paragraphs.len());
     for paragraph in paragraphs {
-        if let Some(previous) = merged.last_mut() {
-            if paragraphs_join_without_space(previous, paragraph, hyphen_witnesses) {
-                previous.lines.extend(paragraph.lines.iter().cloned());
-                previous.block_bbox = previous.block_bbox.zip(paragraph.block_bbox).map(|(left, right)| {
-                    (
-                        left.0.min(right.0),
-                        left.1.min(right.1),
-                        left.2.max(right.2),
-                        left.3.max(right.3),
-                    )
-                });
-                previous.dominant_font_size = previous.dominant_font_size.max(paragraph.dominant_font_size);
-                previous.word_count = PdfParagraph::compute_word_count("", &previous.lines);
-                continue;
-            }
+        if let Some(previous) = merged.last_mut()
+            && paragraphs_join_without_space(previous, paragraph, hyphen_witnesses)
+        {
+            previous.lines.extend(paragraph.lines.iter().cloned());
+            previous.block_bbox = previous.block_bbox.zip(paragraph.block_bbox).map(|(left, right)| {
+                (
+                    left.0.min(right.0),
+                    left.1.min(right.1),
+                    left.2.max(right.2),
+                    left.3.max(right.3),
+                )
+            });
+            previous.dominant_font_size = previous.dominant_font_size.max(paragraph.dominant_font_size);
+            previous.word_count = PdfParagraph::compute_word_count("", &previous.lines);
+            continue;
         }
         merged.push(paragraph.clone());
     }

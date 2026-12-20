@@ -131,19 +131,16 @@ fn column_index(columns: &[(f32, f32)], x: f32) -> usize {
         .unwrap_or(0)
 }
 
+type BandColumns = Vec<(f32, f32)>;
+type Band = (usize, usize, BandColumns);
+
 /// The maximal band of rows starting at `start` that still has an empty corridor between its
 /// columns and reads as side-by-side bullet columns; returns its first and last row and columns.
-fn bullet_band(
-    spans: &[TextSpan],
-    rows: &[Row],
-    start: usize,
-    min_corridor: f32,
-) -> Option<(usize, usize, Vec<(f32, f32)>)> {
+fn bullet_band(spans: &[TextSpan], rows: &[Row], start: usize, min_corridor: f32) -> Option<Band> {
     let mut occupied: Vec<(f32, f32)> = Vec::new();
-    let mut band: Option<(usize, Vec<(f32, f32)>)> = None;
+    let mut band: Option<(usize, BandColumns)> = None;
     let end_limit = rows.len().min(start + MAX_BAND_ROWS);
-    for row_index in start..end_limit {
-        let row = &rows[row_index];
+    for (row_index, row) in rows.iter().enumerate().take(end_limit).skip(start) {
         for span in &spans[row.start..row.end] {
             if !span_has_ink(span) || !is_upright(span) {
                 continue;
@@ -180,16 +177,15 @@ fn accept_band(
     spans: &[TextSpan],
     rows: &[Row],
     start: usize,
-    band: Option<(usize, Vec<(f32, f32)>)>,
+    band: Option<(usize, BandColumns)>,
     min_corridor: f32,
-) -> Option<(usize, usize, Vec<(f32, f32)>)> {
+) -> Option<Band> {
     let (raw_end, _) = band?;
     let first = (start..=raw_end).find(|&row| row_has_bullet_marker(spans, &rows[row]))?;
     let mut occupied: Vec<(f32, f32)> = Vec::new();
     let mut end = first;
     let mut columns: Vec<(f32, f32)> = Vec::new();
-    for row_index in first..=raw_end {
-        let row = &rows[row_index];
+    for (row_index, row) in rows.iter().enumerate().take(raw_end + 1).skip(first) {
         let upright: Vec<&TextSpan> = spans[row.start..row.end]
             .iter()
             .filter(|span| span_has_ink(span) && is_upright(span))
@@ -264,9 +260,7 @@ fn read_band_columns(band: &mut [TextSpan], columns: &[(f32, f32)]) {
     let mut keyed: Vec<(usize, TextSpan)> = band
         .iter_mut()
         .map(|span| {
-            let column = if is_upright(span) && span_has_ink(span) {
-                column_index(columns, span.bbox.x + span.bbox.width * 0.5) + 1
-            } else if is_upright(span) {
+            let column = if is_upright(span) {
                 column_index(columns, span.bbox.x + span.bbox.width * 0.5) + 1
             } else {
                 0

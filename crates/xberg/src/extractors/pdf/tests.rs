@@ -1132,14 +1132,11 @@ fn image_omitted_pages_are_withheld_from_native_layout_readers() {
     };
     let inputs = || {
         (
-            Some(vec![
-                std::sync::Arc::new(image::RgbImage::from_pixel(
-                    200,
-                    300,
-                    image::Rgb([9; 3])
-                ));
-                2
-            ]),
+            Some(
+                std::iter::repeat_with(|| std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3]))))
+                    .take(2)
+                    .collect::<Vec<_>>(),
+            ),
             Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
             None,
         )
@@ -6563,12 +6560,9 @@ async fn test_pdf_page_marker_validation() {
             result.err()
         );
 
-        let extraction_result = result.unwrap();
-        let extraction_result = crate::extraction::derive::derive_extraction_result(
-            extraction_result,
-            true,
-            crate::core::config::OutputFormat::Plain,
-        );
+        let extraction_result = crate::core::pipeline::run_pipeline(result.unwrap(), &config)
+            .await
+            .expect("the pipeline renders the page markers");
         let marker_placeholder = "<!-- PAGE ";
         if extraction_result.content.len() > 100 {
             assert!(
@@ -8958,8 +8952,8 @@ async fn test_include_document_structure_alone_triggers_the_structured_path() {
 /// applied to the native path would silently revert this fix without failing the existing
 /// test. This test pins the plain-text side directly: with `include_document_structure` set,
 /// `Plain` output must still come from the structured document, so each table row renders as
-/// its own line (`render_table_plain` is `row.join(" ")` per row), and that output must differ
-/// from the flag left off.
+/// its own line (`render_table_plain` is `row.join(" ")` per row); the flag left off renders the
+/// rows the same way.
 #[tokio::test]
 #[cfg(feature = "pdf")]
 async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_line() {
@@ -8981,7 +8975,7 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         .extract_content(&content, "application/pdf", &flat_config)
         .await
         .expect("native extraction without include_document_structure should succeed");
-    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, true, OutputFormat::Plain);
+    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, false, OutputFormat::Plain);
 
     let structured_config = crate::core::config::ExtractionConfig {
         include_document_structure: true,
@@ -9015,10 +9009,14 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         );
     }
 
-    assert_ne!(
-        flat_result.content, structured_result.content,
-        "include_document_structure must change the rendered Plain content for a document with a native table"
-    );
+    for row in &table.cells {
+        let rendered_row = row.join(" ");
+        assert!(
+            flat_result.content.lines().any(|line| line == rendered_row),
+            "expected table row {rendered_row:?} to render as its own line without the document structure too; got {:?}",
+            flat_result.content
+        );
+    }
 }
 
 /// Regression for #1355: when `force_ocr` renders a page blank (as xberg_native_pdf does

@@ -6578,7 +6578,7 @@ mod gray_png_encoding_tests {
             body.extend_from_slice(b"\nendstream");
             body
         };
-        let objects = vec![
+        let objects = [
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Contents 4 0 R \

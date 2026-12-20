@@ -177,6 +177,7 @@ fn layout_with_ocr_keeps_the_render_budget_refusal() {
     );
 }
 
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
 fn layout_config(max_content_size: usize, disable_ocr: bool) -> ExtractionConfig {
     let mut config = config();
     config.ocr_mode = if disable_ocr {
@@ -191,6 +192,7 @@ fn layout_config(max_content_size: usize, disable_ocr: bool) -> ExtractionConfig
     config
 }
 
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
 fn messages(document: &ExtractedDocument) -> Vec<&str> {
     document
         .processing_warnings

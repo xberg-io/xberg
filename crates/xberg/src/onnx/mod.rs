@@ -700,6 +700,7 @@ pub(crate) struct SessionPool {
 #[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
 impl SessionPool {
     /// Pool over `sessions`, which must not be empty.
+    #[cfg(test)]
     pub(crate) fn new(sessions: Vec<ort::session::Session>) -> Self {
         Self::with_weights(sessions, None)
     }

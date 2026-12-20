@@ -1260,10 +1260,8 @@ fn a_cropped_group_shape_merges_at_its_offset_in_a_knockout_page() {
         ),
         stream("", "0 0 1 rg 0 0 64 64 re f /Grp Do"),
         stream(
-            &format!(
-                "/Type /XObject /Subtype /Form /BBox [18 18 34 34] \
-                 /Group << /S /Transparency /I true >>"
-            ),
+            "/Type /XObject /Subtype /Form /BBox [18 18 34 34] \
+             /Group << /S /Transparency /I true >>",
             "1 0 0 rg 24 24 10 10 re f",
         ),
     ];

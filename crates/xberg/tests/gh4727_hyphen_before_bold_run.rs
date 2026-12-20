@@ -8,7 +8,9 @@ use helpers::extract_bytes_document_blocking;
 
 use xberg::core::config::{ExtractionConfig, OutputFormat};
 
-const LINES: [(f32, f32, &[(&str, &str)]); 4] = [
+type Line = (f32, f32, &'static [(&'static str, &'static str)]);
+
+const LINES: [Line; 4] = [
     (72.0, 700.0, &[("F1", "Toggle show children: Alt-c")]),
     (72.0, 680.0, &[("F1", "Hoist: Alt-h")]),
     (
