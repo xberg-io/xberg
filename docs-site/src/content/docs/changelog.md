@@ -286,6 +286,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** with `table_model = "slanet_auto"`, a missing table classifier or SLANeXT wireless model now gives one `pdf_tables` processing warning naming it and keeps the result out of the extraction cache, as for a table model that fails to load; table recognition still falls back to the wired model (#4468).
 - **ocr:** a PDF extraction refuses `ocr.backend_options.deskew` only when the OCR route that runs uses PaddleOCR or Sceptre with the option on. Disabled OCR, `disable_ocr`, another backend, or an explicit pipeline without a deskewing PaddleOCR or Sceptre stage no longer fails with the deskew error (#4577).
 - **pdf:** an invisible OCR text layer whose row holds more large heading words than body words measures a wide gutter by the words on either side, so body words across the gutter keep their own size instead of taking the heading size (#4622).
 - **pdf:** forced English OCR no longer runs the mixed-PDF Khmer script retry, which read a host-installed `khm.traineddata` and appended Khmer to the forced output. Automatic mixed PDF OCR keeps that retry and its native Khmer retention (#4539).

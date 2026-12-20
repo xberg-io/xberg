@@ -698,6 +698,46 @@ pub(crate) fn take_or_create_table_classifier(
     }
 }
 
+#[cfg(all(test, feature = "layout-detection", feature = "pdf"))]
+static TEST_SLANET_POOL: ModelCache<ConfiguredModel<models::slanet::SlanetModel>> = ModelCache::with_capacity(16);
+#[cfg(all(test, feature = "layout-detection", feature = "pdf"))]
+static TEST_TABLE_CLASSIFIER_POOL: ModelCache<ConfiguredModel<models::table_classifier::TableClassifier>> =
+    ModelCache::with_capacity(16);
+
+/// A loaded SLANeXT lease backed by a stub that recognizes no cells, for pipeline tests.
+#[cfg(all(test, feature = "layout-detection", feature = "pdf"))]
+pub(crate) fn test_slanet_lease() -> SlanetLease {
+    let cache: &'static _ = &TEST_SLANET_POOL;
+    cache
+        .take_or_create(|| {
+            Ok::<_, ()>(ConfiguredModel {
+                session_key: ModelSessionKey {
+                    acceleration: None,
+                    thread_budget: 1,
+                },
+                model: models::slanet::SlanetModel::stub(),
+            })
+        })
+        .expect("stub SLANeXT lease")
+}
+
+/// A loaded table-classifier lease backed by a stub, for pipeline tests.
+#[cfg(all(test, feature = "layout-detection", feature = "pdf"))]
+pub(crate) fn test_table_classifier_lease() -> TableClassifierLease {
+    let cache: &'static _ = &TEST_TABLE_CLASSIFIER_POOL;
+    cache
+        .take_or_create(|| {
+            Ok::<_, ()>(ConfiguredModel {
+                session_key: ModelSessionKey {
+                    acceleration: None,
+                    thread_budget: 1,
+                },
+                model: models::table_classifier::TableClassifier::stub(),
+            })
+        })
+        .expect("stub table classifier lease")
+}
+
 #[cfg(all(
     test,
     feature = "layout-detection",
