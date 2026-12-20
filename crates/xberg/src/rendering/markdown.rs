@@ -10,7 +10,9 @@ use crate::types::internal::InternalDocument;
 
 use super::arxiv_stamp::trailing_stamp_start;
 use super::common::{annotation_display_text, annotation_type_label};
-use super::comrak_bridge::{build_comrak_ast, keep_code_literal, keep_underscore_lines_as_text};
+use super::comrak_bridge::{
+    build_comrak_ast, build_comrak_ast_streaming, keep_code_literal, keep_underscore_lines_as_text,
+};
 
 /// Single-pass replacement of multiple two-char escape sequences of the form `\X`
 /// where X is one of `_`, `[`, `]`, `(`, `)`.
@@ -124,27 +126,57 @@ pub(crate) fn render_markdown_observed(
 ) -> (String, Option<Vec<Range<usize>>>) {
     tracing::debug!(element_count = doc.elements.len(), "markdown rendering starting");
     let arena = Arena::new();
-    let root = build_comrak_ast(doc, &arena);
-    replace_text_tabs(root);
-    if !doc.include_watermarks {
-        strip_arxiv_watermark_noise(root);
-    }
-    keep_underscore_lines_as_text(root, &arena);
-    keep_code_literal(root, &arena, doc.escape_markdown);
-    let mut nodes = tag_budget.as_deref().is_some_and(|budget| *budget > 0).then(Vec::new);
-    lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
-    if !doc.escape_markdown {
-        keep_text_script_markers_unescaped(root, &arena);
-        keep_prose_punctuation_unescaped(root, &arena);
-        write_underscores_literally(root);
-    }
-    keep_emphasis_asterisks(root, &arena);
+    // Without tag tracking a large table is written in row chunks, each from its own short-lived AST,
+    // instead of holding a node per cell for the whole document.
+    let tracking = tag_budget.as_deref().is_some_and(|budget| *budget > 0);
+    let root = if tracking {
+        build_comrak_ast(doc, &arena)
+    } else {
+        build_comrak_ast_streaming(doc, &arena)
+    };
+    let mut nodes = tracking.then(Vec::new);
+    prepare_ast(root, &arena, doc, &mut nodes, tag_budget.as_deref_mut());
 
     if root.first_child().is_none() {
         tracing::debug!("markdown rendering: empty AST, returning empty string");
         return (finalize_annotations_appendix(doc.annotations.as_deref()), None);
     }
 
+    let options = write_options();
+    let raw = write_ast(root, &options);
+    let raw_len = raw.len();
+    let output = finish_markdown(raw, doc);
+    let owned = nodes
+        .zip(tag_budget)
+        .and_then(|(nodes, budget)| tag_ownership::verify(root, &options, doc, (&output, raw_len), &nodes, budget));
+    tracing::debug!(output_length = output.len(), "markdown rendering complete");
+    (output, owned)
+}
+
+/// The AST rewrites every Markdown rendering applies before the writer runs.
+fn prepare_ast<'a>(
+    root: &'a AstNode<'a>,
+    arena: &'a Arena<'a>,
+    doc: &InternalDocument,
+    nodes: &mut Option<Vec<&'a AstNode<'a>>>,
+    tag_budget: Option<&mut usize>,
+) {
+    replace_text_tabs(root);
+    if !doc.include_watermarks {
+        strip_arxiv_watermark_noise(root);
+    }
+    keep_underscore_lines_as_text(root, arena);
+    keep_code_literal(root, arena, doc.escape_markdown);
+    lower_standard_inline_html(root, arena, nodes, tag_budget);
+    if !doc.escape_markdown {
+        keep_text_script_markers_unescaped(root, arena);
+        keep_prose_punctuation_unescaped(root, arena);
+        write_underscores_literally(root);
+    }
+    keep_emphasis_asterisks(root, arena);
+}
+
+fn write_options<'a>() -> Options<'a> {
     let mut options = comrak_options();
     options.render.width = 0;
     // ~keep comrak 1.0's writer escapes every `$` in Text when a math extension is on, and a line-leading `:` when
@@ -154,15 +186,29 @@ pub(crate) fn render_markdown_observed(
     options.extension.math_dollars = false;
     options.extension.math_code = false;
     options.extension.description_lists = false;
-    let mut raw = String::new();
-    format_commonmark(root, &options, &mut raw).expect("comrak formatting should not fail");
-    let raw_len = raw.len();
-    let output = finish_markdown(raw, doc);
-    let owned = nodes
-        .zip(tag_budget)
-        .and_then(|(nodes, budget)| tag_ownership::verify(root, &options, doc, (&output, raw_len), &nodes, budget));
-    tracing::debug!(output_length = output.len(), "markdown rendering complete");
-    (output, owned)
+    options
+}
+
+fn write_ast<'a>(root: &'a AstNode<'a>, options: &Options<'_>) -> String {
+    // A table written in chunks is one raw node: the output is at least as long, so the buffer is
+    // sized once and not doubled through it.
+    let raw_text: usize = root
+        .children()
+        .filter_map(|block| block.first_child())
+        .map(|inline| match &inline.data.borrow().value {
+            NodeValue::Raw(raw) => raw.len(),
+            _ => 0,
+        })
+        .sum();
+    let mut raw = String::with_capacity(raw_text + raw_text / 16);
+    format_commonmark(root, options, &mut raw).expect("comrak formatting should not fail");
+    raw
+}
+
+/// The writer's output for a detached subtree (a slice of a large table), before `finish_markdown`.
+pub(super) fn write_fragment<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, root: &'a AstNode<'a>) -> String {
+    prepare_ast(root, arena, doc, &mut None, None);
+    write_ast(root, &write_options())
 }
 
 /// The passes below rewrite the output as text, so block math and code are masked while they run.
@@ -627,6 +673,183 @@ mod standard_inline_html_tests;
 
 #[cfg(test)]
 mod tests {
+
+    /// What `render_markdown_observed` writes, with the large-table chunking on or off.
+    fn render_with_streaming(doc: &InternalDocument, stream: bool) -> String {
+        let arena = Arena::new();
+        let root = if stream {
+            build_comrak_ast_streaming(doc, &arena)
+        } else {
+            build_comrak_ast(doc, &arena)
+        };
+        prepare_ast(root, &arena, doc, &mut None, None);
+        finish_markdown(write_ast(root, &write_options()), doc)
+    }
+
+    fn has_table_nodes(doc: &InternalDocument, stream: bool) -> bool {
+        let arena = Arena::new();
+        let root = if stream {
+            build_comrak_ast_streaming(doc, &arena)
+        } else {
+            build_comrak_ast(doc, &arena)
+        };
+        root.descendants()
+            .any(|node| matches!(node.data.borrow().value, NodeValue::Table(..)))
+    }
+
+    /// Cells drawn from text the writer treats specially, so the chunked output is held to the
+    /// whole-table output byte for byte.
+    fn hostile_cells(seed: u64, rows: usize, cols: usize, ragged: bool) -> Vec<Vec<String>> {
+        const PIECES: &[&str] = &[
+            "plain",
+            "x",
+            " ",
+            "  ",
+            "|",
+            "\\",
+            "*",
+            "**",
+            "_",
+            "__",
+            "`",
+            "~",
+            "~~",
+            "^",
+            "$",
+            "$$",
+            "<b>",
+            "<",
+            ">",
+            "&",
+            "&amp;",
+            "[",
+            "]",
+            "(",
+            ")",
+            "!",
+            "#",
+            "=",
+            "-",
+            "+",
+            ".",
+            ":",
+            "1.",
+            "- ",
+            "> ",
+            "\t",
+            "\n",
+            "\r",
+            "\u{e9}",
+            "\u{4e2d}",
+            "<br>",
+            "http://a.b/c",
+            "[l](u)",
+            "---",
+            "___",
+            "10^9^",
+            "H~2~O",
+        ];
+        let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize
+        };
+        (0..rows)
+            .map(|_| {
+                let width = if ragged { 1 + next() % cols } else { cols };
+                (0..width)
+                    .map(|_| {
+                        (0..next() % 4)
+                            .map(|_| PIECES[next() % PIECES.len()])
+                            .collect::<String>()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn table_document(cells: &[Vec<String>], has_header: bool) -> InternalDocument {
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_paragraph("Before the table.", vec![], None, None);
+        builder.push_table(
+            crate::types::Table {
+                cells: cells.to_vec(),
+                columns: has_header.then(|| cells[0].clone()),
+                has_header,
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        builder.push_paragraph("After the table.", vec![], None, None);
+        builder.build()
+    }
+
+    #[test]
+    fn should_write_a_large_table_in_chunks_exactly_as_the_whole_table() {
+        for (seed, rows, cols, ragged, has_header, escape) in [
+            (1, 900, 7, false, true, true),
+            (2, 1300, 5, true, true, true),
+            (3, 700, 9, false, false, true),
+            (4, 2100, 3, true, false, true),
+            (5, 800, 8, false, true, false),
+            (6, 5000, 1, false, true, true),
+        ] {
+            let mut cells = hostile_cells(seed, rows, cols, ragged);
+            if !escape {
+                // The backtick pass counts per block, so a backtick keeps the table on the node path.
+                for cell in cells.iter_mut().flatten() {
+                    *cell = cell.replace('`', "");
+                }
+            }
+            let mut doc = table_document(&cells, has_header);
+            doc.escape_markdown = escape;
+            assert!(
+                !has_table_nodes(&doc, true),
+                "seed {seed}: the table must be written in chunks"
+            );
+            assert!(
+                has_table_nodes(&doc, false),
+                "seed {seed}: the node path is the reference"
+            );
+            let whole = render_with_streaming(&doc, false);
+            let chunked = render_with_streaming(&doc, true);
+            assert!(
+                whole == chunked,
+                "seed {seed}: chunked table output differs from the whole table's\nwhole:   {:?}\nchunked: {:?}",
+                whole.lines().zip(chunked.lines()).find(|(a, b)| a != b),
+                (whole.len(), chunked.len()),
+            );
+            assert!(chunked.starts_with("Before the table.\n\n|") && chunked.ends_with("|\n\nAfter the table.\n"));
+        }
+    }
+
+    #[test]
+    fn should_keep_small_and_annotated_tables_on_the_node_path() {
+        let cells = hostile_cells(7, 20, 4, false);
+        assert!(
+            has_table_nodes(&table_document(&cells, true), true),
+            "a small table stays nodes"
+        );
+        let cells = hostile_cells(8, 900, 7, false);
+        let mut with_stamp = cells.clone();
+        with_stamp[500][2] = "arXiv:1234.56789v1 [cs.CL] 1 Jan 2020".into();
+        assert!(
+            has_table_nodes(&table_document(&with_stamp, true), true),
+            "a cell the document-wide stamp pass may cut stays nodes"
+        );
+        let mut with_backtick = cells;
+        with_backtick[10][1] = "a`b".into();
+        let mut unescaped = table_document(&with_backtick, true);
+        unescaped.escape_markdown = false;
+        assert!(
+            has_table_nodes(&unescaped, true),
+            "backticks with escaping off stay nodes"
+        );
+        assert!(!has_table_nodes(&table_document(&with_backtick, true), true));
+    }
     use super::*;
     use crate::types::internal_builder::InternalDocumentBuilder;
 
