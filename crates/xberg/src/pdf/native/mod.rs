@@ -158,18 +158,35 @@ pub(crate) fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, p
 }
 
 #[cfg(test)]
-static NATIVE_DOCUMENT_OPENS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static NATIVE_DOCUMENT_OPENS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-/// Reset the test-only count of native document opens that parse PDF bytes.
 #[cfg(test)]
-pub(crate) fn reset_native_document_opens() {
-    NATIVE_DOCUMENT_OPENS.store(0, std::sync::atomic::Ordering::SeqCst);
+fn native_document_open_key(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
-/// Number of native documents parsed through [`NativeDocument`] since the last reset.
+/// Reset the test-only count of native document opens that parse these PDF bytes.
 #[cfg(test)]
-pub(crate) fn native_document_opens() -> usize {
-    NATIVE_DOCUMENT_OPENS.load(std::sync::atomic::Ordering::SeqCst)
+pub(crate) fn reset_native_document_opens(bytes: &[u8]) {
+    NATIVE_DOCUMENT_OPENS
+        .lock()
+        .expect("native open counter lock")
+        .remove(&native_document_open_key(bytes));
+}
+
+/// Number of native documents parsed from these bytes since the last reset.
+#[cfg(test)]
+pub(crate) fn native_document_opens(bytes: &[u8]) -> usize {
+    NATIVE_DOCUMENT_OPENS
+        .lock()
+        .expect("native open counter lock")
+        .get(&native_document_open_key(bytes))
+        .copied()
+        .unwrap_or(0)
 }
 
 impl NativeDocument {
@@ -213,7 +230,14 @@ impl NativeDocument {
     ) -> (Option<usize>, Result<Self>) {
         configure_font_cache();
         #[cfg(test)]
-        NATIVE_DOCUMENT_OPENS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        {
+            *NATIVE_DOCUMENT_OPENS
+                .lock()
+                .expect("native open counter lock")
+                .entry(native_document_open_key(&bytes))
+                .or_default() += 1;
+        }
         let opened = xberg_native_pdf::PdfDocument::from_bytes(bytes);
         let (native_count, auth) = match &opened {
             Ok(doc) => {

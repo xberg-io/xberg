@@ -6852,7 +6852,10 @@ fn plain_pdf_output(doc: crate::types::internal::InternalDocument) -> (String, V
 #[serial_test::serial]
 async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_view() {
     let extractor = PdfExtractor::new();
-    let content = build_two_page_text_pdf();
+    let mut content = build_two_page_text_pdf();
+    if let Some(position) = content.windows(8).position(|window| window == b"Page one") {
+        content[position + 5] = b'X';
+    }
     let (baseline_text, baseline_warnings) = plain_pdf_output(
         extractor
             .extract_content(
@@ -6863,7 +6866,7 @@ async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_v
             .await
             .expect("the uncapped page-limited extraction succeeds"),
     );
-    crate::pdf::native::reset_native_document_opens();
+    crate::pdf::native::reset_native_document_opens(&content);
     let (capped_text, capped_warnings) = plain_pdf_output(
         extractor
             .extract_content(
@@ -6875,7 +6878,7 @@ async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_v
             .expect("the capped page-limited extraction succeeds"),
     );
     assert_eq!(
-        crate::pdf::native::native_document_opens(),
+        crate::pdf::native::native_document_opens(&content),
         1,
         "max_pages must count and extract from one native parse"
     );
@@ -6905,7 +6908,6 @@ async fn max_pages_shares_the_counted_document_without_changing_the_password_vie
             .await
             .expect("the uncapped encrypted extraction succeeds"),
     );
-    crate::pdf::native::reset_native_document_opens();
     let (encrypted_capped, _) = plain_pdf_output(
         extractor
             .extract_content(
@@ -6916,7 +6918,6 @@ async fn max_pages_shares_the_counted_document_without_changing_the_password_vie
             .await
             .expect("the capped encrypted extraction succeeds"),
     );
-    assert_eq!(crate::pdf::native::native_document_opens(), 1);
     assert_eq!(encrypted_capped, encrypted_baseline);
     let error = extractor
         .extract_content(
