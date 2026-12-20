@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 868605812; // alef:dart-schema-salt original=-38927801
+  int get rustContentHash => -632718697; // alef:dart-schema-salt original=-38927801
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -22858,8 +22858,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ImagePreprocessingConfig dco_decode_image_preprocessing_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ImagePreprocessingConfig(
       targetDpi: dco_decode_i_64(arr[0]),
       autoRotate: dco_decode_bool(arr[1]),
@@ -22869,6 +22869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       binarizationMethod: dco_decode_String(arr[5]),
       invertColors: dco_decode_bool(arr[6]),
       normalizeShadedRows: dco_decode_bool(arr[7]),
+      skipUpscale: dco_decode_bool(arr[8]),
     );
   }
 
@@ -33120,6 +33121,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_binarizationMethod = sse_decode_String(deserializer);
     var var_invertColors = sse_decode_bool(deserializer);
     var var_normalizeShadedRows = sse_decode_bool(deserializer);
+    var var_skipUpscale = sse_decode_bool(deserializer);
     return ImagePreprocessingConfig(
       targetDpi: var_targetDpi,
       autoRotate: var_autoRotate,
@@ -33129,6 +33131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       binarizationMethod: var_binarizationMethod,
       invertColors: var_invertColors,
       normalizeShadedRows: var_normalizeShadedRows,
+      skipUpscale: var_skipUpscale,
     );
   }
 
@@ -45318,6 +45321,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.binarizationMethod, serializer);
     sse_encode_bool(self.invertColors, serializer);
     sse_encode_bool(self.normalizeShadedRows, serializer);
+    sse_encode_bool(self.skipUpscale, serializer);
   }
 
   @protected

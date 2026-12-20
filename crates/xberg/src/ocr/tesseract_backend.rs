@@ -2430,6 +2430,7 @@ mod tests {
             binarization_method: "adaptive".to_string(),
             invert_colors: false,
             normalize_shaded_rows: false,
+            skip_upscale: false,
         };
 
         let custom_tess_config = crate::types::TesseractConfig {

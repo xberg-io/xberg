@@ -236,12 +236,19 @@ struct DpiPlan {
 
 impl DpiPlan {
     fn new(width: u32, height: u32, config: &ExtractionConfig, current_dpi: f64) -> Self {
-        let (target_dpi, auto_adjusted, calculated_dpi) =
+        let (mut target_dpi, auto_adjusted, calculated_dpi) =
             calculate_target_dpi(width, height, current_dpi, config, MAX_NORMALIZE_MEMORY_MB);
+        let mut scale_factor = f64::from(target_dpi) / current_dpi;
+        // `skip_upscale` keeps a low-density raster at its own resolution: report its real
+        // source DPI instead of `target_dpi`, so Tesseract is told the density it actually reads.
+        if config.skip_upscale && scale_factor > 1.0 {
+            target_dpi = current_dpi.round().max(1.0) as i32;
+            scale_factor = 1.0;
+        }
         Self {
             original_dpi: (current_dpi, current_dpi),
             target_dpi,
-            scale_factor: f64::from(target_dpi) / current_dpi,
+            scale_factor,
             auto_adjusted,
             calculated_dpi,
         }
@@ -426,6 +433,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -445,6 +453,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -595,6 +604,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -607,6 +617,63 @@ mod tests {
         assert!(normalized.dimensions.1 > 100);
     }
 
+    /// #3791: `skip_upscale` leaves a low-density raster at its own resolution and reports its
+    /// real source DPI instead of upscaling it toward `target_dpi`.
+    #[test]
+    fn test_normalize_image_dpi_skip_upscale_keeps_source_resolution() {
+        let config = ExtractionConfig {
+            target_dpi: 300,
+            max_image_dimension: 4096,
+            auto_adjust_dpi: false,
+            min_dpi: 72,
+            max_dpi: 600,
+            skip_upscale: true,
+        };
+
+        let rgb_data = create_test_rgb_data(100, 100);
+        let normalized = normalize_image_dpi(&rgb_data, 100, 100, &config, Some(96.0)).unwrap();
+
+        assert_eq!(normalized.dimensions, (100, 100));
+        assert!(normalized.metadata.skipped_resize);
+        assert_eq!(
+            normalized.metadata.original_dpi,
+            crate::types::ImageDpi::from((96.0, 96.0))
+        );
+        assert_eq!(normalized.metadata.target_dpi, 300);
+        assert_eq!(normalized.metadata.final_dpi, 96);
+        assert!((normalized.metadata.scale_factor - 1.0).abs() < 1e-9);
+
+        // Negative control: the default policy still upscales the same 96 DPI raster.
+        let default_config = ExtractionConfig {
+            skip_upscale: false,
+            ..config
+        };
+        let upscaled = normalize_image_dpi(&rgb_data, 100, 100, &default_config, Some(96.0)).unwrap();
+        assert!(!upscaled.metadata.skipped_resize);
+        assert_eq!(upscaled.metadata.final_dpi, 300);
+        assert!(upscaled.dimensions.0 > 100);
+    }
+
+    /// `skip_upscale` only declines upscaling; a raster above `target_dpi` is still downscaled.
+    #[test]
+    fn test_normalize_image_dpi_skip_upscale_still_downscales() {
+        let config = ExtractionConfig {
+            target_dpi: 150,
+            max_image_dimension: 4096,
+            auto_adjust_dpi: false,
+            min_dpi: 72,
+            max_dpi: 600,
+            skip_upscale: true,
+        };
+
+        let rgb_data = create_test_rgb_data(1000, 500);
+        let normalized = normalize_image_dpi(&rgb_data, 1000, 500, &config, Some(300.0)).unwrap();
+
+        assert!(!normalized.metadata.skipped_resize);
+        assert_eq!(normalized.dimensions, (500, 250));
+        assert_eq!(normalized.metadata.final_dpi, 150);
+    }
+
     #[test]
     fn test_normalize_image_dpi_downscale() {
         let config = ExtractionConfig {
@@ -615,6 +682,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(1000, 1000);
@@ -635,6 +703,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(1000, 1000);
@@ -655,6 +724,7 @@ mod tests {
             auto_adjust_dpi: true,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let rgb_data = create_test_rgb_data(100, 100);
@@ -691,6 +761,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         assert!(!needs_resize(100, 100, 1.02, &config));
@@ -718,6 +789,7 @@ mod tests {
             auto_adjust_dpi: false,
             min_dpi: 72,
             max_dpi: 600,
+            skip_upscale: false,
         };
 
         let (new_w, new_h, _scale, clamped) = calculate_new_dimensions(100, 100, 2.0, &config);

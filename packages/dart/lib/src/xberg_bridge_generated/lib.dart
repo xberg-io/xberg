@@ -11476,6 +11476,19 @@ class ImagePreprocessingConfig {
   /// requested in that combination (GH#1837).
   final bool normalizeShadedRows;
 
+  /// Leave rasters whose source resolution is below `target_dpi` at their own resolution instead
+  /// of upscaling them.
+  ///
+  /// The built-in Tesseract preprocessing path normally resamples a lower-density raster up to
+  /// `target_dpi`; this option keeps its pixels unresampled and reports the real source
+  /// resolution to Tesseract. Rasters already above `target_dpi` and the
+  /// `max_image_dimension` clamp are still resized as before.
+  ///
+  /// Skipping the upscale trades accuracy on low-density input for speed and memory. On a
+  /// 96 DPI scanned page, skipping the upscale raised character error rate from 1.16% to 2.56%
+  /// (issue #3791). Defaults to `false`.
+  final bool skipUpscale;
+
   const ImagePreprocessingConfig({
     required this.targetDpi,
     required this.autoRotate,
@@ -11485,6 +11498,7 @@ class ImagePreprocessingConfig {
     required this.binarizationMethod,
     required this.invertColors,
     required this.normalizeShadedRows,
+    required this.skipUpscale,
   });
 
   @override
@@ -11496,7 +11510,8 @@ class ImagePreprocessingConfig {
       contrastEnhance.hashCode ^
       binarizationMethod.hashCode ^
       invertColors.hashCode ^
-      normalizeShadedRows.hashCode;
+      normalizeShadedRows.hashCode ^
+      skipUpscale.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -11510,7 +11525,8 @@ class ImagePreprocessingConfig {
           contrastEnhance == other.contrastEnhance &&
           binarizationMethod == other.binarizationMethod &&
           invertColors == other.invertColors &&
-          normalizeShadedRows == other.normalizeShadedRows;
+          normalizeShadedRows == other.normalizeShadedRows &&
+          skipUpscale == other.skipUpscale;
 }
 
 class ImagePreprocessingMetadata {

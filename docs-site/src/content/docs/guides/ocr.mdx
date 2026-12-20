@@ -1198,6 +1198,12 @@ To render at 300 DPI, use one of these:
 
 The default stays at 150 DPI because a 300 DPI render changes what OCR reads and allocates four times the pixels.
 
+### Native-Density OCR and Render Admission (Rust)
+
+Set `tesseract_config.preprocessing.skip_upscale = true` to leave a raster below `target_dpi` at its own resolution instead of upscaling it before recognition. The preprocessing step then reports the raster's real source DPI to Tesseract; rasters above `target_dpi` and the dimension clamp still resize. Skipping the upscale trades accuracy on low-density input for speed and memory: on a 96 DPI scan it raised character error rate from 1.16% to 2.56% (#3791). Defaults to `false`.
+
+`ExtractionConfig::render_admission_hook` is a Rust-only callback on automatic mixed OCR page rendering. It receives each page's zero-based `page_index` and planned raster `planned_width` and `planned_height` before the raster is allocated. Return `RenderAdmissionDecision::Skip` to leave that page unrendered and un-OCR'd (its native text, if any, is kept). Use it to reserve memory only for pages that will render. With no hook every page renders as before.
+
 ## Advanced OCR Configuration
 
 Beyond backend and DPI selection, `OcrConfig` and `ExtractionConfig` expose finer control over when OCR runs, page orientation correction, the native-text-to-OCR fallback decision, multi-backend fallback, and structured element output. See the [OcrConfig reference](/reference/configuration/#ocrconfig) for every field.

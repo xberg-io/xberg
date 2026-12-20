@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 868605812; // alef:dart-schema-salt original=-38927801
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -632718697; // alef:dart-schema-salt original=-38927801
 
 // Section: executor
 
@@ -15055,6 +15055,7 @@ const _: fn() = || {
         let _: String = ImagePreprocessingConfig.binarization_method;
         let _: bool = ImagePreprocessingConfig.invert_colors;
         let _: bool = ImagePreprocessingConfig.normalize_shaded_rows;
+        let _: bool = ImagePreprocessingConfig.skip_upscale;
     }
     {
         let ImagePreprocessingMetadata = None::<crate::ImagePreprocessingMetadata>.unwrap();
@@ -21424,6 +21425,7 @@ impl SseDecode for crate::ImagePreprocessingConfig {
         let mut var_binarizationMethod = <String>::sse_decode(deserializer);
         let mut var_invertColors = <bool>::sse_decode(deserializer);
         let mut var_normalizeShadedRows = <bool>::sse_decode(deserializer);
+        let mut var_skipUpscale = <bool>::sse_decode(deserializer);
         return crate::ImagePreprocessingConfig {
             target_dpi: var_targetDpi,
             auto_rotate: var_autoRotate,
@@ -21433,6 +21435,7 @@ impl SseDecode for crate::ImagePreprocessingConfig {
             binarization_method: var_binarizationMethod,
             invert_colors: var_invertColors,
             normalize_shaded_rows: var_normalizeShadedRows,
+            skip_upscale: var_skipUpscale,
         };
     }
 }
@@ -33322,6 +33325,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ImagePreprocessingConfi
             self.0.binarization_method.into_into_dart().into_dart(),
             self.0.invert_colors.into_into_dart().into_dart(),
             self.0.normalize_shaded_rows.into_into_dart().into_dart(),
+            self.0.skip_upscale.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -41008,6 +41012,7 @@ impl SseEncode for crate::ImagePreprocessingConfig {
         <String>::sse_encode(self.binarization_method, serializer);
         <bool>::sse_encode(self.invert_colors, serializer);
         <bool>::sse_encode(self.normalize_shaded_rows, serializer);
+        <bool>::sse_encode(self.skip_upscale, serializer);
     }
 }
 
