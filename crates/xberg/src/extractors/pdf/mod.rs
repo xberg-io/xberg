@@ -335,9 +335,11 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
-    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
-    let _ = crate::pdf::native::authenticate_with_passwords(&document, configured_passwords(config));
-    document.page_count().ok()
+    crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
+        content.to_shared(),
+        configured_passwords(config),
+    )
+    .0
 }
 
 /// The passwords `pdf_options.passwords` configures, in order.
@@ -348,6 +350,29 @@ pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or_default()
+}
+
+/// A native document opened once for a `max_pages` extraction so the page-limit gate and the
+/// main native extraction share one parse instead of parsing the same bytes twice.
+#[cfg(feature = "pdf")]
+struct PreopenedNativeDocument {
+    result: Result<crate::pdf::native::NativeDocument>,
+}
+
+/// Open the document for a `max_pages` extraction, count it with the configured passwords and
+/// enforce the page limit, returning the opened document for the main extraction to consume.
+#[cfg(feature = "pdf")]
+fn open_native_document_with_page_limit(
+    content: bytes::Bytes,
+    config: &ExtractionConfig,
+) -> Result<PreopenedNativeDocument> {
+    let source = PdfSource::Shared(content.clone());
+    let (native_count, result) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
+        content,
+        configured_passwords(config),
+    );
+    enforce_page_limit_with(&source, config, || native_count)?;
+    Ok(PreopenedNativeDocument { result })
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
@@ -657,6 +682,7 @@ fn extract_native_blocking(
     #[cfg(feature = "layout-detection")] region_text_layout: Option<
         crate::engine::layout_region_text::RegionTextLayout,
     >,
+    preopened_native: Option<PreopenedNativeDocument>,
 ) -> Result<NativeBlockingOutput> {
     ensure_pdf_not_cancelled(&config)?;
     let passwords = config
@@ -664,7 +690,10 @@ fn extract_native_blocking(
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or(&[]);
-    let mut native_document = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?;
+    let mut native_document = match preopened_native {
+        Some(preopened) => preopened.result?,
+        None => crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?,
+    };
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
@@ -4056,7 +4085,22 @@ impl PdfExtractor {
         let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
-        enforce_page_limit(&content, config)?;
+        let preopened_native = if config
+            .security_limits
+            .as_ref()
+            .and_then(|limits| limits.max_pages)
+            .is_some()
+        {
+            let blocking_content = content.to_shared();
+            let blocking_config = config.clone();
+            Some(
+                spawn_pdf_blocking(move || open_native_document_with_page_limit(blocking_content, &blocking_config))
+                    .await?,
+            )
+        } else {
+            enforce_page_limit(&content, config)?;
+            None
+        };
 
         #[cfg(all(feature = "pdf", feature = "layout-detection"))]
         #[allow(unused_mut, unused_variables)]
@@ -4103,6 +4147,7 @@ impl PdfExtractor {
                 markdown_layout_acceleration_override,
                 #[cfg(feature = "layout-detection")]
                 region_text_layout,
+                preopened_native,
             )
         })
         .await?;

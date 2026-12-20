@@ -157,6 +157,38 @@ pub(crate) fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, p
     })
 }
 
+#[cfg(test)]
+static NATIVE_DOCUMENT_OPENS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+#[cfg(test)]
+fn native_document_open_key(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Reset the test-only count of native document opens that parse these PDF bytes.
+#[cfg(test)]
+pub(crate) fn reset_native_document_opens(bytes: &[u8]) {
+    NATIVE_DOCUMENT_OPENS
+        .lock()
+        .expect("native open counter lock")
+        .remove(&native_document_open_key(bytes));
+}
+
+/// Number of native documents parsed from these bytes since the last reset.
+#[cfg(test)]
+pub(crate) fn native_document_opens(bytes: &[u8]) -> usize {
+    NATIVE_DOCUMENT_OPENS
+        .lock()
+        .expect("native open counter lock")
+        .get(&native_document_open_key(bytes))
+        .copied()
+        .unwrap_or(0)
+}
+
 impl NativeDocument {
     /// Open a PDF from in-memory bytes with no password. Test-only convenience;
     /// production opens through `open_bytes_with_passwords` so configured
@@ -182,15 +214,50 @@ impl NativeDocument {
     }
 
     pub(crate) fn open_owned_bytes_with_passwords(bytes: bytes::Bytes, passwords: &[String]) -> Result<Self> {
+        Self::open_owned_bytes_with_passwords_counting(bytes, passwords).1
+    }
+
+    /// Open an owned-byte document and also return the native page count observed with the same
+    /// bytes, configured passwords and authentication state the main extraction will use.
+    ///
+    /// The caller can enforce `security_limits.max_pages` from the count and hand the opened
+    /// document to [`Self::open_owned_bytes_with_passwords`]'s consumer without parsing the file
+    /// twice. A failed open/auth still leaves the count `None` so page-limit enforcement keeps
+    /// its lopdf fallback and the stored result reports the original open error.
+    pub(crate) fn open_owned_bytes_with_passwords_counting(
+        bytes: bytes::Bytes,
+        passwords: &[String],
+    ) -> (Option<usize>, Result<Self>) {
         configure_font_cache();
-        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).map_err(|e| XbergError::Parsing {
-            message: format!("xberg_native_pdf: failed to load bytes: {e}"),
-            source: None,
-        })?;
-
-        authenticate_with_passwords(&doc, passwords)?;
-
-        Ok(Self { doc })
+        #[cfg(test)]
+        #[cfg(test)]
+        {
+            *NATIVE_DOCUMENT_OPENS
+                .lock()
+                .expect("native open counter lock")
+                .entry(native_document_open_key(&bytes))
+                .or_default() += 1;
+        }
+        let opened = xberg_native_pdf::PdfDocument::from_bytes(bytes);
+        let (native_count, auth) = match &opened {
+            Ok(doc) => {
+                let auth = authenticate_with_passwords(doc, passwords);
+                let count = doc.page_count().ok();
+                (count, Some(auth))
+            }
+            Err(_) => (None, None),
+        };
+        let result = match opened {
+            Ok(doc) => match auth.expect("a successful open records its authentication result") {
+                Ok(()) => Ok(Self { doc }),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(XbergError::Parsing {
+                message: format!("xberg_native_pdf: failed to load bytes: {error}"),
+                source: None,
+            }),
+        };
+        (native_count, result)
     }
 }
 
