@@ -880,7 +880,7 @@ impl TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| convert_ocr_table(index, t))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,
@@ -1014,7 +1014,7 @@ impl OcrBackend for TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| convert_ocr_table(index, t))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,

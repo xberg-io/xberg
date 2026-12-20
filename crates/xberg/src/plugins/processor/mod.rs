@@ -386,7 +386,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: "test".to_string(),
             mime_type: Cow::Borrowed("text/plain"),
-            tables: vec![table],
+            tables: vec![std::sync::Arc::new(table)],
             ..Default::default()
         };
 

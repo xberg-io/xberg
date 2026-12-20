@@ -738,11 +738,11 @@ mod tests {
         ExtractedDocument {
             content: "| Name | Age |\n| --- | --- |\n| Ada | 36 |".to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["Name".to_string(), "Age".to_string()]],
                 page_number: 1,
                 ..Default::default()
-            }],
+            })],
             document: Some(DocumentStructure {
                 nodes: vec![DocumentNode {
                     id: "table-0".to_string(),

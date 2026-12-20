@@ -600,7 +600,9 @@ impl PageOcrContext<'_> {
                 // orientation path already rescales its tables but leaves the text frame alone. ~keep
                 #[cfg(auto_rotate)]
                 let processed = if normalize_recovered_table { render } else { processed };
-                detached_table_pair = detached_table_pair::normalize(&mut ocr_result.tables, processed, render);
+                detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
+                    detached_table_pair::normalize(tables, processed, render)
+                });
                 tables_in_render |= detached_table_pair;
             }
         }
@@ -722,7 +724,7 @@ impl PageOcrContext<'_> {
             not(target_arch = "wasm32")
         ))]
         let tables_in_render = tables_in_render || detached_paragraph_scale.is_some();
-        let mut backend_tables = std::mem::take(&mut ocr_result.tables);
+        let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut ocr_result.tables));
         for table in &mut backend_tables {
             table.page_number = document_page_number;
         }

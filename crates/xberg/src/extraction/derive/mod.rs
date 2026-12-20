@@ -18,6 +18,7 @@ use crate::types::document_structure::{
 use crate::types::extraction::{ExtractedDocument, ExtractionMethod};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipTarget};
 use crate::types::tables::Table;
+use std::sync::Arc;
 
 mod formulas;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -126,8 +127,35 @@ pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
             .as_ref()
             .filter(|d| is_adopted_ocr_document(d))
     {
-        result.tables = document.tables.clone();
+        result.tables = document.tables.iter().cloned().map(Arc::new).collect();
     }
+}
+
+/// The public `tables` of a derived document: a table that a page already holds an equal `Arc` of
+/// takes that allocation instead of keeping a second copy of the grid, so `tables` and
+/// `pages[n].tables` are stored (and held in memory) once. A table on no page keeps its own
+/// allocation. Matching is by content, so it covers pages built here and pages an extractor
+/// prebuilt alike. ~keep
+fn share_tables_with_pages(tables: Vec<Table>, pages: Option<&[crate::types::PageContent]>) -> Vec<Arc<Table>> {
+    let page_tables = || pages.into_iter().flatten().flat_map(|page| page.tables.iter());
+    if tables.is_empty() || page_tables().next().is_none() {
+        return tables.into_iter().map(Arc::new).collect();
+    }
+    let mut held: std::collections::HashMap<(u32, usize), Vec<&Arc<Table>>> = std::collections::HashMap::new();
+    for table in page_tables() {
+        let bucket = held.entry((table.page_number, table.cells.len())).or_default();
+        if !bucket.iter().any(|known| Arc::ptr_eq(known, table)) {
+            bucket.push(table);
+        }
+    }
+    tables
+        .into_iter()
+        .map(|table| {
+            held.get(&(table.page_number, table.cells.len()))
+                .and_then(|bucket| bucket.iter().find(|candidate| candidate.as_ref() == &table))
+                .map_or_else(|| Arc::new(table), |shared| Arc::clone(shared))
+        })
+        .collect()
 }
 
 /// Cap on how many unresolvable keys a single warning names before it summarises
@@ -1241,7 +1269,7 @@ fn derive(
         mime_type,
         metadata,
         extraction_method,
-        tables: doc.tables,
+        tables: share_tables_with_pages(doc.tables, pages.as_deref()),
         images,
         pages,
         ocr_elements,

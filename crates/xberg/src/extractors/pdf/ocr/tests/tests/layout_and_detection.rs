@@ -1050,7 +1050,7 @@ fn selected_automatic_ocr_merge_keeps_page_segmentation_metadata() {
 fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     let mut result = crate::types::ExtractedDocument {
         content: "scanned prose".to_string(),
-        tables: vec![ocr_table("| x | y |", 0)],
+        tables: vec![std::sync::Arc::new(ocr_table("| x | y |", 0))],
         ocr_elements: Some(vec![crate::types::OcrElement {
             text: "word".to_string(),
             page_number: 1,
@@ -1588,7 +1588,7 @@ fn build_mixed_ocr_page_document_scales_a_table_by_the_processed_frame_not_the_r
     // table is the whole subject here, so the page carries only the table. ~keep
     let mut result = crate::types::ExtractedDocument {
         content: String::new(),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         metadata,
         ..Default::default()
     };

@@ -428,7 +428,7 @@ mod tests {
             ],
             0.85,
         );
-        primary.tables.push(crate::types::Table::default());
+        primary.tables.push(std::sync::Arc::new(crate::types::Table::default()));
 
         assert!(!splits_lines(&primary));
     }

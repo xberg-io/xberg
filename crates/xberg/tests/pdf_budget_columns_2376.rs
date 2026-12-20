@@ -41,7 +41,7 @@ async fn extract_budget_page(page: usize, digest: &str) -> Vec<Table> {
     assert_eq!(response.results.len(), 1);
     let document = response.results.into_iter().next().unwrap();
     assert!(!document.content.is_empty());
-    document.tables
+    document.tables.iter().map(|table| table.as_ref().clone()).collect()
 }
 
 fn assert_source_row(tables: &[Table], label: &str, values: &[&str]) {

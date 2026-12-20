@@ -72,10 +72,10 @@ impl OcrBackend for Fake {
                 "Thursday"
             };
             document.content = format!("The committee meets on {day}.");
-            document.tables = vec![crate::types::Table {
+            document.tables = vec![std::sync::Arc::new(crate::types::Table {
                 cells: vec![vec!["Day".into()], vec![day.into()]],
                 ..Default::default()
-            }];
+            })];
         }
         Ok(document)
     }

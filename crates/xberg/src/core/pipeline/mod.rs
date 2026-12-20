@@ -2200,8 +2200,11 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 }
             }
         }
+        // A table already in NFC stays shared with the page copy; only a changed one is unshared. ~keep
         for table in &mut result.tables {
-            nfc_table(table);
+            if !table_is_nfc(table) {
+                nfc_table(std::sync::Arc::make_mut(table));
+            }
         }
         for page in result.pages.iter_mut().flatten() {
             for table in &mut page.tables {

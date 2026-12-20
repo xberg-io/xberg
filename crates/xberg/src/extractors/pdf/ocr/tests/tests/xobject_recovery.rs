@@ -608,24 +608,24 @@ async fn xobject_recovery_rejects_oversized_structured_text() {
     let oversized = "123456789".to_string();
     let results = [
         ExtractedDocument {
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec![oversized.clone()]],
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         },
         ExtractedDocument {
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 table_id: Some(oversized.clone()),
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         },
         ExtractedDocument {
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 columns: Some(vec![oversized.clone()]),
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         },
         ExtractedDocument {
@@ -709,10 +709,10 @@ async fn xobject_recovery_rejects_oversized_structured_text() {
 async fn xobject_recovery_rejects_tables_over_cell_budget() {
     let backend: std::sync::Arc<dyn crate::plugins::OcrBackend> = std::sync::Arc::new(XObjectPayloadBackend {
         result: crate::types::ExtractedDocument {
-            tables: vec![crate::types::Table {
+            tables: vec![std::sync::Arc::new(crate::types::Table {
                 cells: vec![vec!["one".to_string(), "two".to_string()]],
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         },
         calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -913,10 +913,10 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
         async fn process_image(&self, data: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             if is_embedded_jpeg(data) {
                 Ok(ExtractedDocument {
-                    tables: vec![Table {
+                    tables: vec![std::sync::Arc::new(Table {
                         cells: vec![vec!["Item".to_string(), "Amount".to_string()]],
                         ..Default::default()
-                    }],
+                    })],
                     ..Default::default()
                 })
             } else {

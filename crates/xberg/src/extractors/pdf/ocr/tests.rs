@@ -922,11 +922,11 @@ Name: ___
                 }),
                 ..Default::default()
             },
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["header".to_string()], vec!["value".to_string()]],
                 page_number: 99,
                 ..Default::default()
-            }],
+            })],
             formulas: vec![Formula {
                 latex: "x^2".to_string(),
                 bbox: None,

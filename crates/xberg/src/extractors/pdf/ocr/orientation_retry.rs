@@ -1017,7 +1017,7 @@ mod tests {
     pub(super) fn table_candidate() -> ExtractedDocument {
         let mut candidate = ExtractedDocument {
             content: "Cash 100 31,290 Rent 107 77,078 Fuel 114 71,433".into(),
-            tables: vec![crate::types::Table {
+            tables: vec![std::sync::Arc::new(crate::types::Table {
                 cells: vec![
                     vec!["Cash 100".into(), "31,290".into()],
                     vec!["Rent 107".into(), "77,078".into()],
@@ -1030,7 +1030,7 @@ mod tests {
                     y1: 160.0,
                 }),
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         };
         candidate.ocr_elements = Some(table_iterator_evidence());
@@ -1484,7 +1484,7 @@ mod tests {
     #[tokio::test]
     async fn a_rejected_half_turn_keeps_the_primary_and_no_marker() {
         let mut broken = table_candidate();
-        broken.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut broken.tables[0]).cells[0][1] = "31,299".into();
         let (result, rasters) = run_recognition_retry(vec![marked_recognition_read(), broken], None).await;
         assert_eq!(rasters.len(), 2);
         assert_eq!(result.content, "zzq xkv");
