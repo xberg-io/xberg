@@ -167,6 +167,27 @@ fn degraded_photo_jpeg() -> Vec<u8> {
     bytes
 }
 
+/// Standalone-image extraction has a large debug async state machine. Run it on the same
+/// 16 MiB test stack the repository's OCR test scripts provide, so the test passes under a plain
+/// `cargo test` invocation as well as the CI stack setting.
+fn run_standalone_ocr(config: ExtractionConfig, jpeg: Vec<u8>) -> String {
+    const TEST_STACK_BYTES: usize = 16 * 1024 * 1024;
+    std::thread::Builder::new()
+        .stack_size(TEST_STACK_BYTES)
+        .spawn(move || {
+            let doc = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build OCR test runtime")
+                .block_on(ImageExtractor::new().extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false))
+                .expect("standalone image OCR");
+            crate::rendering::render_markdown(&doc)
+        })
+        .expect("spawn OCR test thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 fn dummy_vlm_config() -> LlmConfig {
     LlmConfig {
         model: "openai/gpt-4o".to_string(),
@@ -214,35 +235,31 @@ fn default_config_does_not_synthesise_a_vlm_or_vlm_stage_pipeline_for_a_standalo
     assert_eq!(pipeline.stages[1].backend, "vlm");
 }
 
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
+fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
     let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
-    let jpeg = degraded_photo_jpeg();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
     };
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("default standalone image OCR");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
     assert_eq!(
         vlm_calls.load(Ordering::SeqCst),
         0,
         "default config must not invoke VLM"
     );
     assert!(
-        !crate::rendering::render_markdown(&doc).contains(VLM_TRANSCRIPTION),
+        !rendered.contains(VLM_TRANSCRIPTION),
         "default config must not adopt a VLM transcription"
     );
     assert!(seen_vlm_configs.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo() {
+fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo() {
     let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
@@ -280,11 +297,7 @@ async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_p
     };
     config.validate().expect("configured VLM fallback config is valid");
 
-    let jpeg = degraded_photo_jpeg();
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("configured VLM fallback extraction");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
 
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM fallback must run");
@@ -298,7 +311,6 @@ async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_p
         &[None],
         "the primary classical stage must not receive the VLM config"
     );
-    let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("05.430.662/1768-25"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
@@ -308,9 +320,9 @@ async fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_p
     );
 }
 
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() {
+fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() {
     let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let config = ExtractionConfig {
         use_cache: false,
@@ -340,11 +352,7 @@ async fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_ph
         .validate()
         .expect("pipeline VLM stage may inherit the parent vlm_config");
 
-    let jpeg = degraded_photo_jpeg();
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("explicit VLM pipeline extraction");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
 
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "explicit VLM stage must run");
     assert_eq!(
@@ -352,14 +360,13 @@ async fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_ph
         &[Some("openai/gpt-4o".to_string())],
         "the inherited parent vlm_config reaches the VLM backend"
     );
-    let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
 
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
+fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
     let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
@@ -418,11 +425,7 @@ async fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
     };
     config.validate().expect("explicit pipeline with VLM stage is valid");
 
-    let jpeg = degraded_photo_jpeg();
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("explicit pipeline extraction");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
 
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM stage must run");
@@ -431,15 +434,14 @@ async fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
         &[Some("openai/gpt-4o".to_string())]
     );
     assert_eq!(primary_vlm_configs.lock().unwrap().as_slice(), &[None]);
-    let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
     assert!(!rendered.contains("ae oe ee rs"), "{rendered}");
 }
 
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
+fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
     let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
@@ -491,11 +493,7 @@ async fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
     };
     config.validate().expect("explicit pipeline with VLM stage is valid");
 
-    let jpeg = degraded_photo_jpeg();
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("explicit pipeline extraction");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
 
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
     assert_eq!(vlm_calls.load(Ordering::SeqCst), 1, "configured VLM stage must run");
@@ -504,7 +502,6 @@ async fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
         &[Some("openai/gpt-4o".to_string())]
     );
     assert_eq!(primary_vlm_configs.lock().unwrap().as_slice(), &[None]);
-    let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
@@ -526,9 +523,9 @@ impl Drop for CandleBackendGuard {
 }
 
 #[cfg(feature = "candle-paddleocr-vl")]
-#[tokio::test]
+#[test]
 #[serial_test::serial]
-async fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
+fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
     const CANDLE_BACKEND: &str = "candle-paddleocr-vl";
     crate::plugins::ensure_ocr_backends_initialized();
     let _ = crate::plugins::unregister_ocr_backend(CANDLE_BACKEND);
@@ -557,18 +554,13 @@ async fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo(
         },
     });
     config.validate().expect("candle-paddleocr-vl pipeline config is valid");
-    let jpeg = degraded_photo_jpeg();
-    let doc = ImageExtractor::new()
-        .extract_with_ocr_pass(&Arc::new(jpeg), "image/jpeg", &config, false)
-        .await
-        .expect("explicit candle-paddleocr-vl pipeline extraction");
+    let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
     assert_eq!(calls.load(Ordering::SeqCst), 1, "candle-paddleocr-vl stage must run");
     assert_eq!(
         seen_vlm_configs.lock().unwrap().as_slice(),
         &[None],
         "a non-vlm candle stage must not inherit the parent vlm_config"
     );
-    let rendered = crate::rendering::render_markdown(&doc);
     assert!(rendered.contains("Comercio Sintetico 004 Ltda"), "{rendered}");
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
