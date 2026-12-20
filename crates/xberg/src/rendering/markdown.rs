@@ -790,12 +790,12 @@ mod tests {
     #[test]
     fn should_write_a_large_table_in_chunks_exactly_as_the_whole_table() {
         for (seed, rows, cols, ragged, has_header, escape) in [
-            (1, 900, 7, false, true, true),
-            (2, 1300, 5, true, true, true),
-            (3, 700, 9, false, false, true),
-            (4, 2100, 3, true, false, true),
-            (5, 800, 8, false, true, false),
-            (6, 5000, 1, false, true, true),
+            (1, 2500, 7, false, true, true),
+            (2, 2600, 5, true, true, true),
+            (3, 1500, 9, false, false, true),
+            (4, 4000, 3, true, false, true),
+            (5, 1500, 8, false, true, false),
+            (6, 9000, 1, false, true, true),
         ] {
             let mut cells = hostile_cells(seed, rows, cols, ragged);
             if !escape {
