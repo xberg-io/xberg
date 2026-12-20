@@ -337,15 +337,21 @@ async fn retry_with_boxes(side: u32, height: u32) -> (String, String) {
 /// Runs the retry on a page of `side` by `side` pixels whose upright read gives the word at each index the box
 /// height `height_of` returns. Returns the text of the result and of the first read.
 async fn retry_with_box_heights(side: u32, height_of: impl Fn(usize) -> u32) -> (String, String) {
+    retry_on_page(side, side, height_of).await
+}
+
+/// Runs the retry on a page of `page_width` by `page_height` pixels whose upright read gives the word at each
+/// index the box height `height_of` returns. Returns the text of the result and of the first read.
+async fn retry_on_page(page_width: u32, page_height: u32, height_of: impl Fn(usize) -> u32) -> (String, String) {
     let set_side = |document: &mut ExtractedDocument| {
         let metadata = &mut document.metadata.additional;
         metadata.insert(
             crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(),
-            side.into(),
+            page_width.into(),
         );
         metadata.insert(
             crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(),
-            side.into(),
+            page_height.into(),
         );
     };
     let mut read = prose();
@@ -406,6 +412,24 @@ async fn a_majority_of_thin_boxes_on_a_large_page_keeps_the_first_read() {
     // Seven of the twelve boxes lie under the floor, so the median box does too.
     let (content, first) = retry_with_box_heights(3000, |index| if index < 7 { 3 } else { 12 }).await;
     assert_eq!(content, first);
+}
+
+#[tokio::test]
+async fn the_longer_side_of_a_landscape_page_sets_the_size_floor() {
+    // On a page 3000 pixels wide and 200 high the floor is 10 pixels, from the width. The shorter side would give 0.
+    let (content, first) = retry_on_page(3000, 200, |_| 9).await;
+    assert_eq!(content, first);
+    let (content, _) = retry_on_page(3000, 200, |_| 10).await;
+    assert_eq!(content, prose_text());
+}
+
+#[tokio::test]
+async fn the_longer_side_of_a_portrait_page_sets_the_size_floor() {
+    // On a page 200 pixels wide and 3000 high the floor is 10 pixels, from the height. The shorter side would give 0.
+    let (content, first) = retry_on_page(200, 3000, |_| 9).await;
+    assert_eq!(content, first);
+    let (content, _) = retry_on_page(200, 3000, |_| 10).await;
+    assert_eq!(content, prose_text());
 }
 
 /// A read of three lines of four words whose first `lettered` words carry a letter and whose other words are digits.
