@@ -587,6 +587,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - API multipart and base64 uploads, and `/detect` payloads, reach the extractor as the original `Bytes` with no `to_vec`, and the native PDF engine takes that buffer as its source instead of `Bytes::copy_from_slice`. (#3809)
 - The pptx, ppt, doc, wordperfect, excel, transcription, odt, hwp, rtf, html, markdown, code and epub extractors move the shared buffer (or the file mapping) into their blocking task instead of `to_vec()`. SQLite still copies once, into its own deserialize buffer. (#3816)
+- The Excel extractor drops each sheet's rendered markdown as soon as its grid has moved into the document when the output format re-renders every page (Markdown, Djot, Html, DocTags) and nothing reads the pages, so the sheet text is no longer held until the pipeline discards the pages. The DOCX extractor likewise builds the per-page `Arc<Table>` copies only when the pages are returned or redaction counts on them. (#3868, #3869)
+- PDF page tables keep the `Arc<Table>` attached by `assign_tables_and_images_to_pages` when native table reconciliation finds the table unchanged, instead of cloning every table grid a second time.
+- SQLite charges a table's rendered Markdown size to the security budget by counting it instead of building and dropping the string, and moves the column names instead of cloning them. `extract_shared` opens the database inside the blocking task, so the copy into SQLite's buffer no longer runs on the async worker.
+- CSV adds an `extract_shared` override (no `to_vec` for the blocking hop), strips a BOM from a non-UTF-8 decode in place instead of copying the decoded text, and releases the flat parse buffer while the owned rows are built.
 
 ## [1.5.5] - 2026-11-30
 

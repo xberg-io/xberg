@@ -32,6 +32,35 @@ impl CsvExtractor {
     pub(crate) fn new() -> Self {
         Self
     }
+
+    /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
+    /// already has one, which the blocking task takes by handle instead of a copy.
+    #[cfg_attr(
+        not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
+        allow(unused_variables)
+    )]
+    async fn extract_with_owner(
+        &self,
+        content: &[u8],
+        owned: Option<bytes::Bytes>,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if content.len() >= INLINE_PARSE_LIMIT
+            && let Some(runtime) = crate::core::runtime::current_global_runtime()
+        {
+            let content = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
+            let mime_type = mime_type.to_string();
+            let config = config.clone();
+            return crate::core::runtime::run_blocking(&runtime, config.cancel_token.clone().as_ref(), move |_| {
+                extract_csv_document(&content, &mime_type, &config)
+            })
+            .await;
+        }
+
+        extract_csv_document(content, mime_type, config)
+    }
 }
 
 impl Default for CsvExtractor {
@@ -75,20 +104,17 @@ impl InternalDocumentExtractor for CsvExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if content.len() >= INLINE_PARSE_LIMIT
-            && let Some(runtime) = crate::core::runtime::current_global_runtime()
-        {
-            let content = content.to_vec();
-            let mime_type = mime_type.to_string();
-            let config = config.clone();
-            return crate::core::runtime::run_blocking(&runtime, config.cancel_token.clone().as_ref(), move |_| {
-                extract_csv_document(&content, &mime_type, &config)
-            })
-            .await;
-        }
+        self.extract_with_owner(content, None, mime_type, config).await
+    }
 
-        extract_csv_document(content, mime_type, config)
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_with_owner(&content, Some(content.clone()), mime_type, config)
+            .await
     }
 
     /// Reads and parses the file inside one blocking task: a large file is memory-mapped, never
@@ -369,12 +395,33 @@ impl FlatRows {
         self.row_cells(self.row_count() - 1)
     }
 
-    fn into_rows(self) -> Vec<Vec<String>> {
-        (0..self.row_count())
-            .map(|row| self.row_cells(row).map(str::to_owned).collect())
-            .collect()
+    /// Builds the owned rows from the last row to the first, cutting each row off the text buffer
+    /// once it is copied and returning the buffer's spare capacity as it empties, so the flat text
+    /// and the owned cells are not both held in full.
+    fn into_rows(mut self) -> Vec<Vec<String>> {
+        let row_count = self.row_count();
+        let mut rows = Vec::with_capacity(row_count);
+        for row in (0..row_count).rev() {
+            let range = self.row_field_range(row);
+            let row_start = if range.start == 0 {
+                0
+            } else {
+                self.ends[range.start - 1]
+            };
+            let cells: Vec<String> = range.map(|index| self.field(index).to_owned()).collect();
+            self.data.truncate(row_start);
+            if self.data.capacity() > SHRINK_FLOOR && self.data.capacity() >= 2 * self.data.len() {
+                self.data.shrink_to_fit();
+            }
+            rows.push(cells);
+        }
+        rows.reverse();
+        rows
     }
 }
+
+/// Spare text capacity below this is not worth a reallocation while the flat buffer drains.
+const SHRINK_FLOOR: usize = 64 * 1024;
 
 /// Row access shared by the flat parse buffer and owned rows.
 trait CsvRows {
@@ -518,7 +565,11 @@ fn decode_csv_bytes(content: &[u8]) -> Cow<'_, str> {
 
     #[cfg(feature = "quality")]
     {
-        Cow::Owned(crate::utils::strip_bom(&crate::utils::safe_decode(content, None)).to_string())
+        let mut decoded = crate::utils::safe_decode(content, None);
+        if decoded.starts_with('\u{FEFF}') {
+            decoded.remove(0);
+        }
+        Cow::Owned(decoded)
     }
 
     #[cfg(not(feature = "quality"))]
