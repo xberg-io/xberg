@@ -259,17 +259,16 @@ Findings:
   the mapping's pages are counted too, and only the shared page-cache share (160 MiB here) is
   reclaimable or shared between processes. Across two processes the private total falls
   slightly (346 vs 406 MiB), not by the model size.
-* With prepacking off, a mapped session adds ~13 MiB private and a second process adds ~13 MiB
-  private (26 MiB total for two processes, versus ~400), because the weights are the shared
+* With prepacking off, a mapped session adds little private memory (26 MiB private in total for two
+  processes, versus ~400; file pages count as private only while one process maps them), because the weights are the shared
   mapping. A second session in the same process adds nothing (213 -> 214 MiB). Load drops from
   ~390 ms to ~4 ms.
 * The cost is latency and bit-exactness: the off-prepack run was 26-38 ms vs 26-36 ms (no clear
   change on this model, 2 threads) and its output digest differs from the prepacked one, so
   results are not bit-identical to the prepacked path (float summation order).
 * Sharing one `PrepackedWeights` container across sessions of a process saves only the
-  second copy of the packed weights when the two sessions are given the same bytes; on this
-  model the saving was within noise (451 vs 455 MiB), likely because the container keys on
-  the initializer's address and each file-loaded session owns a distinct copy.
+  second copy of the packed weights; on this model the saving was within noise (451 vs 455
+  MiB). The reason was not investigated.
 
 Conclusion: cross-replica sharing through a mapped `.ort` is only worthwhile with prepacking
 disabled (or a model with few packable weights), and then at an unmeasured throughput cost on
