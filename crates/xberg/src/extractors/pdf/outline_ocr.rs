@@ -304,7 +304,8 @@ fn filled_contours(paths: &[PathContent]) -> Vec<Rect> {
             .filter_map(|(index, op)| matches!(op, PathOperation::MoveTo(..)).then_some(index));
         for start in starts {
             let contour = &path.operations[start..];
-            if let Some(bounds) = contour_bounds(contour) {
+            // `path.bbox` is the fill cut to the active clip, while the operations are the whole fill. ~keep
+            if let Some(bounds) = contour_bounds(contour).filter(|bounds| bounds.intersects(&path.bbox)) {
                 contours.push(bounds);
             }
         }
@@ -1211,6 +1212,21 @@ mod tests {
         ] {
             assert_eq!(rows_after(&format!("q {clip} n")), None, "clip `{clip}`");
         }
+    }
+
+    #[test]
+    fn rows_in_one_fill_that_a_clip_hides_are_not_counted() {
+        let mut fill = String::from("10 10 5 5 re\n");
+        for row in 0..3 {
+            for column in 0..16 {
+                let (x, y) = (72 + column * 30, 400 - row * 30);
+                fill += &format!("{x} {y} m {} {} {} {} {x} {} c h\n", x + 8, y + 2, x + 8, y + 8, y + 10);
+            }
+        }
+        let hidden = page_with_content(&(text_at(750, "Running header") + "q 0 0 50 50 re W n\n" + &fill + "f\n"));
+        assert_eq!(outline_rows(&hidden, 0, 0, false), None);
+        let visible = page_with_content(&(text_at(750, "Running header") + "q 0 0 612 792 re W n\n" + &fill + "f\n"));
+        assert_eq!(outline_rows(&visible, 0, 0, false), Some(3));
     }
 
     #[test]

@@ -715,6 +715,7 @@ impl PdfDocument {
                 Operator::EndMarkedContent => {
                     extractor.pop_oc_layer();
                 }
+                Operator::Other { ref name, .. } if name == "re" => extractor.rectangle_without_operands(),
 
                 _ => {}
             }
@@ -1239,6 +1240,7 @@ impl PdfDocument {
                 Operator::EndMarkedContent => {
                     extractor.pop_oc_layer();
                 }
+                Operator::Other { ref name, .. } if name == "re" => extractor.rectangle_without_operands(),
 
                 _ => {}
             }

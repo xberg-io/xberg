@@ -1202,6 +1202,14 @@ fn the_bounded_read_hides_no_later_fill_behind_a_clip_whose_path_is_malformed() 
 }
 
 #[test]
+fn the_bounded_read_hides_every_fill_behind_a_zero_area_rectangle_clip() {
+    for clip in ["0 0 100 0 re W n", "0 0 100 0 re W* n", "0 0 0 100 re W n"] {
+        let paint = format!("{clip} 0 0 5 5 re f");
+        assert_eq!(bounded_fills(&paint, &[]), Vec::<(f32, f32)>::new(), "`{paint}`");
+    }
+}
+
+#[test]
 fn a_page_clip_ends_with_the_save_that_holds_it() {
     let cases = [
         (

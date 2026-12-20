@@ -883,6 +883,14 @@ impl PathExtractor {
         self.current_point = Some(p3);
     }
 
+    /// A `re` whose operands are missing or not numbers. The full read takes it for a rectangle of no area, as
+    /// earlier releases did; the bounded fills read adds no subpath, so a clip on it hides nothing. ~keep
+    pub fn rectangle_without_operands(&mut self) {
+        if !self.fills_only {
+            self.rectangle(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
     /// Rectangle (re operator).
     ///
     /// Adds a complete rectangle subpath.
@@ -972,16 +980,6 @@ impl PathExtractor {
 
     fn apply_clip(&mut self) {
         if self.current_operations.is_empty() {
-            return;
-        }
-        // The bounded fills read takes a lone rectangle without width or height for one whose operands are
-        // missing: the lenient parser reads those as zeros, and such a clip must not hide every later fill. ~keep
-        if self.fills_only
-            && matches!(
-                self.current_operations.as_slice(),
-                [PathOperation::Rectangle(_, _, width, height)] if *width == 0.0 || *height == 0.0
-            )
-        {
             return;
         }
         // ISO 32000 §8.5.4: W/W* takes effect after the next path-painting operator. ~keep
