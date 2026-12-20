@@ -23,8 +23,8 @@ use crate::types::internal::{
 
 use super::common::{
     FootnoteCollector, NestingKind, RenderState, annotated_math, handle_container_end, has_tex_comment,
-    is_body_element, is_container_end, join_tex_lines, parse_metadata_entries, safe_image_url, safe_link_url,
-    sorted_inline_annotations, valid_math_annotation,
+    is_body_element, is_container_end, is_transparent_annotation, join_tex_lines, parse_metadata_entries,
+    safe_image_url, safe_link_url, sorted_inline_annotations, valid_math_annotation,
 };
 use super::markdown::literal_span;
 
@@ -1267,15 +1267,7 @@ fn append_annotated_span<'a>(
             {
                 let visible_children: Vec<_> = inner_for_node
                     .iter()
-                    .filter(|annotation| {
-                        annotation.kind.math_display().is_some()
-                            || !matches!(
-                                &annotation.kind,
-                                AnnotationKind::Color { .. }
-                                    | AnnotationKind::FontSize { .. }
-                                    | AnnotationKind::Custom { .. }
-                            )
-                    })
+                    .filter(|annotation| !is_transparent_annotation(&annotation.kind))
                     .cloned()
                     .collect();
                 build_inlines(arena, parent, trimmed, &visible_children);
