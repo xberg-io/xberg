@@ -450,7 +450,9 @@ mod tests {
         let ModelWrapper::Unigram(mut model) = tok.get_model().clone() else {
             panic!("small_unigram builds a Unigram");
         };
-        let unk = serde_json::to_value(&model).unwrap()["unk_id"].as_u64().map(|id| id as usize);
+        let unk = serde_json::to_value(&model).unwrap()["unk_id"]
+            .as_u64()
+            .map(|id| id as usize);
         assert!(FastUnigram::from_tokenizer(&tok, unk).is_some());
         // `alpha: Some(0.0)` is not sampling in the crate, so the fast path still applies.
         model.alpha = Some(0.0);
