@@ -214,19 +214,18 @@ fn improves(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool 
 
 pub(super) async fn retry(
     backend: &Arc<dyn OcrBackend>,
-    bytes: Arc<Vec<u8>>,
+    page: impl Into<super::ocr_page::OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
+    let page = page.into();
     retry_split_lines(
         cancel,
         async || {
             let mut config = effective.clone();
             config.tesseract_config.get_or_insert_default().psm = Some(SPLIT_LINE_RETRY_PSM);
-            backend
-                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
-                .await
+            page.read(backend.as_ref(), &config).await
         },
         primary,
     )

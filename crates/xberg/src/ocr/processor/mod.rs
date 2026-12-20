@@ -33,6 +33,7 @@ pub(crate) mod validation;
 pub(crate) use api_pool::tesseract_api_capacity;
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use execution::render_inline_ocr_table_content;
+pub(crate) use execution::{OcrSource, RgbPixels};
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use execution::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -117,6 +118,25 @@ impl OcrProcessor {
         policy: ImageOcrPolicy,
     ) -> Result<OcrExtractionResult, OcrError> {
         self.process_image_with_retry(image_bytes, config, output_format, policy, None)
+    }
+
+    pub(crate) fn process_source_with_retry(
+        &self,
+        source: OcrSource<'_>,
+        config: &TesseractConfig,
+        output_format: Option<crate::core::config::OutputFormat>,
+        policy: ImageOcrPolicy,
+        retry_threshold: Option<f64>,
+    ) -> Result<OcrExtractionResult, OcrError> {
+        execution::process_source_with_retry(
+            source,
+            config,
+            &self.cache,
+            &self.api_pool,
+            output_format,
+            policy,
+            retry_threshold,
+        )
     }
 
     pub(crate) fn process_image_with_retry(

@@ -86,15 +86,16 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
 /// only that read finds into `primary`. Every failure keeps the primary read whole.
 pub(super) async fn retry(
     backend: &Arc<dyn OcrBackend>,
-    bytes: bytes::Bytes,
+    page: impl Into<super::ocr_page::OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
     let eligible = applies(effective, &primary);
     let config = eligible.then(|| unbinarized_config(effective));
+    let page = page.into();
     reread_if_eligible(cancel, config, primary, |config| async move {
-        backend.process_image_owned(bytes, &config).await
+        page.read(backend.as_ref(), &config).await
     })
     .await
 }
