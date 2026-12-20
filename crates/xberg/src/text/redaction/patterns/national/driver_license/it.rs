@@ -1,6 +1,6 @@
 //! Italy: the numero di patente, a letter, a letter or digit, seven digits and a closing letter.
 //!
-//! Source: the Ministero delle Infrastrutture circular prot. 30039 of 24 October 2011
+//! Source: the Italian transport ministry (MIT) circular prot. 30039 of 24 October 2011
 //! <https://www.mit.gov.it/normativa/circolare-protocollo-30039-del-24102011> describes the
 //! duplicate-licence form `U1` + seven digits + an alphabetic check character. The general
 //! two-character prefix layout matched here is NOT covered by an official source found, so the
