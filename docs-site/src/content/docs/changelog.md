@@ -298,6 +298,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** embedded-image OCR flattens a transparent picture onto a contrasting background only when its visible pixels are one flat colour shaped only by its alpha; any other transparent picture is handed to the OCR backend as stored, restoring words that compositing changed, while `images.output_format = jpeg` keeps flattening as before (#4716).
 - **docx:** Djot output keeps the italic of a bold-italic run in a paragraph with overlapping formatting, writing `*_text_*` instead of losing the emphasis; Markdown and HTML output is unchanged (#4712).
 - **pdf:** paragraph text is built line by line and lines are joined from the last and first word, so hyphen welds, CJK joins, line-break spaces and raised note-number gaps no longer depend on which paragraph holds a line, and moving a paragraph break leaves the words unchanged (#4666).
 - **pdf:** a middle-dot ellipsis (`· · ·`) in a subscripted formula row such as `a21 a22 · · · a2n` stays in its paragraph instead of splitting into a middle-dot list item, keeping all dots in plain and Markdown output (#4676).
