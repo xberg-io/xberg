@@ -7772,6 +7772,7 @@ mod plain_budget_recovery_list_document_tests {
         let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
         recovery.page_texts[0] = NOTES.to_owned();
         let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(crate::core::config::OcrConfig {
                 backend: backend.to_owned(),
                 ..Default::default()

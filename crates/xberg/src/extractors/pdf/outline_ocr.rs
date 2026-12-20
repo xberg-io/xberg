@@ -588,6 +588,7 @@ mod tests {
 
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(Default::default()),
             ..Default::default()
         };
@@ -646,6 +647,7 @@ mod tests {
             })
             .collect();
         let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(Default::default()),
             ..Default::default()
         };

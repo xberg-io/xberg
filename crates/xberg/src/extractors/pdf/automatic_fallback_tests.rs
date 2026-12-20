@@ -6,6 +6,7 @@ use crate::types::PageBoundary;
 #[serial_test::serial]
 fn vlm_fallback_keeps_document_scope_even_with_the_default_backend() {
     let mut config = crate::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
         ocr: Some(crate::OcrConfig {
             enabled: true,
             ..Default::default()
@@ -145,7 +146,7 @@ fn existing_skips_and_partial_page_selection_are_unchanged() {
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
-    let baseline = serde_json::json!({"ocr": {"enabled": true}});
+    let baseline = serde_json::json!({"ocr": {"enabled": true}, "output_format": "plain"});
     let mut config: crate::ExtractionConfig = serde_json::from_value(baseline.clone()).unwrap();
     assert!(super::automatic_page_acceptance_supported(&config));
     config.ocr_mode = crate::OcrMode::ForcePages { pages: Vec::new() };
@@ -206,6 +207,7 @@ fn automatic_page_acceptance_excludes_non_plain_renderers() {
 fn automatic_page_acceptance_requires_page_uniform_native_preservation() {
     for overrides in [None, Some(Vec::new()), Some(vec![2]), Some(vec![37])] {
         let config = crate::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr_mode: overrides
                 .clone()
                 .map_or(crate::OcrMode::Auto, |pages| crate::OcrMode::ForcePages { pages }),
@@ -509,6 +511,7 @@ fn assert_registered_backend_identity() {
         }
     }
     let config = crate::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
         ocr: Some(crate::OcrConfig::default()),
         ..Default::default()
     };
@@ -533,6 +536,7 @@ fn assert_registered_backend_identity() {
 fn automatic_page_acceptance_handles_all_auto_rotate_states() {
     for auto_rotate in [None, Some(false), Some(true)] {
         let config = crate::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(crate::OcrConfig {
                 auto_rotate,
                 ..Default::default()

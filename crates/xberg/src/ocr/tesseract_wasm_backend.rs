@@ -70,7 +70,7 @@ impl TesseractWasmBackend {
         if let Some(ref user_supplied) = config.tessdata_bytes
             && let Some(bytes) = user_supplied.get(language)
         {
-            return Ok(Cow::Borrowed(bytes.as_slice()));
+            return Ok(Cow::Borrowed(bytes.as_ref()));
         }
 
         require_bundled_model(config)?;
@@ -443,7 +443,10 @@ mod tests {
     fn should_use_caller_supplied_bytes_for_a_best_request() {
         let best = OcrConfig {
             tessdata_model: Some(crate::core::config::TessdataModel::Best),
-            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), vec![7_u8; 3])])),
+            tessdata_bytes: Some(std::collections::HashMap::from([(
+                "eng".to_string(),
+                bytes::Bytes::from_static(&[7_u8; 3]),
+            )])),
             ..Default::default()
         };
 
@@ -458,7 +461,10 @@ mod tests {
     #[test]
     fn should_borrow_caller_supplied_bytes_without_copying() {
         let config = OcrConfig {
-            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), vec![7_u8; 3])])),
+            tessdata_bytes: Some(std::collections::HashMap::from([(
+                "eng".to_string(),
+                bytes::Bytes::from_static(&[7_u8; 3]),
+            )])),
             ..Default::default()
         };
 
@@ -486,7 +492,7 @@ mod tests {
 
         let supplied = best(Some(std::collections::HashMap::from([(
             "eng".to_string(),
-            vec![7_u8; 3],
+            bytes::Bytes::from_static(&[7_u8; 3]),
         )])));
         assert_eq!(&*backend.resolve_tessdata("eng", &supplied).unwrap(), [7, 7, 7]);
         assert!(matches!(

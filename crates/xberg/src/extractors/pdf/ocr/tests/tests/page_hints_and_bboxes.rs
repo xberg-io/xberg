@@ -1390,8 +1390,10 @@ fn heuristically_restructured_ocr_pages_promotes_headings_and_lists_for_markdown
 #[test]
 fn heuristically_restructured_ocr_pages_is_noop_for_plain_output() {
     let pages = heading_and_list_ocr_pages();
-    let config = ExtractionConfig::default();
-    assert_eq!(config.output_format, crate::core::config::OutputFormat::Plain);
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
 
     assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_none());
 }

@@ -89,8 +89,8 @@ impl ExtractionOverrides {
     /// `output_format` stays `Plain` (contract point 4 of the OCR/layout structure
     /// contract — see `xberg::core::config_validation::layout_wastes_plain_output`).
     ///
-    /// This is a warning, not a validation error and not a coercion: `Plain` remains the
-    /// default output format and layout remains off by default. A caller who set both
+    /// This is a warning, not a validation error and not a coercion: layout remains off by
+    /// default, and `Markdown` is the default output format. A caller who set both
     /// deliberately still gets exactly what they asked for; they are only told that the
     /// layout pass (20s-202s depending on backend, per the WP-E measurements) will run and
     /// its output will be discarded, since no renderer at `Plain` consumes structure.

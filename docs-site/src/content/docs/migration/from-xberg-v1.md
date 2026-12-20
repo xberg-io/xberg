@@ -214,8 +214,9 @@ config = OcrConfig(backend="paddle-ocr", paddle_ocr_settings=PaddleOcrConfig(mod
 const ocr: OcrConfig = { backend: "paddle-ocr", paddleOcrSettings: { modelTier: "medium" } };
 ```
 
-A configuration file that still sets `paddle_ocr_config` fails with an unknown-field error. The bindings marked
-**Ignored** in [Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings) drop it without an error.
+A configuration file, REST or MCP request that still sets `paddle_ocr_config` is read with the 1.x leniency for the
+whole 2.x series and sets `paddle_ocr_settings`, which wins when both are present. The bindings marked **Ignored** in
+[Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings) drop it without an error.
 
 ## Pages are returned only on request
 

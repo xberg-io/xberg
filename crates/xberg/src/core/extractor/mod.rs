@@ -54,7 +54,7 @@ mod tests {
 
         assert!(result.is_ok());
         let result = result.unwrap();
-        assert_text_content(&result.content, "Hello, world!");
+        assert_text_content(&result.content, "Hello, world\\!");
         assert_eq!(result.mime_type, "text/plain");
     }
 

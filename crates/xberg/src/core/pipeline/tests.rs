@@ -215,7 +215,7 @@ async fn test_run_pipeline_basic() {
     };
 
     let processed = run_pipeline(doc, &config).await.unwrap();
-    assert_eq!(processed.content, "test");
+    assert_eq!(processed.content, "test\n");
 }
 
 #[tokio::test]

@@ -193,7 +193,10 @@ async fn replace_reporting(
     let replaced = try_replace(
         &mut original,
         &backend,
-        &ExtractionConfig::default(),
+        &ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        },
         &OcrConfig::default(),
         (document, 0),
         &page,

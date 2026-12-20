@@ -4779,6 +4779,7 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
             } else {
                 crate::OcrMode::Auto
             },
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 backend: BACKEND.into(),
                 quality_thresholds: Some(OcrQualityThresholds {
@@ -4843,6 +4844,7 @@ async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &s
     let config = ExtractionConfig {
         use_cache: false,
         ocr_mode: crate::OcrMode::Force,
+        output_format: crate::core::config::OutputFormat::Plain,
         include_document_structure: true,
         ocr: Some(crate::core::config::OcrConfig {
             backend: backend.into(),

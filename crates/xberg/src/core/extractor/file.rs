@@ -1321,9 +1321,9 @@ mod cache_key_tests {
         use std::collections::HashMap;
 
         let mut eng = HashMap::new();
-        eng.insert("eng".to_string(), vec![1u8, 2, 3]);
+        eng.insert("eng".to_string(), bytes::Bytes::from_static(&[1u8, 2, 3]));
         let mut deu = HashMap::new();
-        deu.insert("eng".to_string(), vec![9u8, 9, 9]);
+        deu.insert("eng".to_string(), bytes::Bytes::from_static(&[9u8, 9, 9]));
 
         let a = ExtractionConfig {
             ocr: Some(OcrConfig {

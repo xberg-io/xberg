@@ -879,6 +879,17 @@ fn compute_formatted_content_observed(
     plain_from_ir: bool,
     plain: &str,
 ) -> Option<String> {
+    // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
+    // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
+    // `pre_rendered_content`; without an element tree or a requested format to render from, that
+    // content is the whole result and must be returned rather than replaced by an empty render.
+    if !matches!(output_format, crate::core::config::OutputFormat::Plain)
+        && doc.elements.is_empty()
+        && doc.metadata.output_format.is_none()
+        && doc.pre_rendered_content.is_some()
+    {
+        return doc.pre_rendered_content.take();
+    }
     match output_format {
         crate::core::config::OutputFormat::Plain => None,
         crate::core::config::OutputFormat::Markdown => {

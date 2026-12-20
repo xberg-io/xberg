@@ -205,6 +205,40 @@ fn per_file_none_inherits_the_batch_ocr_mode() {
 }
 
 #[test]
+fn per_file_absent_or_null_ocr_mode_inherits_batch_min_confidence() {
+    let batch = OcrMode::ScannedPages { min_confidence: 0.65 };
+    let base = ExtractionConfig {
+        ocr_mode: batch.clone(),
+        ..Default::default()
+    };
+    for overrides in [
+        json!({}),
+        json!({"ocr_mode": null}),
+        json!({"output_format": "plain"}),
+        json!({"ocr": {"language": ["deu"]}}),
+    ] {
+        let parsed = file(overrides.clone()).unwrap_or_else(|error| panic!("{overrides}: {error}"));
+        assert_eq!(
+            base.with_file_overrides(&parsed).ocr_mode,
+            batch,
+            "{overrides} must inherit the batch min_confidence"
+        );
+    }
+}
+
+#[test]
+fn a_json_override_touching_another_field_keeps_batch_scanned_min_confidence() {
+    let base = config(json!({"ocr_mode": {"mode": "scanned_pages", "min_confidence": 0.85}})).unwrap();
+    let merged = crate::core::config::merge::merge_config_json(
+        &base,
+        r#"{"use_cache": false, "ocr_near_empty_fallback": true}"#,
+    )
+    .unwrap();
+    assert!(!merged.use_cache);
+    assert_eq!(merged.ocr_mode, OcrMode::ScannedPages { min_confidence: 0.85 });
+}
+
+#[test]
 fn per_file_some_replaces_the_batch_ocr_mode() {
     let base = ExtractionConfig {
         ocr_mode: OcrMode::ScannedPages { min_confidence: 0.6 },

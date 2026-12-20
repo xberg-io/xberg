@@ -783,7 +783,7 @@ pub(crate) fn validate_csv_delimiter(delimiter: &str) -> Result<()> {
     }
 }
 
-/// Whether enabling layout detection while `output_format` stays [`crate::OutputFormat::Plain`]
+/// Whether enabling layout detection while `output_format` is [`crate::OutputFormat::Plain`]
 /// wastes the layout pass.
 ///
 /// Layout detection exists to feed the structured-reconstruction pipeline that turns
@@ -794,9 +794,9 @@ pub(crate) fn validate_csv_delimiter(delimiter: &str) -> Result<()> {
 /// structured, never plain."
 ///
 /// This is a pure predicate meant to back a *warning*, not a validation error and not a
-/// coercion: `Plain` stays the default output format and layout stays off by default, so a
-/// caller combining both deliberately is still free to do so. Pass the fully resolved values
-/// (after every override has been applied), not raw CLI flags.
+/// coercion: layout stays off by default, so a caller combining both deliberately is still
+/// free to do so. Pass the fully resolved values (after every override has been applied), not
+/// raw CLI flags.
 ///
 /// # Arguments
 ///
