@@ -284,6 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** side-by-side bullet columns are rejected as tables and read one column at a time top to bottom, so items from neighbouring columns no longer alternate or merge (#4260).
 - **pdf:** a turned heading whose words are the digits of a cell's printed value inside the table box (such as `242 St` beside `2:42`) is kept, because printed words compare the marks between two digits; a duplicate of the cell's own printed word still drops (#4552).
 - **pdf:** the decomposed-ligature repair joins `of icina` and `of icial` in Spanish, Italian, Polish and other non-English text again, deciding English from the language's stopwords instead of a ten-word list, and no longer reads the document's lower-cased word witnesses, so an English document that names `Los Angeles` keeps `of inbound` (#4568).
 - **pdf:** a stream whose `/Filter` array holds a reference that resolves to an integer, a dictionary or a stream is read as having no such filter instead of failing to decode and losing the page content (#4570).

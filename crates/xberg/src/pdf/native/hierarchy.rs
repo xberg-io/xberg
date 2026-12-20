@@ -24,6 +24,7 @@ use crate::pdf::hierarchy::SegmentData;
 mod reading_order_memo;
 mod repeated_header_columns;
 pub(crate) mod script_evidence;
+mod side_by_side_bullets;
 mod side_by_side_listings;
 mod stacked_header_band;
 #[cfg(test)]
@@ -517,9 +518,11 @@ fn reorder_single_page_reading_order(
     }
     let margin_runs = take_rotated_margin_runs(spans);
     // The listing pass reads rows in order, which only a page no column pass reordered keeps. ~keep
-    if !reorder_upright_columns(spans, page_width, page_height, page_index) {
+    let reordered = reorder_upright_columns(spans, page_width, page_height, page_index);
+    if !reordered {
         side_by_side_listings::read_side_by_side_listings(spans);
     }
+    side_by_side_bullets::read_side_by_side_bullet_columns(spans);
     spans.extend(margin_runs);
 }
 
