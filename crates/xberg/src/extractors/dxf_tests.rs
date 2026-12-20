@@ -1,4 +1,4 @@
-use super::binary::{binary_value_kind, BinaryValue};
+use super::binary::{BinaryValue, binary_value_kind};
 use super::*;
 
 const TAIL: &[u8] = b"0\nENDSEC\n0\nEOF\n";
@@ -817,4 +817,155 @@ fn a_binary_string_over_the_raw_text_cap_is_cut_and_reported() {
         summary.warnings,
         vec!["1 text entities were cut at the text size limit".to_string()]
     );
+}
+
+fn value_kind_name(code: i32) -> &'static str {
+    match binary_value_kind(code) {
+        None => "unknown",
+        Some(BinaryValue::Text) => "text",
+        Some(BinaryValue::Int16) => "int16",
+        Some(BinaryValue::Int32) => "int32",
+        Some(BinaryValue::Int64) => "int64",
+        Some(BinaryValue::Double) => "double",
+        Some(BinaryValue::Bool) => "bool",
+        Some(BinaryValue::Chunk) => "chunk",
+    }
+}
+
+#[test]
+fn binary_value_kinds_change_exactly_at_the_autodesk_group_code_boundaries() {
+    let ranges: &[(i32, i32, &str)] = &[
+        (-1, -1, "unknown"),
+        (0, 9, "text"),
+        (10, 59, "double"),
+        (60, 79, "int16"),
+        (80, 89, "unknown"),
+        (90, 99, "int32"),
+        (100, 102, "text"),
+        (103, 104, "unknown"),
+        (105, 105, "text"),
+        (106, 109, "unknown"),
+        (110, 149, "double"),
+        (150, 159, "unknown"),
+        (160, 169, "int64"),
+        (170, 179, "int16"),
+        (180, 209, "unknown"),
+        (210, 239, "double"),
+        (240, 269, "unknown"),
+        (270, 289, "int16"),
+        (290, 299, "bool"),
+        (300, 309, "text"),
+        (310, 319, "chunk"),
+        (320, 369, "text"),
+        (370, 389, "int16"),
+        (390, 399, "text"),
+        (400, 409, "int16"),
+        (410, 419, "text"),
+        (420, 429, "int32"),
+        (430, 439, "text"),
+        (440, 459, "int32"),
+        (460, 469, "double"),
+        (470, 481, "text"),
+        (482, 998, "unknown"),
+        (999, 1003, "text"),
+        (1004, 1004, "chunk"),
+        (1005, 1009, "text"),
+        (1010, 1059, "double"),
+        (1060, 1070, "int16"),
+        (1071, 1071, "int32"),
+        (1072, 1072, "unknown"),
+    ];
+    for (low, high, expected) in ranges {
+        assert_eq!(value_kind_name(*low), *expected, "code {low}");
+        assert_eq!(value_kind_name(*high), *expected, "code {high}");
+    }
+}
+
+#[test]
+fn hand_encoded_values_at_each_range_edge_are_skipped_by_their_width() {
+    let text: &[u8] = b"ab\0";
+    let int16: &[u8] = &[7, 8];
+    let int32: &[u8] = &[1, 2, 3, 4];
+    let eight: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+    let bool_value: &[u8] = &[1];
+    let chunk: &[u8] = &[2, 0xAA, 0xBB];
+    let mut cases: Vec<(u16, &[u8])> = Vec::new();
+    for code in [
+        9, 100, 102, 105, 300, 309, 320, 369, 390, 399, 410, 419, 430, 439, 470, 481, 999, 1000, 1003, 1005, 1009,
+    ] {
+        cases.push((code, text));
+    }
+    for code in [59, 110, 149, 210, 239, 460, 469, 1010, 1059] {
+        cases.push((code, eight));
+    }
+    for code in [60, 79, 170, 179, 270, 289, 370, 389, 400, 409, 1060, 1070] {
+        cases.push((code, int16));
+    }
+    for code in [90, 99, 420, 429, 440, 459, 1071] {
+        cases.push((code, int32));
+    }
+    for code in [160, 169] {
+        cases.push((code, eight));
+    }
+    for code in [290, 299] {
+        cases.push((code, bool_value));
+    }
+    for code in [310, 319, 1004] {
+        cases.push((code, chunk));
+    }
+    for (code, value) in cases {
+        let content = concat(&[
+            wide_text(0, b"SECTION"),
+            wide_text(2, b"ENTITIES"),
+            wide_text(0, b"TEXT"),
+            wide(code, value),
+            wide_text(1, b"Kept"),
+            wide_text(0, b"ENDSEC"),
+            wide_text(0, b"EOF"),
+        ]);
+        let summary = parse_dxf(&content, &limits()).unwrap();
+        assert_eq!(
+            summary.texts,
+            vec![text_entity("TEXT", "0", None, None, "Kept")],
+            "code {code}"
+        );
+        assert_eq!(summary.warnings, Vec::<String>::new(), "code {code}");
+    }
+}
+
+#[test]
+fn a_binary_record_cut_inside_a_value_is_dropped_but_the_record_before_it_is_kept() {
+    for cut in [
+        wide(40, &[1, 2, 3]),
+        wide(70, &[7]),
+        wide(90, &[1, 2, 3]),
+        wide(160, &[1, 2, 3, 4, 5, 6, 7]),
+        wide(290, &[]),
+        wide(310, &[3, 0xAA]),
+        wide(310, &[]),
+        wide(8, b"Layer"),
+        wide(1, b"Dropped"),
+    ] {
+        let content = concat(&[
+            wide_text(0, b"SECTION"),
+            wide_text(2, b"ENTITIES"),
+            wide_text(0, b"TEXT"),
+            wide_text(1, b"Kept"),
+            wide_text(0, b"TEXT"),
+            wide_text(1, b"Dropped"),
+            cut.clone(),
+        ]);
+        let summary = parse_dxf(&content, &limits()).unwrap();
+        assert_eq!(
+            summary.texts,
+            vec![text_entity("TEXT", "0", None, None, "Kept")],
+            "{cut:?}"
+        );
+        assert_eq!(
+            summary.warnings,
+            vec!["Binary DXF data ends inside a group code or its value".to_string()],
+            "{cut:?}"
+        );
+        assert_eq!(summary.entity_types, counts(&[("TEXT", 1)]), "{cut:?}");
+    }
 }

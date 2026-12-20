@@ -657,4 +657,31 @@ mod tests {
         assert_eq!(postal("Dublin D02 X285", &["IE"]), one(7, 15, "D02 X285"));
         assert_eq!(postal("Eircode D02X285", &["IE"]), one(8, 15, "D02X285"));
     }
+
+    #[test]
+    fn dutch_year_suffixes_need_a_keyword_up_to_the_year_2100() {
+        for text in [
+            "1999 CE",
+            "2100 CE",
+            "Home: 1999 CE",
+            "Home: 2100 CE",
+            "Home: 1200 BC",
+            "Home: 2100 AD",
+        ] {
+            assert_eq!(postal(text, &["NL"]), vec![], "{text}");
+        }
+        assert_eq!(postal("postcode 1999 CE", &["NL"]), one(9, 16, "1999 CE"));
+        assert_eq!(postal("postcode 1200 BC", &["NL"]), one(9, 16, "1200 BC"));
+        assert_eq!(postal("Home: 2101 CE", &["NL"]), one(6, 13, "2101 CE"));
+        assert_eq!(postal("Home: 2101 BC", &["NL"]), one(6, 13, "2101 BC"));
+    }
+
+    #[test]
+    fn slovak_prefixed_codes_stand_alone_and_only_for_slovakia() {
+        assert_eq!(postal("SK-811 01 Bratislava", &["SK"]), one(0, 9, "SK-811 01"));
+        assert_eq!(postal("SK-81101 Bratislava", &["SK"]), one(0, 8, "SK-81101"));
+        assert_eq!(postal("SK-811 01 Bratislava", &["CZ"]), vec![]);
+        assert_eq!(postal("GR-811 01 Bratislava", &["SK"]), vec![]);
+        assert_eq!(postal("CZ-110 00 Praha", &["SK"]), vec![]);
+    }
 }

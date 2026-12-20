@@ -798,3 +798,110 @@ async fn the_extractor_reports_processing_warnings_and_rejects_other_input() {
         .unwrap_err();
     assert!(error.to_string().contains("Not an IGES file"), "{error}");
 }
+
+fn parse_modified(modify: impl FnOnce(&mut Vec<Entity>)) -> IgesSummary {
+    let mut list = entities();
+    modify(&mut list);
+    let records = build_records(&list, &["Bracket drawing", "second line"], GLOBAL);
+    parse_iges(records.join("\n").as_bytes(), &limits()).unwrap()
+}
+
+fn notes_only() -> Vec<TextRow> {
+    vec![
+        text_row("General Note", "", "Hello world"),
+        text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+    ]
+}
+
+#[test]
+fn a_property_entity_is_read_as_text_only_in_the_name_form() {
+    for form in [0, 1, 14, 16] {
+        let summary = parse_modified(|list| list[3].form = form);
+        assert_eq!(summary.texts, notes_only(), "form {form}");
+        assert_eq!(summary.text_total, 2, "form {form}");
+        assert_eq!(summary.entity_total, 5, "form {form}");
+    }
+    let summary = parse_modified(|_| {});
+    assert_eq!(summary.text_total, 3);
+}
+
+#[test]
+fn a_property_entity_with_a_blank_form_field_is_not_read_as_text() {
+    let mut records = sample();
+    let second = directory_indexes(&records)[7];
+    records[second].replace_range(32..40, "        ");
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.texts, notes_only());
+    assert_eq!(summary.text_total, 2);
+}
+
+#[test]
+fn name_form_15_on_another_entity_type_is_not_read_as_text() {
+    let summary = parse_modified(|list| {
+        list[0].form = 15;
+        list[0].parameters = "110,1,1,2,3,4,5,6,7,8,9,10,11,5HWrong;";
+        list[4].form = 15;
+        list[4].parameters = "312,1,1,2,3,4,5,6,7,8,9,10,11,5HWrong;";
+    });
+    assert_eq!(
+        summary.texts,
+        vec![
+            text_row("General Note", "", "Hello world"),
+            text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+            text_row("Property Name", "WALL", "Wall"),
+        ]
+    );
+    assert_eq!(summary.text_total, 3);
+}
+
+#[test]
+fn a_directory_record_whose_partner_is_missing_does_not_pair_with_the_next_odd_record() {
+    let mut records = sample();
+    let partner = directory_indexes(&records)[3];
+    records.remove(partner);
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_total, 4);
+    assert_eq!(
+        summary.entity_types,
+        BTreeMap::from([(110, 1), (212, 1), (312, 1), (406, 1)])
+    );
+    assert_eq!(
+        summary.texts,
+        vec![
+            text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+            text_row("Property Name", "WALL", "Wall"),
+        ]
+    );
+    assert!(
+        summary
+            .warnings
+            .contains(&"1 malformed IGES records were skipped".to_string()),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn a_dropped_odd_record_followed_by_an_even_one_counts_both_as_malformed() {
+    let mut records = sample();
+    let indexes = directory_indexes(&records);
+    records.remove(indexes[2]);
+    records.remove(indexes[1]);
+    let summary = parse_iges(records.join("\n").as_bytes(), &limits()).unwrap();
+    assert_eq!(summary.entity_total, 3);
+    assert_eq!(summary.entity_types, BTreeMap::from([(212, 1), (312, 1), (406, 1)]));
+    assert_eq!(
+        summary.texts,
+        vec![
+            text_row("General Note", "NOTE2", "Dim 3,5; ok second"),
+            text_row("Property Name", "WALL", "Wall"),
+        ]
+    );
+    assert!(
+        summary
+            .warnings
+            .contains(&"2 malformed IGES records were skipped".to_string()),
+        "{:?}",
+        summary.warnings
+    );
+}
