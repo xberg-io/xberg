@@ -498,6 +498,8 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
+    #[cfg(all(test, feature = "ocr-pipeline"))]
+    let work = crate::plugins::registry::carry_test_ocr_backend(work);
     tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
@@ -4656,6 +4658,8 @@ impl PdfExtractor {
 mod source_mapping_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod thin_layer_scan_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 #[test]
