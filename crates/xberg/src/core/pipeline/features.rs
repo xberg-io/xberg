@@ -1670,6 +1670,35 @@ mod tests {
         }
     }
 
+    /// The anchored retry budget covers more than one drifted page. Each page whose first line
+    /// matches spends a retry on its own, so two of them must still leave enough budget for a
+    /// target that only matches beyond the search window.
+    #[test]
+    fn recompute_boundaries_anchored_retry_budget_covers_several_drifted_pages() {
+        let mut content = String::new();
+        let mut pages = Vec::new();
+        for i in 0..2 {
+            content.push_str(&format!("Head{i}\n\nrendered {}\n\n", "b".repeat(300)));
+            pages.push(make_page(i as u32 + 1, format!("Head{i}\n\nraw {}", "a".repeat(300))));
+        }
+        let target = "TargetHead\n\nexact target body";
+        content.push_str(&format!(
+            "TargetHead\n\nwrong target body\n\n{}",
+            "filler line\n".repeat(10_000)
+        ));
+        let target_start = content.len();
+        content.push_str(target);
+        pages.push(make_page(3, target));
+
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        assert_eq!(
+            boundaries[2].byte_start, target_start,
+            "the anchored retry budget must survive two drifted pages to find the exact target"
+        );
+        assert_eq!(&content[boundaries[2].byte_start..boundaries[2].byte_end], target);
+    }
+
     /// The page search window is twice the unplaced plus current page length plus the slack:
     /// a first line lying in the slack past the expected end is still anchored (#4408).
     #[test]

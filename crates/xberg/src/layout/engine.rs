@@ -955,6 +955,10 @@ mod region_replace_native_paragraph_tests;
 ))]
 mod mixed_ocr_formula_tests;
 
+#[cfg(test)]
+#[path = "engine/matches_config_tests.rs"]
+mod matches_config_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod explicit_thread_budget_tests {
     use super::*;
