@@ -1300,26 +1300,10 @@ fn try_retarget_cmyk_via_embedded_profile(
     let dst_profile = doc.output_intent_cmyk_profile()?;
 
     // The embedded /Process /ColorSpace [/ICCBased N 0 R] stream
-    // is at index 1 of cs_arr. Resolve the indirect reference,
-    // decode the stream bytes, parse through IccProfile::parse
-    // (which cross-checks N=4 against the ICC header CMYK
-    // signature). ~keep
+    // is at index 1 of cs_arr. ~keep
     let stream_obj = cs_arr.get(1)?;
     let resolved_stream = doc.resolve_object(stream_obj).ok()?;
-    let dict = resolved_stream.as_dict()?;
-    let declared_n: u8 = dict
-        .get("N")
-        .and_then(Object::as_integer)
-        .filter(|n| *n == 4)
-        .map(|n| n as u8)?;
-    let parse = || {
-        let bytes = resolved_stream.decode_stream_data().ok()?;
-        crate::color::IccProfile::parse(bytes, declared_n)
-    };
-    let src_profile = match stream_obj.as_reference() {
-        Some(reference) => doc.icc_cache.profile(reference, i64::from(declared_n), parse),
-        None => parse().map(std::sync::Arc::new),
-    }?;
+    let src_profile = embedded_process_profile(stream_obj, &resolved_stream, doc)?;
 
     // Identity retarget — both profiles are byte-identical, so any
     // transform we built would round-trip the input through Lab and
@@ -1370,6 +1354,30 @@ fn try_retarget_cmyk_via_embedded_profile(
         out[2].clamp(0.0, 1.0),
         out[3].clamp(0.0, 1.0),
     ))
+}
+
+/// The embedded `/Process /ColorSpace [/ICCBased N 0 R]` CMYK profile of `stream_obj`, resolved
+/// by `resolved_stream`. An indirect stream is decoded and parsed once per document through the
+/// document's ICC cache, so two paints naming the same profile share one parse.
+fn embedded_process_profile(
+    stream_obj: &Object,
+    resolved_stream: &Object,
+    doc: &PdfDocument,
+) -> Option<Arc<crate::color::IccProfile>> {
+    let dict = resolved_stream.as_dict()?;
+    let declared_n: u8 = dict
+        .get("N")
+        .and_then(Object::as_integer)
+        .filter(|n| *n == 4)
+        .map(|n| n as u8)?;
+    let parse = || {
+        let bytes = resolved_stream.decode_stream_data().ok()?;
+        crate::color::IccProfile::parse(bytes, declared_n)
+    };
+    match stream_obj.as_reference() {
+        Some(reference) => doc.icc_cache.profile(reference, i64::from(declared_n), parse),
+        None => parse().map(Arc::new),
+    }
 }
 
 /// Initial colour values for a colour space per ISO 32000-1 §8.6.8
@@ -1716,6 +1724,53 @@ mod tests {
             initial.components.len() <= 255,
             "declared /N must be clamped rather than trusted directly: got {} components",
             initial.components.len()
+        );
+    }
+
+    /// Two images whose DeviceN process colour space names the same indirect `/ICCBased` CMYK
+    /// profile retarget through one decode: the second lookup returns the same profile the
+    /// document's ICC cache holds, not a second parse.
+    #[test]
+    fn two_images_sharing_a_process_profile_decode_it_once() {
+        let mut header = vec![0u8; 128];
+        header[8..12].copy_from_slice(&0x0400_0000u32.to_be_bytes());
+        header[12..16].copy_from_slice(b"prtr");
+        header[16..20].copy_from_slice(b"CMYK");
+        header[20..24].copy_from_slice(b"Lab ");
+        header[36..40].copy_from_slice(b"acsp");
+        let header = std::str::from_utf8(&header).expect("header is ASCII");
+        let profile_object = format!(
+            "6 0 obj\n<< /N 4 /Length {} >>\nstream\n{}\nendstream\nendobj\n",
+            header.len(),
+            header
+        );
+        let (doc, _) = build_doc_with_resources_and_objs("", &["5 0 obj\nnull\nendobj\n", profile_object.as_str()]);
+        let reference = crate::object::ObjectRef { id: 6, generation: 0 };
+        let image_space = || Object::Array(vec![Object::Name("ICCBased".to_string()), Object::Reference(reference)]);
+        let retarget_profile = |space: &Object| {
+            let stream_obj = space.as_array().and_then(|arr| arr.get(1)).expect("profile stream");
+            let resolved = doc.resolve_object(stream_obj).expect("resolve profile stream");
+            embedded_process_profile(stream_obj, &resolved, &doc).expect("profile parses")
+        };
+
+        let first = retarget_profile(&image_space());
+        let second = retarget_profile(&image_space());
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &second),
+            "the second image retarget must reuse the first image's decoded profile"
+        );
+        let cached = doc
+            .icc_cache
+            .profile(reference, 4, || {
+                panic!("the retarget must decode through the document cache")
+            })
+            .expect("cached profile");
+        assert!(std::sync::Arc::ptr_eq(&first, &cached));
+        doc.icc_cache.clear();
+        let after_clear = retarget_profile(&image_space());
+        assert!(
+            !std::sync::Arc::ptr_eq(&first, &after_clear),
+            "clearing the document cache drops the decoded profile"
         );
     }
 
