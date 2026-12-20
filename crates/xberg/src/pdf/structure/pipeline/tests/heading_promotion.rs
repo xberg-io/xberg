@@ -1576,6 +1576,89 @@ fn column_of_icon_glyphs_beside_prose_abstains() {
     );
 }
 
+/// Whether the column join stands for `left`, a left-hand column given in reading order, and the first
+/// line of the right-hand column of the #4499 pages, which starts 22pt above the foot of `left`.
+fn column_join_stands(left: &[SegmentData]) -> bool {
+    let prev = left.last().expect("a left column has a last line");
+    let line = &right_column(140.0)[0];
+    column_join::carries_on_across_corridor(left, prev, line, COLUMN_JOIN_FULL)
+}
+
+/// #4499: a printed line may hold several segments, such as a run in another style. Each run alone
+/// stops short of the corridor, and so would a list of words; the two runs together are one line,
+/// so the list is still a list. Read as lines of one run each, the first run of a printed line would
+/// stand on the baseline of the run after it and end the block at once.
+#[test]
+fn a_list_of_lines_of_two_runs_each_is_not_joined_across_the_corridor() {
+    let left = [
+        ("harbor meadow", 38.0, 60.0, 140.0),
+        ("lantern orchard", 110.0, 70.0, 140.0),
+        ("granite willow", 38.0, 60.0, 129.0),
+        ("ferry quarry", 110.0, 60.0, 129.0),
+        ("anchor bridge", 38.0, 60.0, 118.0),
+        ("cellar dune", 110.0, 50.0, 118.0),
+    ]
+    .map(|(text, x, width, baseline)| column_seg(text, x, width, baseline));
+
+    assert!(
+        !column_join_stands(&left),
+        "two lists of short lines stay two paragraphs"
+    );
+}
+
+/// #4499: running text whose lines are two runs each. The line ends where its last run ends, the
+/// run that reaches furthest right, and that run reaches the corridor: the line ran out of room.
+/// Judged by its first run, which ends well short, every line would look short and the join would go.
+#[test]
+fn a_paragraph_of_lines_of_two_runs_each_still_joins_across_the_corridor() {
+    let left = [
+        ("The pump housing is filled", 38.0, 120.0, 140.0),
+        ("with oil and then the", 160.0, 91.0, 140.0),
+        ("vent plug is fitted by hand", 38.0, 125.0, 129.0),
+        ("until it seats and", 165.0, 86.0, 129.0),
+        ("of the month at the hall", 38.0, 120.0, 118.0),
+    ]
+    .map(|(text, x, width, baseline)| column_seg(text, x, width, baseline));
+
+    assert!(column_join_stands(&left), "the paragraph runs on into the right column");
+}
+
+/// #4499: a segment that holds only white space is no part of a line. One that reaches the corridor,
+/// beside a short line of a list, does not make that line run out of room.
+#[test]
+fn white_space_to_the_corridor_does_not_fill_a_short_line_of_a_list() {
+    let left = [
+        column_seg("harbor meadow lantern", 38.0, 110.0, 129.0),
+        column_seg("   ", 160.0, 91.0, 129.0),
+        column_seg("anchor bridge cellar", 38.0, 100.0, 118.0),
+    ];
+
+    assert!(
+        !column_join_stands(&left),
+        "the list stays apart from the column beside it"
+    );
+}
+
+/// #4499: text turned on the page shares no reading frame with the line it stands beside. A turned
+/// run that reaches the corridor on the baseline of a short line of a list does not fill that line.
+#[test]
+fn a_turned_run_to_the_corridor_does_not_fill_a_short_line_of_a_list() {
+    let mut turned = column_seg("margin note", 0.0, 50.0, 129.0);
+    turned.rotation_degrees = 180.0;
+    turned.x = -200.0;
+    turned.y = -129.0;
+    let left = [
+        turned,
+        column_seg("harbor meadow lantern", 38.0, 110.0, 129.0),
+        column_seg("anchor bridge cellar", 38.0, 100.0, 118.0),
+    ];
+
+    assert!(
+        !column_join_stands(&left),
+        "the list stays apart from the column beside it"
+    );
+}
+
 /// #4499: the right column starts a font size above the foot of the left one, and not a few points.
 /// With a line of 11pt, a start 10pt above the last line is beside it and a start 12pt above is over it.
 #[test]
