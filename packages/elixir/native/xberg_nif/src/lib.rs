@@ -29273,7 +29273,7 @@ impl From<xberg::ExtractInput> for ExtractInput {
     fn from(val: xberg::ExtractInput) -> Self {
         Self {
             kind: val.kind.into(),
-            bytes: val.bytes.map(Into::into),
+            bytes: val.bytes.map(|v| Vec::<u8>::from(v).into()),
             uri: val.uri.map(|v| v.to_string()),
             mime_type: val.mime_type.map(|v| v.to_string()),
             filename: val.filename.map(|v| v.to_string()),

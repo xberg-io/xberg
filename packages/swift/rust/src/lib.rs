@@ -13507,7 +13507,7 @@ impl ExtractInput {
         let mut __target: xberg::ExtractInput = ::std::default::Default::default();
         __target.kind = __alef_extract_input_kind_from_swift_string(&kind.to_string())
             .expect("valid ExtractInputKind bridge value");
-        __target.bytes = bytes.into();
+        __target.bytes = bytes.map(Into::into);
         if let Some(value) = uri {
             __target.uri = Some(value);
         }

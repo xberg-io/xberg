@@ -52,6 +52,13 @@ use crate::types::ExtractedDocument;
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(
+    not(any(feature = "office", feature = "archives", feature = "email", feature = "pdf", test)),
+    allow(
+        dead_code,
+        reason = "only embedded-document and archive extractors call the borrowed-slice entry"
+    )
+)]
 #[cfg_attr(feature = "otel", tracing::instrument(
     skip(config, content),
     fields(
@@ -85,6 +92,10 @@ pub(crate) async fn extract_shared_bytes_with_layout_pages(
     extract_bytes_impl(content, Some(content), mime_type, config, pages).await
 }
 
+#[cfg_attr(
+    not(any(feature = "office", feature = "archives", feature = "email", feature = "pdf", test)),
+    allow(dead_code, reason = "only called through extract_bytes")
+)]
 pub(crate) async fn extract_bytes_with_layout_pages(
     content: &[u8],
     mime_type: &str,

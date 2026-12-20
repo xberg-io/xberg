@@ -11,7 +11,9 @@ use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, Extrac
 
 use crate::{WireFormat, output::write_processing_warnings, style};
 
-use super::batch::{refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors};
+use super::batch::{
+    check_output_destinations, refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors,
+};
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
 use super::runtime::block_on_extract_batch_streaming;
@@ -118,6 +120,9 @@ fn stream_json(
     config: &ExtractionConfig,
     content_output_dir: Option<&Path>,
 ) -> Result<()> {
+    if let Some(dir) = content_output_dir {
+        check_output_destinations(uris, &inputs, config, dir)?;
+    }
     let total_t0 = Instant::now();
     let input_count = inputs.len();
     let mut out = std::io::BufWriter::new(std::io::stdout());
@@ -176,6 +181,9 @@ pub(super) fn stream_text(
     content_output_dir: Option<&Path>,
     in_input_order: bool,
 ) -> Result<()> {
+    if let Some(content_dir) = content_output_dir {
+        check_output_destinations(uris, &inputs, config, content_dir)?;
+    }
     let dir: PathBuf = output_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
     let mut diagnostics = std::io::stderr();

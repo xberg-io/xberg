@@ -41,6 +41,9 @@ pub fn batch_command(
             let total_t0 = Instant::now();
 
             let inputs = build_batch_inputs(&uris, file_configs_map.as_ref())?;
+            if let Some(dir) = &content_output_dir {
+                check_output_destinations(&uris, &inputs, &config, dir)?;
+            }
             let (output, per_file_ms) = run_json_batch_sync(inputs, &config)?;
             let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
             if let Some(dir) = &content_output_dir {
@@ -119,6 +122,9 @@ fn batch_toon_output(
 ) -> Result<()> {
     let total_t0 = Instant::now();
     let inputs = build_batch_inputs(uris, file_configs_map)?;
+    if let Some(dir) = content_output_dir {
+        check_output_destinations(uris, &inputs, config, dir)?;
+    }
     let (output, per_file_ms) = run_json_batch_sync(inputs, config)?;
     let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
     if let Some(dir) = content_output_dir {
@@ -204,19 +210,7 @@ pub(super) fn write_batch_documents_tracked(
             .and_then(serde_json::Value::as_u64)
             .and_then(|index| usize::try_from(index).ok())
             .context("Batch extraction result has no valid source_index for file output")?;
-        let discovered_stem;
-        let stem = match uris.get(source_index) {
-            Some(uri) => Path::new(uri)
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .filter(|value| !value.is_empty())
-                .with_context(|| format!("Cannot derive a safe output name from input '{uri}'"))?,
-            // Past the input list: a URL discovered by following links, numbered after the inputs.
-            None => {
-                discovered_stem = format!("discovered-{source_index}");
-                discovered_stem.as_str()
-            }
-        };
+        let stem = output_stem(uris, source_index)?;
         let extension = content_extension(result, config);
         let destination = output_dir.join(format!("{stem}.{extension}"));
         if !seen.insert(destination.clone()) {
@@ -242,20 +236,24 @@ pub(super) fn write_batch_documents_tracked(
     Ok(())
 }
 
-fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &'static str {
-    let format = result
-        .metadata
-        .output_format
-        .as_deref()
-        .unwrap_or(match &config.output_format {
-            xberg::OutputFormat::Plain => "plain",
-            xberg::OutputFormat::Markdown => "markdown",
-            xberg::OutputFormat::Djot => "djot",
-            xberg::OutputFormat::Html => "html",
-            xberg::OutputFormat::Json => "json",
-            xberg::OutputFormat::DocTags => "doctags",
-            xberg::OutputFormat::Custom(_) => "plain",
-        });
+fn output_format_name(format: &xberg::OutputFormat) -> &str {
+    match format {
+        xberg::OutputFormat::Plain => "plain",
+        xberg::OutputFormat::Markdown => "markdown",
+        xberg::OutputFormat::Djot => "djot",
+        xberg::OutputFormat::Html => "html",
+        xberg::OutputFormat::Json => "json",
+        xberg::OutputFormat::DocTags => "doctags",
+        xberg::OutputFormat::Custom(name)
+            if name == super::DOCX_CONTENT_FORMAT || name == super::PDF_CONTENT_FORMAT =>
+        {
+            name.as_str()
+        }
+        xberg::OutputFormat::Custom(_) => "plain",
+    }
+}
+
+fn extension_for_format(format: &str) -> &'static str {
     match format {
         "markdown" => "md",
         "djot" => "dj",
@@ -268,10 +266,95 @@ fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &
     }
 }
 
+fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &'static str {
+    let format = result
+        .metadata
+        .output_format
+        .as_deref()
+        .unwrap_or_else(|| output_format_name(&config.output_format));
+    extension_for_format(format)
+}
+
+fn output_stem(uris: &[String], index: usize) -> Result<std::borrow::Cow<'_, str>> {
+    match uris.get(index) {
+        Some(uri) => Path::new(uri)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .filter(|value| !value.is_empty())
+            .map(std::borrow::Cow::Borrowed)
+            .with_context(|| format!("Cannot derive a safe output name from input '{uri}'")),
+        // Past the input list: a URL discovered by following links, numbered after the inputs.
+        None => Ok(std::borrow::Cow::Owned(format!("discovered-{index}"))),
+    }
+}
+
+/// Reject, before anything is extracted or written, two inputs that would write the same
+/// `--content-output-dir` file, and a destination that already exists. The extension is predicted
+/// from each input's `output_format` (else the batch's); the writer re-checks the real names, which
+/// also covers documents found by following links.
+pub(super) fn check_output_destinations(
+    uris: &[String],
+    inputs: &[ExtractInputWithOptions],
+    config: &ExtractionConfig,
+    output_dir: &Path,
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let format = input
+            .input
+            .config
+            .as_ref()
+            .and_then(|file| file.output_format.as_ref())
+            .unwrap_or(&config.output_format);
+        let stem = output_stem(uris, index)?;
+        let destination = output_dir.join(format!("{stem}.{}", extension_for_format(output_format_name(format))));
+        if !seen.insert(destination.clone()) {
+            anyhow::bail!(
+                "Batch output name collision for '{}'; rename the inputs so each output name is unique",
+                destination.display()
+            );
+        }
+        if destination.exists() {
+            anyhow::bail!("Output file already exists: '{}'", destination.display());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod binary_output_tests {
     use super::*;
     use xberg::{ExtractInput, FileExtractionConfig, OutputFormat};
+
+    #[test]
+    fn output_destinations_reject_colliding_stems_before_any_extraction() {
+        let inputs = vec![
+            ExtractInputWithOptions::new(ExtractInput::default()),
+            ExtractInputWithOptions::new(ExtractInput::default()),
+        ];
+        let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        let error = check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
+            .expect_err("same stem and format collide");
+        assert!(error.to_string().contains("name collision"), "{error}");
+    }
+
+    #[test]
+    fn output_destinations_allow_same_stem_with_different_formats() {
+        let with_format = |format| {
+            ExtractInputWithOptions::new(ExtractInput {
+                config: Some(FileExtractionConfig {
+                    output_format: Some(format),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        let inputs = vec![with_format(OutputFormat::Markdown), with_format(OutputFormat::Html)];
+        let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir).expect("distinct extensions");
+    }
 
     #[test]
     fn batch_text_output_rejects_a_per_file_docx_override() {
