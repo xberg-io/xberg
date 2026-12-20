@@ -108,6 +108,19 @@ fn test_layout_model_applied() {
 
 #[cfg(feature = "layout-detection")]
 #[test]
+fn test_layout_model_v4_applied() {
+    let mut config = ExtractionConfig::default();
+    let overrides = ExtractionOverrides {
+        layout_model: Some("pp_doc_layout_v4".to_string()),
+        ..default_overrides()
+    };
+    overrides.apply(&mut config);
+    let layout = config.layout.unwrap();
+    assert_eq!(layout.model, xberg::LayoutDetectionModel::PpDocLayoutV4);
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
 fn test_layout_model_defaults_to_rtdetr() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {

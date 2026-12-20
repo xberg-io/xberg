@@ -405,7 +405,14 @@ fn detection_scaling_targets_ocr_coordinate_space() {
                 x2: 400.0,
                 y2: 300.0,
             },
+            quad: Some(vec![
+                crate::layout::Point2D { x: 100.0, y: 200.0 },
+                crate::layout::Point2D { x: 400.0, y: 200.0 },
+                crate::layout::Point2D { x: 400.0, y: 300.0 },
+                crate::layout::Point2D { x: 100.0, y: 300.0 },
+            ]),
         }],
+        deformation: None,
     };
 
     let scaled = scale_detection_to_dimensions(&detection, 2000, 3000);
@@ -416,6 +423,11 @@ fn detection_scaling_targets_ocr_coordinate_space() {
     assert_eq!(scaled.detections[0].bbox.y1, 400.0);
     assert_eq!(scaled.detections[0].bbox.x2, 800.0);
     assert_eq!(scaled.detections[0].bbox.y2, 600.0);
+    let quad = scaled.detections[0].quad.as_ref().expect("quad scales with the bbox");
+    assert_eq!(
+        (quad[0].x, quad[0].y, quad[2].x, quad[2].y),
+        (200.0, 400.0, 800.0, 600.0)
+    );
 }
 
 /// #665: the mixed OCR route (`--ocr-scanned-pages` / `force_ocr_pages` / the per-page
@@ -442,6 +454,7 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
         page_width: 111,
         page_height: 222,
         detections: Vec::new(),
+        deformation: None,
     };
     let page1 = crate::layout::DetectionResult {
         page_width: 333,
@@ -455,12 +468,15 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
                 x2: 30.0,
                 y2: 40.0,
             },
+            quad: None,
         }],
+        deformation: None,
     };
     let page2 = crate::layout::DetectionResult {
         page_width: 555,
         page_height: 666,
         detections: Vec::new(),
+        deformation: None,
     };
     let detections = vec![page0, page1, page2];
 
@@ -595,6 +611,7 @@ fn missing_table_model_on_the_force_ocr_route_warns_once_per_cause() {
             page_width: 100,
             page_height: 100,
             detections: vec![LayoutDetection::new(class, 0.9, BBox::new(0.0, 0.0, 50.0, 50.0))],
+            deformation: None,
         }]
     };
     let config = |table_model| ExtractionConfig {
@@ -645,6 +662,7 @@ fn force_ocr_route_loads_the_table_model_only_for_table_regions() {
                 .iter()
                 .map(|class| LayoutDetection::new(*class, 0.9, BBox::new(0.0, 0.0, 50.0, 50.0)))
                 .collect(),
+            deformation: None,
         }]
     };
     let config = |table_model| ExtractionConfig {

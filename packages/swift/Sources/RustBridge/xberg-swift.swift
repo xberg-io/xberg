@@ -1241,6 +1241,9 @@ public func pageConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 public func pageContentFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PageContent {
     try { let val = __swift_bridge__$page_content_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PageContent(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func pageDeformationFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PageDeformation {
+    try { let val = __swift_bridge__$page_deformation_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PageDeformation(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func pageDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PageDimensions {
     try { let val = __swift_bridge__$page_dimensions_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PageDimensions(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1294,6 +1297,9 @@ public func planRegionFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 }
 public func planRegionConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PlanRegionConfig {
     try { let val = __swift_bridge__$plan_region_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PlanRegionConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func point2DFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> Point2D {
+    try { let val = __swift_bridge__$point2_d_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return Point2D(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func postProcessorConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PostProcessorConfig {
     try { let val = __swift_bridge__$post_processor_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PostProcessorConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -2942,6 +2948,9 @@ public func __alef_phantom_vec_orientation_result() -> RustVec<OrientationResult
 public func __alef_phantom_vec_paddle_ocr_vl_backend_options() -> RustVec<PaddleOcrVlBackendOptions> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_paddle_ocr_vl_backend_options())
 }
+public func __alef_phantom_vec_page_deformation() -> RustVec<PageDeformation> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_page_deformation())
+}
 public func __alef_phantom_vec_page_range() -> RustVec<PageRange> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_page_range())
 }
@@ -2956,6 +2965,9 @@ public func __alef_phantom_vec_pdf_metadata() -> RustVec<PdfMetadata> {
 }
 public func __alef_phantom_vec_plan_region_config() -> RustVec<PlanRegionConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_plan_region_config())
+}
+public func __alef_phantom_vec_point2_d() -> RustVec<Point2D> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_point2_d())
 }
 public func __alef_phantom_vec_preset() -> RustVec<Preset> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_preset())
@@ -7773,6 +7785,10 @@ extension DetectionResultRef {
 
     public func __alef_owned_vec_detections() -> RustVec<LayoutDetection> {
         RustVec(ptr: __swift_bridge__$DetectionResult$detections(ptr))
+    }
+
+    public func deformation() -> Optional<PageDeformation> {
+        { let val = __swift_bridge__$DetectionResult$deformation(ptr); if val != nil { return PageDeformation(ptr: val!) } else { return nil } }()
     }
 }
 extension DetectionResult: Vectorizable {
@@ -16585,6 +16601,10 @@ extension LayoutDetectionRef {
     public func bbox() -> BBox {
         BBox(ptr: __swift_bridge__$LayoutDetection$bbox(ptr))
     }
+
+    public func quad() -> RustString {
+        RustString(ptr: __swift_bridge__$LayoutDetection$quad(ptr))
+    }
 }
 extension LayoutDetection: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
@@ -16655,8 +16675,8 @@ extension LayoutDetectionConfig {
     }
 }
 extension LayoutDetectionConfig {
-    class public func new_with_fields(_ strategy: LayoutStrategy, _ confidence_threshold: Optional<Float>, _ apply_heuristics: Bool, _ table_model: TableModel, _ formula_model: Optional<FormulaModel>, _ table_overlap_preference: TableOverlapPreference, _ acceleration: Optional<AccelerationConfig>, _ enable_chart_understanding: Bool, _ model: LayoutDetectionModel, _ auto_graphics_pages: Bool, _ vlm_regions: Optional<VlmRegionConfig>) -> LayoutDetectionConfig {
-        LayoutDetectionConfig(ptr: __swift_bridge__$LayoutDetectionConfig$new_with_fields({strategy.isOwned = false; return strategy.ptr;}(), confidence_threshold.intoFfiRepr(), apply_heuristics, {table_model.isOwned = false; return table_model.ptr;}(), { if let val = formula_model { val.isOwned = false; return val.ptr } else { return nil } }(), {table_overlap_preference.isOwned = false; return table_overlap_preference.ptr;}(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), enable_chart_understanding, {model.isOwned = false; return model.ptr;}(), auto_graphics_pages, { if let val = vlm_regions { val.isOwned = false; return val.ptr } else { return nil } }()))
+    class public func new_with_fields(_ strategy: LayoutStrategy, _ confidence_threshold: Optional<Float>, _ apply_heuristics: Bool, _ table_model: TableModel, _ formula_model: Optional<FormulaModel>, _ table_overlap_preference: TableOverlapPreference, _ acceleration: Optional<AccelerationConfig>, _ enable_chart_understanding: Bool, _ rectify_pages: Bool, _ model: LayoutDetectionModel, _ auto_graphics_pages: Bool, _ vlm_regions: Optional<VlmRegionConfig>) -> LayoutDetectionConfig {
+        LayoutDetectionConfig(ptr: __swift_bridge__$LayoutDetectionConfig$new_with_fields({strategy.isOwned = false; return strategy.ptr;}(), confidence_threshold.intoFfiRepr(), apply_heuristics, {table_model.isOwned = false; return table_model.ptr;}(), { if let val = formula_model { val.isOwned = false; return val.ptr } else { return nil } }(), {table_overlap_preference.isOwned = false; return table_overlap_preference.ptr;}(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), enable_chart_understanding, rectify_pages, {model.isOwned = false; return model.ptr;}(), auto_graphics_pages, { if let val = vlm_regions { val.isOwned = false; return val.ptr } else { return nil } }()))
     }
 }
 public class LayoutDetectionConfigRefMut: LayoutDetectionConfigRef {
@@ -16702,6 +16722,10 @@ extension LayoutDetectionConfigRef {
 
     public func enableChartUnderstanding() -> Bool {
         __swift_bridge__$LayoutDetectionConfig$enable_chart_understanding(ptr)
+    }
+
+    public func rectifyPages() -> Bool {
+        __swift_bridge__$LayoutDetectionConfig$rectify_pages(ptr)
     }
 
     public func model() -> RustString {
@@ -21390,6 +21414,107 @@ extension PageContent: Vectorizable {
 }
 
 
+public class PageDeformation: PageDeformationRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$PageDeformation$_free(ptr)
+        }
+    }
+}
+extension PageDeformation {
+    public convenience init(_ roll_degrees: Float, _ quadrant_confidence: Float, _ shear_degrees: Float, _ keystone_x: Float, _ keystone_y: Float) {
+        self.init(ptr: __swift_bridge__$PageDeformation$new(roll_degrees, quadrant_confidence, shear_degrees, keystone_x, keystone_y))
+    }
+}
+public class PageDeformationRefMut: PageDeformationRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class PageDeformationRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension PageDeformationRef {
+    public func rollDegrees() -> Float {
+        __swift_bridge__$PageDeformation$roll_degrees(ptr)
+    }
+
+    public func quadrantConfidence() -> Float {
+        __swift_bridge__$PageDeformation$quadrant_confidence(ptr)
+    }
+
+    public func shearDegrees() -> Float {
+        __swift_bridge__$PageDeformation$shear_degrees(ptr)
+    }
+
+    public func keystoneX() -> Float {
+        __swift_bridge__$PageDeformation$keystone_x(ptr)
+    }
+
+    public func keystoneY() -> Float {
+        __swift_bridge__$PageDeformation$keystone_y(ptr)
+    }
+}
+extension PageDeformation: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_PageDeformation$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_PageDeformation$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: PageDeformation) {
+        __swift_bridge__$Vec_PageDeformation$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_PageDeformation$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (PageDeformation(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PageDeformationRef> {
+        let pointer = __swift_bridge__$Vec_PageDeformation$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PageDeformationRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PageDeformationRefMut> {
+        let pointer = __swift_bridge__$Vec_PageDeformation$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return PageDeformationRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<PageDeformationRef> {
+        UnsafePointer<PageDeformationRef>(OpaquePointer(__swift_bridge__$Vec_PageDeformation$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_PageDeformation$len(vecPtr)
+    }
+}
+
+
 public class PageDimensions: PageDimensionsRefMut {
     public var isOwned: Bool = true
 
@@ -23491,6 +23616,95 @@ extension PlanRegionConfig: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_PlanRegionConfig$len(vecPtr)
+    }
+}
+
+
+public class Point2D: Point2DRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$Point2D$_free(ptr)
+        }
+    }
+}
+extension Point2D {
+    public convenience init(_ x: Float, _ y: Float) {
+        self.init(ptr: __swift_bridge__$Point2D$new(x, y))
+    }
+}
+public class Point2DRefMut: Point2DRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class Point2DRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension Point2DRef {
+    public func x() -> Float {
+        __swift_bridge__$Point2D$x(ptr)
+    }
+
+    public func y() -> Float {
+        __swift_bridge__$Point2D$y(ptr)
+    }
+}
+extension Point2D: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_Point2D$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_Point2D$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: Point2D) {
+        __swift_bridge__$Vec_Point2D$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_Point2D$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (Point2D(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<Point2DRef> {
+        let pointer = __swift_bridge__$Vec_Point2D$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return Point2DRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<Point2DRefMut> {
+        let pointer = __swift_bridge__$Vec_Point2D$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return Point2DRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<Point2DRef> {
+        UnsafePointer<Point2DRef>(OpaquePointer(__swift_bridge__$Vec_Point2D$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_Point2D$len(vecPtr)
     }
 }
 

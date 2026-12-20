@@ -198,6 +198,15 @@ pub enum LayoutDetectionModel {
     /// bounding boxes and classes are used; the model's masks and reading-order
     /// output are ignored. Quality relative to RT-DETR has not been qualified.
     PpDocLayoutV3,
+    /// PP-DocLayout-V4 -- experimental, 25 classes mapped to the canonical labels (~137MB download).
+    ///
+    /// Requires the ORT-backed `layout-detection` feature: selecting it on a tract-only
+    /// or WASM build is an error, never a silent fallback to RT-DETR. Emits
+    /// quadrilateral regions in the model's predicted reading order and predicts a
+    /// page-level deformation (roll, shear, perspective). Set `rectify_pages` to
+    /// apply the predicted correction to image-route region crops. Quality relative
+    /// to RT-DETR has not been qualified.
+    PpDocLayoutV4,
 }
 
 impl std::str::FromStr for LayoutDetectionModel {
@@ -207,8 +216,9 @@ impl std::str::FromStr for LayoutDetectionModel {
         match s {
             "rt_detr" => Ok(Self::RtDetr),
             "pp_doc_layout_v3" => Ok(Self::PpDocLayoutV3),
+            "pp_doc_layout_v4" => Ok(Self::PpDocLayoutV4),
             other => Err(format!(
-                "unknown layout model: '{other}'. Valid: rt_detr, pp_doc_layout_v3"
+                "unknown layout model: '{other}'. Valid: rt_detr, pp_doc_layout_v3, pp_doc_layout_v4"
             )),
         }
     }
@@ -219,6 +229,7 @@ impl fmt::Display for LayoutDetectionModel {
         match self {
             LayoutDetectionModel::RtDetr => write!(f, "rt_detr"),
             LayoutDetectionModel::PpDocLayoutV3 => write!(f, "pp_doc_layout_v3"),
+            LayoutDetectionModel::PpDocLayoutV4 => write!(f, "pp_doc_layout_v4"),
         }
     }
 }
@@ -345,10 +356,19 @@ pub struct LayoutDetectionConfig {
     #[serde(default)]
     pub enable_chart_understanding: bool,
 
+    /// Apply the predicted page-level deformation to image-route layout region
+    /// crops before OCR (roll, shear and perspective rectification).
+    ///
+    /// Only [`LayoutDetectionModel::PpDocLayoutV4`] predicts a page deformation;
+    /// other models leave this a no-op. Defaults to `false` (plain axis-aligned
+    /// crops). PDF pages keep their text-layer geometry and are not rectified.
+    #[serde(default)]
+    pub rectify_pages: bool,
+
     /// Layout detection model.
     ///
     /// Defaults to [`LayoutDetectionModel::RtDetr`]. [`LayoutDetectionModel::PpDocLayoutV3`]
-    /// is experimental, ORT-only and bbox-only.
+    /// and [`LayoutDetectionModel::PpDocLayoutV4`] are experimental and ORT-only.
     #[serde(default)]
     pub model: LayoutDetectionModel,
 
@@ -379,6 +399,7 @@ impl Default for LayoutDetectionConfig {
             table_overlap_preference: TableOverlapPreference::default(),
             acceleration: None,
             enable_chart_understanding: false,
+            rectify_pages: false,
             model: LayoutDetectionModel::default(),
             auto_graphics_pages: true,
             vlm_regions: None,
@@ -401,11 +422,15 @@ impl LayoutDetectionConfig {
             ));
         }
         #[cfg(not(feature = "layout-detection"))]
-        if self.model == LayoutDetectionModel::PpDocLayoutV3 {
-            return Err(crate::XbergError::validation(
-                "layout.model = pp_doc_layout_v3 requires the ORT-backed `layout-detection` feature; \
+        if matches!(
+            self.model,
+            LayoutDetectionModel::PpDocLayoutV3 | LayoutDetectionModel::PpDocLayoutV4
+        ) {
+            return Err(crate::XbergError::validation(format!(
+                "layout.model = {} requires the ORT-backed `layout-detection` feature; \
                  this build only has the pure-Rust tract engine (RT-DETR only)",
-            ));
+                self.model
+            )));
         }
         Ok(())
     }
@@ -506,6 +531,35 @@ mod tests {
             Ok(LayoutDetectionModel::PpDocLayoutV3)
         );
         assert_eq!(LayoutDetectionModel::PpDocLayoutV3.to_string(), "pp_doc_layout_v3");
+        assert_eq!(
+            "pp_doc_layout_v4".parse::<LayoutDetectionModel>(),
+            Ok(LayoutDetectionModel::PpDocLayoutV4)
+        );
+        assert_eq!(LayoutDetectionModel::PpDocLayoutV4.to_string(), "pp_doc_layout_v4");
+        let error = "yolo".parse::<LayoutDetectionModel>().expect_err("unknown must fail");
+        assert!(error.contains("pp_doc_layout_v4"), "{error}");
+    }
+
+    #[test]
+    fn layout_model_v4_roundtrips_through_json() {
+        let config: LayoutDetectionConfig =
+            serde_json::from_str(r#"{"model":"pp_doc_layout_v4","rectify_pages":true}"#)
+                .expect("v4 config must deserialize");
+        assert_eq!(config.model, LayoutDetectionModel::PpDocLayoutV4);
+        assert!(config.rectify_pages);
+        let json = serde_json::to_string(&config).expect("config must serialize");
+        assert!(json.contains(r#""model":"pp_doc_layout_v4""#), "{json}");
+        assert!(json.contains(r#""rectify_pages":true"#), "{json}");
+        let back: LayoutDetectionConfig = serde_json::from_str(&json).expect("roundtrip must deserialize");
+        assert_eq!(back.model, LayoutDetectionModel::PpDocLayoutV4);
+        assert!(back.rectify_pages);
+    }
+
+    #[test]
+    fn rectify_pages_defaults_to_false() {
+        let config: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
+        assert!(!config.rectify_pages);
+        assert!(!LayoutDetectionConfig::default().rectify_pages);
     }
 
     #[test]

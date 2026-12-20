@@ -22,36 +22,22 @@ fn probe_layout_with_manager(config: &ExtractionConfig, manager: &LayoutModelMan
     let mut checks = Vec::new();
     let selected_model = config.layout.as_ref().map(|layout| layout.model);
     let v3_selected = selected_model == Some(LayoutDetectionModel::PpDocLayoutV3);
+    let v4_selected = selected_model == Some(LayoutDetectionModel::PpDocLayoutV4);
+    let managed_non_default_selected = v3_selected || v4_selected;
     #[cfg(feature = "layout-detection")]
-    checks.push(match (&config.layout, manager.probe_model_cache("pp_doclayout_v3")) {
-        (Some(layout), ModelCacheProbe::Present) if v3_selected => match manager.verified_model_path("pp_doclayout_v3")
-        {
-            Some(path) => probe_configured_model(
-                "layout.pp-doclayout-v3",
-                CustomModelVariant::PpDocLayoutV3,
-                layout,
-                &path,
-            ),
-            None => DoctorCheck::fail("layout.pp-doclayout-v3", "cached model failed checksum validation"),
-        },
-        (Some(_), ModelCacheProbe::Invalid(message)) if v3_selected => {
-            DoctorCheck::fail("layout.pp-doclayout-v3", message)
-        }
-        (_, status) => cache_check("layout.pp-doclayout-v3", status),
-    });
+    push_doclayout_cache_checks(&mut checks, config, manager, v3_selected, v4_selected);
     #[cfg(not(feature = "layout-detection"))]
-    if v3_selected {
-        checks.push(DoctorCheck::fail(
-            "layout.pp-doclayout-v3",
-            "selected layout model requires the ORT-backed `layout-detection` feature",
-        ));
-    }
+    push_unsupported_doclayout_checks(&mut checks, v3_selected, v4_selected);
     checks.push(match (&config.layout, manager.probe_model_cache("rtdetr")) {
-        (Some(layout), ModelCacheProbe::Present) if !v3_selected => match manager.verified_model_path("rtdetr") {
-            Some(path) => probe_configured_model("layout.rtdetr", CustomModelVariant::RtDetr, layout, &path),
-            None => DoctorCheck::fail("layout.rtdetr", "cached model failed checksum validation"),
-        },
-        (Some(_), ModelCacheProbe::Invalid(message)) if !v3_selected => DoctorCheck::fail("layout.rtdetr", message),
+        (Some(layout), ModelCacheProbe::Present) if !managed_non_default_selected => {
+            match manager.verified_model_path("rtdetr") {
+                Some(path) => probe_configured_model("layout.rtdetr", CustomModelVariant::RtDetr, layout, &path),
+                None => DoctorCheck::fail("layout.rtdetr", "cached model failed checksum validation"),
+            }
+        }
+        (Some(_), ModelCacheProbe::Invalid(message)) if !managed_non_default_selected => {
+            DoctorCheck::fail("layout.rtdetr", message)
+        }
         (_, status) => cache_check("layout.rtdetr", status),
     });
     #[cfg(feature = "formula-recognition")]
@@ -94,6 +80,66 @@ fn probe_layout_with_manager(config: &ExtractionConfig, manager: &LayoutModelMan
     ));
     checks.sort_by(|left, right| left.name.cmp(&right.name));
     checks
+}
+
+#[cfg(feature = "layout-detection")]
+fn push_doclayout_cache_checks(
+    checks: &mut Vec<DoctorCheck>,
+    config: &ExtractionConfig,
+    manager: &LayoutModelManager,
+    v3_selected: bool,
+    v4_selected: bool,
+) {
+    checks.push(doclayout_cache_check(
+        config,
+        manager,
+        "layout.pp-doclayout-v3",
+        "pp_doclayout_v3",
+        CustomModelVariant::PpDocLayoutV3,
+        v3_selected,
+    ));
+    checks.push(doclayout_cache_check(
+        config,
+        manager,
+        "layout.pp-doclayout-v4",
+        "pp_doclayout_v4",
+        CustomModelVariant::PpDocLayoutV4,
+        v4_selected,
+    ));
+}
+
+#[cfg(not(feature = "layout-detection"))]
+fn push_unsupported_doclayout_checks(checks: &mut Vec<DoctorCheck>, v3_selected: bool, v4_selected: bool) {
+    for (selected, name) in [
+        (v3_selected, "layout.pp-doclayout-v3"),
+        (v4_selected, "layout.pp-doclayout-v4"),
+    ] {
+        if selected {
+            checks.push(DoctorCheck::fail(
+                name,
+                "selected layout model requires the ORT-backed `layout-detection` feature",
+            ));
+        }
+    }
+}
+
+#[cfg(feature = "layout-detection")]
+fn doclayout_cache_check(
+    config: &ExtractionConfig,
+    manager: &LayoutModelManager,
+    name: &str,
+    model_type: &str,
+    variant: CustomModelVariant,
+    selected: bool,
+) -> DoctorCheck {
+    match (&config.layout, manager.probe_model_cache(model_type)) {
+        (Some(layout), ModelCacheProbe::Present) if selected => match manager.verified_model_path(model_type) {
+            Some(path) => probe_configured_model(name, variant, layout, &path),
+            None => DoctorCheck::fail(name, "cached model failed checksum validation"),
+        },
+        (Some(_), ModelCacheProbe::Invalid(message)) if selected => DoctorCheck::fail(name, message),
+        (_, status) => cache_check(name, status),
+    }
 }
 
 #[cfg(all(feature = "pdf", not(feature = "layout-detection")))]
@@ -345,7 +391,7 @@ mod tests {
         #[cfg(feature = "formula-recognition")]
         expected.push("layout.formula.latex-ocr");
         #[cfg(feature = "layout-detection")]
-        expected.extend(["layout.pp-doclayout-v3", "layout.yolo"]);
+        expected.extend(["layout.pp-doclayout-v3", "layout.pp-doclayout-v4", "layout.yolo"]);
         #[cfg(feature = "pdf")]
         expected.push("layout.table.classifier");
         #[cfg(all(feature = "layout-detection", feature = "pdf"))]
@@ -413,6 +459,47 @@ mod tests {
         assert_eq!(v3.message, "cached model failed checksum validation");
         let rtdetr = checks.iter().find(|check| check.name == "layout.rtdetr").unwrap();
         assert_eq!(rtdetr.status, crate::doctor::ProbeStatus::Skip);
+    }
+
+    #[cfg(any(not(feature = "layout-detection"), feature = "pdf"))]
+    fn v4_config() -> ExtractionConfig {
+        ExtractionConfig {
+            layout: Some(crate::core::config::LayoutDetectionConfig {
+                model: LayoutDetectionModel::PpDocLayoutV4,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "pdf"))]
+    #[test]
+    fn selected_v4_same_size_corruption_is_fatal_and_leaves_rtdetr_cache_only() {
+        let root = TempDir::new().unwrap();
+        write_sparse_model(root.path(), "pp_doclayout_v4");
+        let manager = LayoutModelManager::new(Some(root.path().to_path_buf()));
+
+        let checks = probe_layout_with_manager(&v4_config(), &manager);
+        let v4 = checks
+            .iter()
+            .find(|check| check.name == "layout.pp-doclayout-v4")
+            .unwrap();
+        assert_eq!(v4.status, crate::doctor::ProbeStatus::Fail);
+        assert_eq!(v4.message, "cached model failed checksum validation");
+        let rtdetr = checks.iter().find(|check| check.name == "layout.rtdetr").unwrap();
+        assert_eq!(rtdetr.status, crate::doctor::ProbeStatus::Skip);
+    }
+
+    #[cfg(not(feature = "layout-detection"))]
+    #[test]
+    fn tract_layout_reports_selected_v4_fatal() {
+        let manager = LayoutModelManager::new(Some(TempDir::new().unwrap().path().to_path_buf()));
+        let checks = probe_layout_with_manager(&v4_config(), &manager);
+        let v4 = checks
+            .iter()
+            .find(|check| check.name == "layout.pp-doclayout-v4")
+            .unwrap();
+        assert_eq!(v4.status, crate::doctor::ProbeStatus::Fail);
     }
 
     #[cfg(all(feature = "layout-detection", feature = "pdf"))]

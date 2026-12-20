@@ -495,7 +495,7 @@ pub use cache::CacheStats;
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
 #[cfg(feature = "layout-types")]
-pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
 #[cfg(feature = "layout-types")]
 pub use layout::types::RecognizedTable;
