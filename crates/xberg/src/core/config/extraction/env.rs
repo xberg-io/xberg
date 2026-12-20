@@ -156,11 +156,7 @@ impl ExtractionConfig {
                 self.ocr = Some(OcrConfig::default());
             }
             if let Some(ref mut ocr) = self.ocr {
-                let mut paddle = super::super::ocr::resolve_paddle_ocr_settings(
-                    ocr.paddle_ocr_settings.as_ref(),
-                    ocr.paddle_ocr_config.as_ref(),
-                )?
-                .unwrap_or_default();
+                let mut paddle = ocr.paddle_ocr_settings.take().unwrap_or_default();
                 if let Some(version) = paddle_model_version {
                     paddle.model_version = version;
                 }
@@ -308,7 +304,7 @@ impl ExtractionConfig {
 
     fn apply_env_parse_flags_overrides(&mut self) -> Result<()> {
         if let Ok(val) = std::env::var("XBERG_DISABLE_OCR") {
-            self.disable_ocr = match val.to_lowercase().as_str() {
+            let disable = match val.to_lowercase().as_str() {
                 "true" | "1" => true,
                 "false" | "0" => false,
                 _ => {
@@ -321,6 +317,9 @@ impl ExtractionConfig {
                     });
                 }
             };
+            let mut switches = self.ocr_switches();
+            switches.disable_ocr = disable;
+            self.set_ocr_switches(switches);
         }
 
         if let Ok(val) = std::env::var("XBERG_STRICT_PARSE") {

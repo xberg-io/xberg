@@ -44,7 +44,7 @@ fn decompress(fixture: &[u8]) -> Vec<u8> {
 
 fn extract(fixture: &[u8]) -> ExtractedDocument {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

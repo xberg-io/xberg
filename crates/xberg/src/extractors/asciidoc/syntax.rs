@@ -10,10 +10,8 @@ const MIN_DELIMITER_RUN: usize = 4;
 /// Deepest section level AsciiDoc defines (`====== ` → level 6).
 const MAX_SECTION_LEVEL: usize = 6;
 
-/// Characters that may appear in an AsciiDoc table cell specifier (`2+|`, `.3+|`, `a|`).
-const CELL_SPEC_CHARS: [char; 15] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '*', '.', '<', '>',
-];
+/// Style letters a table cell specifier may end with (`a|`, `h|`, `2+m|`).
+const CELL_STYLES: &str = "adehlmsv";
 
 /// Which notation a math macro or block carries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -205,10 +203,75 @@ pub(super) fn count_columns(spec: &str) -> usize {
         .fold(0usize, |total, count| total.saturating_add(count))
 }
 
-/// Split a `|a |b |c` table row into cells, discarding cell specifiers such as `2+`.
+/// One cell of a `|===` table row, with the spans its specifier declares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TableCell {
+    pub(super) text: String,
+    /// Columns the cell covers (`3+|`).
+    pub(super) col_span: usize,
+    /// Rows the cell covers (`.2+|`).
+    pub(super) row_span: usize,
+    /// How many consecutive cells the source stands for (`3*|`).
+    pub(super) repeat: usize,
+}
+
+/// Parse a table cell specifier such as `2+`, `.3+`, `2.2+^.>h`, `3*` or `a`.
 ///
+/// The grammar follows Asciidoctor: an optional span or duplication factor, then an
+/// optional horizontal/vertical alignment, then an optional style letter. Returns the
+/// column span, row span and repeat count, or `None` when `spec` is not a specifier.
+fn parse_cell_spec(spec: &str) -> Option<(usize, usize, usize)> {
+    if spec.is_empty() {
+        return None;
+    }
+    let (mut col_span, mut row_span, mut repeat) = (1, 1, 1);
+    let mut rest = spec;
+    if let Some(op) = rest.find(['+', '*']) {
+        let (factor, tail) = rest.split_at(op);
+        let (cols, rows) = factor.split_once('.').unwrap_or((factor, ""));
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        if (cols.is_empty() && rows.is_empty()) || !digits(cols) || !digits(rows) {
+            return None;
+        }
+        let number = |part: &str| part.parse::<usize>().map_or(1, |n| n.max(1));
+        if tail.starts_with('+') {
+            col_span = number(cols);
+            row_span = number(rows);
+        } else {
+            repeat = number(cols);
+        }
+        rest = &tail[1..];
+    }
+    let align_len = rest.bytes().take_while(|b| b"<^>.".contains(b)).count();
+    let (align, style) = rest.split_at(align_len);
+    if !align.is_empty() {
+        let (horizontal, vertical) = align.split_once('.').unwrap_or((align, ""));
+        if align == "." || horizontal.len() > 1 || vertical.len() > 1 || vertical.contains('.') {
+            return None;
+        }
+    }
+    if !(style.is_empty() || (style.len() == 1 && CELL_STYLES.contains(style))) {
+        return None;
+    }
+    Some((col_span, row_span, repeat))
+}
+
+/// True when a table line opens a cell: its first `|` comes first on the line or right
+/// after a cell specifier (`3+|`, `h|`). Any other line continues the previous cell.
+pub(super) fn starts_table_row(line: &str) -> bool {
+    line.split_once('|').is_some_and(|(head, _)| {
+        let head = head.trim_start();
+        head.is_empty() || parse_cell_spec(head).is_some()
+    })
+}
+
+/// Split a `|a |b |c` table row into cells, reading cell specifiers such as `2+|`, `a|`
+/// or `.2+^|`.
+///
+/// A specifier sits right before the `|` that opens its cell, at the start of the line or
+/// after whitespace, so in `|A 2+|B` the `2+` belongs to cell `B`, not to `A`'s text.
 /// `\|` is a literal `|` inside a cell, not a cell separator.
-pub(super) fn split_table_row(line: &str) -> Vec<String> {
+pub(super) fn split_table_row(line: &str) -> Vec<TableCell> {
     let mut fragments = Vec::new();
     let mut current = String::new();
     let mut chars = line.chars().peekable();
@@ -224,15 +287,28 @@ pub(super) fn split_table_row(line: &str) -> Vec<String> {
     }
     fragments.push(current);
     let mut cells = Vec::new();
-    for fragment in fragments.iter().skip(1) {
-        let trimmed = fragment.trim();
-        let is_spec = !trimmed.is_empty()
-            && trimmed.len() <= 4
-            && trimmed.chars().all(|c| CELL_SPEC_CHARS.contains(&c) || c == 'a');
-        if is_spec && trimmed.chars().any(|c| c == '+' || c == '*') {
-            continue;
+    let mut spec = parse_cell_spec(fragments[0].trim_start());
+    let last = fragments.len() - 1;
+    for (index, fragment) in fragments.iter().enumerate().skip(1) {
+        let mut text = fragment.as_str();
+        let mut next_spec = None;
+        if index < last
+            && let Some(split) = text.rfind([' ', '\t'])
+        {
+            let candidate = text[split..].trim_start_matches([' ', '\t']);
+            if let Some(parsed) = parse_cell_spec(candidate) {
+                next_spec = Some(parsed);
+                text = &text[..split];
+            }
         }
-        cells.push(trimmed.to_string());
+        let (col_span, row_span, repeat) = spec.unwrap_or((1, 1, 1));
+        cells.push(TableCell {
+            text: text.trim().to_string(),
+            col_span,
+            row_span,
+            repeat,
+        });
+        spec = next_spec;
     }
     cells
 }

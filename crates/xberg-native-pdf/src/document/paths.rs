@@ -56,23 +56,12 @@ enum FormRead {
     FollowPainting,
 }
 
-/// Whether the bounded page-local scan accepts a clip in the page stream. A read that keeps filled paths
-/// tracks the clips itself; the read that returns every path of the page does not, so it refuses them.
+/// Whether the bounded page-local scan accepts a clip in the page stream. The read of the filled paths
+/// passes a clip, because the path extractor tracks it. The read of the page-local path list refuses it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClipRead {
     Refuse,
     Pass,
-}
-
-/// Which paths a walk of the page stream keeps, and what the page clip does to them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PathKeep {
-    /// Every path, as the clip does not touch it.
-    All,
-    /// Every path, with its bounding box cut to the page clip.
-    CutToClip,
-    /// The filled paths the page clip leaves visible.
-    VisibleFills,
 }
 
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
@@ -184,7 +173,7 @@ impl PdfDocument {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
 
-        let content = self.cached_page_content(page_index)?;
+        let content = self.get_page_content_shared(page_index)?;
         if content.len() > byte_limit {
             return Ok(false);
         }
@@ -441,39 +430,23 @@ impl PdfDocument {
         form_budget: FormPathBudget,
         bottom_pagination: Option<&mut BottomPaginationSeparators>,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, PathKeep::All)
-    }
-
-    /// Every painted path of the page, as [`Self::extract_paths`] returns them, with the bounding box of
-    /// each cut to the page clip: the clip is the bounding box of its path, cut to the clips that enclose
-    /// it. A path the clip hides keeps its box. A clip inside a form stays in the form.
-    pub fn extract_paths_cut_to_clip(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
-        self.walk_page_paths_kept(
-            page_index,
-            FormPathBudget::new(
-                MAX_FORM_VISITS_PER_PAGE,
-                MAX_FORM_BYTES_PER_PAGE,
-                MAX_FORM_OPERATORS_PER_PAGE,
-            ),
-            None,
-            PathKeep::CutToClip,
-        )
+        self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, false)
     }
 
     /// The filled paths of the page, as [`Self::extract_paths`] builds them, in one read of the page
     /// stream with the fast path parser. A path painted without a visible fill is dropped as soon as it
-    /// is painted. So is a fill that lies outside the page clip: the clip is the bounding box of its
-    /// path, cut to the clips that enclose it, and a fill is kept when its bounding box meets it. The read
-    /// gives no paths at all for a page stream longer than `byte_limit` or at the first inline image of the
-    /// page stream, which [`Self::bounded_page_local_read_passes`] refuses too. A clip inside a form stays
-    /// in the form. Forms are read under the page budget of [`Self::extract_paths`]. ~keep
+    /// is painted. A fill outside the page clip is dropped, and the box of a fill is cut to the clip, as
+    /// [`Self::extract_paths`] does. The read gives no paths at all for a page stream longer than
+    /// `byte_limit` or at the first inline image of the page stream, which
+    /// [`Self::bounded_page_local_read_passes`] refuses too. Forms are read under the page budget of
+    /// [`Self::extract_paths`]. ~keep
     #[doc(hidden)]
     pub fn extract_bounded_page_filled_paths(
         &self,
         page_index: usize,
         byte_limit: usize,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        if self.cached_page_content(page_index)?.len() > byte_limit {
+        if self.get_page_content_shared(page_index)?.len() > byte_limit {
             return Ok(Vec::new());
         }
         self.walk_page_paths_kept(
@@ -484,7 +457,7 @@ impl PdfDocument {
                 MAX_FORM_OPERATORS_PER_PAGE,
             ),
             None,
-            PathKeep::VisibleFills,
+            true,
         )
     }
 
@@ -493,7 +466,7 @@ impl PdfDocument {
         page_index: usize,
         mut form_budget: FormPathBudget,
         mut bottom_pagination: Option<&mut BottomPaginationSeparators>,
-        keep: PathKeep,
+        fills_only: bool,
     ) -> Result<Vec<crate::elements::PathContent>> {
         let _warnings = self.warning_scope();
         use crate::content::Operator;
@@ -517,7 +490,7 @@ impl PdfDocument {
             };
             (Some(operators), None)
         } else {
-            match self.cached_page_content(page_index) {
+            match self.get_page_content_shared(page_index) {
                 Ok(data) => (None, Some(data)),
                 Err(error) => {
                     tracing::warn!(
@@ -534,11 +507,8 @@ impl PdfDocument {
         };
 
         let mut extractor = PathExtractor::new();
-        let fills_only = keep == PathKeep::VisibleFills;
-        match keep {
-            PathKeep::All => {}
-            PathKeep::CutToClip => extractor.cut_boxes_to_clip(),
-            PathKeep::VisibleFills => extractor.keep_fills_only(),
+        if fills_only {
+            extractor.keep_fills_only();
         }
         let mut refused = false;
         let mut state_stack = PathGraphicsStateStack::new();
@@ -567,8 +537,8 @@ impl PdfDocument {
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
-                    extractor.restore_clip();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -1071,6 +1041,7 @@ impl PdfDocument {
         };
 
         state_stack.save();
+        let clip_frame = extractor.enter_form_clip();
 
         if extractor.has_current_path() {
             extractor.end_path();
@@ -1112,10 +1083,12 @@ impl PdfDocument {
             match op {
                 Operator::SaveState => {
                     state_stack.save();
+                    extractor.save_clip();
                 }
                 Operator::RestoreState => {
                     state_stack.restore();
                     extractor.update_from_path_state(state_stack.current());
+                    extractor.restore_clip();
                 }
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
@@ -1211,8 +1184,12 @@ impl PdfDocument {
                 }
                 Operator::EndPath => extractor.end_path(),
 
-                Operator::ClipNonZero => extractor.clip_non_zero(),
-                Operator::ClipEvenOdd => extractor.clip_even_odd(),
+                Operator::ClipNonZero => {
+                    extractor.clip_non_zero();
+                }
+                Operator::ClipEvenOdd => {
+                    extractor.clip_even_odd();
+                }
 
                 Operator::Do { name: nested_name } => {
                     if let Err(error) =
@@ -1271,6 +1248,7 @@ impl PdfDocument {
 
         state_stack.restore();
         extractor.update_from_path_state(state_stack.current());
+        extractor.leave_form_clip(clip_frame);
 
         extractor.pop_xobject();
 

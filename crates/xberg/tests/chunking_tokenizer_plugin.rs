@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use xberg::chunking::chunk_text;
+use xberg::chunking::{chunk_for_rag, chunk_text};
 use xberg::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend, unregister_tokenizer_backend};
 use xberg::{ChunkSizing, ChunkerType, ChunkingConfig, Result};
 
@@ -172,7 +172,7 @@ fn registered_backend_respects_overlap() {
 }
 
 #[test]
-fn zero_count_for_nonempty_text_is_clamped_not_trusted() {
+fn zero_count_for_nonempty_text_is_an_error_for_direct_callers() {
     /// Passes the registration probe (single chars count as 1) but reports
     /// zero for anything longer — modeling a backend that starts failing
     /// mid-run (host-language bridges surface exceptions as a zero count).
@@ -204,19 +204,16 @@ fn zero_count_for_nonempty_text_is_clamped_not_trusted() {
 
     let text = "alpha bravo charlie delta echo foxtrot golf hotel";
     let config = token_sized_config(&name, 12);
-    let result = chunk_text(text, &config, None).unwrap();
+    let err = chunk_text(text, &config, None).expect_err("a direct caller must not get character counts as tokens");
     assert!(
-        result.chunk_count > 1,
-        "zero token counts must not be trusted (got a single {}-char chunk)",
-        result.chunks[0].content.len()
+        err.to_string().contains(&name),
+        "the error must name the backend: {err}"
     );
-    for chunk in &result.chunks {
-        assert!(
-            chunk.content.chars().count() <= 12,
-            "fallback must budget by characters, got {}-char chunk",
-            chunk.content.chars().count()
-        );
-    }
+    let err = chunk_for_rag(text, &config).expect_err("chunk_for_rag shares the contract");
+    assert!(
+        err.to_string().contains(&name),
+        "the error must name the backend: {err}"
+    );
 
     unregister_tokenizer_backend(&name).unwrap();
 }

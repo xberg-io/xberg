@@ -17,7 +17,7 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
     bytes: await readFile(fixture),
     mimeType: "application/pdf",
   };
-  const config = { disableOcr: true, pages: { extractPages: false }, useCache: false };
+  const config = { ocrMode: { mode: "disabled" }, pages: { extractPages: false }, useCache: false };
 
   let reads = 0;
   const options = {
@@ -58,7 +58,7 @@ test("typed options can retain inherited input and layout getters", async () => 
   });
   options.pdfPageLimit = 2;
 
-  const result = await extractBatchWithInputOptions([options], { disableOcr: true, useCache: false });
+  const result = await extractBatchWithInputOptions([options], { ocrMode: { mode: "disabled" }, useCache: false });
   assert.deepEqual(result.errors ?? [], []);
   assert.match(result.results[0].content, /First page body/);
   assert.doesNotMatch(result.results[0].content, /Last page body/);
@@ -106,7 +106,7 @@ test("legacy argument conversion errors are synchronous", () => {
 
 test("JSON inputs validate the page limit before extraction", async () => {
   const input = { kind: "uri", uri: fileURLToPath(fixture) };
-  const config = { disableOcr: true, useCache: false };
+  const config = { ocrMode: { mode: "disabled" }, useCache: false };
   const withLimit = (pdf_page_limit) => JSON.stringify([{ input, pdf_page_limit }]);
   const result = await extractBatchWithInputOptionsJson(withLimit(1), config);
   assert.deepEqual(result.errors ?? [], []);

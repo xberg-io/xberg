@@ -3,6 +3,8 @@
 mod composition_adoption;
 #[path = "xobject_budget_parity_tests/preferred_stage.rs"]
 mod preferred_stage;
+#[path = "xobject_budget_parity_tests/reopen_password.rs"]
+mod reopen_password;
 #[path = "xobject_budget_parity_tests/support.rs"]
 mod support;
 use super::{recover_pipeline_document_from_image_xobjects, recover_pipeline_page_from_image_xobjects};

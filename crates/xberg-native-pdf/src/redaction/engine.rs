@@ -27,8 +27,11 @@ use super::region::RegionSet;
 use super::serialize::serialize_operator;
 use super::text_engine::{FontMetrics, redact_text_stream};
 use crate::content::parser::parse_content_stream;
+use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::fonts::{Encoding, FontInfo};
+use crate::object::Object;
+use crate::rendering::ext_gstate::parse_ext_g_state_inner;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,17 +39,48 @@ use std::sync::Arc;
 /// → font). The single source of glyph widths is `FontInfo`
 /// (`get_glyph_width`) — the *same* metric the text extractor uses, so
 /// the redactor's geometry cannot diverge from extraction (DRY). An unknown
-/// font, or any composite/Type0 font, is
+/// font, any composite/Type0 font, or a Type 3 font (whose `FontMatrix` these
+/// metrics do not apply) is
 /// reported non-simple so the engine refuses rather than under-redacts.
 pub struct FontInfoMetrics {
     fonts: HashMap<String, Arc<FontInfo>>,
+    /// The key in `fonts` and the size each ExtGState with a `/Font` selects, by resource name.
+    ext_g_states: HashMap<String, (String, f32)>,
 }
 
 impl FontInfoMetrics {
     /// Build from a page's resolved `/Font` resources (resource name →
     /// parsed [`FontInfo`]).
     pub fn new(fonts: HashMap<String, Arc<FontInfo>>) -> Self {
-        Self { fonts }
+        Self {
+            fonts,
+            ext_g_states: HashMap::new(),
+        }
+    }
+
+    /// Add the fonts that the `/ExtGState` entries of the page's `resources` select with `/Font`
+    /// (ISO 32000-1 Table 58). Without this a `gs` does not change the font the redaction measures
+    /// with. A state or font that cannot be loaded is skipped, as the renderer skips it.
+    #[must_use]
+    pub fn with_ext_g_states(mut self, doc: &PdfDocument, resources: &Object) -> Self {
+        let resolve = |object: &Object| doc.resolve_object(object).ok();
+        let Some(states) =
+            resolve(resources).and_then(|resources| resources.as_dict()?.get("ExtGState").and_then(resolve))
+        else {
+            return self;
+        };
+        for (name, state) in states.as_dict().into_iter().flatten() {
+            let Some(font) = parse_ext_g_state_inner(state, doc).ok().and_then(|state| state.font) else {
+                continue;
+            };
+            let Ok(info) = doc.get_or_load_font_for_rendering(&font.reference) else {
+                continue;
+            };
+            if let Some(key) = font.register(&mut self.fonts, info) {
+                self.ext_g_states.insert(name.clone(), (key, font.size));
+            }
+        }
+        self
     }
 
     /// `true` only for a Type0 font whose encoding is the **horizontal**
@@ -67,6 +101,10 @@ impl FontInfoMetrics {
 }
 
 impl FontMetrics for FontInfoMetrics {
+    fn ext_g_state_font(&self, dict_name: &str) -> Option<(String, f32)> {
+        self.ext_g_states.get(dict_name).cloned()
+    }
+
     fn width(&self, font: &str, code: u32) -> f32 {
         match self.fonts.get(font) {
             // `get_glyph_width` returns /1000 glyph-space units. ~keep
@@ -79,9 +117,11 @@ impl FontMetrics for FontInfoMetrics {
 
     fn is_simple(&self, font: &str) -> bool {
         // Only single-byte simple fonts have a reliable byte→code→width
-        // path here. Type0/CID and unknown ⇒ refuse (fail closed). ~keep
+        // path here. Type0/CID and unknown ⇒ refuse (fail closed). So does
+        // Type 3: its widths are in `FontMatrix` glyph space (§9.6.5), not
+        // thousandths of the em, and its boxes are not the Latin ones. ~keep
         match self.fonts.get(font) {
-            Some(fi) => fi.subtype != "Type0",
+            Some(fi) => fi.subtype != "Type0" && fi.subtype != "Type3",
             None => false,
         }
     }
@@ -133,9 +173,10 @@ impl FontMetrics for FontInfoMetrics {
 /// secret is *removed*, then an opaque block is drawn over the area.
 ///
 /// # Errors
-/// - [`Error::Unsupported`] — a text show used a composite/Type0/unknown
-///   font while regions exist; redaction is **refused** rather than risk
-///   a silent under-redaction (fail closed).
+/// - [`Error::Unsupported`] — a text show used a composite/Type0/Type3/unknown
+///   font while regions exist, or `q` nests deeper than the text state is
+///   saved; redaction is **refused** rather than risk a silent
+///   under-redaction (fail closed).
 /// - [`Error::ParseError`] — the content stream did not parse.
 pub fn redact_content_stream(
     content: &[u8],
@@ -146,9 +187,16 @@ pub fn redact_content_stream(
     let ops = parse_content_stream(content)?;
     let te = redact_text_stream(&ops, regions, opts.edge_padding, fonts);
 
+    if te.excessive_nesting {
+        return Err(Error::Unsupported(
+            "destructive text redaction of a content stream that nests q too deeply is not \
+             supported; refusing rather than risk leaving recoverable text"
+                .to_string(),
+        ));
+    }
     if te.unsupported_font {
         return Err(Error::Unsupported(
-            "destructive text redaction of composite/Type0 font content is not yet \
+            "destructive text redaction of composite/Type0 or Type 3 font content is not yet \
              supported; refusing rather than risk leaving recoverable text"
                 .to_string(),
         ));

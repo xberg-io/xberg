@@ -128,7 +128,7 @@ fn same_scan_has_different_hidden_digits() {
     assert!(rendered(MATCHING) == rendered(MISLEADING), "same painted raster");
     let (_models, config) = config();
     let native = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config
     };
     assert_eq!(extract(MATCHING, &native).content.trim(), "ប០ប");
@@ -156,7 +156,7 @@ fn refuses_wrong_unicode_even_when_font_glyph_and_scan_are_unchanged() {
     );
     let (_models, config) = config();
     let native = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config.clone()
     };
     assert_eq!(extract(&bad, &native).content.trim(), "ប១ប");
@@ -314,7 +314,7 @@ fn english_only_keeps_the_unverified_ocr_read() {
     );
     let without_layer = without_native_claim();
     let native = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..config.clone()
     };
     assert_eq!(extract(&without_layer, &native).content.trim(), "");
@@ -616,7 +616,7 @@ fn installing_a_model_does_not_reuse_an_english_only_cached_result() {
 fn forced_english_ocr_does_not_promote_native_numbers() {
     let (_models, mut config) = provisioned_config();
     assert_verified_positive(&config);
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     let result = extract(MATCHING, &config);
     assert_ocr_retains_prose(&result);
     for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {

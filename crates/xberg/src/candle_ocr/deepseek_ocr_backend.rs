@@ -294,7 +294,7 @@ impl Plugin for DeepseekOcrBackend {
 
 /// Inherits the `RequiresUpright` default for `page_orientation_handling` — unmeasured, not validated (#657).
 impl DeepseekOcrBackend {
-    async fn process_image_inner(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_inner(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         if image_bytes.is_empty() {
             return Err(crate::XbergError::Validation {
                 message: "Empty image data provided to DeepSeek-OCR".to_string(),
@@ -380,10 +380,11 @@ impl OcrBackend for DeepseekOcrBackend {
             1,
             u64::try_from(image_bytes.len()).unwrap_or(u64::MAX),
         )?;
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_inner(image_bytes, config).await
     }
 
@@ -395,7 +396,7 @@ impl OcrBackend for DeepseekOcrBackend {
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
-        self.process_image_owned(Arc::new(bytes), config).await
+        self.process_image_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -416,13 +417,13 @@ impl OcrBackend for DeepseekOcrBackend {
         OcrBackendType::Candle
     }
 
-    fn emits_structured_markdown(&self) -> bool {
-        true
-    }
-
-    /// DeepSeek-OCR reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            emits_structured_markdown: true,
+            // DeepSeek-OCR reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
@@ -588,7 +589,7 @@ mod tests {
     #[test]
     fn test_deepseek_ocr_emits_structured_markdown() {
         let backend = DeepseekOcrBackend::new();
-        assert!(backend.emits_structured_markdown());
+        assert!(backend.capabilities().emits_structured_markdown);
     }
 
     #[test]

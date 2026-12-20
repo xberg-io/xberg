@@ -52,7 +52,7 @@ async def _ocr_request(
     document = xberg.ExtractInput(kind="bytes", bytes=await asyncio.to_thread(fixture.read_bytes), mime_type=mime_type)
     config = xberg.ExtractionConfig(
         use_cache=False,
-        force_ocr=True,
+        ocr_mode="force",
         # One page per batch keeps OCR callback order aligned with PDF page order.
         concurrency=xberg.ConcurrencyConfig(max_threads=1),
         ocr=xberg.OcrConfig(backend=backend.name(), language=["eng"]),
@@ -129,7 +129,7 @@ class OcrCallbackExceptionTests(unittest.IsolatedAsyncioTestCase):
             (Path(tessdata) / "eng.traineddata").write_bytes(b"invalid Tesseract model")
             config = xberg.ExtractionConfig(
                 use_cache=False,
-                force_ocr=True,
+                ocr_mode="force",
                 # Registry lookup is case-insensitive. Only lowercase "tesseract" opts into implicit Paddle fallback.
                 ocr=xberg.OcrConfig(backend="TESSERACT", language=["eng"], tessdata_path=tessdata),
             )

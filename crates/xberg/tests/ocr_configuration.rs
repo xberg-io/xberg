@@ -33,7 +33,6 @@ fn test_ocr_language_english() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -58,7 +57,6 @@ fn test_ocr_language_german() {
             language: vec!["deu".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -96,7 +94,6 @@ fn test_ocr_language_multiple() {
             language: vec!["eng+kor".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -138,7 +135,6 @@ fn test_ocr_psm_auto() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -167,7 +163,6 @@ fn test_ocr_psm_single_block() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -197,7 +192,6 @@ fn test_ocr_psm_single_line() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -224,7 +218,7 @@ fn test_force_ocr_on_text_pdf() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -255,7 +249,6 @@ fn test_force_ocr_disabled() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -291,7 +284,6 @@ fn test_table_detection_enabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -321,7 +313,6 @@ fn test_table_detection_disabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -351,7 +342,6 @@ fn test_language_model_ngram_configuration() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -381,7 +371,6 @@ fn test_dictionary_correction_enabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -411,7 +400,6 @@ fn test_character_whitelist() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         ..Default::default()
     };
 
@@ -441,7 +429,6 @@ fn test_ocr_cache_enabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };
@@ -482,7 +469,6 @@ fn test_ocr_cache_disabled() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: false,
         ..Default::default()
     };
@@ -517,7 +503,6 @@ fn test_complex_configuration_combination() {
             }),
             ..Default::default()
         }),
-        force_ocr: false,
         use_cache: true,
         ..Default::default()
     };

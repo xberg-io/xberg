@@ -1487,6 +1487,39 @@ pub(crate) fn is_implicit_horizontal_tesseract(config: &crate::core::config::Ocr
         && !has_vertical_tesseract_language(config)
 }
 
+/// Whether the read used the sparse whole-image segmentation xberg chose, rather than one the
+/// caller set or a page route's own (a single-block PDF page reads with PSM 6).
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+fn is_implicit_whole_image_psm(
+    original: &crate::core::config::OcrConfig,
+    effective: &crate::core::config::OcrConfig,
+) -> bool {
+    is_implicit_horizontal_tesseract(original)
+        && effective.tesseract_config.as_ref().and_then(|c| c.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
+}
+
+/// Re-read `primary`, a read of `image_bytes` with `effective`, as a single column when it is an
+/// implicit sparse read that cut its text lines apart (see `image_split_line_retry`).
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) async fn retry_split_sparse_lines(
+    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    image_bytes: std::sync::Arc<Vec<u8>>,
+    (original, effective): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
+    primary: crate::types::ExtractedDocument,
+) -> crate::Result<crate::types::ExtractedDocument> {
+    if !is_implicit_whole_image_psm(original, effective) {
+        return Ok(primary);
+    }
+    image_split_line_retry::retry(backend, image_bytes, effective, cancel_token, primary).await
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn tesseract_table_page_text(
     raw: &str,
@@ -2695,6 +2728,18 @@ mod image_color_threshold;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "image_paddle_fallback.rs"]
 mod image_paddle_fallback;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "image_split_line_retry.rs"]
+mod image_split_line_retry;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "image_value_column_retry.rs"]
+mod image_value_column_retry;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
@@ -2825,7 +2870,7 @@ async fn process_whole_image_ocr(
     } else {
         std::borrow::Cow::Borrowed(effective_config)
     };
-    let primary_bytes = std::sync::Arc::clone(&image_bytes);
+    let primary_bytes = crate::plugins::shared_image_bytes(&image_bytes);
     #[cfg(feature = "ocr")]
     let primary = match standalone.table_rows {
         Some(tesseract) => {
@@ -2854,11 +2899,26 @@ async fn process_whole_image_ocr(
         .await?;
     let rtl_retry = should_retry_sparse_rtl_ocr(original_config, effective_config.as_ref(), &primary);
     if !whole_page_raster && !rtl_retry {
+        // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
+        let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
+            image_value_column_retry::retry(backend, image_bytes, effective_config.as_ref(), cancel_token, primary)
+                .await?
+        } else {
+            primary
+        };
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
 
     let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
     if !rtl_retry && !standard_retry {
+        let primary = retry_split_sparse_lines(
+            backend,
+            image_bytes,
+            (original_config, effective_config.as_ref()),
+            cancel_token,
+            primary,
+        )
+        .await?;
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
@@ -2870,7 +2930,7 @@ async fn process_whole_image_ocr(
     } else {
         sparse_image_ocr_fallback_config(effective_config.as_ref())
     };
-    let fallback_bytes = std::sync::Arc::clone(&image_bytes);
+    let fallback_bytes = crate::plugins::shared_image_bytes(&image_bytes);
     #[cfg(feature = "ocr")]
     let fallback_result = match standalone.sparse_retry.filter(|_| standard_retry) {
         // The retry would only decode the image to be refused, and its failure keeps the primary. ~keep
@@ -3185,7 +3245,7 @@ fn ocr_backend_emits_structured_markdown(config: &ExtractionConfig) -> bool {
     let registry = registry.read();
     registry
         .get(&ocr.backend)
-        .map(|b| b.emits_structured_markdown())
+        .map(|b| b.capabilities().emits_structured_markdown)
         .unwrap_or(false)
 }
 
@@ -3853,7 +3913,7 @@ impl ImageExtractor {
             #[cfg(all(paddle_ocr, not(target_arch = "wasm32")))]
             let backend = paddle_read.as_ref().unwrap_or(&backend);
             crate::extractors::pdf::ocr::page_ocr_confidence(
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
                 crate::extractors::pdf::ocr::mean_text_conf_of(&ocr_metadata.additional),
                 crate::extractors::pdf::ocr::word_count_of(&ocr_metadata.additional).unwrap_or(0),
                 backend.name(),
@@ -4598,7 +4658,7 @@ fn metadata_for_ocr_route(
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-    if !config.disable_ocr
+    if !config.ocr_mode.is_disabled()
         && config.ocr.as_ref().is_some_and(|ocr| {
             (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
                 && ocr.effective_pipeline().is_some()
@@ -5294,7 +5354,7 @@ mod tests {
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             security_limits: Some(crate::extractors::security::SecurityLimits {
                 max_content_size: 1024,
                 ..Default::default()
@@ -5575,7 +5635,6 @@ mod tests {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -5704,9 +5763,8 @@ mod tests {
             let config = ExtractionConfig {
                 images: Some(images_config_targeting(300)),
                 ocr: Some(crate::core::config::OcrConfig::default()),
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
-                disable_ocr: false,
                 ..Default::default()
             };
 
@@ -7598,7 +7656,7 @@ mod tests {
                 enable_image_ocr_elements(&mut effective, true);
                 let image = std::sync::Arc::new(image);
                 let baseline = backend
-                    .process_image_owned(std::sync::Arc::clone(&image), &effective)
+                    .process_image_owned(crate::plugins::shared_image_bytes(&image), &effective)
                     .await
                     .expect("PSM 11 baseline must complete");
                 let selected = process_whole_image_ocr_with_sparse_retry(
@@ -7668,7 +7726,7 @@ mod tests {
                 .expect("required scanned Arabic PDF fixture is missing");
             let languages = vec!["ara".to_string(), "eng".to_string()];
             let config = crate::core::config::ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
                 ocr: Some(crate::core::config::OcrConfig {
                     language: languages.clone(),
@@ -7790,7 +7848,7 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("failed to encode test PNG");
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
 
@@ -8611,7 +8669,7 @@ mod tests {
     #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             output_format: crate::core::config::OutputFormat::Markdown,
             images: Some(crate::core::config::ImageExtractionConfig {
                 extract_images: true,
@@ -8757,7 +8815,7 @@ mod tests {
 
         let tiff = build_multiframe_tiff(3);
         let mut config = tiff_image_extraction_config();
-        config.disable_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = Some(OcrConfig {
             backend: "empty-ocr-3669".to_string(),
             ..Default::default()

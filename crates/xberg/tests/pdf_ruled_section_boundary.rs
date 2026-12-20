@@ -131,7 +131,7 @@ fn undersized_ruled_section_keeps_all_rows_in_native_and_core() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
@@ -227,7 +227,7 @@ fn assert_stacked_rows(gap: f32, merged: bool) {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         output_format: OutputFormat::Markdown,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,

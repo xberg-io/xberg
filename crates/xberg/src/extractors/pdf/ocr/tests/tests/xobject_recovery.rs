@@ -77,8 +77,11 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -215,8 +218,11 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -382,8 +388,11 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -429,7 +438,6 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -809,8 +817,11 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
                 })
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -923,8 +934,11 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
                 })
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1016,8 +1030,11 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
                 })
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1133,8 +1150,11 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
                 })
             }
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1246,8 +1266,11 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1342,8 +1365,11 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
             }
             Ok(xobject_test_payload(XOBJECT_RECOVERED_TEXT))
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -1372,7 +1398,6 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -1485,8 +1510,11 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
                 plugin_name: "ocr".to_string(),
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 

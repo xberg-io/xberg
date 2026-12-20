@@ -258,7 +258,7 @@ impl PdfDocument {
 
     /// Parse a single annotation object.
     fn parse_annotation(&self, annot_ref: crate::object::ObjectRef) -> Result<Annotation> {
-        let annot_obj = self.load_object(annot_ref)?;
+        let annot_obj = self.load_object_shared(annot_ref)?;
 
         let dict = annot_obj
             .as_dict()
@@ -401,7 +401,7 @@ impl PdfDocument {
                 break;
             }
             depth += 1;
-            let Ok(parent_obj) = self.load_object(pref) else {
+            let Ok(parent_obj) = self.load_object_shared(pref) else {
                 break;
             };
             let Some(parent_dict) = parent_obj.as_dict() else {
@@ -595,7 +595,7 @@ impl PdfDocument {
                 Ok(LinkDestination::Explicit { page, fit_type, params })
             }
             Object::Reference(r) => {
-                let dest_loaded = self.load_object(*r)?;
+                let dest_loaded = self.load_object_shared(*r)?;
                 self.parse_destination(&dest_loaded)
             }
             _ => Err(crate::error::Error::InvalidPdf(
@@ -608,10 +608,12 @@ impl PdfDocument {
     ///
     /// PDF Spec: ISO 32000-1:2008, Section 12.6 - Actions
     fn parse_action(&self, action_obj: &Object) -> Result<LinkAction> {
+        let loaded;
         let action = if let Object::Reference(r) = action_obj {
-            self.load_object(*r)?
+            loaded = self.load_object_shared(*r)?;
+            loaded.as_ref()
         } else {
-            action_obj.clone()
+            action_obj
         };
 
         let dict = action

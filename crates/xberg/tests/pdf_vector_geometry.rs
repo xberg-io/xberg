@@ -136,7 +136,7 @@ fn config(extract_vector_geometry: bool) -> ExtractionConfig {
             extract_pages: true,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     }
@@ -285,7 +285,7 @@ fn geometry_is_absent_unless_requested() {
             extract_pages: true,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     });
@@ -309,7 +309,7 @@ fn asking_for_geometry_turns_on_the_page_tracking_it_is_returned_on() {
             extract_vector_geometry: true,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     });

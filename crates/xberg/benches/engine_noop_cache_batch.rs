@@ -27,7 +27,7 @@ fn config(use_cache: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_cache,
         enable_quality_processing: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         extraction_timeout_secs: None,
         ..Default::default()
     }

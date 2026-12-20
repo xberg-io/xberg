@@ -36,7 +36,7 @@ pub(super) fn plain_page_bounds(doc: &PdfDocument, page: usize) -> Option<Rect> 
     if data.len() > MAX_CONTENT_BYTES || dict.contains_key("DecodeParms") {
         return None;
     }
-    let content = doc.cached_page_content(page).ok()?;
+    let content = doc.get_page_content_shared(page).ok()?;
     if content.len() > MAX_CONTENT_BYTES || !matches_source_stream(dict.get("Filter"), &data, &content) {
         return None;
     }

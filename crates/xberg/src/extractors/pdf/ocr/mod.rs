@@ -38,6 +38,8 @@ mod column_retry;
 ))]
 mod column_selection;
 mod document;
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+mod half_turn;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) use document::join_run_pages;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -277,6 +279,9 @@ mod raw_transcript_tests;
 
 #[cfg(all(test, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 mod combined_rotation_tests;
+
+#[cfg(all(test, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+mod reopen_password_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 mod batch_metadata_tests;

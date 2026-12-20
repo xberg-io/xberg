@@ -326,7 +326,7 @@ async fn run_layout_for_pdf_pages_async(
             images_config,
         },
         None,
-        None,
+        crate::pdf::native::PdfReopen::default(),
         None,
     )
     .await
@@ -341,7 +341,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
@@ -384,7 +384,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                             images_config: owned_images_config.as_ref(),
                         },
                         owned_pages.as_ref(),
-                        page_limit,
+                        reopen.clone(),
                         owned_cancel.as_ref(),
                     )
                 },
@@ -1538,7 +1538,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
             images_config,
         },
         None,
-        None,
+        crate::pdf::native::PdfReopen::default(),
         None,
     )
 }
@@ -1552,11 +1552,11 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     crate::cancellation::check_cancelled(cancel)?;
-    let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
+    let doc = reopen.open(content).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1716,7 +1716,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     let Some(layout_config) = config.resolved_layout_config() else {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
     };
-    if config.force_ocr {
+    if config.ocr_mode.forces_all() {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
@@ -1732,7 +1732,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
             images_config: config.images.as_ref(),
         },
         pages,
-        super::pdf_page_limit(config),
+        super::pdf_reopen(config),
         config.cancel_token.as_ref(),
     )
     .await;
@@ -1859,7 +1859,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
@@ -1878,7 +1878,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
             images_config,
         },
         pages,
-        page_limit,
+        reopen,
         cancel,
     )
     .await
@@ -2106,7 +2106,7 @@ mod tests {
                 images_config: None,
             },
             None,
-            None,
+            crate::pdf::native::PdfReopen::default(),
             Some(&token),
         )
         .err()
@@ -2425,7 +2425,7 @@ mod tests {
         }
 
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(
@@ -2458,7 +2458,7 @@ mod tests {
     async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
         let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);

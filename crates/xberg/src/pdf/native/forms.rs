@@ -49,7 +49,13 @@ pub(crate) fn extract_form_fields(
     };
     match acroform_fields {
         Ok(native_fields) => {
-            fields.extend(native_fields.into_iter().map(map_form_field));
+            let pages = FormExtractor::field_page_indices(&doc.doc, &native_fields);
+            fields.extend(
+                native_fields
+                    .into_iter()
+                    .zip(pages)
+                    .map(|(field, page)| map_form_field(field, page)),
+            );
             tracing::debug!("extracted {} AcroForm fields", fields.len());
         }
         Err(e) => {
@@ -143,7 +149,10 @@ fn extract_xfa_fields(doc: &mut NativeDocument) -> Result<Option<Vec<PdfFormFiel
 ///
 /// Converts all field properties including type, value, bounds, and metadata.
 /// Type mapping and value extraction handle various field subtypes (text, checkbox, radio, choice, signature, button).
-fn map_form_field(native_field: xberg_native_pdf::extractors::forms::FormField) -> PdfFormField {
+fn map_form_field(
+    native_field: xberg_native_pdf::extractors::forms::FormField,
+    page_index: Option<usize>,
+) -> PdfFormField {
     let field_type = map_field_type(&native_field.field_type, native_field.flags);
     let value = map_field_value(&native_field.value);
     let default_value = native_field.default_value.as_ref().and_then(map_field_value);
@@ -161,7 +170,7 @@ fn map_form_field(native_field: xberg_native_pdf::extractors::forms::FormField) 
         value,
         default_value,
         flags: native_field.flags.unwrap_or(0),
-        page: None,
+        page: page_index.and_then(|index| u32::try_from(index + 1).ok()),
         bbox,
         max_length: native_field.max_length,
         tooltip: native_field.tooltip,

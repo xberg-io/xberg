@@ -234,7 +234,7 @@ async fn should_capture_the_actual_public_recipe_page8_internal_payload() {
     let _ = crate::extract(
         crate::ExtractInput::from_bytes(bytes.clone(), "application/pdf", None),
         &crate::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -402,13 +402,13 @@ fn should_preserve_explicit_forced_ocr_and_element_requests() {
         ..Default::default()
     };
     assert!(native_preservation_is_automatic(&config, 8));
-    config.force_ocr = true;
+    config.ocr_mode = crate::OcrMode::Force;
     assert!(!native_preservation_is_automatic(&config, 8));
-    config.force_ocr = false;
-    config.force_ocr_pages = Some(vec![8]);
+    config.ocr_mode = crate::OcrMode::Auto;
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![8] };
     assert!(!native_preservation_is_automatic(&config, 8));
     assert!(native_preservation_is_automatic(&config, 9));
-    config.force_ocr_pages = None;
+    config.ocr_mode = crate::OcrMode::Auto;
     config.ocr.as_mut().unwrap().element_config = Some(Default::default());
     assert!(!native_preservation_is_automatic(&config, 8));
 }
@@ -1869,7 +1869,6 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -1910,7 +1909,9 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
         ("forced", false, true),
     ] {
         let mut config = mixed_route_config(BACKEND, pipeline);
-        config.force_ocr_pages = forced.then(|| vec![1]);
+        if forced {
+            config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
+        }
         let run = extract_mixed_ocr_native(
             &page,
             &one_page(&page),
@@ -2109,9 +2110,9 @@ fn ink_proof_does_not_keep_a_forced_marked_page_native() {
     let page = readable_page_with_lost_glyphs();
     let read: ahash::AHashMap<u32, String> = [(1, "two stray words only".to_string())].into_iter().collect();
     let mut by_pages = mixed_route_config("tesseract", false);
-    by_pages.force_ocr_pages = Some(vec![1]);
+    by_pages.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
     let mut by_flag = mixed_route_config("tesseract", false);
-    by_flag.force_ocr = true;
+    by_flag.ocr_mode = crate::OcrMode::Force;
     for (name, config, native_kept) in [
         ("automatic", mixed_route_config("tesseract", false), true),
         ("force_ocr_pages", by_pages, false),
@@ -2135,11 +2136,11 @@ fn a_marked_page_is_judged_on_readable_text_only_in_automatic_mode_with_ink() {
     assert!(!judged(&auto, 1, false, false), "no ink corroboration");
     assert!(!judged(&auto, 1, true, true), "a hidden-layer probe");
     let mut forced = mixed_route_config("tesseract", false);
-    forced.force_ocr_pages = Some(vec![1]);
+    forced.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
     assert!(!judged(&forced, 1, false, true), "a forced page");
     assert!(judged(&forced, 2, false, true), "control: another page of the same run");
     let mut all = mixed_route_config("tesseract", false);
-    all.force_ocr = true;
+    all.ocr_mode = crate::OcrMode::Force;
     assert!(!judged(&all, 2, false, true), "force_ocr");
     assert!(
         !judged(&mixed_route_config("tesseract", true), 1, false, true),
@@ -2894,3 +2895,7 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
         "a page with a second failing clause has a broken layer: OCR text replaces it"
     );
 }
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[path = "reopen_password_route_tests.rs"]
+mod reopen_password_route_tests;

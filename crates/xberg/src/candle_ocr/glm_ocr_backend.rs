@@ -519,10 +519,11 @@ impl OcrBackend for GlmOcrBackend {
             1,
             u64::try_from(image_bytes.len()).unwrap_or(u64::MAX),
         )?;
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         let opts = self.parse_options(config)?;
         let limits = config.security_limits.clone().unwrap_or_default();
 
@@ -540,7 +541,7 @@ impl OcrBackend for GlmOcrBackend {
             LayoutMode::WholePage => {
                 let task = opts.task;
                 let device = opts.device;
-                let image_bytes = Arc::clone(&image_bytes);
+                let image_bytes = image_bytes.clone();
                 let (content, output_repaired) = tokio::task::spawn_blocking(inherit_ocr_context(move || {
                     let img = decode_glm_rgb(&image_bytes, &limits, "GLM-OCR")?;
                     let revision = GlmOcrEngine::revision().to_string();
@@ -562,7 +563,7 @@ impl OcrBackend for GlmOcrBackend {
             LayoutMode::Paired => {
                 let enable_chart_understanding = opts.enable_chart_understanding;
                 let (content, formulas, table_bboxes) = process_paired(
-                    Arc::clone(&image_bytes),
+                    image_bytes.clone(),
                     opts.device,
                     dtype,
                     enable_chart_understanding,
@@ -604,7 +605,7 @@ impl OcrBackend for GlmOcrBackend {
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
-        self.process_image_owned(Arc::new(bytes), config).await
+        self.process_image_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -625,13 +626,13 @@ impl OcrBackend for GlmOcrBackend {
         OcrBackendType::Candle
     }
 
-    fn emits_structured_markdown(&self) -> bool {
-        true
-    }
-
-    /// GLM-OCR reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            emits_structured_markdown: true,
+            // GLM-OCR reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
@@ -837,7 +838,7 @@ fn run_paired_regions(
 /// Formula page numbers are filled in by the caller. ~keep
 #[cfg(feature = "layout-detection")]
 async fn process_paired(
-    image_bytes: Arc<Vec<u8>>,
+    image_bytes: bytes::Bytes,
     device: DevicePreference,
     dtype: DType,
     enable_chart_understanding: bool,

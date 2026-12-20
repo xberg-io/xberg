@@ -26,12 +26,40 @@ static KEYWORD_INDEX: Lazy<Vec<Option<AhoCorasick>>> = Lazy::new(|| {
         .collect()
 });
 
-/// Whether `text[start..end]` stands as a whole word: no letter or digit
-/// directly before or after it.
+/// Whether `c` belongs to a script written without spaces between words (CJK, kana, Hangul,
+/// Hebrew, Devanagari, Thai), where a keyword is routinely set directly against its neighbours
+/// (`私のマイナンバーは`, `בתעודת זהות`).
+fn is_unspaced_script(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x0590..=0x05FF
+            | 0x0900..=0x097F
+            | 0x0E00..=0x0E7F
+            | 0x1100..=0x11FF
+            | 0x2E80..=0x2FDF
+            | 0x3040..=0x30FF
+            | 0x3130..=0x318F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF66..=0xFF9F
+            | 0x20000..=0x2FFFF
+    )
+}
+
+/// Whether `text[start..end]` stands as a whole word: no letter or digit directly before or after
+/// it. A side whose keyword edge character is in an unspaced script imposes no requirement.
 fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
+    let keyword = &text[start..end];
+    let first = keyword.chars().next();
+    let last = keyword.chars().next_back();
     let before = text[..start].chars().next_back();
     let after = text[end..].chars().next();
-    !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    let open_before = first.is_some_and(is_unspaced_script);
+    let open_after = last.is_some_and(is_unspaced_script);
+    (open_before || !before.is_some_and(char::is_alphanumeric))
+        && (open_after || !after.is_some_and(char::is_alphanumeric))
 }
 
 /// A keyword list and the start and end offsets of its whole-word hits in the
@@ -146,5 +174,15 @@ mod tests {
         assert!(on_word_boundaries(text, 28, 35));
         assert!(on_word_boundaries("Ä Ausweis €", 3, 10));
         assert!(!on_word_boundaries("ÄAusweis", 2, 9));
+    }
+
+    #[test]
+    fn unspaced_script_keywords_need_no_boundary_on_their_script_side() {
+        let text = "私のマイナンバーは";
+        let (start, end) = (text.find('マ').unwrap(), text.find('は').unwrap());
+        assert!(on_word_boundaries(text, start, end));
+        assert!(on_word_boundaries("x1マイナンバー2y", 2, 2 + "マイナンバー".len()));
+        let latin = "myNumber1";
+        assert!(!on_word_boundaries(latin, 2, 8));
     }
 }

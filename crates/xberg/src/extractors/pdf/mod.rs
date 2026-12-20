@@ -26,6 +26,16 @@ mod native_finalize;
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "tokio-runtime",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+mod reopen_password_layout_tests;
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod reopen_password_tests;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod unreadable_script;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -251,19 +261,16 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 ///
 /// Measured, so the comment does not outlive the fact: over the 488 PDFs in
 /// `test_documents/`, exactly one defeats the `xberg_native_pdf` count — `corrupt_truncated.pdf`,
-/// which `lopdf` also cannot read and which fails extraction anyway. Encrypted documents
-/// are *not* among the failures: a PDF's page tree is structure, not string or stream
-/// data, so `xberg_native_pdf` counts an AES-256 document's pages without ever authenticating.
-/// No password handling is needed here, and adding it would buy nothing.
+/// which `lopdf` also cannot read and which fails extraction anyway. An encrypted document
+/// whose page tree sits in encrypted object streams is counted only after authenticating, so
+/// the count authenticates with the configured passwords like every other reopen.
 ///
-/// A document neither parser can count is let through rather than rejected. `max_pages`
-/// is opt-in (`SecurityLimits` defaults it to `None`, the fast path below), and
-/// failing closed on "cannot tell" would turn a parse failure into a spurious
-/// `TooManyPages`, masking the real error on documents the extraction path may still
-/// recover.
+/// A document neither parser can count is rejected when `max_pages` is set: letting it through
+/// would skip the limit for exactly the documents an attacker can shape to defeat the count.
+/// `max_pages` is opt-in (`SecurityLimits` defaults it to `None`, the fast path below).
 #[cfg(feature = "pdf")]
 fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
-    enforce_page_limit_with(content, config, || native_page_count(content))
+    enforce_page_limit_with(content, config, || native_page_count(content, config))
 }
 
 /// [`enforce_page_limit`] with the `xberg_native_pdf` count supplied by a caller that has
@@ -280,7 +287,10 @@ fn enforce_page_limit_with(
     };
 
     let Some(page_count) = native_count().or_else(|| lopdf_page_count(content)) else {
-        return Ok(());
+        return Err(crate::XbergError::validation(format!(
+            "cannot count the pages of this PDF to enforce max_pages ({max_pages}); \
+             if it is encrypted, set pdf_options.passwords"
+        )));
     };
 
     Ok(crate::extractors::security::enforce_page_count(
@@ -324,18 +334,44 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
-fn native_page_count(content: &PdfSource<'_>) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_shared())
-        .ok()?
-        .page_count()
-        .ok()
+fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
+    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
+    authenticate_for_count(&document, configured_passwords(config));
+    document.page_count().ok()
+}
+
+/// The passwords `pdf_options.passwords` configures, in order.
+#[cfg(feature = "pdf")]
+fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+    config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.passwords.as_deref())
+        .unwrap_or_default()
+}
+
+/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
+/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
+/// the document as it was: the count then fails and the caller decides what that means.
+#[cfg(feature = "pdf")]
+fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
+    if document.authenticate(b"").unwrap_or(false) {
+        return;
+    }
+    for password in passwords {
+        if document.authenticate(password.as_bytes()).unwrap_or(false) {
+            return;
+        }
+    }
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
 #[cfg(feature = "pdf")]
 fn lopdf_page_count(content: &[u8]) -> Option<usize> {
     let document = lopdf::Document::load_mem(content).ok()?;
-    Some(document.get_pages().len())
+    // lopdf reads the page tree of an encrypted object-stream document as empty, and a count of
+    // zero would pass every `max_pages`. ~keep
+    Some(document.get_pages().len()).filter(|&count| count > 0)
 }
 
 #[cfg(feature = "pdf")]
@@ -370,6 +406,22 @@ fn extract_outline_and_revision_data(
 #[cfg(feature = "pdf")]
 fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
     config.cancel_token.as_ref().and_then(|token| token.pdf_page_limit)
+}
+
+/// The passwords and page limit every reopen of the source bytes applies.
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
+    crate::pdf::native::PdfReopen {
+        passwords: config
+            .pdf_options
+            .as_ref()
+            .and_then(|options| options.passwords.clone())
+            .unwrap_or_default(),
+        page_limit: pdf_page_limit(config),
+    }
 }
 
 #[cfg(feature = "pdf")]
@@ -1251,7 +1303,7 @@ fn record_implausible_text_pages(
     // clean bill of health on a document the check never got to look at (issue #1709). Forced
     // OCR is the exception: it discards the native layer, so the caller never receives the text
     // this notice is about and has already taken the action it would advise. ~keep
-    if !config.force_ocr && scan.judged == 0 && !scan.unjudged.is_empty() {
+    if !config.ocr_mode.forces_all() && scan.judged == 0 && !scan.unjudged.is_empty() {
         crate::core::diagnostics::push_warning_deduped(
             warnings,
             crate::types::ProcessingWarning {
@@ -1370,9 +1422,7 @@ fn scanned_pages_to_ocr(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
 ) -> Option<Vec<u32>> {
-    use crate::core::config::OcrStrategy;
-
-    if !matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }) {
+    if !config.requests_scanned_pages() {
         return None;
     }
 
@@ -1670,7 +1720,7 @@ async fn run_ocr_with_layout_pages(
                 security_limits,
                 config.images.as_ref(),
                 layout_pages,
-                pdf_page_limit(config),
+                pdf_reopen(config),
                 config.cancel_token.as_ref(),
             )
             .await
@@ -2298,8 +2348,16 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// rasters are normalized, and a rotated page's markdown raster is replaced by
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn pdf_page_sizes_pt(content: &bytes::Bytes, page_count: usize) -> Option<Vec<(f32, f32)>> {
-    let doc = crate::pdf::native::open_page_prefix(content.clone(), Some(page_count)).ok()?;
+fn pdf_page_sizes_pt(
+    content: &bytes::Bytes,
+    reopen: &crate::pdf::native::PdfReopen,
+    page_count: usize,
+) -> Option<Vec<(f32, f32)>> {
+    let reopen = crate::pdf::native::PdfReopen {
+        passwords: reopen.passwords.clone(),
+        page_limit: Some(page_count),
+    };
+    let doc = reopen.open(content.clone()).ok()?;
     Some(
         (0..page_count)
             .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
@@ -2381,6 +2439,7 @@ struct FormulaContext<'a> {
     #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
     vlm: Option<&'a crate::core::config::LlmConfig>,
     content: &'a bytes::Bytes,
+    reopen: crate::pdf::native::PdfReopen,
     /// The request's cancellation token; recognition stops between crops and decode steps once it fires.
     cancel_token: Option<crate::cancellation::CancellationToken>,
 }
@@ -2401,6 +2460,7 @@ impl<'a> FormulaContext<'a> {
             model,
             vlm,
             content,
+            reopen: pdf_reopen(config),
             cancel_token: config.cancel_token.clone(),
         })
     }
@@ -2599,9 +2659,9 @@ impl<'d> FormulaPlanner<'d> {
     }
 
     fn page_size(&mut self, page_idx: usize) -> Option<(f32, f32)> {
-        let (content, page_count) = (self.context.content, self.page_count);
+        let (content, reopen, page_count) = (self.context.content, &self.context.reopen, self.page_count);
         self.page_sizes_pt
-            .get_or_insert_with(|| pdf_page_sizes_pt(content, page_count))
+            .get_or_insert_with(|| pdf_page_sizes_pt(content, reopen, page_count))
             .as_ref()
             .and_then(|sizes| sizes.get(page_idx).copied())
     }
@@ -3291,12 +3351,25 @@ pub(crate) async fn recognize_formula_regions_for_test(
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
+        reopen: crate::pdf::native::PdfReopen::default(),
         cancel_token: None,
     };
     let warnings = recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context)
         .await
         .expect("formula recognition is not cancelled");
     crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
+}
+
+/// `ocr.backend_options.deskew` levels the raster, and this route cannot map boxes back out of
+/// the leveled frame, so a PDF extraction refuses it.
+fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
+    #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+    if let Some(ocr) = config.ocr.as_ref() {
+        crate::image::deskew::reject_for_pdf(ocr)?;
+    }
+    #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
+    let _ = config;
+    Ok(())
 }
 
 /// Whether the caller actually asked for the recovered diagram, i.e. the
@@ -3620,7 +3693,7 @@ fn whole_document_ocr_hints(
             .native_page_layers = layers;
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    if config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+    if !config.requests_scanned_pages()
         && config.ocr.as_ref().is_some_and(ocr::uses_default_ocr_pipeline)
         && let Some([boundary]) = boundaries
         && boundary.page_number == 1
@@ -3835,8 +3908,9 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
                 "explicit layout-page selection requires the native PDF backend".to_string(),
             ));
         }
+        reject_raster_deskew(config)?;
         let content = PdfSource::Borrowed(content).into_copied();
-        let native_count = native_page_count(&content);
+        let native_count = native_page_count(&content, config);
         enforce_page_limit_with(&content, config, || native_count)?;
         let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())
@@ -3876,6 +3950,7 @@ impl PdfExtractor {
         path: Option<&std::path::Path>,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "pdf", size_bytes = content.len(), "extraction starting");
+        reject_raster_deskew(config)?;
         #[cfg(feature = "pdf")]
         {
             if let Some(options) = config.pdf_options.as_ref() {
@@ -4706,7 +4781,7 @@ fn outlined_pdf_reports_whether_an_attachment_tree_exists() {
 async fn outlined_pdf_keeps_its_attachment_after_the_outline_pass() {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let extractor = PdfExtractor::new();
@@ -4788,7 +4863,7 @@ async fn incremental_update_without_outline_still_reports_its_revision() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let document = PdfExtractor::new()

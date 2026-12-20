@@ -34,6 +34,6 @@
 	],
 	"call": "extract",
 	"config": {
-		"disable_ocr": true
+		"ocr_mode": { "mode": "disabled" }
 	}
 }

@@ -17,7 +17,7 @@ pub(crate) mod time_limit;
 #[allow(unused_imports)]
 pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages};
 #[allow(unused_imports)]
-pub(crate) use file::extract_file;
+pub(crate) use file::{extract_file, has_tokenizer_failure_warning};
 
 #[cfg(all(
     test,
@@ -342,14 +342,14 @@ mod tests {
     #[test]
     fn test_with_file_overrides_single_field() {
         let base = ExtractionConfig::default();
-        assert!(!base.force_ocr);
+        assert!(!base.ocr_mode.forces_all());
 
         let overrides = crate::FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(crate::OcrMode::Force),
             ..Default::default()
         };
         let resolved = base.with_file_overrides(&overrides);
-        assert!(resolved.force_ocr);
+        assert!(resolved.ocr_mode.forces_all());
         assert_eq!(resolved.use_cache, base.use_cache);
         assert_eq!(resolved.enable_quality_processing, base.enable_quality_processing);
     }
@@ -360,7 +360,7 @@ mod tests {
         let overrides = crate::FileExtractionConfig::default();
         let resolved = base.with_file_overrides(&overrides);
         assert_eq!(resolved.use_cache, base.use_cache);
-        assert_eq!(resolved.force_ocr, base.force_ocr);
+        assert_eq!(resolved.ocr_mode.forces_all(), base.ocr_mode.forces_all());
         assert_eq!(resolved.enable_quality_processing, base.enable_quality_processing);
         assert_eq!(resolved.include_document_structure, base.include_document_structure);
     }
@@ -374,12 +374,12 @@ mod tests {
         };
 
         let overrides = crate::FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(crate::OcrMode::Force),
             ..Default::default()
         };
         let resolved = base.with_file_overrides(&overrides);
         assert_eq!(resolved.max_concurrent_extractions, Some(42));
         assert!(!resolved.use_cache);
-        assert!(resolved.force_ocr);
+        assert!(resolved.ocr_mode.forces_all());
     }
 }

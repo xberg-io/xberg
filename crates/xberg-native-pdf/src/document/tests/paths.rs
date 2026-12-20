@@ -267,9 +267,9 @@ fn form_paint_reads_source_even_with_a_tolerant_cache_entry() {
     assert_eq!(doc.extract_paths(0).unwrap().len(), 2);
 }
 
-#[test]
-fn form_lzw_early_change_round_trips_across_code_widths() {
-    use super::super::paths::FormPathBudget;
+/// A Form content stream long enough to cross LZW code-width switches, with its encoding for
+/// `/EarlyChange 0` (late) and `/EarlyChange 1` (early); the two encodings differ.
+fn lzw_form_content() -> (String, Vec<u8>, Vec<u8>) {
     use weezl::{BitOrder, encode::Encoder};
 
     let mut content = String::from("0 0 10 10 re f BT /F1 12 Tf (");
@@ -284,6 +284,43 @@ fn form_lzw_early_change_round_trips_across_code_widths() {
         .unwrap();
     assert!(late.len().min(early.len()) > 256 * 9 / 8);
     assert_ne!(late, early);
+    (content, late, early)
+}
+
+/// `/Filter` is a reference, so the Form decoder resolves it before it reads which stage is LZW and
+/// so which `/EarlyChange` references to resolve; the general decoder never resolves that value.
+#[test]
+fn form_lzw_early_change_behind_an_indirect_filter_is_resolved() {
+    let (content, late, _) = lzw_form_content();
+    let params: &[(u32, &[u8])] = &[(6, b"/LZWDecode"), (7, b"[6 0 R]"), (8, b"0")];
+    for (filter, decode_parms) in [
+        ("6 0 R", "<< /EarlyChange 8 0 R >>"),
+        ("7 0 R", "[<< /EarlyChange 8 0 R >>]"),
+        ("[6 0 R]", "[<< /EarlyChange 8 0 R >>]"),
+    ] {
+        let mut form = format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter {filter} \
+             /DecodeParms {decode_parms} /Length {} >>\nstream\n",
+            late.len()
+        )
+        .into_bytes();
+        form.extend_from_slice(&late);
+        form.extend_from_slice(b"\nendstream");
+        let doc = page_with_xobject_objects("/X1 Do", &form, params);
+        let form_ref = ObjectRef::new(5, 0);
+        let stream = doc.load_object(form_ref).unwrap();
+        let decoded = doc
+            .decode_form_stream_with_limit(&stream, form_ref, content.len())
+            .unwrap_or_else(|error| panic!("/Filter {filter}: {error}"));
+        assert_eq!(decoded, content.as_bytes(), "/Filter {filter}");
+    }
+}
+
+#[test]
+fn form_lzw_early_change_round_trips_across_code_widths() {
+    use super::super::paths::FormPathBudget;
+
+    let (content, late, early) = lzw_form_content();
 
     let params: &[(u32, &[u8])] = &[
         (6, b"<< /EarlyChange 0 >>"),
@@ -332,6 +369,31 @@ fn form_lzw_early_change_round_trips_across_code_widths() {
             2
         );
     }
+}
+
+/// A form whose `/Filter` is a reference is decoded through the form-stream path, not only the
+/// general one.
+#[test]
+fn form_stream_filter_behind_a_reference_is_applied() {
+    use weezl::{BitOrder, encode::Encoder};
+
+    let content = "0 0 10 10 re f";
+    let late = Encoder::new(BitOrder::Msb, 8).encode(content.as_bytes()).unwrap();
+    let mut form = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter 11 0 R \
+         /DecodeParms << /EarlyChange 0 >> /Length {} >>\nstream\n",
+        late.len()
+    )
+    .into_bytes();
+    form.extend_from_slice(&late);
+    form.extend_from_slice(b"\nendstream");
+    let doc = page_with_xobject_objects("/X1 Do", &form, &[(11, b"/LZWDecode")]);
+    let form_ref = ObjectRef::new(5, 0);
+    let stream = doc.load_object(form_ref).unwrap();
+    let decoded = doc
+        .decode_form_stream_with_limit(&stream, form_ref, content.len())
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(decoded, content.as_bytes());
 }
 
 /// One page that draws a curve and paints the XObject `/X1` (object 5, `x1` is its dictionary and stream).
@@ -571,27 +633,31 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
         (
             format!("{bottom} q 0 0 612 792 re W* n Q {rect} EMC"),
             Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
         ),
-        (rect.to_owned(), None),
+        (rect.to_owned(), None, 1),
         (
             format!("/Artifact << /Type /Pagination /Attached [/Top] >> BDC {rect} EMC"),
             None,
+            1,
         ),
         (
             format!("/Artifact << /Type /Pagination /Subtype /Footer >> BDC {rect} EMC"),
             None,
+            1,
         ),
-        (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None),
-        (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None),
-        (format!("{bottom} {rect}"), None),
-        (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None),
-        (format!("/OC BMC {bottom} {rect} EMC EMC"), None),
+        (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None, 1),
+        (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None, 0),
+        (format!("{bottom} {rect}"), None, 1),
+        (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None, 1),
+        (format!("/OC BMC {bottom} {rect} EMC EMC"), None, 1),
         (
             format!("/OC /Unresolved BDC EMC {bottom} {rect} EMC"),
             Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
         ),
     ];
-    for (stream, expected) in cases {
+    for (stream, expected, expected_normal_paths) in cases {
         let document = pagination_separator_test_doc("4 0 R", stream.as_bytes(), "");
         assert_eq!(
             document.bottom_pagination_separator_bounds(0).unwrap(),
@@ -599,8 +665,10 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
             "{stream}"
         );
         let normal_paths = document.extract_paths(0).unwrap();
-        assert_eq!(normal_paths.len(), 1, "{stream}");
-        assert!(normal_paths[0].artifact_type.is_none(), "{stream}");
+        assert_eq!(normal_paths.len(), expected_normal_paths, "{stream}");
+        for path in &normal_paths {
+            assert!(path.artifact_type.is_none(), "{stream}");
+        }
     }
 }
 
@@ -1109,31 +1177,6 @@ fn bounded_filled_paths_read_past_a_page_clip_and_drop_the_fills_it_hides() {
 }
 
 #[test]
-fn the_bounded_read_hides_no_later_fill_behind_a_clip_whose_path_is_malformed() {
-    let cases = [
-        (
-            "a rectangle with missing operands",
-            "0 0 50 re W n 20 20 1 1 re f",
-            vec![(20.0, 20.0)],
-        ),
-        (
-            "an even-odd clip with missing operands",
-            "0 0 50 re W* n 20 20 1 1 re f",
-            vec![(20.0, 20.0)],
-        ),
-        ("a clip with no path", "W n 20 20 1 1 re f", vec![(20.0, 20.0)]),
-        (
-            "a fill that a clip of an earlier path leaves",
-            "0 0 50 50 re W n 10 10 5 5 re f",
-            vec![(10.0, 10.0)],
-        ),
-    ];
-    for (name, paint, expected) in cases {
-        assert_eq!(bounded_fills(paint, &[]), expected, "{name}: `{paint}`");
-    }
-}
-
-#[test]
 fn a_page_clip_ends_with_the_save_that_holds_it() {
     let cases = [
         (
@@ -1393,131 +1436,4 @@ fn a_followed_read_refuses_a_form_whose_indirect_resources_do_not_load() {
         !followed(&page_with_logo_form(Some("7 0 R"), "<< /XObject << >> >>", false)),
         "a Resources object that loads and does not bind /Logo"
     );
-}
-
-/// The boxes of the filled paths that the read cut to the page clip keeps: x, y, width, height.
-fn clipped_fill_boxes(paint: &str, forms: &[(&str, String)]) -> Vec<(f32, f32, f32, f32)> {
-    let doc = page_with_forms(paint, forms);
-    let paths = doc.extract_paths_cut_to_clip(0).unwrap();
-    paths
-        .iter()
-        .filter(|p| p.has_fill())
-        .map(|p| (p.bbox.x, p.bbox.y, p.bbox.width, p.bbox.height))
-        .collect()
-}
-
-#[test]
-fn a_filled_path_cut_to_the_page_clip_has_the_visible_box() {
-    let rule = "0 0 100 2 re W* n 0 0 100 40 re f";
-    assert_eq!(clipped_fill_boxes(rule, &[]), vec![(0.0, 0.0, 100.0, 2.0)]);
-    let exact = clipped_fill_boxes("0 0 100 2 re f", &[]);
-    assert_eq!(
-        clipped_fill_boxes(rule, &[]),
-        exact,
-        "a clipped fill and the exact fill of the same rule"
-    );
-}
-
-#[test]
-fn a_path_cut_to_the_page_clip_is_cut_by_every_clip_that_encloses_it() {
-    let cases = [
-        ("no clip", "0 0 100 40 re f", (0.0, 0.0, 100.0, 40.0)),
-        (
-            "a clip that holds the path",
-            "0 0 200 200 re W n 0 0 100 40 re f",
-            (0.0, 0.0, 100.0, 40.0),
-        ),
-        (
-            "a clip on one edge",
-            "50 0 10 10 re W n 0 0 100 40 re f",
-            (50.0, 0.0, 10.0, 10.0),
-        ),
-        (
-            "two clips",
-            "0 0 100 30 re W n q 0 20 100 30 re W n 0 0 100 40 re f Q",
-            (0.0, 20.0, 100.0, 10.0),
-        ),
-        (
-            "a clip that ended",
-            "q 0 0 100 2 re W n Q 0 0 100 40 re f",
-            (0.0, 0.0, 100.0, 40.0),
-        ),
-        (
-            "a path that the clip hides keeps its box",
-            "0 0 10 10 re W n 20 20 5 5 re f",
-            (20.0, 20.0, 5.0, 5.0),
-        ),
-    ];
-    for (name, paint, expected) in cases {
-        assert_eq!(
-            clipped_fill_boxes(paint, &[]).last(),
-            Some(&expected),
-            "{name}: `{paint}`"
-        );
-    }
-}
-
-/// The boxes of every path of `paint` that the read cut to the page clip keeps, painted with or without a
-/// fill. The page of [`page_with_forms`] ends with a stroked curve of its own, which this leaves out.
-fn clipped_path_boxes(paint: &str) -> Vec<(f32, f32, f32, f32)> {
-    let doc = page_with_forms(paint, &[]);
-    let paths = doc.extract_paths_cut_to_clip(0).unwrap();
-    let own = paths.len() - 1;
-    paths[..own]
-        .iter()
-        .map(|p| (p.bbox.x, p.bbox.y, p.bbox.width, p.bbox.height))
-        .collect()
-}
-
-#[test]
-fn a_clip_takes_hold_after_the_paint_operator_of_its_own_path() {
-    // The stroke of `10 50 m 90 50 l W S` is painted before its clip holds, so the stroke keeps its box.
-    assert_eq!(clipped_path_boxes("10 50 m 90 50 l W S"), vec![(10.0, 50.0, 80.0, 0.0)]);
-    // The clip holds for the next path: a fill cut to the box of the stroked line.
-    assert_eq!(
-        clipped_path_boxes("10 50 m 90 50 l W S 0 0 100 100 re f").last(),
-        Some(&(10.0, 50.0, 80.0, 0.0))
-    );
-}
-
-#[test]
-fn a_stroke_next_to_a_clip_keeps_its_painted_box_whatever_its_width() {
-    let paint = "0 0 50 50 re W n 4 w 10 51 m 40 51 l S";
-    assert_eq!(clipped_path_boxes(paint), vec![(10.0, 51.0, 30.0, 0.0)]);
-    let doc = page_with_forms(paint, &[]);
-    let boxes: Vec<_> = doc
-        .extract_paths(0)
-        .unwrap()
-        .iter()
-        .map(|p| (p.bbox.x, p.bbox.y))
-        .collect();
-    assert_eq!(boxes.first(), Some(&(10.0, 51.0)), "the full read");
-}
-
-#[test]
-fn a_rectangle_with_missing_operands_before_a_clip_hides_no_later_path() {
-    for paint in [
-        "0 0 50 re W n 20 20 1 1 re f",
-        "0 0 50 re W* n 20 20 1 1 re f",
-        "W n 20 20 1 1 re f",
-    ] {
-        assert_eq!(
-            clipped_fill_boxes(paint, &[]),
-            vec![(20.0, 20.0, 1.0, 1.0)],
-            "cut read: `{paint}`"
-        );
-    }
-}
-
-#[test]
-fn the_full_read_keeps_the_painted_box_of_a_clipped_path() {
-    let doc = page_with_forms("0 0 100 2 re W* n 0 0 100 40 re f", &[]);
-    let boxes: Vec<_> = doc
-        .extract_paths(0)
-        .unwrap()
-        .iter()
-        .filter(|p| p.has_fill())
-        .map(|p| p.bbox.height)
-        .collect();
-    assert_eq!(boxes, vec![40.0]);
 }
