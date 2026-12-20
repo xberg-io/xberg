@@ -569,15 +569,20 @@ impl PageRenderer {
 }
 
 /// How many nested forms deep a form's resources are searched for a soft-mask transfer function.
-const FORM_TRANSFER_SCAN_DEPTH: u8 = 3;
+pub(super) const FORM_TRANSFER_SCAN_DEPTH: u8 = 3;
 
 /// How many resource entries one search reads before it assumes the worst.
-const FORM_TRANSFER_SCAN_BUDGET: usize = 256;
+pub(super) const FORM_TRANSFER_SCAN_BUDGET: usize = 256;
 
 /// Whether `resources`, or the forms they name down to `depth`, hold an ExtGState soft mask with a
 /// `/TR` other than `/Identity`: a transfer function that can return a non-finite value. A search
 /// that reads more than `budget` entries, or meets an object it cannot read, answers yes. ~keep
-fn resources_may_blend_non_finite(doc: &PdfDocument, resources: &Object, depth: u8, budget: &mut usize) -> bool {
+pub(super) fn resources_may_blend_non_finite(
+    doc: &PdfDocument,
+    resources: &Object,
+    depth: u8,
+    budget: &mut usize,
+) -> bool {
     let Ok(resources) = doc.resolve_borrowed(resources) else {
         return true;
     };
