@@ -3250,8 +3250,6 @@ types = [
   "xberg::engine::seams::ProgressSink",
   "xberg::engine::seams::ProgressEvent",
   "xberg::engine::seams::NoopProgressSink",
-  "xberg::engine::seams::PresetResolver",
-  "xberg::engine::seams::CorePresetResolver",
   "xberg::engine::seams::LlmClient",
   "xberg::engine::seams::LiterLlmClient",
 
