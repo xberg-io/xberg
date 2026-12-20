@@ -164,6 +164,42 @@ mod tests {
         }
     }
 
+    struct RestoreSessions(usize);
+    impl Drop for RestoreSessions {
+        fn drop(&mut self) {
+            SESSIONS_PER_MODEL.store(self.0, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    struct RestoreEnv {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+    impl RestoreEnv {
+        fn set(name: &'static str, value: Option<&str>) -> Self {
+            let previous = std::env::var_os(name);
+            #[allow(unsafe_code)]
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+            Self { name, previous }
+        }
+    }
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            #[allow(unsafe_code)]
+            unsafe {
+                match &self.previous {
+                    Some(value) => std::env::set_var(self.name, value),
+                    None => std::env::remove_var(self.name),
+                }
+            }
+        }
+    }
+
     #[test]
     #[serial_test::serial]
     fn set_ort_session_options_round_trips() {
@@ -182,6 +218,93 @@ mod tests {
         assert_eq!(clamp_sessions_per_model(0), 1);
         assert_eq!(clamp_sessions_per_model(3), 3);
         assert_eq!(clamp_sessions_per_model(10_000), MAX_SESSIONS_PER_MODEL);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sessions_per_model_reads_the_env_var_and_clamps_it() {
+        let _restore = RestoreSessions(SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire));
+        SESSIONS_PER_MODEL.store(0, std::sync::atomic::Ordering::Release);
+
+        let _set = RestoreEnv::set(SESSIONS_PER_MODEL_ENV, Some("3"));
+        assert_eq!(ort_sessions_per_model(), 3);
+
+        let _clamped = RestoreEnv::set(SESSIONS_PER_MODEL_ENV, Some("100"));
+        assert_eq!(ort_sessions_per_model(), MAX_SESSIONS_PER_MODEL);
+
+        let _unset = RestoreEnv::set(SESSIONS_PER_MODEL_ENV, None);
+        assert_eq!(ort_sessions_per_model(), 1);
+    }
+
+    #[cfg(feature = "onnx-runtime")]
+    #[test]
+    #[serial_test::serial]
+    fn setting_sessions_per_model_clears_caches_only_when_the_count_changes() {
+        let _restore = RestoreSessions(SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire));
+        let _unset = RestoreEnv::set(SESSIONS_PER_MODEL_ENV, None);
+        SESSIONS_PER_MODEL.store(0, std::sync::atomic::Ordering::Release);
+
+        let before = crate::onnx_engine_cache_clear_count();
+        set_ort_sessions_per_model(2);
+        let changed = crate::onnx_engine_cache_clear_count();
+        assert_eq!(changed, before + 1, "a changed count must clear the engine caches");
+
+        set_ort_sessions_per_model(2);
+        assert_eq!(
+            crate::onnx_engine_cache_clear_count(),
+            changed,
+            "an unchanged count must leave the caches alone"
+        );
+
+        set_ort_sessions_per_model(1);
+        assert_eq!(crate::onnx_engine_cache_clear_count(), changed + 1);
+        assert_eq!(ort_sessions_per_model(), 1);
+    }
+
+    #[cfg(feature = "onnx-runtime")]
+    struct WarnCapture(std::sync::Arc<std::sync::Mutex<Vec<tracing::Level>>>);
+
+    #[cfg(feature = "onnx-runtime")]
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnCapture {
+        fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+            self.0.lock().unwrap().push(*event.metadata().level());
+        }
+    }
+
+    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
+    #[test]
+    #[serial_test::serial]
+    fn a_late_max_threads_change_warns_once_the_pool_exists() {
+        let name = "a_late_max_threads_change_warns_once_the_pool_exists";
+        if crate::ort_discovery::test_ort_environment(name).is_none() {
+            return;
+        }
+        let pool = crate::ort_discovery::shared_thread_pool_size().expect("shared pool size");
+        let requested = i32::try_from(if pool == 1 { 2 } else { pool - 1 }).expect("thread count fits i32");
+        let _restore = RestoreOptions(ort_session_options());
+
+        let levels = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let capture = WarnCapture(std::sync::Arc::clone(&levels));
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new("warn"))
+            .with(capture);
+        tracing::subscriber::with_default(subscriber, || {
+            set_ort_session_options(&OrtSessionOptions {
+                max_threads: Some(requested),
+                ..Default::default()
+            });
+        });
+        let warnings = levels
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|level| **level == tracing::Level::WARN)
+            .count();
+        assert_eq!(
+            warnings, 1,
+            "a different max_threads after pool creation must log a warning"
+        );
     }
 
     #[test]
