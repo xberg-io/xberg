@@ -397,6 +397,10 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     // Sibling crates adopt it before it is published, so a thread that finds it published never
     // builds one of their sessions ahead of the adoption or its shared-pool flag. ~keep
     #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg_attr(
+        feature = "sceptre-ocr-ort",
+        expect(clippy::needless_borrow, reason = "the sceptre environment is already a reference")
+    )]
     if !adopt_environment_with(
         &environment,
         xberg_paddle_ocr::adopt_ort_environment,
@@ -405,6 +409,10 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
         tracing::warn!("PaddleOCR already holds its own ONNX Runtime environment");
     }
     #[cfg(feature = "ner-onnx")]
+    #[cfg_attr(
+        feature = "sceptre-ocr-ort",
+        expect(clippy::needless_borrow, reason = "the sceptre environment is already a reference")
+    )]
     if !adopt_environment_with(
         &environment,
         xberg_gliner::adopt_ort_environment,

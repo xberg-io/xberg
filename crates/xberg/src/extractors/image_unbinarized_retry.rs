@@ -188,7 +188,7 @@ impl BoxBounds {
         self.intersection_area(other) / self.area().min(other.area()).max(1.0)
     }
 
-    fn to_u32_geometry(&self) -> OcrBoundingGeometry {
+    fn to_u32_geometry(self) -> OcrBoundingGeometry {
         let left = self.left.max(0.0).round() as u32;
         let top = self.top.max(0.0).round() as u32;
         let right = self.right.max(self.left + 1.0).round() as u32;
