@@ -100,13 +100,50 @@ fn layout_request_keeps_the_original_rgb_render_budget_refusal() {
     assert_original_budget_error(SCAN, &config);
 }
 
-/// With layout detection compiled in, the layout pass renders the page first: it records the same
-/// refused render as a layout warning and hands OCR a blank page, so no typed error reaches the
-/// caller. The direct retry must still not recover the page of a layout request.
+/// A layout-only pass (no OCR consuming its rasters) whose render is refused by the image budget even
+/// at the lowest DPI retries without the over-budget image, records that the raster is degraded, and
+/// lets the page proceed instead of failing it. The budget is unchanged. With OCR on, the raster is
+/// OCR input, so the refusal is kept (`layout_with_ocr_keeps_the_render_budget_refusal`).
 #[test]
 #[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
-fn layout_detection_records_the_rgb_render_budget_refusal_without_a_direct_retry() {
+fn layout_detection_renders_without_the_over_budget_image_and_warns() {
     let mut config = config();
+    config.disable_ocr = true;
+    config.use_layout_for_markdown = true;
+    // The RGB and RGBA rasters alone need about 64 MB, so no render DPI fits this budget.
+    config.security_limits.as_mut().unwrap().max_content_size = 40 * 1024 * 1024;
+    config.output_format = xberg::OutputFormat::Markdown;
+    config.layout = Some(Default::default());
+    let document = run(SCAN, &config).expect("the layout pass degrades the render instead of failing the page");
+    let messages: Vec<&str> = document
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert!(
+        messages.iter().any(|message| message.contains("degraded render")
+            && message.contains("page 1 omitted 1 image(s) exceeding the image budget")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("could not be prepared for layout analysis")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|message| message.contains(RECOVERED)),
+        "{messages:?}"
+    );
+}
+
+/// OCR reads the layout raster, so a render without the page image is never handed to it: the
+/// refusal is recorded and the page keeps the direct embedded-image recovery.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn layout_with_ocr_keeps_the_render_budget_refusal() {
+    let mut config = config();
+    config.output_format = xberg::OutputFormat::Markdown;
     config.layout = Some(Default::default());
     let document = run(SCAN, &config).expect("the layout pass records the refused render as a warning");
     let messages: Vec<&str> = document
@@ -123,7 +160,7 @@ fn layout_detection_records_the_rgb_render_budget_refusal_without_a_direct_retry
         "{messages:?}"
     );
     assert!(
-        !messages.iter().any(|message| message.contains(RECOVERED)),
+        !messages.iter().any(|message| message.contains("degraded render")),
         "{messages:?}"
     );
 }

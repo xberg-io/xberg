@@ -512,6 +512,35 @@ pub fn render_rgb8_page_with_budget_evidence(
     Ok((raster, dpi, type0_ink_loss))
 }
 
+/// Internal Core bridge: [`render_rgb8_page_with_dpi_budget`] that leaves a page JPEG whose
+/// working set would exceed the budget unpainted instead of refusing the page, and returns how many
+/// images it left out. The budget is the caller's own and every other refusal still fails the page.
+#[doc(hidden)]
+pub fn render_rgb8_page_omitting_over_budget_images(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    minimum_dpi: u32,
+    max_working_bytes: usize,
+) -> Result<(Rgb8Raster, u32, u32)> {
+    let budget = page_renderer::PngRenderBudget {
+        max_working_bytes,
+        minimum_dpi,
+    };
+    let _recovery_scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw());
+    renderer.omit_over_budget_images = true;
+    let (image, dpi) = renderer
+        .render_page_with_budget(page_num, doc, Some(budget))
+        .inspect_err(|error| crate::error::trace_failure("render_page", error))?;
+    let raster = Rgb8Raster {
+        width: image.width,
+        height: image.height,
+        data: page_renderer::straight_rgb8_in_place(image.data),
+    };
+    Ok((raster, dpi, renderer.omitted_images()))
+}
+
 /// Internal Core bridge returning whether a Type0 glyph lost ink during this render.
 #[doc(hidden)]
 pub fn render_png_page_with_ink_evidence(

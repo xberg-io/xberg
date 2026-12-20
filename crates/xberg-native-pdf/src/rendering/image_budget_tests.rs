@@ -158,6 +158,31 @@ fn jpeg_budget_charges_actual_rgb_rgba_canvas_and_encoded_capacity() {
 }
 
 #[test]
+fn omitting_budget_leaves_an_over_budget_image_unpainted_and_nothing_else() {
+    let oversized = source::document(&source::jpeg(LARGE), LARGE, false);
+    let mut omitting = renderer();
+    omitting.omit_over_budget_images = true;
+    omitting
+        .render_page_with_budget(0, &oversized, tight_budget())
+        .expect("the over-budget image is left out instead of refusing the page");
+    assert_eq!(omitting.omitted_images(), 1);
+    assert!(!omitting.reported_source_budget_exceeded);
+    assert_refused(&mut renderer(), &oversized);
+
+    let mut unqualified = image_budget::ImageBudget::omitting_over_budget(LIMIT);
+    let cmyk = crate::extractors::images::PdfImage::new(
+        32,
+        32,
+        crate::extractors::images::ColorSpace::DeviceCMYK,
+        8,
+        crate::extractors::images::ImageData::Jpeg(source::jpeg(32)),
+    );
+    assert!(unqualified.admit_jpeg(&cmyk, 0).is_err());
+    assert!(!unqualified.omit_refused(), "an unqualified image still fails the page");
+    assert!(unqualified.error().is_some());
+}
+
+#[test]
 fn an_unqualified_cmyk_dictionary_does_not_guess_the_encoded_jpeg_channels() {
     use crate::extractors::images::{ColorSpace, ImageData, PdfImage};
     let image = PdfImage::new(32, 32, ColorSpace::DeviceCMYK, 8, ImageData::Jpeg(source::jpeg(32)));

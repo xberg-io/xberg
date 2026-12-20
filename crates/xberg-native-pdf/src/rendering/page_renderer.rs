@@ -275,6 +275,8 @@ pub struct PageRenderer {
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
+    /// Leave a page JPEG that exceeds the source image budget unpainted rather than refusing the page.
+    pub(super) omit_over_budget_images: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
     text_rasterizer: TextRasterizer,
@@ -677,6 +679,13 @@ impl PageRenderer {
         std::borrow::Cow::Owned(invisible)
     }
 
+    /// Page images the last render left unpainted for exceeding the source image budget.
+    pub(super) fn omitted_images(&self) -> u32 {
+        self.source_image_budget
+            .as_ref()
+            .map_or(0, image_budget::ImageBudget::omitted)
+    }
+
     pub(super) fn type0_ink_loss(&self) -> bool {
         self.text_rasterizer.type0_ink_loss()
     }
@@ -749,7 +758,13 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
-        self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
+        self.source_image_budget = png_budget.map(|budget| {
+            if self.omit_over_budget_images {
+                image_budget::ImageBudget::omitting_over_budget(budget.max_working_bytes)
+            } else {
+                image_budget::ImageBudget::new(budget.max_working_bytes)
+            }
+        });
         self.fonts.clear();
         self.ext_g_state_fonts.clear();
         self.color_spaces.clear();

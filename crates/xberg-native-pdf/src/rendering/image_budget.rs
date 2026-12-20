@@ -24,6 +24,9 @@ impl Failure {
 pub(super) struct ImageBudget {
     limit: usize,
     failure: Option<Failure>,
+    /// Leave a page-level JPEG whose admission exceeds `limit` unpainted instead of refusing the page.
+    omit_over_budget: bool,
+    omitted: u32,
 }
 
 /// How an admitted JPEG is decoded.
@@ -124,7 +127,37 @@ impl Placement {
 
 impl ImageBudget {
     pub(super) fn new(limit: usize) -> Self {
-        Self { limit, failure: None }
+        Self {
+            limit,
+            failure: None,
+            omit_over_budget: false,
+            omitted: 0,
+        }
+    }
+
+    /// A budget that leaves an image its working set would push past `limit` unpainted, counting it
+    /// in [`Self::omitted`]. The limit itself is unchanged, and every other refusal still fails the page.
+    pub(super) fn omitting_over_budget(limit: usize) -> Self {
+        Self {
+            omit_over_budget: true,
+            ..Self::new(limit)
+        }
+    }
+
+    /// Images left unpainted because they exceeded the budget.
+    pub(super) fn omitted(&self) -> u32 {
+        self.omitted
+    }
+
+    /// Whether the refusal just recorded by an admission is one to omit the image for: only a
+    /// measured excess, never an unqualified image. Clears it so the page is not refused.
+    pub(super) fn omit_refused(&mut self) -> bool {
+        if self.omit_over_budget && self.exceeded() {
+            self.failure = None;
+            self.omitted += 1;
+            return true;
+        }
+        false
     }
 
     /// [`Self::admit_jpeg_at`] for an image painted at its own pixel size, where no pre-resize runs.

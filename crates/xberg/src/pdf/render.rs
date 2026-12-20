@@ -1014,7 +1014,11 @@ pub(crate) fn render_page_with_safeguards(
 #[cfg(feature = "layout-detection")]
 pub(crate) enum LayoutRaster {
     Png(xberg_native_pdf::rendering::RenderedImage),
-    Rgb(image::RgbImage),
+    Rgb {
+        image: image::RgbImage,
+        /// Page images left unpainted because they exceeded the render budget at the lowest DPI.
+        omitted_images: u32,
+    },
 }
 
 #[cfg(feature = "layout-detection")]
@@ -1040,17 +1044,38 @@ pub(crate) fn render_pdf_layout_page(
     let minimum_dpi = POINT_DPI.min(options.dpi);
     // RGB8 straight from the canvas: the PNG this used to encode was decoded right back to RGB8,
     // and the bridge reproduces those exact pixels under the same render budget. ~keep
-    let (raster, dpi) = render_page_capturing_glyph_drops(page_index, || {
-        guard_render_panic(page_index, || {
-            xberg_native_pdf::rendering::render_rgb8_page_with_dpi_budget(
-                doc,
-                page_index,
-                options.dpi,
-                minimum_dpi,
-                max_working_bytes,
-            )
+    let render = |omit_over_budget: bool| {
+        render_page_capturing_glyph_drops(page_index, || {
+            guard_render_panic(page_index, || {
+                Ok(if omit_over_budget {
+                    xberg_native_pdf::rendering::render_rgb8_page_omitting_over_budget_images(
+                        doc,
+                        page_index,
+                        options.dpi,
+                        minimum_dpi,
+                        max_working_bytes,
+                    )
+                    .map_err(|error| (error, false))
+                } else {
+                    xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence(
+                        doc,
+                        page_index,
+                        options.dpi,
+                        minimum_dpi,
+                        max_working_bytes,
+                    )
+                    .map(|(raster, dpi, _)| (raster, dpi, 0))
+                })
+            })
         })
-    })?;
+    };
+    let (raster, dpi, omitted_images) = match render(false)? {
+        Ok(rendered) => rendered,
+        // A source image refused at the lowest DPI is left out of the layout raster, which only
+        // locates regions; the budget and every other refusal stay as they were. ~keep
+        Err((_, true)) => render(true)?.map_err(|(error, _)| error)?,
+        Err((error, false)) => return Err(error),
+    };
     if dpi < options.dpi {
         tracing::debug!(
             page = page_index + 1,
@@ -1061,7 +1086,7 @@ pub(crate) fn render_pdf_layout_page(
     }
     let (width, height) = (raster.width, raster.height);
     image::RgbImage::from_raw(width, height, raster.data)
-        .map(LayoutRaster::Rgb)
+        .map(|image| LayoutRaster::Rgb { image, omitted_images })
         .ok_or_else(|| {
             xberg_native_pdf::Error::InvalidPdf(format!(
                 "page {} layout raster does not hold {width}x{height} RGB pixels",
