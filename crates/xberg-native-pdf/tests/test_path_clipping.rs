@@ -304,7 +304,11 @@ fn a_lone_rectangle_with_no_width_or_height_is_no_clip() {
         let name = String::from_utf8_lossy(content);
         assert_eq!(paths.len(), 1, "`{name}`: {paths:?}");
         let bbox = paths[0].bbox;
-        assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (0.0, 0.0, 200.0, 100.0), "`{name}`");
+        assert_eq!(
+            (bbox.x, bbox.y, bbox.width, bbox.height),
+            (0.0, 0.0, 200.0, 100.0),
+            "`{name}`"
+        );
     }
 }
 

@@ -125,9 +125,7 @@ fn is_flat_rectangle(operations: &[PathOperation]) -> bool {
             PathOperation::LineTo(x3, y3),
             PathOperation::LineTo(x4, y4),
             PathOperation::ClosePath,
-        ] => {
-            ((x1, y1) == (x4, y4) && (x2, y2) == (x3, y3)) || ((x1, y1) == (x2, y2) && (x3, y3) == (x4, y4))
-        }
+        ] => ((x1, y1) == (x4, y4) && (x2, y2) == (x3, y3)) || ((x1, y1) == (x2, y2) && (x3, y3) == (x4, y4)),
         _ => false,
     }
 }
