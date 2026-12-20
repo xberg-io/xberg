@@ -1101,6 +1101,15 @@ impl InternalDocumentExtractor for MarkdownExtractor {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_markdown_sync).await
     }
 
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_markdown_sync).await
+    }
+
     async fn extract_path(
         &self,
         path: &std::path::Path,

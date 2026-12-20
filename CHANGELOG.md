@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking
+
+- `ExtractInput.bytes` is now `Option<bytes::Bytes>` instead of `Option<Vec<u8>>`, and `ExtractInput::from_bytes` / `from_json_with_bytes` take `impl Into<bytes::Bytes>` (`Vec<u8>`, `Bytes`, `String` and `&'static [u8]` still work; copy a borrowed non-static slice with `Bytes::copy_from_slice`). JSON stays the integer array (base64 string also accepted). Migration: build with `Bytes::from(vec)`, read with `input.bytes.as_deref()`, take a `Vec` with `Vec::from(bytes)`. Language-binding crates need an alef regeneration to map the new type. (#3809)
+- `InternalDocumentExtractor` gains a defaulted `extract_shared(Bytes, ..)` entry point, which `DocumentExtractor::extract` and the default `extract_path` now call instead of `extract_content(&[u8])`. Extractors that override only `extract_content` behave as before; migration for ones that copy the slice into a task: override `extract_shared` and move the `Bytes` handle. (#3816)
+
+### Performance
+
+- API multipart and base64 uploads, and `/detect` payloads, reach the extractor as the original `Bytes` with no `to_vec`, and the native PDF engine takes that buffer as its source instead of `Bytes::copy_from_slice`. (#3809)
+- The pptx, ppt, doc, wordperfect, excel, transcription, odt, hwp, rtf, html, markdown, code and epub extractors move the shared buffer (or the file mapping) into their blocking task instead of `to_vec()`. SQLite still copies once, into its own deserialize buffer. (#3816)
+
 ---
 
 ## Archived releases

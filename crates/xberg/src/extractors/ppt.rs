@@ -70,17 +70,19 @@ fn leading_lines_matching(body: &str, title: &str) -> usize {
 
 /// Run the blocking PPT/OLE extraction, offloading to `spawn_blocking` under batch mode
 /// (tokio-runtime feature) so it does not block the async runtime; otherwise runs inline.
+#[cfg_attr(not(feature = "tokio-runtime"), allow(unused_variables))]
 async fn run_ppt_extraction(
     content: &[u8],
     config: &ExtractionConfig,
     include_master_slides: bool,
     extract_images: bool,
     embedded: Option<EmbeddedObjectLimits>,
+    owned: Option<bytes::Bytes>,
 ) -> Result<crate::extraction::ppt::PptExtractionResult> {
     #[cfg(feature = "tokio-runtime")]
     if crate::core::batch_mode::is_batch_mode() {
         check_cancelled(config.cancel_token.as_ref())?;
-        let content_owned = content.to_vec();
+        let content_owned = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
         let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
             let _guard = span.entered();
@@ -434,7 +436,28 @@ impl InternalDocumentExtractor for PptExtractor {
         let extract_images = config.needs_image_data();
 
         let embedded = embedded_limits(config);
-        let result = run_ppt_extraction(content, config, include_master_slides, extract_images, embedded).await?;
+        let result = run_ppt_extraction(content, config, include_master_slides, extract_images, embedded, None).await?;
+        Self::finish_document(result, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
+        let extract_images = config.needs_image_data();
+        let embedded = embedded_limits(config);
+        let result = run_ppt_extraction(
+            &content,
+            config,
+            include_master_slides,
+            extract_images,
+            embedded,
+            Some(content.clone()),
+        )
+        .await?;
         Self::finish_document(result, mime_type, config).await
     }
 
@@ -583,7 +606,7 @@ mod tests {
             cancel_token: Some(token),
             ..Default::default()
         };
-        let read = run_ppt_extraction(b"not an OLE document", &config, false, false, None);
+        let read = run_ppt_extraction(b"not an OLE document", &config, false, false, None, None);
         #[cfg(feature = "tokio-runtime")]
         let result = crate::core::batch_mode::with_batch_mode(read).await;
         #[cfg(not(feature = "tokio-runtime"))]

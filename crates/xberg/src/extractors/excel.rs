@@ -440,9 +440,9 @@ pub(crate) async fn run_excel_read<T: Send + 'static>(
     .await
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl InternalDocumentExtractor for ExcelExtractor {
+impl ExcelExtractor {
+    /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
+    /// already has one, which a blocking task takes by handle instead of a copy.
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, content, config),
         fields(
@@ -450,9 +450,11 @@ impl InternalDocumentExtractor for ExcelExtractor {
             content.size_bytes = content.len(),
         )
     ))]
-    async fn extract_content(
+    #[cfg_attr(not(feature = "tokio-runtime"), allow(unused_variables))]
+    async fn extract_with_owner(
         &self,
         content: &[u8],
+        owned: Option<bytes::Bytes>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -491,7 +493,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
         let ((workbook, read_warnings), table_headers) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
-                let content = content.to_vec();
+                let content = owned.unwrap_or_else(|| bytes::Bytes::copy_from_slice(content));
                 run_excel_read(&runtime, cancel, move || read(&content)).await?
             } else {
                 read(content)?
@@ -523,6 +525,29 @@ impl InternalDocumentExtractor for ExcelExtractor {
         }
 
         Ok(doc)
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+impl InternalDocumentExtractor for ExcelExtractor {
+    async fn extract_content(
+        &self,
+        content: &[u8],
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_with_owner(content, None, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        self.extract_with_owner(&content, Some(content.clone()), mime_type, config)
+            .await
     }
 
     #[cfg_attr(feature = "otel", tracing::instrument(

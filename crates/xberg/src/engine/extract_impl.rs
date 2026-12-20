@@ -1650,18 +1650,10 @@ async fn extract_bytes_input_with_layout_pages(
     let (bytes, mime_type) = resolve_owned_bytes_mime(bytes, mime_type, filename.clone(), config).await?;
     let mut cfg = config.clone();
     cfg.source_name.clone_from(&filename);
-    let mut result = match pages {
-        Some(pages) => {
-            Box::pin(crate::core::extractor::extract_bytes_with_layout_pages(
-                &bytes,
-                &mime_type,
-                &cfg,
-                Some(pages),
-            ))
-            .await?
-        }
-        None => Box::pin(crate::core::extractor::extract_bytes(&bytes, &mime_type, &cfg)).await?,
-    };
+    let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
+        &bytes, &mime_type, &cfg, pages,
+    ))
+    .await?;
     annotate_source(
         &mut result,
         "bytes",
@@ -1982,7 +1974,10 @@ async fn extract_downloaded_document(
         token.pdf_page_limit = None;
     }
     cfg.source_name = document.filename.as_deref().map(str::to_string);
-    let mut result = extract_bytes(&content, &mime_type, &cfg).await?;
+    let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
+        &content, &mime_type, &cfg, None,
+    ))
+    .await?;
     annotate_source(&mut result, "url_document", &document.url, &document.url, index);
     result
         .metadata

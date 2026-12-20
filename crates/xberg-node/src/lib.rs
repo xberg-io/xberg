@@ -3604,7 +3604,7 @@ pub fn extract_input_from_bytes(
     mime_type: String,
     filename: Option<String>,
 ) -> JsExtractInput {
-    xberg::ExtractInput::from_bytes(bytes, mime_type, filename).into()
+    xberg::ExtractInput::from_bytes(Vec::<u8>::from(bytes), mime_type, filename).into()
 }
 /// Reconstruct an extraction input from metadata and out-of-band bytes for native bindings.
 ///
@@ -3617,7 +3617,7 @@ pub fn extract_input_from_json_with_bytes(
     bytes: napi::bindgen_prelude::Buffer,
     metadata_json: String,
 ) -> napi::Result<JsExtractInput> {
-    xberg::ExtractInput::from_json_with_bytes(bytes, metadata_json)
+    xberg::ExtractInput::from_json_with_bytes(Vec::<u8>::from(bytes), metadata_json)
         .map(|val| val.into())
         .map_err(alef_napi_err)
 }
@@ -28616,7 +28616,7 @@ impl TryFrom<JsExtractInput> for xberg::ExtractInput {
             if let Some(__v) = val.kind {
                 __result.kind = __v.into();
             }
-            __result.bytes = val.bytes.map(Into::into);
+            __result.bytes = val.bytes.map(|v| Vec::<u8>::from(v).into());
             __result.uri = val.uri;
             __result.mime_type = val.mime_type;
             __result.filename = val.filename;
@@ -28634,7 +28634,7 @@ impl From<xberg::ExtractInput> for JsExtractInput {
     fn from(val: xberg::ExtractInput) -> Self {
         Self {
             kind: Some(val.kind.into()),
-            bytes: val.bytes.map(Into::into),
+            bytes: val.bytes.map(|v| Vec::<u8>::from(v).into()),
             uri: val.uri.map(|v| v.to_string()),
             mime_type: val.mime_type.map(|v| v.to_string()),
             filename: val.filename.map(|v| v.to_string()),

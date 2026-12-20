@@ -1159,6 +1159,7 @@ fn get_extraction_cache() -> Option<&'static crate::cache::GenericCache> {
 
 pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_pages(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -1172,16 +1173,20 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     let (extractor, is_builtin) = super::helpers::get_extractor_with_layout_pages(mime_type, pages)?;
 
+    let run_extractor = || async {
+        match shared {
+            Some(shared) => extractor.extract_shared(shared.clone(), mime_type, config).await,
+            None => extractor.extract_content(content, mime_type, config).await,
+        }
+    };
     let extraction = async {
         #[cfg(feature = "otel")]
         {
             let stage_span = crate::telemetry::spans::extraction_stage_span(extractor.name(), extractor.priority());
-            Box::pin(extractor.extract_content(content, mime_type, config))
-                .instrument(stage_span)
-                .await
+            Box::pin(run_extractor()).instrument(stage_span).await
         }
         #[cfg(not(feature = "otel"))]
-        Box::pin(extractor.extract_content(content, mime_type, config)).await
+        Box::pin(run_extractor()).await
     };
     #[cfg(all(
         feature = "pdf",

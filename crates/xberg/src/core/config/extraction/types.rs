@@ -237,7 +237,7 @@ pub enum ExtractInputKind {
 }
 
 /// Deserialize optional input bytes from the 1.x integer-array shape or a base64 string.
-fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<Vec<u8>>, D::Error>
+fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<bytes::Bytes>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -254,12 +254,24 @@ where
     let value = Option::<BytesWire>::deserialize(deserializer)?;
     value
         .map(|wire| match wire {
-            BytesWire::Array(bytes) => Ok(bytes),
+            BytesWire::Array(bytes) => Ok(bytes::Bytes::from(bytes)),
             BytesWire::Base64(encoded) => base64::engine::general_purpose::STANDARD
                 .decode(encoded.as_bytes())
+                .map(bytes::Bytes::from)
                 .map_err(|error| D::Error::custom(format!("invalid base64 bytes: {error}"))),
         })
         .transpose()
+}
+
+/// Serialize input bytes as the 1.x integer array, whatever the data format.
+fn serialize_optional_bytes<S>(value: &Option<bytes::Bytes>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match value {
+        Some(bytes) => serializer.collect_seq(bytes.iter()),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// Unified extraction input for all public extraction entry points.
@@ -276,9 +288,11 @@ pub struct ExtractInput {
     #[serde(
         default,
         deserialize_with = "deserialize_optional_bytes",
+        serialize_with = "serialize_optional_bytes",
         skip_serializing_if = "Option::is_none"
     )]
-    pub bytes: Option<Vec<u8>>,
+    #[cfg_attr(feature = "api", schema(value_type = Option<Vec<u8>>))]
+    pub bytes: Option<bytes::Bytes>,
     /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
@@ -315,7 +329,7 @@ impl Default for ExtractInput {
 
 impl ExtractInput {
     /// Build a bytes input with a MIME type and optional filename hint.
-    pub fn from_bytes(bytes: impl Into<Vec<u8>>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
+    pub fn from_bytes(bytes: impl Into<bytes::Bytes>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
         Self {
             kind: ExtractInputKind::Bytes,
             bytes: Some(bytes.into()),
@@ -330,7 +344,7 @@ impl ExtractInput {
     /// # Errors
     ///
     /// Returns an error if the metadata is invalid or includes an inline byte payload.
-    pub fn from_json_with_bytes(bytes: impl Into<Vec<u8>>, metadata_json: String) -> crate::Result<Self> {
+    pub fn from_json_with_bytes(bytes: impl Into<bytes::Bytes>, metadata_json: String) -> crate::Result<Self> {
         #[derive(Deserialize)]
         struct Metadata {
             #[serde(default = "bytes_kind")]
