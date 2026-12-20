@@ -1,6 +1,8 @@
 //! Render an `InternalDocument` to HTML5 via comrak.
 
+use std::cell::Cell;
 use std::fmt::{self, Write};
+use std::rc::Rc;
 
 use comrak::Arena;
 use comrak::html::{ChildRendering, Context, format_document_with_formatter, format_node_default};
@@ -20,27 +22,143 @@ pub(crate) fn render_html(doc: &InternalDocument) -> String {
 }
 
 pub(crate) fn render_html_checked(doc: &InternalDocument, plain: Option<&str>) -> (String, bool) {
+    let (output, verified, _) = render_html_inner(doc, plain, None);
+    (output, verified)
+}
+
+/// Render HTML once and split it into per-page byte ranges for page-tagged documents.
+pub(crate) fn render_html_paged(
+    doc: &InternalDocument,
+    page_of_element: &[Option<u32>],
+) -> (String, Option<super::paged::PageSegments>) {
+    let (output, _, pages) = render_html_inner(doc, None, Some(page_of_element));
+    (output, pages)
+}
+
+fn render_html_inner(
+    doc: &InternalDocument,
+    plain: Option<&str>,
+    page_of_element: Option<&[Option<u32>]>,
+) -> (String, bool, Option<super::paged::PageSegments>) {
     let arena = Arena::new();
     let root = build_html_comrak_ast(doc, &arena);
     #[cfg(debug_assertions)]
     root.validate().expect("comrak HTML AST should be valid");
 
+    let record_pages = page_of_element.is_some()
+        && !super::comrak_bridge::had_merged_paragraphs()
+        && !doc
+            .elements
+            .iter()
+            .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock));
     let mut options = comrak_options();
     options.render.r#unsafe = true;
     options.render.github_pre_lang = true;
     options.render.full_info_string = true;
 
-    let mut output = String::new();
-    format_document_with_formatter(root, &options, &mut output, &Plugins::default(), format_html_node, ())
+    let mut marked = String::new();
+    let mut segments = None;
+    if record_pages {
+        let len = Rc::new(Cell::new(0usize));
+        let recorder = HtmlPageRecorder {
+            len: Rc::clone(&len),
+            starts: vec![None; doc.elements.len()],
+        };
+        let mut writer = CountingWriter {
+            out: String::new(),
+            len,
+        };
+        let recorder = format_document_with_formatter(
+            root,
+            &options,
+            &mut writer,
+            &Plugins::default(),
+            format_html_node_recording,
+            recorder,
+        )
         .expect("comrak HTML formatting should not fail");
+        let body_end = writer.out.len();
+        marked = writer.out;
+        let starts = recorder.starts;
+        if let Some(page_of_element) = page_of_element {
+            let mut entries: Vec<(usize, Option<u32>)> = starts
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, start)| start.map(|start| (start, page_of_element.get(index).copied().flatten())))
+                .collect();
+            entries.sort_by_key(|&(start, _)| start);
+            let mut runs: Vec<(usize, Option<u32>)> = Vec::new();
+            for (start, page) in entries {
+                if let Some(last) = runs.last_mut()
+                    && last.1 == page
+                {
+                    continue;
+                }
+                runs.push((start, page));
+            }
+            let mut ranges: std::collections::BTreeMap<u32, Vec<(usize, usize)>> = std::collections::BTreeMap::new();
+            for (position, &(start, page)) in runs.iter().enumerate() {
+                let end = runs.get(position + 1).map_or(body_end, |&(next, _)| next);
+                if let Some(page) = page
+                    && end > start
+                {
+                    ranges.entry(page).or_default().push((start, end));
+                }
+            }
+            if !ranges.is_empty() {
+                segments = Some(super::paged::PageSegments { ranges });
+            }
+        }
+    } else {
+        format_document_with_formatter(root, &options, &mut marked, &Plugins::default(), format_html_node, ())
+            .expect("comrak HTML formatting should not fail");
+    }
 
     if let Some(annotations) = doc.annotations.as_deref() {
-        output.push_str(&render_annotations_html(annotations));
+        marked.push_str(&render_annotations_html(annotations));
     }
+    let output = marked;
 
     let verified =
         plain.is_some_and(|plain| doc.annotations.as_ref().is_none_or(Vec::is_empty) && html_body_matches(root, plain));
-    (output, verified)
+    (output, verified, segments)
+}
+
+struct CountingWriter {
+    out: String,
+    len: Rc<Cell<usize>>,
+}
+
+impl Write for CountingWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.out.push_str(s);
+        self.len.set(self.out.len());
+        Ok(())
+    }
+}
+
+struct HtmlPageRecorder {
+    len: Rc<Cell<usize>>,
+    starts: Vec<Option<usize>>,
+}
+
+fn format_html_node_recording<'a>(
+    context: &mut Context<'_, '_, HtmlPageRecorder>,
+    node: &'a AstNode<'a>,
+    entering: bool,
+) -> Result<ChildRendering, fmt::Error> {
+    if entering {
+        let line = node.data().sourcepos.start.line;
+        if line > 0 {
+            let index = line - 1;
+            if let Some(slot) = context.user.starts.get_mut(index)
+                && slot.is_none()
+            {
+                *slot = Some(context.user.len.get());
+            }
+        }
+    }
+    format_html_node(context, node, entering)
 }
 
 fn html_body_matches<'a>(root: &'a AstNode<'a>, plain: &str) -> bool {
@@ -129,8 +247,8 @@ impl<'a> HtmlBody<'a> {
     }
 }
 
-fn format_html_node<'a>(
-    context: &mut Context<'_, '_, ()>,
+fn format_html_node<'a, T>(
+    context: &mut Context<'_, '_, T>,
     node: &'a AstNode<'a>,
     entering: bool,
 ) -> Result<ChildRendering, fmt::Error> {
