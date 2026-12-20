@@ -1287,10 +1287,11 @@ fn a_page_clip_hides_the_fills_of_a_form_it_paints_over_and_a_form_clip_stays_in
 
 #[test]
 fn bounded_page_local_paths_still_stop_at_a_page_clip() {
-    let clipped = page_with_forms("0 0 10 10 re W n", &[]);
-    let plain_page = page_with_forms("0 0 10 10 re n", &[]);
+    // The clipped page holds a path that the read would report if it passed the clip.
+    let clipped = page_with_forms("0 0 10 10 re W n 0 0 5 5 re f", &[]);
+    let unclipped = page_with_forms("0 0 10 10 re n 0 0 5 5 re f", &[]);
     assert_eq!(page_local_path_count(&clipped), 0);
-    assert_eq!(page_local_path_count(&plain_page), 1);
+    assert_eq!(page_local_path_count(&unclipped), 2);
 }
 
 #[test]
