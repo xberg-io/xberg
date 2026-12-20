@@ -261,6 +261,7 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::config::OcrMode;
 
     fn page_with_content(content: &str) -> PdfDocument {
         page_with_media_box("0 0 612 792", content)
@@ -784,11 +785,11 @@ mod tests {
     fn the_search_stops_at_each_refusal_of_the_automatic_route() {
         assert!(with_block(|_| {}));
         assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
-        assert!(!with_block(|config| config.force_ocr = true));
-        assert!(!with_block(|config| config.force_ocr_pages = Some(vec![1])));
-        assert!(!with_block(|config| config.disable_ocr = true));
+        assert!(!with_block(|config| config.ocr_mode = OcrMode::Force));
+        assert!(!with_block(|config| config.ocr_mode = OcrMode::ForcePages { pages: vec![1] }));
+        assert!(!with_block(|config| config.ocr_mode = OcrMode::Disabled));
         assert!(!with_block(
-            |config| config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.5 }
+            |config| config.ocr_mode = OcrMode::ScannedPages { min_confidence: 0.5 }
         ));
     }
 
