@@ -274,7 +274,7 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert manager.options.ocr_preset == "easyocr"
         assert manager.options.ocr_lang == ["ch_sim", "en"]
 
-    def test_batch_pinned_easyocr_keeps_its_default_languages_for_unmapped_chinese_tags(self) -> None:
+    def test_batch_pinned_easyocr_keeps_default_languages_for_unmapped_language_tags(self) -> None:
         """An unmapped language leaves EasyOCR's default list alone, matching the single-file path."""
         wrapper = _load_wrapper()
         events: list[str] = []
