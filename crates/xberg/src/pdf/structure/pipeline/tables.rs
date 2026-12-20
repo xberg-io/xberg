@@ -955,6 +955,45 @@ impl TableCoverage {
         }
     }
 
+    /// Record the printed script ranges of `cells` as cell words: a sub/superscript is its own
+    /// page segment on the preserved layer, and a segment is carried only when the grid holds its
+    /// text. Without this, a cell's `IT` or `2` script survives as stray prose below the table.
+    pub(super) fn add_cell_script_words(&mut self, table: &crate::types::Table) {
+        for record in &table.cell_annotations {
+            let Some(cell) = table
+                .cells
+                .get(record.row as usize)
+                .and_then(|row| row.get(record.col as usize))
+            else {
+                continue;
+            };
+            let Some(text) = cell.get(record.annotation.start as usize..record.annotation.end as usize) else {
+                continue;
+            };
+            let row_index = record.row as usize;
+            for word in text.split_whitespace() {
+                let word = table_coverage_word(word);
+                if word.is_empty() {
+                    continue;
+                }
+                self.words.insert(word.clone());
+                *self.word_counts.entry(word.clone()).or_default() += 1;
+                if let Some(row_words) = self.row_words.get_mut(row_index) {
+                    row_words.insert(word.clone());
+                }
+                let rows = self.word_rows.entry(word.clone()).or_default();
+                if rows.last() != Some(&record.row) {
+                    rows.push(record.row);
+                }
+                let glyphs = normalize_for_table_coverage(&word);
+                let glyph_rows = self.glyph_rows.entry(glyphs).or_default();
+                if glyph_rows.last() != Some(&record.row) {
+                    glyph_rows.push(record.row);
+                }
+            }
+        }
+    }
+
     /// Whether the smallest block of cells that holds every glyph run of a formula also holds
     /// runs the formula lacks: the formula rebuilt from part of what the grid prints. Gutenberg
     /// 38769 p. 458's Ex. 34 integral lost its integral sign (`Z`) and 33283 p. 265's lines their
@@ -1311,10 +1350,12 @@ pub(super) fn table_coverage(table: &crate::types::Table) -> Option<TableCoverag
     // markdown keeps suppression working for those instead of silently
     // disabling it, which would emit their contents twice. ~keep
     Some(if table.cells.iter().any(|row| !row.is_empty()) {
-        TableCoverage::from_rows(
+        let mut coverage = TableCoverage::from_rows(
             bbox,
             table.cells.iter().map(|row| row.iter().map(String::as_str).collect()),
-        )
+        );
+        coverage.add_cell_script_words(table);
+        coverage
     } else {
         let markdown = crate::table_to_markdown(table);
         TableCoverage::from_rows(

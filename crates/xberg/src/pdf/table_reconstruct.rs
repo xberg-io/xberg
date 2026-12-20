@@ -35,6 +35,9 @@ const MAX_MERGED_HEADER_ROWS: usize = 2;
 /// Most label rows a record table's header may hold: the Federal Register sets `CMIT ID`,
 /// `Measure steward`, `Measure name`, ... over three or four lines.
 const MAX_RECORD_TABLE_HEADER_ROWS: usize = 4;
+/// Most rows of a multi-line column-header block whose labels stack over several columns, as on a
+/// rotated table page (`Site number` / `Latitude (decimal degrees)` span several lines).
+const MAX_LABEL_HEADER_ROWS: usize = 5;
 const REPEATED_DATA_ROW_COUNT: usize = 3;
 const ROW_SHAPE_MIN_OVERLAP_PERCENT: usize = 80;
 const DENSE_SCALAR_MIN_DATA_ROWS: usize = 20;
@@ -144,7 +147,7 @@ fn split_segment_to_words_lifted(
     }
 
     let text = &seg.text;
-    let total_bytes = text.len() as f32;
+    let total_bytes = crate::rendering::table_scripts::script_free_byte_len(text) as f32;
     if total_bytes <= 0.0 {
         return Vec::new();
     }
@@ -158,29 +161,120 @@ fn split_segment_to_words_lifted(
     let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
     let seg_height = seg.height.round().max(0.0) as u32;
 
-    let mut words = Vec::new();
     let mut search_start = 0;
-    for word in text.split_whitespace() {
-        let byte_offset = text[search_start..].find(word).map(|pos| search_start + pos);
-        let Some(offset) = byte_offset else {
-            continue;
-        };
-        search_start = offset + word.len();
+    let spans: Vec<(&str, usize)> = text
+        .split_whitespace()
+        .filter_map(|word| {
+            let offset = text[search_start..].find(word).map(|pos| search_start + pos)?;
+            search_start = offset + word.len();
+            Some((word, offset))
+        })
+        .collect();
+    if let Some(fields) = fixed_width_fortran_fields(&seg.text, seg.is_monospace) {
+        let (advance, cross) = seg.upright_origin();
+        let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
+        let seg_height = seg.height.round().max(0.0) as u32;
+        return fields
+            .into_iter()
+            .map(|(start, end, text)| {
+                let frac_start = start as f32 / total_bytes;
+                let frac_width = (end - start) as f32 / total_bytes;
+                HocrWord {
+                    text,
+                    left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+                    top: top_image,
+                    width: (frac_width * seg.width).round().max(1.0) as u32,
+                    height: seg_height,
+                    confidence: 95.0,
+                }
+            })
+            .collect();
+    }
 
-        let frac_start = offset as f32 / total_bytes;
-        let frac_width = word.len() as f32 / total_bytes;
-
+    let mut words = Vec::with_capacity(spans.len());
+    for (index, &(word, offset)) in spans.iter().enumerate() {
+        let visible_offset = crate::rendering::table_scripts::script_free_byte_len(&text[..offset]);
+        let visible_width = crate::rendering::table_scripts::script_free_byte_len(word);
+        let frac_start = visible_offset as f32 / total_bytes;
+        let frac_width = visible_width as f32 / total_bytes;
+        let left = (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32;
+        let mut width = (frac_width * seg.width).round().max(1.0) as u32;
+        // A turned run's words are placed proportionally by byte count, where the whitespace
+        // between them takes an average glyph's width. That overstates the real space so a
+        // multi-word cell in a turned table can split into columns. Give each word but the
+        // last half the following whitespace run, which stays inside its own segment.
+        if !seg.is_unrotated()
+            && let Some(&(_, next_offset)) = spans.get(index + 1)
+        {
+            let gap = next_offset.saturating_sub(offset + word.len()) as f32;
+            width += (gap * 0.5 * seg.width / total_bytes).round().max(0.0) as u32;
+        }
         words.push(HocrWord {
             text: word.to_string(),
-            left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+            left,
             top: top_image,
-            width: (frac_width * seg.width).round().max(1.0) as u32,
+            width,
             height: seg_height,
             confidence: 95.0,
         });
     }
 
     words
+}
+
+/// Split a monospaced fixed-width Fortran record into its 16-character fields, returning each
+/// non-blank field's `(byte_start, byte_end, trimmed_text)`.
+fn fixed_width_fortran_fields(text: &str, monospace: bool) -> Option<Vec<(usize, usize, String)>> {
+    const FIELD_WIDTH: usize = 16;
+    if !monospace || text.len() < FIELD_WIDTH || !text.is_ascii() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut non_empty = 0usize;
+    let mut offset = 0usize;
+    for chunk in text.as_bytes().chunks(FIELD_WIDTH) {
+        let start = offset;
+        let end = offset + chunk.len();
+        offset = end;
+        let field = std::str::from_utf8(chunk).ok()?.trim();
+        if field.is_empty() {
+            continue;
+        }
+        if !looks_like_fortran_number(field) {
+            return None;
+        }
+        non_empty += 1;
+        fields.push((start, end, field.to_string()));
+    }
+    (non_empty >= 2).then_some(fields)
+}
+
+/// Whether `text` reads as one Fortran numeric literal (`-3.759114030D+04`, `1.0`, `.5E-2`).
+pub(crate) fn looks_like_fortran_number(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = usize::from(matches!(bytes[0], b'+' | b'-'));
+    let mut digits = 0usize;
+    while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+        digits += usize::from(bytes[index].is_ascii_digit());
+        index += 1;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'D' | b'd' | b'E' | b'e') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let exponent_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == exponent_start {
+            return false;
+        }
+    }
+    digits > 0 && index == bytes.len()
 }
 
 /// Per-rotation lift computed once for a page's segments (GH#1358).
@@ -480,7 +574,7 @@ pub(crate) fn post_process_table(
     allow_single_column: bool,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
-    post_process_table_inner(table, min_columns, layout_guided, None, false)
+    post_process_table_inner(table, min_columns, layout_guided, None, false).map(|(cells, _)| cells)
 }
 
 /// Like [`post_process_table`], but also keeps `column_positions` — the column
@@ -503,6 +597,18 @@ pub(crate) fn post_process_table_with_columns(
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_columns`], also reporting whether the grid opened with a detected
+/// header row rather than a promoted data row.
+pub(crate) fn post_process_table_with_columns_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false)
 }
 
@@ -521,6 +627,17 @@ pub(crate) fn post_process_table_with_definition_grid(
     allow_single_column: bool,
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_definition_grid`], also reporting whether a header row was detected.
+pub(crate) fn post_process_table_with_definition_grid_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true)
 }
@@ -601,7 +718,7 @@ fn post_process_table_inner(
     layout_guided: bool,
     mut column_positions: Option<&mut Vec<u32>>,
     definition_grid: bool,
-) -> Option<Vec<Vec<String>>> {
+) -> Option<(Vec<Vec<String>>, bool)> {
     table.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
     if table.is_empty() {
         tracing::debug!(
@@ -732,11 +849,17 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
+    let has_header = !header_rows.is_empty();
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
+        let labelled_stack = header_rows.len() <= MAX_LABEL_HEADER_ROWS
+            && header_rows.iter().all(|row| row_reads_as_labels(row))
+            && header_rows_span_columns(&header_rows, col_count) >= 2;
         let max_header_rows = if record_key.is_some() && header_rows.iter().all(|row| row_reads_as_labels(row)) {
             MAX_RECORD_TABLE_HEADER_ROWS
+        } else if labelled_stack {
+            MAX_LABEL_HEADER_ROWS
         } else {
             MAX_MERGED_HEADER_ROWS
         };
@@ -1431,7 +1554,7 @@ fn post_process_table_inner(
         "post_process_table_inner: accepted table"
     );
 
-    Some(processed)
+    Some((processed, has_header))
 }
 
 fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
@@ -1463,9 +1586,11 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
 
+    let col_count = table.first().map_or(0, Vec::len);
+    let required_digit_cells = DEFAULT_MIN_DATA_ROW_DIGIT_CELLS.min(col_count.max(1));
     let first_numeric_row = table
         .iter()
-        .position(|row| digit_cell_count(row) >= DEFAULT_MIN_DATA_ROW_DIGIT_CELLS)
+        .position(|row| digit_cell_count(row) >= required_digit_cells)
         .unwrap_or(0);
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
@@ -3096,7 +3221,13 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
         .iter()
         .take_while(|row| {
             let populated = row.iter().filter(|cell| !cell.trim().is_empty()).count();
-            populated >= 2 && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
+            let outside_key_label = populated == 1
+                && row.iter().enumerate().any(|(index, cell)| {
+                    index != column && !cell.trim().is_empty() && cell.split_whitespace().count() <= 2
+                })
+                && row_reads_as_labels(row);
+            (populated >= 2 || outside_key_label)
+                && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
         })
         .count()
 }
@@ -3104,6 +3235,17 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
 /// Whether a row holds only labels: at least one cell, each carrying letters except at most one
 /// bare superscript (`33`). A header may name a year (`for 2028`); a record row opens with an
 /// identifier, which the record-key detection already reads as data.
+/// How many distinct columns the label rows populate. A title block whose rows fill one column is
+/// not a stacked column header; a block that sets labels over at least two columns is.
+fn header_rows_span_columns(rows: &[Vec<String>], column_count: usize) -> usize {
+    (0..column_count)
+        .filter(|&column| {
+            rows.iter()
+                .any(|row| row.get(column).is_some_and(|cell| !cell.trim().is_empty()))
+        })
+        .count()
+}
+
 fn row_reads_as_labels(row: &[String]) -> bool {
     let mut labels = 0;
     let mut bare = 0;
@@ -3722,6 +3864,18 @@ fn merge_header_only_column(
 
     if !trimmed.is_empty() {
         if col > 0 {
+            let immediate = col - 1;
+            let immediate_has_data = table[1..]
+                .iter()
+                .any(|row| row.get(immediate).is_some_and(|cell| !cell.trim().is_empty()));
+            if table[0][immediate].trim().is_empty() && immediate_has_data {
+                table[0][immediate] = trimmed.to_string();
+                for row in table.iter_mut() {
+                    row.remove(col);
+                }
+                drop_column_position(column_positions, col);
+                return;
+            }
             let mut target = col - 1;
             while target > 0 && table[0][target].trim().is_empty() {
                 target -= 1;
@@ -8466,5 +8620,63 @@ mod tests {
             2,
             "the label rows above the first record"
         );
+    }
+}
+
+#[cfg(all(test, feature = "pdf"))]
+mod fixed_width_fortran_tests {
+    use super::*;
+
+    fn segment(text: &str, monospace: bool) -> SegmentData {
+        SegmentData {
+            text: text.to_string(),
+            x: 100.0,
+            y: 700.0,
+            width: 400.0,
+            height: 8.0,
+            font_size: 8.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: monospace,
+            baseline_y: 700.0,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            inferred_space_offsets: Vec::new(),
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+        }
+    }
+
+    #[test]
+    fn packed_sixteen_character_fortran_fields_split_at_their_boundaries() {
+        let line = "-3.759114030D+04 5.089002230D+02 1.128086896D+00 3.988660910D-03-2.150790303D-07";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        let texts: Vec<&str> = fields.iter().map(|(_, _, text)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "-3.759114030D+04",
+                "5.089002230D+02",
+                "1.128086896D+00",
+                "3.988660910D-03",
+                "-2.150790303D-07",
+            ]
+        );
+        let words = split_segment_to_words_lifted(&segment(line, true), 792.0, 0.0, 0.0);
+        assert_eq!(words.len(), 5);
+        assert!(words.iter().all(|word| word.width == 80));
+        assert_eq!(words[0].left, 100);
+        assert_eq!(words[4].left, 420);
+    }
+
+    #[test]
+    fn blank_fixed_field_stays_blank_and_prose_is_not_split_as_fields() {
+        let line = "-2.176790819D-09 1.020805902D-12                 2.644431827D+04 1.650021856D+01";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields[2].2, "2.644431827D+04");
+        assert!(fixed_width_fortran_fields("ALH   Gurvich,1996a pt1 p139 pt2 p106.", true).is_none());
+        assert!(fixed_width_fortran_fields(line, false).is_none());
     }
 }
