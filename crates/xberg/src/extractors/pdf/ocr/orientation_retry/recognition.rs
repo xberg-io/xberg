@@ -83,8 +83,17 @@ pub(super) fn primary_supported(result: &ExtractedDocument) -> bool {
 
 /// A primary read with nothing a replacement text-only read could drop.
 pub(super) fn plain_primary(result: &ExtractedDocument) -> bool {
+    result.tables.is_empty() && plain_primary_but_for_tables(result, false)
+}
+
+/// A primary that is plain except that it may hold tables: the garbage a page turned 180 degrees
+/// formed. Only a page the recognition read proves is turned upside down may replace it. ~keep
+pub(super) fn tabled_primary(result: &ExtractedDocument) -> bool {
+    plain_primary_but_for_tables(result, true)
+}
+
+fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool) -> bool {
     !result.content.trim().is_empty()
-        && result.tables.is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
         && result.djot_content.is_none()
@@ -96,13 +105,16 @@ pub(super) fn plain_primary(result: &ExtractedDocument) -> bool {
         && result
             .ocr_internal_document
             .as_ref()
-            .is_none_or(plain_internal_document)
-        && result.internal_document.as_ref().is_none_or(plain_internal_document)
+            .is_none_or(|document| plain_internal_document(document, tables_allowed))
+        && result
+            .internal_document
+            .as_ref()
+            .is_none_or(|document| plain_internal_document(document, tables_allowed))
 }
 
-fn plain_internal_document(document: &InternalDocument) -> bool {
+fn plain_internal_document(document: &InternalDocument, tables_allowed: bool) -> bool {
     document.images.is_empty()
-        && document.tables.is_empty()
+        && (tables_allowed || document.tables.is_empty())
         && document.diagrams.is_empty()
         && document.relationships.is_empty()
         && document.uris.is_empty()
@@ -471,7 +483,7 @@ fn half_turned_text(
     confidence: ConfidenceSemantics,
     row_threshold: f64,
 ) -> Option<String> {
-    if !plain_primary(original)
+    if !tabled_primary(original)
         || !candidate.formulas.is_empty()
         || candidate.document.is_some()
         || candidate.elements.as_ref().is_some_and(|elements| !elements.is_empty())
@@ -1130,7 +1142,8 @@ mod tests {
         }
         let mut rich = original.clone();
         rich.tables = candidate.tables.clone();
-        assert_eq!(half_turned(rich.clone(), candidate).content, rich.content);
+        let replaced = half_turned(rich.clone(), candidate.clone());
+        assert_eq!(replaced.content, candidate.content);
     }
 
     #[test]

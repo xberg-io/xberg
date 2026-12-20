@@ -488,3 +488,67 @@ async fn a_prose_page_turned_but_not_down_never_reads_the_half_turn() {
     assert_eq!(rasters.len(), 1, "only the recognition read ran");
     assert_eq!(result.content, primary.content);
 }
+
+/// The first read of an upside-down table page: its garbled words formed a table of their own.
+fn garbage_table_primary() -> ExtractedDocument {
+    let mut primary = inverted_primary();
+    primary.tables = vec![crate::types::Table {
+        cells: vec![vec!["zzq".into(), "xkv".into()], vec!["qzx".into(), "vkz".into()]],
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 20.0,
+            y0: 40.0,
+            x1: 180.0,
+            y1: 160.0,
+        }),
+        ..Default::default()
+    }];
+    primary
+}
+
+#[tokio::test]
+async fn a_page_proven_down_whose_first_read_formed_a_garbage_table_is_replaced_by_its_upright_table() {
+    let result = retry(
+        garbage_table_primary(),
+        vec![turned_read(TABLE_TEXT), table_candidate()],
+    )
+    .await;
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(
+        result.tables[0].cells[0],
+        vec!["Cash 100".to_owned(), "31,290".to_owned()]
+    );
+    assert_eq!(result.content, TABLE_TEXT);
+}
+
+#[tokio::test]
+async fn a_page_proven_down_whose_first_read_formed_a_garbage_table_is_replaced_by_its_upright_prose() {
+    let result = retry(garbage_table_primary(), vec![turned_read(&prose_text()), prose()]).await;
+    assert!(result.tables.is_empty());
+    assert_eq!(result.content, prose_text());
+}
+
+#[tokio::test]
+async fn a_garbage_table_page_whose_upright_table_is_inexact_keeps_its_first_read() {
+    let mut broken = table_candidate();
+    broken.tables[0].cells[0][1] = "31,299".into();
+    let primary = garbage_table_primary();
+    let result = retry(primary.clone(), vec![turned_read(TABLE_TEXT), broken]).await;
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(result.tables[0].cells, primary.tables[0].cells);
+    assert_eq!(result.content, primary.content);
+}
+
+#[tokio::test]
+async fn a_table_page_turned_but_not_down_never_reads_the_half_turn() {
+    let mut sideways = turned_read(TABLE_TEXT);
+    sideways
+        .metadata
+        .additional
+        .remove(OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY);
+    let primary = garbage_table_primary();
+    let (result, rasters, _) =
+        run_recognition_retry_with(primary.clone(), vec![sideways, table_candidate()], None).await;
+    assert_eq!(rasters.len(), 1, "only the recognition read ran");
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(result.tables[0].cells, primary.tables[0].cells);
+}

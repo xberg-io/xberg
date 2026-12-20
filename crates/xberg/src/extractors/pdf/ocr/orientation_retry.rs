@@ -358,7 +358,8 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         let config = configs.1;
         let confidence = backend.capabilities().confidence_semantics;
-        if !recognition::plain_primary(&original)
+        let tables_allowed = !recovery.prose_only() && recognition::tabled_primary(&original);
+        if !(tables_allowed || recognition::plain_primary(&original))
             || !recognition::within_certificate_limits(&original)
             || !self.noise(&original, confidence).low_confidence
         {
@@ -366,7 +367,7 @@ impl OrientationRetry {
         }
         let probe = lookup_osd_directory(config.clone());
         let Some(directory) = self.prepare_recognition(cancel, probe).await? else {
-            if recovery.prose_only() {
+            if recovery.prose_only() || !recognition::plain_primary(&original) {
                 return Ok(original);
             }
             // Without a cached OSD model the omitted policy takes the classifier route that
