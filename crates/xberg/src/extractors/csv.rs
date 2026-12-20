@@ -567,7 +567,7 @@ fn decode_csv_bytes(content: &[u8]) -> Cow<'_, str> {
     {
         let mut decoded = crate::utils::safe_decode(content, None);
         if decoded.starts_with('\u{FEFF}') {
-            decoded.remove(0);
+            decoded.drain(..'\u{FEFF}'.len_utf8());
         }
         Cow::Owned(decoded)
     }

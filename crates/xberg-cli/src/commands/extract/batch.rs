@@ -459,6 +459,53 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[derive(Default)]
+    struct CountingWriter {
+        bytes: Vec<u8>,
+        writes: usize,
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Blank the wall-clock numbers (`total_ms`, `extraction_duration_ms`, the `per_file_ms`
+    /// entries) so the rest of the pretty-printed text can be compared byte for byte.
+    fn normalise_timings(text: &str) -> String {
+        let mut in_per_file = false;
+        let mut out = String::new();
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let indent = &line[..line.len() - trimmed.len()];
+            let comma = if trimmed.ends_with(',') { "," } else { "" };
+            if trimmed.starts_with("\"per_file_ms\": [") {
+                in_per_file = true;
+                out.push_str(line);
+            } else if in_per_file && trimmed.starts_with(']') {
+                in_per_file = false;
+                out.push_str(line);
+            } else if in_per_file {
+                out.push_str(&format!("{indent}0{comma}"));
+            } else if trimmed.starts_with("\"total_ms\": ") {
+                out.push_str(&format!("{indent}\"total_ms\": 0{comma}"));
+            } else if trimmed.starts_with("\"extraction_duration_ms\": ") {
+                out.push_str(&format!("{indent}\"extraction_duration_ms\": 0{comma}"));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     #[test]
     fn streamed_json_envelope_is_byte_identical_to_the_buffered_envelope() {
         let dir = tempdir().unwrap();
@@ -479,30 +526,38 @@ mod tests {
             per_file_ms,
             errors: output.errors,
         };
-        let mut expected: serde_json::Value = serde_json::to_value(&envelope).unwrap();
+        let mut expected = serde_json::to_vec_pretty(&envelope).unwrap();
+        expected.push(b'\n');
 
-        let mut streamed = Vec::new();
+        let mut sink = CountingWriter::default();
         let outcome = super::super::stream::write_json_envelope(
-            &mut streamed,
+            &mut sink,
             &uris,
             build_batch_inputs(&uris, None).unwrap(),
             &config,
             None,
         );
         assert!(outcome.is_err(), "the missing input must still fail the command");
-        let text = String::from_utf8(streamed).unwrap();
+        // Serialised through a BufWriter: far fewer writes than one per token.
+        assert!(
+            sink.writes <= sink.bytes.len() / 8192 + 2,
+            "{} writes for {} bytes",
+            sink.writes,
+            sink.bytes.len()
+        );
+        let text = String::from_utf8(sink.bytes).unwrap();
         assert!(text.ends_with("}\n"));
-        let mut actual: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            expected.iter().filter(|&&b| b == b'\n').count() > 20,
+            "fixture must span many lines"
+        );
 
-        // Wall-clock fields differ run to run; everything else must match exactly.
-        for value in [&mut expected, &mut actual] {
-            value["total_ms"] = 0.into();
-            for result in value["results"].as_array_mut().unwrap() {
-                result["metadata"]["extraction_duration_ms"] = 0.into();
-            }
-            value["per_file_ms"] = serde_json::Value::Null;
-        }
-        assert_eq!(actual, expected);
+        // Wall-clock fields differ run to run; everything else must match byte for byte.
+        assert_eq!(
+            normalise_timings(&text),
+            normalise_timings(&String::from_utf8(expected).unwrap())
+        );
+        let actual: serde_json::Value = serde_json::from_str(&text).unwrap();
         let keys: Vec<_> = actual.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(keys, ["results", "total_ms", "per_file_ms", "errors"]);
         let order: Vec<_> = text

@@ -228,11 +228,14 @@ pub(super) fn stream_text(
 
 /// Releases streamed items in input order: an item is held only until every lower-indexed
 /// input has been delivered, so memory is bounded by the out-of-order window, not the batch.
+/// An item that covers several inputs (a combined window) is keyed by its lowest index and, once
+/// released, advances the cursor past its highest, so it never stalls the items after it.
 /// Items that name no input below `input_count` (discovered URLs, empty outputs) are held to the end.
 struct InputOrder {
     input_count: usize,
     next: usize,
-    held: std::collections::BTreeMap<usize, ExtractionResult>,
+    /// Keyed by the lowest input index; the value carries the exclusive end of the covered range.
+    held: std::collections::BTreeMap<usize, (usize, ExtractionResult)>,
     unkeyed: Vec<ExtractionResult>,
 }
 
@@ -246,37 +249,43 @@ impl InputOrder {
         }
     }
 
-    fn key(&self, item: &ExtractionResult) -> Option<usize> {
-        item.results
-            .iter()
-            .filter_map(|result| {
-                let index = result.metadata.additional.get("source_index")?.as_u64()?;
-                usize::try_from(index).ok()
-            })
-            .chain(item.errors.iter().map(|error| error.index))
-            .min()
-            .filter(|index| *index < self.input_count)
+    /// The half-open range of inputs the item covers, `None` when it names none below `input_count`.
+    fn key(&self, item: &ExtractionResult) -> Option<(usize, usize)> {
+        let indices = || {
+            item.results
+                .iter()
+                .filter_map(|result| {
+                    let index = result.metadata.additional.get("source_index")?.as_u64()?;
+                    usize::try_from(index).ok()
+                })
+                .chain(item.errors.iter().map(|error| error.index))
+                .filter(|index| *index < self.input_count)
+        };
+        Some((indices().min()?, indices().max()? + 1))
     }
 
     /// Accept one finished item and return the items now releasable, in input order.
     fn push(&mut self, item: ExtractionResult) -> Vec<ExtractionResult> {
         match self.key(&item) {
-            Some(index) if index >= self.next && !self.held.contains_key(&index) => {
-                self.held.insert(index, item);
+            Some((start, end)) if start >= self.next && !self.held.contains_key(&start) => {
+                self.held.insert(start, (end, item));
             }
             _ => self.unkeyed.push(item),
         }
         let mut ready = Vec::new();
-        while let Some(item) = self.held.remove(&self.next) {
+        while let Some((end, item)) = self.held.remove(&self.next) {
             ready.push(item);
-            self.next += 1;
+            self.next = end;
         }
         ready
     }
 
     /// Everything still held once the batch ended, in input order.
     fn finish(mut self) -> Vec<ExtractionResult> {
-        let mut rest: Vec<_> = std::mem::take(&mut self.held).into_values().collect();
+        let mut rest: Vec<_> = std::mem::take(&mut self.held)
+            .into_values()
+            .map(|(_, item)| item)
+            .collect();
         rest.append(&mut self.unkeyed);
         rest
     }
@@ -319,8 +328,13 @@ pub(super) fn write_json_envelope<W: Write>(
         failure,
         ..
     } = live.state.into_inner();
-    // A failure inside the stream outranks the serializer error it provoked.
+    // A failure inside the stream outranks the serializer error it provoked. The envelope was
+    // still closed with a synthetic entry in `errors`, so stdout stays valid JSON; only an I/O
+    // error on stdout itself can leave a truncated envelope.
     if let Some(failure) = failure {
+        if written.is_ok() {
+            let _ = writeln!(out).and_then(|()| out.flush());
+        }
         return Err(failure);
     }
     written.context("Failed to serialize batch extraction results to JSON")?;
@@ -425,24 +439,34 @@ impl Serialize for LiveResults<'_, '_> {
 
 impl Serialize for LiveEnvelope<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::{Error, SerializeStruct};
+        use serde::ser::SerializeStruct;
         let mut envelope = serializer.serialize_struct("BatchEnvelope", 4)?;
         envelope.serialize_field("results", &LiveResults(self))?;
         let mut state = self.state.borrow_mut();
-        if state.failure.is_some() {
-            return Err(S::Error::custom("batch extraction failed"));
-        }
         envelope.serialize_field("total_ms", &(self.total_t0.elapsed().as_secs_f64() * 1000.0))?;
         let per_file_ms = match state.timings.take().map(TimingRecorder::finish) {
+            _ if state.failure.is_some() => Vec::new(),
             Some(Ok(timings)) => timings,
             Some(Err(error)) => {
                 state.failure = Some(error);
-                return Err(S::Error::custom("batch extraction failed"));
+                Vec::new()
             }
             None => Vec::new(),
         };
         envelope.serialize_field("per_file_ms", &per_file_ms)?;
-        if state.errors.is_empty() {
+        // The batch died mid-stream: close the envelope with an entry naming why, so consumers
+        // still receive parseable JSON, and let the caller return the real error.
+        if let Some(failure) = state.failure.as_ref() {
+            let mut errors = state.errors.clone();
+            errors.push(ExtractionErrorItem {
+                index: self.uris.len(),
+                code: 0,
+                error_type: "batch_failed".into(),
+                source: "batch".into(),
+                message: format!("{failure:#}"),
+            });
+            envelope.serialize_field("errors", &errors)?;
+        } else if state.errors.is_empty() {
             envelope.skip_field("errors")?;
         } else {
             envelope.serialize_field("errors", &state.errors)?;
@@ -555,6 +579,32 @@ mod tests {
     }
 
     #[test]
+    fn input_order_advances_past_an_item_covering_many_inputs() {
+        let item = |indices: &[usize]| ExtractionResult {
+            results: indices
+                .iter()
+                .map(|index| {
+                    let mut document = ExtractedDocument::default();
+                    document
+                        .metadata
+                        .additional
+                        .insert("source_index".into(), (*index).into());
+                    document
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut order = InputOrder::new(40);
+        // Two windows of 16 arrive back to back; each must release immediately, not wait for
+        // the inputs its range already covers.
+        assert_eq!(order.push(item(&(0..16).collect::<Vec<_>>())).len(), 1);
+        assert_eq!(order.push(item(&(16..32).collect::<Vec<_>>())).len(), 1);
+        assert!(order.held.is_empty() && order.unkeyed.is_empty());
+        assert_eq!(order.push(item(&(32..40).collect::<Vec<_>>())).len(), 1);
+        assert!(order.finish().is_empty());
+    }
+
+    #[test]
     fn a_writer_error_stops_the_stream_and_surfaces() {
         let dir = tempdir().unwrap();
         let (_, inputs) = text_inputs(dir.path(), BATCH);
@@ -609,5 +659,39 @@ mod tests {
         let error = stream_json(&uris, inputs, &ExtractionConfig::default(), Some(out.path())).unwrap_err();
 
         assert!(error.to_string().contains("name collision"), "{error}");
+    }
+
+    #[test]
+    fn a_mid_stream_failure_still_leaves_valid_json_on_stdout() {
+        let dir = tempdir().unwrap();
+        let out = tempdir().unwrap();
+        let (mut uris, mut inputs) = text_inputs(dir.path(), BATCH);
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let clash = sub.join("doc00.txt");
+        std::fs::write(&clash, "clash").unwrap();
+        uris[BATCH - 1] = clash.display().to_string();
+        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None).unwrap().remove(0);
+
+        let mut written = Vec::new();
+        let error = write_json_envelope(
+            &mut written,
+            &uris,
+            inputs,
+            &ExtractionConfig::default(),
+            Some(out.path()),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("name collision"), "{error}");
+        let envelope: serde_json::Value = serde_json::from_slice(&written).expect("stdout must stay valid JSON");
+        let errors = envelope["errors"].as_array().unwrap();
+        assert_eq!(errors.last().unwrap()["error_type"], "batch_failed");
+        assert!(
+            errors.last().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("name collision")
+        );
     }
 }
