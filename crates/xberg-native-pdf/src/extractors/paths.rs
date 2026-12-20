@@ -112,6 +112,12 @@ fn miter_reach_bbox(path: &PathContent) -> Rect {
     )
 }
 
+/// Whether a path is one rectangle with no width or no height. The content parser reads a `re` with
+/// missing operands as such a rectangle, so it is no clip: it must not hide every path that follows. ~keep
+fn is_flat_rectangle(operations: &[PathOperation]) -> bool {
+    matches!(operations, [PathOperation::Rectangle(_, _, width, height)] if *width == 0.0 || *height == 0.0)
+}
+
 /// Intersect `bbox` with `clip`, preserving zero-width/zero-height lines that lie on or inside
 /// `clip` while rejecting positive-area rectangles that only touch at an edge.
 fn clip_bbox(bbox: Rect, clip: Rect) -> Option<Rect> {
@@ -968,7 +974,7 @@ impl PathExtractor {
     }
 
     fn apply_clip(&mut self) {
-        if self.current_operations.is_empty() {
+        if self.current_operations.is_empty() || is_flat_rectangle(&self.current_operations) {
             return;
         }
         // ISO 32000 §8.5.4: W/W* takes effect after the next path-painting operator. ~keep

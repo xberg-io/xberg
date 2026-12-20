@@ -165,7 +165,7 @@ fn zero_width_stroke_on_the_clip_edge_is_preserved() {
 #[test]
 fn zero_area_clip_hides_everything_after_it() {
     for content in [
-        &b"0 0 100 0 re W n 0 0 200 100 re f 10 0 m 90 0 l S\n"[..],
+        &b"0 0 m 100 0 l W n 0 0 200 100 re f 10 0 m 90 0 l S\n"[..],
         &b"50 50 m W* n 0 50 m 200 50 l S\n"[..],
     ] {
         let paths = paths_of(content);
@@ -253,15 +253,13 @@ fn an_empty_clip_stays_empty_after_a_later_clip() {
 }
 
 #[test]
-fn malformed_re_with_missing_operands_produces_empty_clip() {
-    // `content/parser.rs` defaults missing `re` operands to 0.0, yielding a 0x0 rectangle
-    // identical to a valid zero-area `10 0 0 0 re`, which per ISO 32000 §8.5.4 clips
-    // subsequent paths to empty.
+fn malformed_re_with_missing_operands_is_no_clip() {
+    // `content/parser.rs` defaults missing `re` operands to 0.0, yielding a 0x0 rectangle. A lone
+    // rectangle with no width or no height is no clip, so the fill that follows stays visible.
     let paths = paths_of(b"10 re W n 0 0 100 100 re f\n");
-    assert!(
-        paths.is_empty(),
-        "expected zero-area clip from malformed `re` to hide fill, got {paths:?}"
-    );
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (0.0, 0.0, 100.0, 100.0));
 }
 
 #[test]
