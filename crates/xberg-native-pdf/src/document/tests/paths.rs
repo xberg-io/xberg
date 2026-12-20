@@ -1464,6 +1464,13 @@ fn a_followed_read_refuses_a_form_whose_indirect_resources_do_not_load() {
 }
 
 #[test]
+fn the_full_read_hides_every_fill_behind_a_zero_height_rectangle_clip() {
+    let doc = page_with_forms("0 0 100 0 re W n 0 0 5 5 re f", &[]);
+    let fills = doc.extract_paths(0).unwrap().iter().filter(|p| p.has_fill()).count();
+    assert_eq!(fills, 0, "a clip of no area leaves no fill visible on the full read");
+}
+
+#[test]
 fn the_full_read_cuts_the_box_of_a_clipped_path_to_the_clip() {
     let doc = page_with_forms("0 0 100 2 re W* n 0 0 100 40 re f", &[]);
     let boxes: Vec<_> = doc

@@ -68,9 +68,9 @@ pub(super) fn candidates(
             let stroked = !outlined && stroke_rows(doc, index, allowance).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
             // A page of one picture of prose under a thin text layer, whether that layer is a running header,
             // a footer or a hidden sidecar, keeps its prose only if OCR reads the picture. The raster proof
-            // judges the picture and refuses it when text that paints lies on its ink. An outlined page
-            // qualifies without the picture, so it does not spend the pixel budget that the raster proof
-            // shares between the pages. ~keep
+            // judges the picture and refuses it when text that paints lies on its ink. An outlined or
+            // stroked-lettering page qualifies without the picture, so it does not spend the pixel budget
+            // that the raster proof shares between the pages. ~keep
             // A layer that paints nothing is judged first by the hidden-layer probe; the band rule reads
             // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
             let scan = !outlined && !stroked && raster.has_prose_picture(doc, index);
@@ -1264,7 +1264,9 @@ mod tests {
         assert!(with_block(|_| {}));
         assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
         assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Force));
-        assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }));
+        assert!(!with_block(
+            |config| config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
+        ));
         assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Disabled));
         assert!(!with_block(
             |config| config.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.5 }
