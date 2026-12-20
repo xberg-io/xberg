@@ -1970,8 +1970,8 @@ mod tests {
             } else {
                 "SCHEMATIC\nSTART STOP"
             };
-            // A low-resolution read also reports a word per token, with the engine's confidence:
-            // the strokes of a diagram come back as letters it is unsure of.
+            // A low-resolution read that is asked for elements also reports a word per token, with
+            // the engine's confidence: the strokes of a diagram come back as letters it is unsure of.
             let word = |text: &str, recognition: f64| crate::types::OcrElement {
                 text: text.to_string(),
                 level: crate::types::OcrElementLevel::Word,
@@ -1981,7 +1981,11 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let ocr_elements = low.then(|| {
+            let asked_for_words = config
+                .element_config
+                .as_ref()
+                .is_some_and(|elements| elements.include_elements);
+            let ocr_elements = (low && asked_for_words).then(|| {
                 vec![
                     word("START", 0.9),
                     word("STOP", 0.9),
