@@ -1718,6 +1718,7 @@ async fn run_ocr_with_layout_pages(
                                 gate_decisions,
                                 raster_dpis,
                                 rendered_pages,
+                                ..
                             },
                         acceleration_override,
                         warning,
@@ -4065,6 +4066,7 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
+            markdown_degraded_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
         let blocking_content = content.to_shared();
@@ -4182,6 +4184,7 @@ impl PdfExtractor {
                 detections: &mut markdown_layout_detections,
                 acceleration_override: &mut markdown_layout_acceleration_override,
                 rendered_pages: &mut markdown_rendered_pages,
+                degraded_pages: &markdown_degraded_pages,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only_layout_inputs,
             },
@@ -4205,6 +4208,7 @@ impl PdfExtractor {
                     detections: &mut markdown_layout_detections,
                     acceleration_override: &mut markdown_layout_acceleration_override,
                     rendered_pages: &mut markdown_rendered_pages,
+                    degraded_pages: &markdown_degraded_pages,
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },

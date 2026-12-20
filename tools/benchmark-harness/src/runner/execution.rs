@@ -231,6 +231,21 @@ async fn run_warmup_iterations(context: &ExtractionContext<'_>) -> Result<bool> 
             break;
         }
         if context.adapter.timing_regime() == crate::types::TimingRegime::WarmInProcess && !result.success {
+            // Only the subject under test must warm up cleanly. A competitor that cannot handle the
+            // input (empty content, a framework error) is left to the measured iterations and the
+            // success-rate gate, matching the non-fatal cold-start warmup in `run.rs`. ~keep
+            if !context.adapter.name().starts_with("xberg") {
+                eprintln!(
+                    "  Warning: same-process warmup failed for best-effort framework '{}': {} \
+                     — continuing to measured iterations",
+                    context.adapter.name(),
+                    result
+                        .error_message
+                        .as_deref()
+                        .unwrap_or("framework returned success=false")
+                );
+                continue;
+            }
             return Err(Error::Benchmark(format!(
                 "same-process warmup for '{}' failed: {}",
                 context.adapter.name(),

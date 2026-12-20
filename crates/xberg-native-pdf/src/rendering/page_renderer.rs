@@ -276,6 +276,8 @@ pub struct PageRenderer {
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
+    /// Leave a page JPEG that exceeds the source image budget unpainted rather than refusing the page.
+    pub(super) omit_over_budget_images: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
     text_rasterizer: TextRasterizer,
@@ -322,6 +324,9 @@ pub struct PageRenderer {
     /// Set once a workspace refusal forces a lower-DPI retry, so the retry does not spend limit
     /// on the cache again. Cleared at every page start.
     smask_cache_refused: bool,
+    /// Soft-mask forms being rendered, outermost first. A mask's image is never omitted for the budget:
+    /// leaving it out would change what the mask paints rather than only drop a picture.
+    soft_mask_depth: usize,
     /// Per-page CMYK + spot-ink compositing sidecar. When present,
     /// every opaque CMYK paint mirrors its plate values into the
     /// CMYK lanes so the compose-first and overprint-correction
@@ -678,6 +683,13 @@ impl PageRenderer {
         std::borrow::Cow::Owned(invisible)
     }
 
+    /// Page images the last render left unpainted for exceeding the source image budget.
+    pub(super) fn omitted_images(&self) -> u32 {
+        self.source_image_budget
+            .as_ref()
+            .map_or(0, image_budget::ImageBudget::omitted)
+    }
+
     pub(super) fn type0_ink_loss(&self) -> bool {
         self.text_rasterizer.type0_ink_loss()
     }
@@ -750,7 +762,13 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
-        self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
+        self.source_image_budget = png_budget.map(|budget| {
+            if self.omit_over_budget_images {
+                image_budget::ImageBudget::omitting_over_budget(budget.max_working_bytes)
+            } else {
+                image_budget::ImageBudget::new(budget.max_working_bytes)
+            }
+        });
         self.fonts.clear();
         self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
@@ -3467,6 +3485,7 @@ impl PageRenderer {
         }
         let saved_shape = self.knockout_shape.take();
         let saved_sidecar = self.cmyk_sidecar.take();
+        self.soft_mask_depth += 1;
         let mask_result = self.render_form_xobject(
             &mut mask_pixmap,
             &form_dict,
@@ -3476,6 +3495,7 @@ impl PageRenderer {
             page_num,
             &form_resources_obj,
         );
+        self.soft_mask_depth -= 1;
         self.knockout_shape = saved_shape;
         self.cmyk_sidecar = saved_sidecar;
         mask_result?;
