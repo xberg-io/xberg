@@ -1044,14 +1044,14 @@ pub(crate) fn render_pdf_layout_page(
     let minimum_dpi = POINT_DPI.min(options.dpi);
     // RGB8 straight from the canvas: the PNG this used to encode was decoded right back to RGB8,
     // and the bridge reproduces those exact pixels under the same render budget. ~keep
-    let render = |omit_over_budget: bool| {
+    let render = |render_dpi: u32, omit_over_budget: bool| {
         render_page_capturing_glyph_drops(page_index, || {
             guard_render_panic(page_index, || {
                 Ok(if omit_over_budget {
                     xberg_native_pdf::rendering::render_rgb8_page_omitting_over_budget_images(
                         doc,
                         page_index,
-                        options.dpi,
+                        render_dpi,
                         minimum_dpi,
                         max_working_bytes,
                     )
@@ -1060,7 +1060,7 @@ pub(crate) fn render_pdf_layout_page(
                     xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence(
                         doc,
                         page_index,
-                        options.dpi,
+                        render_dpi,
                         minimum_dpi,
                         max_working_bytes,
                     )
@@ -1069,11 +1069,21 @@ pub(crate) fn render_pdf_layout_page(
             })
         })
     };
-    let (raster, dpi, omitted_images) = match render(false)? {
+    let (raster, dpi, omitted_images) = match render(options.dpi, false)? {
         Ok(rendered) => rendered,
-        // A source image refused at the lowest DPI is left out of the layout raster, which only
-        // locates regions; the budget and every other refusal stay as they were. ~keep
-        Err((_, true)) => render(true)?.map_err(|(error, _)| error)?,
+        // A source refusal does not step the DPI down, so the permitted floor is tried before any
+        // image is left out of the layout raster, which only locates regions. The budget and every
+        // other refusal stay as they were. ~keep
+        Err((_, true)) => {
+            let at_floor = (minimum_dpi < options.dpi)
+                .then(|| render(minimum_dpi, false))
+                .transpose()?;
+            match at_floor {
+                Some(Ok(rendered)) => rendered,
+                Some(Err((error, false))) => return Err(error),
+                Some(Err((_, true))) | None => render(minimum_dpi, true)?.map_err(|(error, _)| error)?,
+            }
+        }
         Err((error, false)) => return Err(error),
     };
     if dpi < options.dpi {

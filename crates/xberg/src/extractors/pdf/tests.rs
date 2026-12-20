@@ -936,6 +936,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_rasters: false,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
@@ -943,6 +944,45 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 
         assert_eq!(images.is_some(), reused);
         assert_eq!(detections.is_some(), reused);
+    }
+}
+
+/// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (degraded_rasters, reused) in [(false, true), (true, false)] {
+        let config = ExtractionConfig::default();
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                degraded_rasters,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused, "degraded_rasters={degraded_rasters}");
+        assert_eq!(detections.is_some(), reused, "degraded_rasters={degraded_rasters}");
     }
 }
 
@@ -1144,6 +1184,7 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
             detections: &mut detections,
             acceleration_override: &mut acceleration,
             rendered_pages: &mut rendered_pages,
+            degraded_rasters: false,
             native_only: &mut native_only,
         },
     );
@@ -1189,6 +1230,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
         detections: &mut detections,
         acceleration_override: &mut acceleration,
         rendered_pages: &mut rendered_pages,
+        degraded_rasters: false,
         native_only: &mut native_only,
     };
 

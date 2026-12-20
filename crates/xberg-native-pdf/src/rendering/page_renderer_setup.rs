@@ -28,6 +28,7 @@ impl PageRenderer {
             smask_depth: 0,
             smask_alpha_cache: None,
             smask_cache_refused: false,
+            soft_mask_depth: 0,
             cmyk_sidecar: None,
             force_cmyk_sidecar: false,
             k_zero_warning_emitted: false,

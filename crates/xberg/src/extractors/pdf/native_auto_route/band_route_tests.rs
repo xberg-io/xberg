@@ -138,6 +138,7 @@ macro_rules! on_route {
                 detections: &mut detections,
                 acceleration_override: &mut acceleration,
                 rendered_pages: &mut rendered,
+                degraded_rasters: false,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },

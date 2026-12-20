@@ -76,6 +76,8 @@ pub(super) struct MarkdownLayoutInputs<'a> {
     pub(super) detections: &'a mut Option<Vec<crate::layout::DetectionResult>>,
     pub(super) acceleration_override: &'a mut Option<crate::core::config::acceleration::AccelerationConfig>,
     pub(super) rendered_pages: &'a mut Vec<bool>,
+    /// A page raster omitted an image that exceeded the image budget, so OCR must render its own.
+    pub(super) degraded_rasters: bool,
     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
     pub(super) native_only: &'a mut Option<NativeOnlyLayoutInputs>,
 }
@@ -486,6 +488,7 @@ pub(super) fn withhold_unreusable_layout(
     // The markdown rasters ignore the `images` block (#4300); OCR renders at the DPI it asks for. ~keep
     if config.images.is_some()
         || rasters_pruned
+        || layout.degraded_rasters
         || !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations)
     {
         // The held rasters keep the provider that their layout run ended on; OCR reuses neither. ~keep

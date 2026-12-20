@@ -235,6 +235,7 @@ impl PageRenderer {
             // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
             self.knockout_resources.release_plane();
         }
+        let omit_allowed = self.soft_mask_depth == 0;
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
@@ -255,7 +256,7 @@ impl PageRenderer {
                     })
             };
             if let Err(error) = admission {
-                if budget.omit_refused() {
+                if omit_allowed && budget.omit_refused() {
                     return Ok(());
                 }
                 return Err(error);

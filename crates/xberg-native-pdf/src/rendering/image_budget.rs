@@ -24,6 +24,8 @@ impl Failure {
 pub(super) struct ImageBudget {
     limit: usize,
     failure: Option<Failure>,
+    /// The latest admission's refusal, and whether it is the one retained in `failure`.
+    current: Option<(Failure, bool)>,
     /// Leave a page-level JPEG whose admission exceeds `limit` unpainted instead of refusing the page.
     omit_over_budget: bool,
     omitted: u32,
@@ -130,6 +132,7 @@ impl ImageBudget {
         Self {
             limit,
             failure: None,
+            current: None,
             omit_over_budget: false,
             omitted: 0,
         }
@@ -149,15 +152,22 @@ impl ImageBudget {
         self.omitted
     }
 
-    /// Whether the refusal just recorded by an admission is one to omit the image for: only a
-    /// measured excess, never an unqualified image. Clears it so the page is not refused.
+    /// Whether the latest admission's refusal is one to omit its image for: only a measured excess,
+    /// never an unqualified image. Withdraws that refusal when it is the one retained, so the page is
+    /// not refused; a refusal retained from an earlier image or mask stays.
     pub(super) fn omit_refused(&mut self) -> bool {
-        if self.omit_over_budget && self.exceeded() {
-            self.failure = None;
-            self.omitted += 1;
-            return true;
+        let current = self.current.take();
+        if !self.omit_over_budget {
+            return false;
         }
-        false
+        let Some((Failure::Exceeded { .. }, retained)) = current else {
+            return false;
+        };
+        if retained {
+            self.failure = None;
+        }
+        self.omitted += 1;
+        true
     }
 
     /// [`Self::admit_jpeg_at`] for an image painted at its own pixel size, where no pre-resize runs.
@@ -368,6 +378,7 @@ impl ImageBudget {
     }
 
     fn admit_required(&mut self, required: std::result::Result<u64, String>) -> Result<()> {
+        self.current = None;
         let failure = match required {
             Ok(required) if self.fits(required) => return Ok(()),
             Ok(required) => Failure::Exceeded {
@@ -376,8 +387,11 @@ impl ImageBudget {
             },
             Err(reason) => Failure::Unqualified(reason),
         };
+        let retained = self.failure.is_none();
         self.failure.get_or_insert_with(|| failure.clone());
-        Err(failure.error())
+        let error = failure.error();
+        self.current = Some((failure, retained));
+        Err(error)
     }
 
     pub(super) fn exceeded(&self) -> bool {

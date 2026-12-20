@@ -323,6 +323,9 @@ pub struct PageRenderer {
     /// Set once a workspace refusal forces a lower-DPI retry, so the retry does not spend limit
     /// on the cache again. Cleared at every page start.
     smask_cache_refused: bool,
+    /// Soft-mask forms being rendered, outermost first. A mask's image is never omitted for the budget:
+    /// leaving it out would change what the mask paints rather than only drop a picture.
+    soft_mask_depth: usize,
     /// Per-page CMYK + spot-ink compositing sidecar. When present,
     /// every opaque CMYK paint mirrors its plate values into the
     /// CMYK lanes so the compose-first and overprint-correction
@@ -3471,6 +3474,7 @@ impl PageRenderer {
         }
         let saved_shape = self.knockout_shape.take();
         let saved_sidecar = self.cmyk_sidecar.take();
+        self.soft_mask_depth += 1;
         let mask_result = self.render_form_xobject(
             &mut mask_pixmap,
             &form_dict,
@@ -3480,6 +3484,7 @@ impl PageRenderer {
             page_num,
             &form_resources_obj,
         );
+        self.soft_mask_depth -= 1;
         self.knockout_shape = saved_shape;
         self.cmyk_sidecar = saved_sidecar;
         mask_result?;

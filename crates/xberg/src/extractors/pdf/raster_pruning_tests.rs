@@ -177,6 +177,7 @@ async fn ocr_input_sizes(
             detections: &mut detections,
             acceleration_override: &mut acceleration_override,
             rendered_pages: &mut rendered_pages,
+            degraded_rasters: false,
             #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
             native_only: &mut native_only,
         },
@@ -209,6 +210,7 @@ async fn ocr_input_sizes(
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_rasters: false,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },

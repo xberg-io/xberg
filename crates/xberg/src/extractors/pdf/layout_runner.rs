@@ -101,6 +101,9 @@ pub(super) struct LayoutRunOutput {
     pub gate_decisions: Option<Vec<PageGateDecision>>,
     pub raster_dpis: crate::pdf::render::OcrRasterDpis,
     pub rendered_pages: Vec<bool>,
+    /// A page raster was rendered without an image that exceeded the image budget: layout may read
+    /// it, but OCR must not take it as its input.
+    pub degraded_rasters: bool,
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -492,6 +495,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
         gate_decisions: None,
         raster_dpis: Default::default(),
         rendered_pages,
+        degraded_rasters: false,
     }
 }
 
@@ -525,6 +529,7 @@ fn test_selected_page_layout(
         gate_decisions: Some(explicit_page_decisions(selection, 1)),
         raster_dpis: Default::default(),
         rendered_pages: vec![true],
+        degraded_rasters: false,
     };
     (
         LayoutAttempt {
@@ -1611,6 +1616,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions: None,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
+                degraded_rasters: false,
             },
             None,
         ));
@@ -1632,6 +1638,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
                 gate_decisions,
                 raster_dpis: Default::default(),
                 rendered_pages: Vec::new(),
+                degraded_rasters: false,
             },
             None,
         ));
@@ -1675,6 +1682,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         rendered_pages,
         ..
     } = chunked?;
+    let degraded_rasters = !degraded_renders.is_empty();
 
     let render_warning = combine_layout_warnings(
         (!render_failures.is_empty()).then(|| page_render_failure_warning(&render_failures)),
@@ -1687,6 +1695,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
             gate_decisions,
             raster_dpis,
             rendered_pages,
+            degraded_rasters,
         },
         render_warning,
     ))
@@ -1709,7 +1718,8 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
 /// (#353); always present (possibly empty) rather than folded into the sixth
 /// value so each cause stays a distinct, individually-deduped
 /// `ProcessingWarning` when the caller merges it via `push_warning_deduped`.
-/// The ninth value records which page rasters rendered successfully.
+/// The ninth value records which page rasters rendered successfully; the tenth, whether any of them
+/// omitted an image that exceeded the image budget.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 type LayoutForMarkdownOptional = (
     Option<Vec<std::sync::Arc<image::RgbImage>>>,
@@ -1721,6 +1731,7 @@ type LayoutForMarkdownOptional = (
     Option<AccelerationConfig>,
     Vec<crate::types::ProcessingWarning>,
     Vec<bool>,
+    bool,
 );
 
 /// The warning for a document extracted without its failed layout pass, which also keeps that
@@ -1753,13 +1764,13 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> LayoutForMarkdownOptional {
     if !config.use_layout_for_markdown {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
     }
     let Some(layout_config) = config.resolved_layout_config() else {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
     };
     if config.force_ocr {
-        return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
+        return (None, None, None, None, None, None, None, Vec::new(), Vec::new(), false);
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
@@ -1788,6 +1799,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                         gate_decisions,
                         raster_dpis,
                         rendered_pages,
+                        degraded_rasters,
                     },
                 acceleration_override,
                 warning,
@@ -1811,6 +1823,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 acceleration_override,
                 glyph_drop_warnings,
                 rendered_pages,
+                degraded_rasters,
             )
         }
         Ok((
@@ -1839,6 +1852,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 glyph_drop_warnings,
                 Vec::new(),
+                false,
             )
         }
         Err(error) => {
@@ -1857,6 +1871,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
                 None,
                 Vec::new(),
                 Vec::new(),
+                false,
             )
         }
     }

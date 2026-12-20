@@ -69,6 +69,7 @@ fn the_layout_reuse_gate_reads_the_rotations_of_a_user_password_pdf_with_the_con
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_rasters: false,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
@@ -85,7 +86,7 @@ async fn the_markdown_layout_pass_opens_a_user_password_pdf_with_the_configured_
     let pdf = rotated_password_pdf(0);
     let mut open_failed = Vec::new();
     for passwords in [Some(PASSWORD), None] {
-        let (.., warning, _, _, _) =
+        let (.., warning, _, _, _, _) =
             super::layout_runner::maybe_run_layout_for_markdown_with_pages(pdf.clone(), &config(passwords), None).await;
         open_failed.push((
             passwords,

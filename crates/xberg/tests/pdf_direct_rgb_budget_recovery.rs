@@ -165,6 +165,61 @@ fn layout_with_ocr_keeps_the_render_budget_refusal() {
     );
 }
 
+fn layout_config(max_content_size: usize, disable_ocr: bool) -> ExtractionConfig {
+    let mut config = config();
+    config.disable_ocr = disable_ocr;
+    config.use_layout_for_markdown = true;
+    config.security_limits.as_mut().unwrap().max_content_size = max_content_size;
+    config.output_format = xberg::OutputFormat::Markdown;
+    config.layout = Some(Default::default());
+    config
+}
+
+fn messages(document: &ExtractedDocument) -> Vec<&str> {
+    document
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect()
+}
+
+/// The layout raster left out the page image, so OCR renders its own input instead of reading the
+/// blank page: the scan's text is still recovered.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn ocr_does_not_read_a_layout_raster_that_omitted_the_page_image() {
+    let document = run(SCAN, &layout_config(40 * 1024 * 1024, false)).expect("OCR renders its own input");
+    let messages = messages(&document);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("page 1 omitted 1 image(s) exceeding the image budget")),
+        "the layout pass must have degraded its raster for this test to prove anything: {messages:?}"
+    );
+    assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
+}
+
+/// The page image fits the budget at the 72 dpi floor but not at the layout DPI, so the layout render
+/// takes the floor rather than leaving the image out.
+#[test]
+#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
+fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
+    let document = run(SCAN, &layout_config(70 * 1024 * 1024, true)).expect("the floor render fits");
+    let messages = messages(&document);
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("degraded render") || message.contains("exceeding the image budget")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("could not be prepared for layout analysis")),
+        "{messages:?}"
+    );
+}
+
 #[test]
 #[cfg(not(paddle_ocr))]
 fn minimal_direct_retry_does_not_omit_visible_paint_beside_the_rgb_scan() {
