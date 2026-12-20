@@ -14,6 +14,8 @@ const SCAN: &[u8] =
 static SCAN_BYTES: bytes::Bytes = bytes::Bytes::from_static(SCAN);
 /// Reads every page as the same fixed text.
 struct FixedRead(&'static str);
+/// Reads every page as the fixed text plus a one-cell table.
+struct TableRead(&'static str);
 
 impl Plugin for FixedRead {
     fn name(&self) -> &str {
@@ -41,6 +43,45 @@ impl OcrBackend for FixedRead {
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         Ok(crate::ExtractedDocument {
             content: self.0.to_owned(),
+            ..Default::default()
+        })
+    }
+}
+
+impl Plugin for TableRead {
+    fn name(&self) -> &str {
+        BACKEND
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for TableRead {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        Ok(crate::ExtractedDocument {
+            content: self.0.to_owned(),
+            tables: vec![crate::types::Table {
+                cells: vec![
+                    vec!["Item".to_owned(), "Qty".to_owned()],
+                    vec!["Bolt".to_owned(), "12".to_owned()],
+                ],
+                page_number: 1,
+                ..Default::default()
+            }],
             ..Default::default()
         })
     }
@@ -152,4 +193,60 @@ async fn a_hidden_layer_probe_never_keeps_a_read_beside_the_native_page() {
     let text = page_with(layer, READ, &[], true).await;
     assert!(!text.contains("committee"), "the probe read is not merged: {text:?}");
     assert!(text.contains("4471 9902 3318"), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_structured_page() {
+    register_ocr_backend(Arc::new(TableRead(READ))).unwrap();
+    let _guard = BackendGuard;
+    let native = "Sheet title\nDrawing number B12";
+    let boundaries = [crate::types::PageBoundary {
+        byte_start: 0,
+        byte_end: native.len(),
+        page_number: 1,
+    }];
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND.to_owned(),
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+    let run = extract_mixed_ocr_native_with_layout_inputs(
+        native,
+        &boundaries,
+        MixedOcrPageSelection {
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            probe_reads: None,
+            ocr: &[1],
+            single_block: &[],
+            preserve_native: &[1],
+            native_script: &[],
+            band_kept: &[],
+            native_layers: None,
+            hidden_layer_backend: None,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            single_native_type0_page: None,
+            raster_dpis: None,
+        },
+        &PAGE_BYTES,
+        &config,
+        AllPagesFailedPolicy::PreserveNative,
+        #[cfg(feature = "layout-detection")]
+        MixedLayoutInputs::Resolve(None),
+    )
+    .await
+    .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
+    assert!(run.output.0.contains("Drawing number B12"), "{:?}", run.output.0);
+    let page = run.output.2.get(&1).expect("the structured page is kept");
+    assert_eq!(page.tables.len(), 1, "the page keeps its table");
+    assert_eq!(page.tables[0].cells[1], ["Bolt", "12"]);
+    let lines = page
+        .elements
+        .iter()
+        .filter(|element| element.text == "Drawing number B12")
+        .count();
+    assert_eq!(lines, 1, "the structured page carries the native line once");
 }
