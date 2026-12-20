@@ -357,7 +357,10 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         let config = configs.1;
         let confidence = backend.capabilities().confidence_semantics;
-        if !recognition::plain_primary(&original)
+        // A first read that formed a table enters too: an upside-down page reads as a garbage table, and only
+        // the recognition read can prove the turn. The prose-only route stays closed to it. ~keep
+        let table_first = !recovery.prose_only() && recognition::table_primary(&original);
+        if !(recognition::plain_primary(&original) || table_first)
             || !recognition::within_certificate_limits(&original)
             || !self.noise(&original, confidence).low_confidence
         {
@@ -365,13 +368,13 @@ impl OrientationRetry {
         }
         let probe = lookup_osd_directory(config.clone());
         let Some(directory) = self.prepare_recognition(cancel, probe).await? else {
-            if recovery.prose_only() {
+            if recovery.prose_only() || table_first {
                 return Ok(original);
             }
             // Without a cached OSD model the omitted policy takes the classifier route that
-            // extraction without an `ocr` block uses. The plain-primary check above already
-            // excludes tables and formulas, so `after_implicit`'s own early return on them
-            // agrees with it. ~keep
+            // extraction without an `ocr` block uses. A first read with a table never takes it
+            // (above), and the check above already excludes formulas, so the early return of
+            // `after_implicit` on them agrees with it. ~keep
             #[cfg(auto_rotate)]
             {
                 // A read kept because the classifier is not installed yet must not be served
@@ -768,6 +771,7 @@ mod tests {
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
 
     mod half_turn;
+    mod half_turn_table;
 
     #[tokio::test]
     #[cfg(auto_rotate)]
