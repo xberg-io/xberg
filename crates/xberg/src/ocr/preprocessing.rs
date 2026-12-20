@@ -10,11 +10,6 @@ const CONTRAST_INPUT_MAX: i32 = 220;
 const DARK_BACKGROUND_MEAN_THRESHOLD: f64 = 100.0;
 const DENOISE_KERNEL_SIZE: i32 = 3;
 const LIGHT_PIXEL_VALUE_THRESHOLD: u8 = 180;
-/// Smallest estimated skew, in degrees, that deskew rotates away. Deskew resamples the page a
-/// second time, which costs words on a page tilted by about a degree or less and only pays for
-/// itself on a visibly skewed one: measured on rotated scans (#4413), F1 against the page's own
-/// text layer fell with deskew at 1 degree on one of two pages and rose with it from 2 degrees. ~keep
-const MIN_DESKEW_ANGLE_DEGREES: f32 = 1.5;
 const MIN_LIGHT_PIXEL_FRACTION_FOR_INVERT: f64 = 0.01;
 const POLARITY_SAMPLE_STRIDE: i32 = 4;
 const SAUVOLA_FACTOR: f32 = 0.35;
@@ -208,18 +203,8 @@ fn enhance_gray_steps(
     apply_optional(normalized, "sharpen", sharpen)
 }
 
-fn skew_warrants_rotation(pix: &Pix) -> bool {
-    pix.find_skew()
-        .is_ok_and(|(angle, _)| angle.abs() >= MIN_DESKEW_ANGLE_DEGREES)
-}
-
 fn deskew_if_enabled(pix: Pix, enabled: bool) -> Pix {
     if !enabled || pix.depth() != 1 {
-        return pix;
-    }
-    if !skew_warrants_rotation(&pix) {
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        geometry_evidence::record(true);
         return pix;
     }
     apply_optional(pix, "deskew", |source| {
@@ -318,7 +303,7 @@ fn preprocessing_error(operation: &'static str) -> impl FnOnce(xberg_tesseract::
 }
 
 #[cfg(test)]
-mod deskew_floor_tests;
+mod deskew_tests;
 
 #[cfg(test)]
 mod tests {

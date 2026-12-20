@@ -147,7 +147,7 @@ fn qualification_pins_cover_the_thirteen_source_cases() {
 
 fn configuration(models: &std::path::Path) -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,

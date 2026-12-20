@@ -242,7 +242,7 @@ async fn crawl_pdf_page_limit_applies_only_to_the_seed() {
         .await;
 
     let mut config = url_config(UrlExtractionMode::Crawl);
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     config.use_cache = false;
     for (seed, truncated) in [("report.pdf", true), ("index.html", false)] {
         let mut input = xberg::ExtractInputWithOptions::new(ExtractInput::from_uri(format!("{}/{seed}", server.uri())));

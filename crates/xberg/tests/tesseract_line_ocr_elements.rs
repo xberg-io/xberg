@@ -13,7 +13,7 @@ const SCANNED_PDF: &[u8] = include_bytes!("fixtures/ocr/scanned_hello.pdf");
 
 fn tesseract_config_requesting_elements(element_config: OcrElementConfig) -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),

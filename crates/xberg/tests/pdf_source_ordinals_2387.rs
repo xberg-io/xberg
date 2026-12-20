@@ -50,7 +50,7 @@ fn extract(bytes: &[u8], format: OutputFormat) -> ExtractedDocument {
         output_format: format,
         include_document_structure: true,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
             ..Default::default()

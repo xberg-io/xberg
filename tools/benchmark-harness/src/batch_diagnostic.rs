@@ -533,7 +533,7 @@ mod tests {
         let extraction = resolve_extraction_config(&config).unwrap();
 
         assert_eq!(extraction.output_format, xberg::OutputFormat::Markdown);
-        assert!(extraction.disable_ocr);
+        assert!(extraction.ocr_mode.is_disabled());
         assert!(!extraction.use_cache);
     }
 
@@ -584,7 +584,7 @@ mod tests {
         ));
         let extraction = resolve_extraction_config(&config).unwrap();
 
-        assert!(extraction.force_ocr);
+        assert!(extraction.ocr_mode.forces_all());
         assert!(!extraction.use_cache);
         let ocr = extraction.ocr.unwrap();
         assert_eq!(ocr.backend, "tesseract");

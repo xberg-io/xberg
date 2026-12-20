@@ -268,7 +268,7 @@ async fn html_keeps_an_actual_empty_pdf_page_without_requiring_markup_2361() {
     let mut config = ExtractionConfig {
         output_format: OutputFormat::Html,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pages: Some(xberg::core::config::PageConfig {
             extract_pages: true,
             ..Default::default()

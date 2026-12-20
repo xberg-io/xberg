@@ -63,7 +63,7 @@ The full-registry counts are verified against published claims by
 - **Password-protected PDFs** — try the configured password, then the secondary list; on
   failure report `is_encrypted` in metadata rather than erroring out.
 - **OCR fallback** — a PDF page with no extractable text routes to the OCR pipeline;
-  `config.force_ocr` and `config.force_ocr_pages` force it.
+  `config.ocr_mode` (`OcrMode::Force`, `OcrMode::ForcePages`) forces it.
 - **Nested archives** — recursive with a depth limit from `SecurityLimits`.
 - **Corrupted input** — emit what parsed and attach the error location; never panic.
 

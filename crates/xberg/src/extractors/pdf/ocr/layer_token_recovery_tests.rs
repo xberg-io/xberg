@@ -188,6 +188,8 @@ fn a_table_whose_markdown_and_cells_disagree_keeps_the_misread_token() {
         table_id: None,
         columns: None,
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     });
     assert!(!apply(
         &mut read,
@@ -377,6 +379,8 @@ fn an_added_word_inside_a_table_is_skipped() {
         table_id: None,
         columns: None,
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     });
     assert!(!apply(&mut read, &[], &[added("9", 200, 150)], &|| false));
     assert_eq!(read.content, "Title\n\n| A | B |");

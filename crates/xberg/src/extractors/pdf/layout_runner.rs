@@ -1716,7 +1716,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     let Some(layout_config) = config.resolved_layout_config() else {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
     };
-    if config.force_ocr {
+    if config.ocr_mode.forces_all() {
         return (None, None, None, None, None, None, None, Vec::new(), Vec::new());
     }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
@@ -2425,7 +2425,7 @@ mod tests {
         }
 
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(
@@ -2458,7 +2458,7 @@ mod tests {
     async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
         let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
         let ocr_off = crate::core::config::ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);

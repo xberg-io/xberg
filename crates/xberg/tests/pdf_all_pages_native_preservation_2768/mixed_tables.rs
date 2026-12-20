@@ -1,5 +1,5 @@
 use lopdf::{Document, Object, dictionary};
-use xberg::{ExtractedDocument, ExtractionConfig, OcrStrategy};
+use xberg::{ExtractedDocument, ExtractionConfig};
 
 fn inherited_page(document: &Document, id: lopdf::ObjectId) -> lopdf::Dictionary {
     let mut page = document.get_dictionary(id).unwrap().clone();
@@ -115,7 +115,7 @@ async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) 
     let native = read(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     )
@@ -123,7 +123,7 @@ async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) 
     let forced = read(
         &bytes,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         },
     )
@@ -144,7 +144,9 @@ async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) 
         );
     }
     if force_scan {
-        config.force_ocr_pages = Some(vec![u32::try_from(native_count + 1).unwrap()]);
+        config.ocr_mode = xberg::OcrMode::ForcePages {
+            pages: vec![u32::try_from(native_count + 1).unwrap()],
+        };
     }
     let actual = read(&bytes, &config).await;
     assert_mixed_tables(&actual, &native, &forced, stamp && !force_scan);
@@ -178,12 +180,12 @@ async fn detected_scan_without_native_elements_renders_the_accepted_table() {
     let forced = read(
         bytes,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         },
     )
     .await;
-    config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.9 };
+    config.ocr_mode = xberg::OcrMode::ScannedPages { min_confidence: 0.9 };
     let actual = read(bytes, &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     assert_eq!(actual.tables.len(), 1);
@@ -234,7 +236,7 @@ async fn selected_scan_renders_prose_before_and_after_the_ocr_table() {
 
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
-    config.force_ocr_pages = Some(vec![1]);
+    config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
     let actual = read(&bytes, &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     super::plain_contract::assert_page_ranges(&actual);
@@ -297,7 +299,7 @@ fn scan_with_labelled_tables() -> Vec<u8> {
 async fn selected_scan_keeps_section_labels_that_table_assembly_drops() {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
-    config.force_ocr_pages = Some(vec![1]);
+    config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
     let actual = read(&scan_with_labelled_tables(), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     let body = &actual.pages.as_ref().unwrap()[0].content;
@@ -402,7 +404,7 @@ async fn table_rectangles_under(config: &ExtractionConfig, method: xberg::types:
 async fn detected_scans_report_every_table_rectangle_in_page_points() {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
-    config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.9 };
+    config.ocr_mode = xberg::OcrMode::ScannedPages { min_confidence: 0.9 };
     table_rectangles_under(&config, xberg::types::ExtractionMethod::Mixed, true).await;
 }
 
@@ -410,7 +412,7 @@ async fn detected_scans_report_every_table_rectangle_in_page_points() {
 async fn forced_ocr_reports_every_table_rectangle_in_page_points() {
     let models = tempfile::tempdir().unwrap();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..super::pinned_config(models.path())
     };
     table_rectangles_under(&config, xberg::types::ExtractionMethod::Ocr, false).await;
@@ -418,7 +420,7 @@ async fn forced_ocr_reports_every_table_rectangle_in_page_points() {
 
 fn single_stage_pipeline(config: ExtractionConfig) -> ExtractionConfig {
     let mut config = config;
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     config.ocr.as_mut().unwrap().pipeline = Some(xberg::OcrPipelineConfig {
         stages: vec![serde_json::from_value(serde_json::json!({"backend": "tesseract", "priority": 100})).unwrap()],
         quality_thresholds: Default::default(),

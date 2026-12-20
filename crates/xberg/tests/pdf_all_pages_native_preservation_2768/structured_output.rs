@@ -79,7 +79,7 @@ async fn whole_document_control(bytes: &[u8], config: &ExtractionConfig) -> Extr
     let forced = read(
         bytes,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         },
     )
@@ -114,7 +114,7 @@ async fn automatic_all_pages_keeps_the_ocr_tables_and_page_texts() {
     let native = read(
         &bytes,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..automatic.clone()
         },
     )

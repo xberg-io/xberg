@@ -26,7 +26,7 @@ fn recovers_the_sideways_source_paragraph_case() {
             .is_empty()
     );
     let mut config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         include_document_structure: true,
         pages: Some(PageConfig {
@@ -111,7 +111,7 @@ fn explicit_language_block_abstains_on_extra_prose_regions() {
     }
     let pdf = prose_source();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,
@@ -236,7 +236,7 @@ fn mixed_document_abstains_on_extra_prose_regions_alike_in_every_build() {
         let name = format!("mixed-prose-extra-{label}");
         let (mixed, config) = extract_mixed_prose_page(&name, &scan);
         let mut explicit = config.clone();
-        explicit.force_ocr = true;
+        explicit.ocr_mode = xberg::OcrMode::Force;
         explicit
             .ocr
             .as_mut()
@@ -270,7 +270,7 @@ fn mixed_document_withholds_prose_retry_from_a_scan_with_native_text() {
     let mut config = mixed_prose_config();
     let pdf = with_hybrid_scan(&scan);
     let mut native_config = config.clone();
-    native_config.disable_ocr = true;
+    native_config.ocr_mode = xberg::OcrMode::Disabled;
     let native = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &native_config).unwrap();
     const SIDECAR: &str = "! ! ! ! ! ! ! ! ! ! ! !";
     assert_eq!(
@@ -398,7 +398,7 @@ fn partial_ocr_selection_on_a_scanned_document_reads_alike_in_every_build() {
     let two_scans = with_second_scan_page(&scan);
     let mut config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -416,8 +416,8 @@ fn partial_ocr_selection_on_a_scanned_document_reads_alike_in_every_build() {
         "the unlisted scan page has no native text"
     );
 
-    config.force_ocr_pages = None;
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Auto;
+    config.ocr_mode = xberg::OcrMode::Force;
     config
         .ocr
         .as_mut()
@@ -498,7 +498,7 @@ fn read_mixed_prose_page(name: &str, scan: &[u8], config: &ExtractionConfig) -> 
 }
 
 fn assert_sparse_scan(text: &str, name: &str, scan: &[u8], mut config: ExtractionConfig) {
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     config
         .ocr
         .as_mut()

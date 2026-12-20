@@ -759,7 +759,7 @@ async fn linked_footnote_preserves_structure_and_respects_body_output_filter() {
             let config = ExtractionConfig {
                 output_format: format.clone(),
                 include_document_structure: true,
-                disable_ocr: true,
+                ocr_mode: crate::OcrMode::Disabled,
                 use_cache: false,
                 pdf_options: Some(PdfConfig {
                     backend: PdfBackend::Native,

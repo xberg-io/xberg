@@ -44,8 +44,11 @@ impl OcrBackend for Observer {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn page_orientation_handling(&self) -> PageOrientationHandling {
-        PageOrientationHandling::RequiresUpright
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            page_orientation_handling: PageOrientationHandling::RequiresUpright,
+            ..Default::default()
+        }
     }
     async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.records.lock().unwrap().push(Observed {

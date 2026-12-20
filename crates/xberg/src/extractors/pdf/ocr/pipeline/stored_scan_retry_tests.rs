@@ -75,13 +75,13 @@ fn forced_and_explicit_ocr_keep_their_existing_raster_policy() {
     assert!(eligible(&config, 2));
     assert!(!eligible(
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..config.clone()
         },
         2
     ));
     let targeted = ExtractionConfig {
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![2] },
         ..config.clone()
     };
     assert!(!eligible(&targeted, 2));

@@ -117,7 +117,7 @@ fn layout_base(flag: bool) -> ExtractionConfig {
     ExtractionConfig {
         layout: Some(Default::default()),
         use_layout_for_markdown: flag,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         concurrency: Some(crate::core::config::ConcurrencyConfig {
             max_threads: Some(8),
             ..Default::default()
@@ -135,7 +135,7 @@ fn paired_actual_classifier_resolves_the_complete_layout_matrix() {
         let base = layout_base(base_flag);
         for flag in [Option::None, Some(true), Some(false)] {
             let inputs = (0..4).map(|_| paired(flag)).collect::<Vec<_>>();
-            assert!(base.layout.is_some() && base.disable_ocr);
+            assert!(base.layout.is_some() && base.ocr_mode.is_disabled());
             for item in &inputs {
                 assert!(pdf_batch_evidence(&item.input) == PdfBatchEvidence::Likely);
             }

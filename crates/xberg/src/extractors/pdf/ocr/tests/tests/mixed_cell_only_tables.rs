@@ -36,8 +36,11 @@ impl OcrBackend for CellOnlyTableBackend {
         })
     }
 
-    fn supports_document_processing(&self) -> bool {
-        false
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
     }
 }
 

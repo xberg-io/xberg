@@ -64,7 +64,7 @@ fn listing_pdf() -> Vec<u8> {
 #[test]
 fn should_extract_a_numbered_listing_as_a_code_block() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()

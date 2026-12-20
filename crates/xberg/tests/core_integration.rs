@@ -355,7 +355,7 @@ max_overlap = 300
 
     assert!(!config.use_cache);
     assert!(config.enable_quality_processing);
-    assert!(!config.force_ocr);
+    assert!(!config.ocr_mode.forces_all());
 
     let ocr_config = config.ocr.expect("Operation failed");
     assert_eq!(ocr_config.backend, "tesseract");
@@ -514,7 +514,7 @@ async fn test_extraction_with_ocr_config() {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 

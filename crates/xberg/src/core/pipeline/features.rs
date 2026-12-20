@@ -747,11 +747,18 @@ fn execute_chunking_with_memo(
             effective_page_boundaries.map(|boundaries| clamp_boundaries_to_text(boundaries, chunk_input));
         let effective_page_boundaries = clamped_boundaries.as_deref();
 
+        // The pages of the heading source, to map plain-text chunk offsets into it (#4452).
+        let heading_source_boundaries: Option<Vec<PageBoundary>> = heading_source
+            .zip(result.pages.as_deref())
+            .map(|(source, pages)| clamp_boundaries_to_text(&recompute_boundaries_from_pages(source, pages), source))
+            .filter(|boundaries| !boundaries.is_empty());
+
         let chunked = crate::chunking::chunk_text_with_heading_source(
             chunk_input,
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            heading_source_boundaries.as_deref(),
             heading_scope(result),
             &|| time_limit_reached(config),
             memo,
@@ -1136,6 +1143,98 @@ mod tests {
             geometry: None,
             viewports: None,
         }
+    }
+
+    /// Plain output chunked against a longer Markdown rendering: each chunk takes the heading of its
+    /// own page, although the rendering's offsets run ahead of the plain ones (#4452).
+    #[test]
+    fn plain_chunks_take_the_heading_of_their_page_in_a_longer_rendering() {
+        let words = |w: &str| format!("{w} one two three four five six seven eight nine ten.");
+        let bold = |w: &str| {
+            format!("**{w}** **one** **two** **three** **four** **five** **six** **seven** **eight** **nine** **ten**.")
+        };
+        let page = |title: &str, w: &str| format!("{title}\n\n{}\n\n{}", words(w), words(&format!("{w}2")));
+        let md_page = |title: &str, w: &str| format!("# {title}\n\n{}\n\n{}", bold(w), bold(&format!("{w}2")));
+        let (plain_a, plain_b) = (page("Alpha", "first"), page("Beta", "second"));
+        let markdown = format!("{}\n\n{}", md_page("Alpha", "first"), md_page("Beta", "second"));
+        let mut result = ExtractedDocument {
+            content: format!("{plain_a}\n\n{plain_b}"),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, plain_a), make_page(2, plain_b)]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 60,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let path_of = |needle: &str| {
+            let chunk = chunks
+                .iter()
+                .find(|chunk| chunk.content.contains(needle))
+                .unwrap_or_else(|| panic!("no chunk holds {needle:?}: {chunks:#?}"));
+            chunk
+                .metadata
+                .heading_context
+                .as_ref()
+                .map(|c| c.headings.iter().map(|h| h.text.clone()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert_eq!(path_of("first2"), ["Alpha"], "{chunks:#?}");
+        assert_eq!(path_of("second"), ["Beta"], "{chunks:#?}");
+        assert_eq!(path_of("second2"), ["Beta"], "{chunks:#?}");
+    }
+
+    /// A page without a heading of its own carries none from the page before, although that page's
+    /// heading lies in the rendering past where the plain text's second page starts (#4452).
+    #[test]
+    fn plain_chunks_scope_headings_by_the_pages_of_the_rendering() {
+        let filler = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda.";
+        let plain_one = format!("Intro\n\n{filler}\n\nLate heading\n\nclosing words of the first page.");
+        let plain_two = "Prose of the second page with no heading at all, only plain sentences.".to_string();
+        let bold = filler
+            .split(' ')
+            .map(|w| format!("**{w}**"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let markdown = format!(
+            "# Intro\n\n{bold}\n\n{bold}\n\n## Late heading\n\nclosing words of the first page.\n\n{plain_two}"
+        );
+        let mut result = ExtractedDocument {
+            content: format!("{plain_one}\n\n{plain_two}"),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, plain_one), make_page(2, plain_two)]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 40,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let second_page = chunks
+            .iter()
+            .find(|chunk| chunk.content.contains("Prose of"))
+            .expect("chunk");
+        assert_eq!(second_page.metadata.first_page, Some(2), "{chunks:#?}");
+        assert!(second_page.metadata.heading_context.is_none(), "{chunks:#?}");
     }
 
     /// A page located by its plain text starts behind the `# ` of its rendered heading (#4359).

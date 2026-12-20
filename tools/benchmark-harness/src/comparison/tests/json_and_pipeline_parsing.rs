@@ -174,7 +174,7 @@ fn tesseract_segmentation_presets_pin_psm_and_language() {
             .tesseract_config
             .expect("segmentation preset must configure Tesseract");
 
-        assert!(config.force_ocr);
+        assert!(config.ocr_mode.forces_all());
         assert!(config.layout.is_none());
         assert_eq!(ocr.backend, "tesseract");
         assert_eq!(ocr.language, ["eng"]);

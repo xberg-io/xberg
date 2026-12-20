@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
 use crate::core::config::layout::{FormulaModel, LayoutStrategy};
-use crate::core::config::{ExtractionConfig, LayoutDetectionConfig, OcrConfig, OcrStrategy, OutputFormat};
+use crate::core::config::{ExtractionConfig, LayoutDetectionConfig, OcrConfig, OutputFormat};
 use crate::layout::{BBox, LayoutClass, LayoutDetection};
 use crate::plugins::{InternalDocumentExtractor, OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractionMethod;
@@ -292,10 +292,10 @@ fn config(route: Route, layout: LayoutDetectionConfig, ocr_backend: &str) -> Ext
         ..Default::default()
     };
     match route {
-        Route::Forced => config.force_ocr_pages = Some(vec![2]),
+        Route::Forced => config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![2] },
         Route::Scanned => {
             // Only scan detection can select a page: no quality gate, no near-empty fallback.
-            config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.7 };
+            config.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.7 };
             config.ocr_scanned_page_quality_gate = Some(false);
             config.ocr_near_empty_fallback = Some(false);
         }
@@ -439,7 +439,7 @@ async fn mixed_ocr_formula_recognition_skips_pages_ocr_did_not_replace() {
     assert!(recognised_pages(&rejected).is_empty());
 
     let mut no_pages = config(Route::Forced, layout, OCR_BACKEND);
-    no_pages.force_ocr_pages = Some(vec![99]);
+    no_pages.ocr_mode = crate::OcrMode::ForcePages { pages: vec![99] };
     let native = extract(&pdf, &no_pages).await;
     assert!(recognised_pages(&native).is_empty());
 
@@ -570,8 +570,8 @@ async fn whole_document_force_ocr_recognises_each_selected_formula_once_with_mar
     layout.strategy = LayoutStrategy::Auto;
     install_stub_engine(&layout);
     let mut config = config(Route::Forced, layout, OCR_BACKEND);
-    config.force_ocr_pages = None;
-    config.force_ocr = true;
+    config.ocr_mode = crate::OcrMode::Auto;
+    config.ocr_mode = crate::OcrMode::Force;
     config.use_layout_for_markdown = true;
     let doc = extract(&native_then_scanned_pdf(0), &config).await;
     assert_eq!(recognised_pages(&doc), BTreeSet::from([2]));
@@ -648,7 +648,7 @@ async fn mixed_formula_synthesis_preserves_physical_page_order_when_scan_precede
             .expect("pool unmatched-formula engine"),
     );
     let mut config = config(Route::Forced, layout, OCR_BACKEND);
-    config.force_ocr_pages = Some(vec![1]);
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
     config.use_layout_for_markdown = true;
     let doc = extract(&scanned_then_native_pdf(), &config).await;
     assert_eq!(extraction_method(&doc), Some(ExtractionMethod::Mixed));
@@ -945,7 +945,7 @@ async fn mixed_ocr_recognized_formula_elements_preserve_physical_page_order() {
             .expect("pool unmatched-formula engine"),
     );
     let mut config = config(Route::Forced, layout, OCR_BACKEND);
-    config.force_ocr_pages = Some(vec![1]);
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
     config.use_layout_for_markdown = true;
     let doc = extract(&scanned_then_native_pdf(), &config).await;
     assert_eq!(RECOGNITIONS.load(Ordering::SeqCst), 2);

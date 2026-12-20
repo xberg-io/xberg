@@ -96,7 +96,7 @@ fn single_page_pdf(media_box: &str, rotation: i32, content: &str) -> Vec<u8> {
 #[test]
 fn should_emit_a_borderless_table_once_on_a_turned_page() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
@@ -189,7 +189,7 @@ fn timetable_pdf() -> Vec<u8> {
 #[test]
 fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
