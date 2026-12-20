@@ -20,7 +20,7 @@ fn extract(output_format: OutputFormat) -> String {
         .join("tests/fixtures/pdf/regressions/word_spacing/gh3960-tracked-tj.pdf");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {path:?}: {e}"));
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         output_format,
         ..Default::default()

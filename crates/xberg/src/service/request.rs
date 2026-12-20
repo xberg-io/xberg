@@ -1,5 +1,6 @@
 //! Request and response types for the extraction service.
 
+use crate::cancellation::CancellationToken;
 use crate::core::config::{ExtractionConfig, FileExtractionConfig};
 use bytes::Bytes;
 use std::path::PathBuf;
@@ -57,6 +58,19 @@ impl ExtractionRequest {
             config,
             file_overrides: None,
         }
+    }
+
+    /// Cancel this request's extraction through `token`.
+    ///
+    /// Set it after building `config`: it replaces a token already on the configuration.
+    #[cfg_attr(alef, alef(skip))]
+    #[must_use]
+    pub fn with_cancel(mut self, token: CancellationToken) -> Self {
+        #[allow(deprecated)] // the request owns the field until 3.0 removes it
+        {
+            self.config.cancel_token = Some(token);
+        }
+        self
     }
 
     /// Set per-file overrides on this request.

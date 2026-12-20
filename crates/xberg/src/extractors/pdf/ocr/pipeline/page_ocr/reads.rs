@@ -88,6 +88,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
             mut fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -131,6 +133,8 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut band_word_lines,
@@ -232,7 +236,7 @@ impl PageOcrContext<'_> {
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         let forced_layout_frames: Option<&[bool]> = page_ocr_hints
             .as_ref()
-            .filter(|_| config.force_ocr && has_layout_detections && base_ocr_config.auto_rotate.is_none())
+            .filter(|_| config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none())
             .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref());
         #[cfg(all(
             feature = "pdf",
@@ -336,7 +340,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                pdf_page_limit(config),
+                                &page_reopen,
                                 *page_idx,
                             )
                         },
@@ -353,7 +357,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    pdf_page_limit(config),
+                    &page_reopen,
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]
@@ -700,7 +704,7 @@ impl PageOcrContext<'_> {
                             .after_ocr(
                                 &backend_clone,
                                 raster,
-                                &config_clone,
+                                (&original_config, &config_clone),
                                 result,
                                 cancel_token.as_ref(),
                                 recognition_recovery,
@@ -933,7 +937,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                pdf_page_limit(config),
+                                &page_reopen,
                                 *page_idx,
                             )
                         },
@@ -950,7 +954,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    pdf_page_limit(config),
+                    &page_reopen,
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]
@@ -1110,6 +1114,8 @@ impl PageOcrContext<'_> {
                 external_image_page_geometry,
                 #[cfg(feature = "pdf")]
                 fallback_pdf_state,
+                #[cfg(feature = "pdf")]
+                page_reopen,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
@@ -1153,6 +1159,8 @@ impl PageOcrContext<'_> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 band_word_lines,

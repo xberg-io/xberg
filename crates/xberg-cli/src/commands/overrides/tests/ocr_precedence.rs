@@ -3,13 +3,13 @@ use super::super::*;
 #[cfg(feature = "ocr-surface")]
 use super::default_overrides;
 #[cfg(feature = "ocr-surface")]
-use xberg::ExtractionConfig;
+use xberg::{ExtractionConfig, OcrMode};
 
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
     let mut config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: OcrMode::Disabled,
         ..ExtractionConfig::default()
     };
     let overrides = ExtractionOverrides {
@@ -20,8 +20,8 @@ fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
     overrides.apply(&mut config);
 
     assert!(
-        !config.disable_ocr,
-        "explicit --ocr true should override loaded disable_ocr=true"
+        !config.ocr_mode.is_disabled(),
+        "explicit --ocr true should override a loaded disabled OCR mode"
     );
     assert!(config.ocr.expect("--ocr true should configure OCR").enabled);
 }
@@ -30,22 +30,23 @@ fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
 #[test]
 fn should_preserve_loaded_disable_ocr_when_ocr_flag_is_absent() {
     let mut config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: OcrMode::Disabled,
         ..ExtractionConfig::default()
     };
 
     default_overrides().apply(&mut config);
 
-    assert!(config.disable_ocr, "an absent OCR flag should preserve loaded config");
+    assert!(
+        config.ocr_mode.is_disabled(),
+        "an absent OCR flag should preserve loaded config"
+    );
 }
 
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn should_clear_loaded_ocr_routing_when_cli_false_hard_disables_ocr() {
     let mut config = ExtractionConfig {
-        force_ocr: true,
-        ocr_strategy: xberg::OcrStrategy::ScannedPages { min_confidence: 0.8 },
-        force_ocr_pages: Some(vec![2, 4]),
+        ocr_mode: OcrMode::ForcePages { pages: vec![2, 4] },
         ..ExtractionConfig::default()
     };
     let overrides = ExtractionOverrides {
@@ -55,11 +56,10 @@ fn should_clear_loaded_ocr_routing_when_cli_false_hard_disables_ocr() {
 
     overrides.apply(&mut config);
 
-    assert!(!config.force_ocr, "--ocr false should override loaded force_ocr=true");
-    assert_eq!(config.ocr_strategy, xberg::OcrStrategy::Auto);
-    assert!(
-        config.force_ocr_pages.is_none(),
-        "--ocr false should clear forced page selection"
+    assert_eq!(
+        config.ocr_mode,
+        OcrMode::Disabled,
+        "--ocr false should replace the loaded forced page selection"
     );
 }
 
@@ -140,4 +140,71 @@ fn test_validate_valid_ocr_backends() {
         };
         assert!(overrides.validate().is_ok(), "Expected backend '{backend}' to be valid");
     }
+}
+
+/// A config as a 1.x config file loads it.
+#[cfg(feature = "ocr-surface")]
+fn loaded(file: &str) -> ExtractionConfig {
+    serde_json::from_str(file).expect("1.x config")
+}
+
+/// The mode and the switches in effect after the flags apply over `file`.
+#[cfg(feature = "ocr-surface")]
+fn applied(file: &str, overrides: ExtractionOverrides) -> (OcrMode, bool, bool) {
+    let mut config = loaded(file);
+    overrides.apply(&mut config);
+    let switches = config.ocr_switches();
+    (config.ocr_mode.clone(), switches.force_ocr, switches.disable_ocr)
+}
+
+#[cfg(feature = "ocr-surface")]
+#[allow(deprecated)]
+#[test]
+fn should_keep_a_contradiction_between_the_config_file_and_a_flag() {
+    let force = || ExtractionOverrides {
+        force_ocr: Some(true),
+        ..default_overrides()
+    };
+    let disable = || ExtractionOverrides {
+        disable_ocr: Some(true),
+        ..default_overrides()
+    };
+    let conflicted = (OcrMode::Disabled, true, true);
+
+    assert_eq!(applied(r#"{"disable_ocr": true}"#, force()), conflicted);
+    assert_eq!(applied(r#"{"force_ocr": true}"#, disable()), conflicted);
+
+    let mut config = loaded(r#"{"disable_ocr": true}"#);
+    ExtractionOverrides {
+        ocr_scanned_pages: true,
+        ..default_overrides()
+    }
+    .apply(&mut config);
+    assert!(config.ocr_mode.is_disabled());
+    assert!(matches!(
+        config.ocr_switches().ocr_strategy,
+        xberg::OcrStrategy::ScannedPages { .. }
+    ));
+}
+
+#[cfg(feature = "ocr-surface")]
+#[test]
+fn should_lift_only_the_switch_a_false_flag_names() {
+    let not_forced = ExtractionOverrides {
+        force_ocr: Some(false),
+        ..default_overrides()
+    };
+    assert_eq!(
+        applied(r#"{"force_ocr": true, "force_ocr_pages": [2]}"#, not_forced).0,
+        OcrMode::ForcePages { pages: vec![2] }
+    );
+
+    let not_disabled = ExtractionOverrides {
+        disable_ocr: Some(false),
+        ..default_overrides()
+    };
+    assert_eq!(
+        applied(r#"{"disable_ocr": true, "force_ocr_pages": [2]}"#, not_disabled).0,
+        OcrMode::ForcePages { pages: vec![2] }
+    );
 }

@@ -49,11 +49,11 @@ def test_to_dict_without_config() -> None:
 
 
 def test_to_dict_with_config() -> None:
-    reader = XbergReader(extraction_config={"output_format": "markdown", "force_ocr": True})
+    reader = XbergReader(extraction_config={"output_format": "markdown", "ocr_mode": {"mode": "force"}})
     d = reader.to_dict()
     assert isinstance(d["extraction_config"], dict)
     assert d["extraction_config"]["output_format"] == "markdown"
-    assert d["extraction_config"]["force_ocr"] is True
+    assert d["extraction_config"]["ocr_mode"] == {"mode": "force"}
 
 
 def test_from_dict_round_trip() -> None:
@@ -67,8 +67,8 @@ def test_from_dict_round_trip() -> None:
 
 
 def test_accepts_dict_as_extraction_config() -> None:
-    reader = XbergReader(extraction_config={"output_format": "markdown", "force_ocr": True})
-    assert reader.extraction_config == {"output_format": "markdown", "force_ocr": True}
+    reader = XbergReader(extraction_config={"output_format": "markdown", "ocr_mode": {"mode": "force"}})
+    assert reader.extraction_config == {"output_format": "markdown", "ocr_mode": {"mode": "force"}}
 
 
 def test_rejects_invalid_extraction_config() -> None:

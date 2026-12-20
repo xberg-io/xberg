@@ -327,13 +327,6 @@ fn any_explicit_ocr_setting_keeps_the_tesseract_read() {
             },
         ),
         (
-            "paddle_ocr_config",
-            OcrConfig {
-                paddle_ocr_config: Some(serde_json::json!({})),
-                ..Default::default()
-            },
-        ),
-        (
             "tessdata_path",
             OcrConfig {
                 tessdata_path: Some("/opt/tessdata".into()),
@@ -470,7 +463,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         "an Office file with no depth left extracts no children"
     );
     let disabled = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     assert!(model_request(&disabled, Some("application/zip")).is_none());

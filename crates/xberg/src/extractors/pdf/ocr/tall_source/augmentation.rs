@@ -330,7 +330,7 @@ async fn read_tiles(
         }
         let png = source.encode(rows.clone())?;
         config.security_limits.get_or_insert_default().max_content_size = source.backend_limit(png.capacity())?;
-        let result = match backend.process_image_owned(Arc::new(png), &config).await {
+        let result = match backend.process_image_owned(bytes::Bytes::from(png), &config).await {
             Ok(result) => result,
             Err(error @ crate::XbergError::Cancelled) => return Some(Err(error)),
             Err(error) => {

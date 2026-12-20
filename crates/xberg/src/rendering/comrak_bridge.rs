@@ -99,6 +99,40 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
     }
 }
 
+/// A heading's source label followed by a space. `finish_markdown` strips a backslash before `*`, `[`
+/// and `]`, so those characters of a numbering format are written as character references to stay literal.
+fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label: &str) {
+    // A line break would end the heading line.
+    let label = label.replace(['\r', '\n'], " ");
+    let label = label.as_str();
+    // After the `#` marks `1.` is not a list marker, but comrak escapes a text node that is one.
+    if is_ordinal_marker(label) {
+        parent.append(mk(arena, NodeValue::Raw(label.to_string())));
+        append_text(arena, parent, " ");
+        return;
+    }
+    let mut start = 0usize;
+    for (index, ch) in label.char_indices() {
+        let reference = match ch {
+            '*' => "&#42;",
+            '[' => "&#91;",
+            ']' => "&#93;",
+            _ => continue,
+        };
+        append_text(arena, parent, &label[start..index]);
+        parent.append(mk(arena, NodeValue::Raw(reference.to_string())));
+        start = index + ch.len_utf8();
+    }
+    append_text(arena, parent, &label[start..]);
+    append_text(arena, parent, " ");
+}
+
+fn is_ordinal_marker(label: &str) -> bool {
+    label
+        .strip_suffix(['.', ')'])
+        .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
 /// list or block quote marker could take: CommonMark reads such a line back as a thematic break and drops its text.
 /// A blank beside other text (`Name: ____`) stays literal. Run after the arXiv stamp is cut, which can leave such a line.
@@ -1380,32 +1414,50 @@ fn build_retained_grid_html<'a>(
 /// A source can declare header cells anywhere (a row header in a body row, several header tiers
 /// under a title), and a row group cannot express that shape.
 fn closed_header_rows(grid: &crate::types::TableGrid) -> u32 {
-    let mut header_rows = 0;
-    for row in 0..grid.rows {
-        let mut saw_cell = false;
-        let mut all_header = true;
-        for cell in grid
-            .cells
-            .iter()
-            .filter(|cell| cell.row <= row && row < cell.row + cell.row_span)
-        {
-            saw_cell = true;
-            all_header &= cell.is_header;
+    let rows = grid.rows as usize;
+    // Difference arrays over the rows: the cells covering each row, the data cells among them, and
+    // the header boundaries a header cell's span crosses. One pass over the cells, not one per row.
+    let mut covering = vec![0i64; rows + 1];
+    let mut data = vec![0i64; rows + 1];
+    let mut crossed = vec![0i64; rows + 2];
+    for cell in &grid.cells {
+        let start = cell.row as usize;
+        if start >= rows {
+            continue;
         }
-        if !saw_cell || !all_header {
+        let end = start.saturating_add(cell.row_span as usize);
+        covering[start] += 1;
+        covering[end.min(rows)] -= 1;
+        if cell.is_header {
+            if start + 1 < end {
+                crossed[start + 1] += 1;
+                crossed[end.min(rows + 1)] -= 1;
+            }
+        } else {
+            data[start] += 1;
+            data[end.min(rows)] -= 1;
+        }
+    }
+    let mut header_rows = 0;
+    let (mut covered, mut data_cells) = (0i64, 0i64);
+    for row in 0..rows {
+        covered += covering[row];
+        data_cells += data[row];
+        if covered == 0 || data_cells != 0 {
             break;
         }
         header_rows = row + 1;
     }
-    while header_rows > 0
-        && grid
-            .cells
-            .iter()
-            .any(|cell| cell.is_header && cell.row < header_rows && cell.row + cell.row_span > header_rows)
-    {
+    let mut crossing = vec![false; rows + 1];
+    let mut running = 0i64;
+    for (boundary, flag) in crossing.iter_mut().enumerate() {
+        running += crossed[boundary];
+        *flag = running > 0;
+    }
+    while header_rows > 0 && crossing[header_rows] {
         header_rows -= 1;
     }
-    header_rows
+    header_rows as u32
 }
 
 /// The retained-grid context a run of HTML table rows is written from.
@@ -1734,6 +1786,11 @@ fn build_comrak_ast_with_table_mode<'a>(
                     arena,
                     NodeValue::Heading(NodeHeading::new(level.clamp(MIN_HEADING_LEVEL, MAX_HEADING_LEVEL))),
                 );
+                if let Some(label) =
+                    list_item_source_label_from_attributes(elem_attributes).filter(|label| !label.is_empty())
+                {
+                    append_label(arena, heading, label);
+                }
                 build_inlines(arena, heading, elem_text, elem_annotations);
                 parent.append(heading);
             }
@@ -1862,18 +1919,12 @@ fn build_comrak_ast_with_table_mode<'a>(
                         parent.append(table_node);
                         continue;
                     }
-                    #[cfg(feature = "pdf")]
-                    let headerless_pdf = doc.source_format == "pdf"
-                        && elem_attributes.is_some_and(|attributes| {
-                            attributes.contains_key(crate::types::internal::NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE)
-                        });
-                    #[cfg(not(feature = "pdf"))]
-                    let headerless_pdf = false;
                     // A retained grid records the source's per-cell role, so where it exists and
                     // still describes this table it decides the header row; `columns` is only the
                     // dense projection of the same fact, and a producer may fill it without marking
-                    // any header role.
-                    let retained_header_row = (table_mode == TableRenderMode::Markdown)
+                    // any header role. A DOCX grid is retained for its merges: the source declares no
+                    // table headerless, so its first row stays the Markdown header. ~keep
+                    let retained_header_row = (table_mode == TableRenderMode::Markdown && doc.source_format != "docx")
                         .then(|| crate::types::document_structure::decode_retained_grid(elem_attributes))
                         .flatten()
                         .filter(|grid| {
@@ -1886,12 +1937,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     // the source does not have.
                     let has_header = match retained_header_row {
                         Some(header) => header,
-                        None => {
-                            table.has_header_row()
-                                || (table_mode == TableRenderMode::Markdown
-                                    && !headerless_pdf
-                                    && !matches!(doc.source_format.as_str(), "csv" | "orgmode" | "typst"))
-                        }
+                        None => table.has_header_row() || (table_mode == TableRenderMode::Markdown && table.has_header),
                     };
                     match build_table(arena, &table.cells, has_header, elem_attributes, table_mode) {
                         Some(table_node) => {
@@ -2402,6 +2448,60 @@ mod tests {
         assert_eq!(two_groups(None, record), "one\n\ntwo\n");
     }
 
+    /// The header group as a scan of every cell for each row, which `closed_header_rows` replaces.
+    fn closed_header_rows_by_scanning(grid: &crate::types::TableGrid) -> u32 {
+        let mut header_rows = 0;
+        for row in 0..grid.rows {
+            let mut saw_cell = false;
+            let mut all_header = true;
+            for cell in grid
+                .cells
+                .iter()
+                .filter(|cell| cell.row <= row && row < cell.row + cell.row_span)
+            {
+                saw_cell = true;
+                all_header &= cell.is_header;
+            }
+            if !saw_cell || !all_header {
+                break;
+            }
+            header_rows = row + 1;
+        }
+        while header_rows > 0
+            && grid
+                .cells
+                .iter()
+                .any(|cell| cell.is_header && cell.row < header_rows && cell.row + cell.row_span > header_rows)
+        {
+            header_rows -= 1;
+        }
+        header_rows
+    }
+
+    #[test]
+    fn header_group_agrees_with_a_scan_of_every_cell_for_each_row() {
+        let mut seed = 0x2545_f491_u64;
+        let mut next = move |bound: u32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as u32) % bound
+        };
+        for _ in 0..2000 {
+            let rows = 1 + next(6);
+            let cells = (0..next(9))
+                .map(|_| grid_cell(next(rows + 1), next(3), next(4), 1, next(3) != 0))
+                .collect();
+            let grid = crate::types::TableGrid { rows, cols: 3, cells };
+
+            assert_eq!(
+                closed_header_rows(&grid),
+                closed_header_rows_by_scanning(&grid),
+                "{grid:?}"
+            );
+        }
+    }
+
     #[test]
     fn header_group_closes_only_where_no_header_span_crosses() {
         let leading_header = crate::types::TableGrid {
@@ -2749,11 +2849,12 @@ mod tests {
 
     #[test]
     fn should_keep_existing_markdown_table_header_conventions() {
-        for (source_format, expected) in [
-            ("pdf", "| A1 | B1 |\n| --- | --- |\n| A2 | B2 |\n"),
-            ("csv", "|  |  |\n| --- | --- |\n| A1 | B1 |\n| A2 | B2 |\n"),
+        for (has_header, expected) in [
+            (true, "| A1 | B1 |\n| --- | --- |\n| A2 | B2 |\n"),
+            (false, "|  |  |\n| --- | --- |\n| A1 | B1 |\n| A2 | B2 |\n"),
         ] {
-            let document = table_header_document(source_format, false);
+            let mut document = table_header_document("pdf", false);
+            document.tables[0].has_header = has_header;
             assert_eq!(crate::rendering::render_markdown(&document), expected);
         }
     }

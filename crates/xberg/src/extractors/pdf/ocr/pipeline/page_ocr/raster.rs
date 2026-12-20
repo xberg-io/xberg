@@ -90,6 +90,8 @@ impl<'a> PageOcrContext<'a> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
             mut fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -133,6 +135,8 @@ impl<'a> PageOcrContext<'a> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut band_word_lines,
@@ -414,6 +418,8 @@ impl<'a> PageOcrContext<'a> {
                 external_image_page_geometry,
                 #[cfg(feature = "pdf")]
                 fallback_pdf_state,
+                #[cfg(feature = "pdf")]
+                page_reopen,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
@@ -457,6 +463,8 @@ impl<'a> PageOcrContext<'a> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 band_word_lines,

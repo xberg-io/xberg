@@ -1673,6 +1673,11 @@ impl RstExtractor {
     ///
     /// Simple tables use `=====  =====` separator lines. Column boundaries
     /// are determined by the positions of whitespace gaps in the first separator.
+    ///
+    /// The separator positions are display columns, so each data row is measured
+    /// in display columns too (an `é` is one column, a CJK ideograph two), not in
+    /// bytes. A column runs up to the start of the next one, and the rightmost
+    /// column is unbounded: docutils lets its text run past the separator's end.
     fn parse_simple_table_cells(lines: &[&str]) -> Vec<Vec<String>> {
         if lines.is_empty() {
             return Vec::new();
@@ -1683,6 +1688,7 @@ impl RstExtractor {
         if col_ranges.is_empty() {
             return Vec::new();
         }
+        let col_starts: Vec<usize> = col_ranges.iter().map(|&(start, _)| start).collect();
 
         let mut cells = Vec::new();
         for line in lines {
@@ -1690,32 +1696,17 @@ impl RstExtractor {
             if Self::is_simple_table_separator(trimmed) {
                 continue;
             }
-            let row: Vec<String> = col_ranges
-                .iter()
-                .map(|&(start, end)| {
-                    let mut end = end.min(line.len());
-                    let mut start = start.min(line.len());
-                    // `col_ranges` are byte offsets counted against the ASCII
-                    // (`=`/` ` only) separator line, but `line` is an arbitrary data
-                    // row that the document controls and may contain multi-byte UTF-8
-                    // (e.g. accented characters). A column boundary that falls between
-                    // an ASCII separator's columns is not guaranteed to land on a char
-                    // boundary in a non-ASCII data row, so slicing on it directly can
-                    // panic. Snap inward to the nearest valid boundary instead of
-                    // trusting the separator's byte offsets verbatim.
-                    while start < end && !line.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    while end > start && !line.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    if start >= end {
-                        String::new()
-                    } else {
-                        line[start..end].trim().to_string()
-                    }
-                })
-                .collect();
+            let mut row = vec![String::new(); col_starts.len()];
+            let mut display_col = 0usize;
+            let mut col_idx = 0usize;
+            for ch in line.chars() {
+                while col_starts.get(col_idx + 1).is_some_and(|&start| start <= display_col) {
+                    col_idx += 1;
+                }
+                row[col_idx].push(ch);
+                display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+            }
+            let row: Vec<String> = row.into_iter().map(|cell| cell.trim().to_string()).collect();
             if row.iter().any(|c| !c.is_empty()) {
                 cells.push(row);
             }
@@ -2039,14 +2030,10 @@ Second paragraph.
         assert_eq!(table_element_count, 1);
     }
 
-    /// A simple RST table's column boundaries are byte offsets counted against the
-    /// ASCII (`=`/` ` only) separator line, then applied verbatim to each data row.
-    /// A data row with a multi-byte UTF-8 character (here `é`, 2 bytes) straddling a
-    /// column boundary makes that boundary land mid-codepoint: against the unfixed
-    /// `parse_simple_table_cells` (`line[start..end]` with no boundary check) this
-    /// panics with "byte index 3 is not a char boundary; it is inside 'é' (bytes
-    /// 2..4) of `éé  yyy`". The fixed code must snap the boundary inward instead and
-    /// extract successfully.
+    /// A data row with multi-byte UTF-8 characters (here `é`, 2 bytes) must not be
+    /// sliced on the separator's positions as byte offsets: that once panicked with
+    /// "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of
+    /// `éé  yyy`". The table must still be extracted.
     #[tokio::test]
     async fn test_simple_table_multibyte_column_boundary_does_not_panic() {
         let rst = "Intro.\n\n===  ===\n\u{e9}\u{e9}  yyy\n===  ===\n\nOutro.\n";
@@ -2064,6 +2051,42 @@ Second paragraph.
             "the simple table must still be extracted: {:?}",
             doc.tables
         );
+    }
+
+    /// Text that falls in the margin between two columns stays in the column it started in.
+    #[test]
+    fn test_simple_table_margin_text_keeps_every_character() {
+        let lines = ["===  ===", "\u{e9}\u{e9}\u{e9} yyy", "===  ==="];
+        assert_eq!(
+            RstExtractor::parse_simple_table_cells(&lines),
+            vec![vec!["\u{e9}\u{e9}\u{e9} y".to_string(), "yy".to_string()]]
+        );
+    }
+
+    /// A combining mark is zero display columns wide, so it does not push later text right.
+    #[test]
+    fn test_simple_table_combining_mark_takes_no_column() {
+        let lines = ["===  ===", "e\u{301}ee yyy", "===  ==="];
+        assert_eq!(
+            RstExtractor::parse_simple_table_cells(&lines),
+            vec![vec!["e\u{301}ee y".to_string(), "yy".to_string()]]
+        );
+    }
+
+    #[test]
+    fn test_simple_table_with_many_columns_is_extracted() {
+        let columns = 20_000;
+        let separator = vec!["="; columns].join(" ");
+        let data = vec!["x"; columns].join(" ");
+        let rst = format!("{separator}\n{data}\n{separator}\n");
+        let started = std::time::Instant::now();
+        let doc = RstExtractor::build_internal_document(&rst, false);
+        // A per-character scan of every column start took ~4.6s here; the cursor takes well under 0.1s.
+        assert!(started.elapsed().as_secs() < 2, "took {:?}", started.elapsed());
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(doc.tables[0].cells.len(), 1);
+        assert_eq!(doc.tables[0].cells[0].len(), columns);
+        assert!(doc.tables[0].cells[0].iter().all(|cell| cell == "x"));
     }
 
     /// Each paragraph's text with the URL of every link annotation in it.

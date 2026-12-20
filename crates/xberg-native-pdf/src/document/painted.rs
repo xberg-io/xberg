@@ -109,7 +109,7 @@ impl PdfDocument {
     }
 
     fn read_painted_regions(&self, page_index: usize) -> Option<Vec<Rect>> {
-        let content = self.cached_page_content(page_index).ok()?;
+        let content = self.get_page_content_shared(page_index).ok()?;
         let page = self.get_page_shared(page_index).ok()?;
         let resources = page
             .as_dict()

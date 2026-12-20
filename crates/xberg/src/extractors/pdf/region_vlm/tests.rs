@@ -196,9 +196,9 @@ fn region_plan_selects_by_vlm_regions_over_vlm_fallback() {
 fn region_plan_is_built_while_ocr_is_disabled() {
     for regions in [Some(VlmRegionConfig::default()), None] {
         let mut config = plan_config(regions, VlmFallbackPolicy::Always, Some(LlmConfig::default()));
-        config.disable_ocr = true;
+        config.ocr_mode = crate::OcrMode::Disabled;
         assert!(region_plan(&config).is_some());
-        config.disable_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         if let Some(ocr) = config.ocr.as_mut() {
             ocr.enabled = false;
         }

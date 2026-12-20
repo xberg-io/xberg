@@ -41,7 +41,7 @@ fn automatic_english() -> ExtractionConfig {
 fn automatic_english_ocr_keeps_visible_minority_khmer_on_a_fragmented_page() {
     let config = automatic_english();
     let native_config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ocr: None,
         ..config.clone()
     };
@@ -87,7 +87,7 @@ fn automatic_english_ocr_keeps_clean_khmer_and_rejects_hidden_and_wrong_mapped_k
             pdf,
             "application/pdf",
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ocr: None,
                 ..config.clone()
             },
@@ -281,7 +281,7 @@ fn reporter_page_keeps_khmer_and_garden_club_under_automatic_english_ocr() {
         pdf,
         "application/pdf",
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ocr: None,
             ..automatic_english()
         },

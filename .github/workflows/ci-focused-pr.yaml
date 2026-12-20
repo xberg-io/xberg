@@ -485,6 +485,15 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
+      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
+      - name: Install the word lists
+        if: steps.select.outputs.run == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       # With a selection the run reads the listed documents only, and its own floors count them: a missing file, a
       # document that does not read and a shrunk list each fail the run. ~keep
       - name: Read the documents and compare them with the reference

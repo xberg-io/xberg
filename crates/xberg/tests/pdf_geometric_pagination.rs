@@ -79,7 +79,7 @@ fn geometric_pagination_pdf() -> Vec<u8> {
 fn markdown(bytes: &[u8], filter: Option<ContentFilterConfig>, extract_tables: bool) -> String {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         content_filter: filter,
         pdf_options: Some(PdfConfig {

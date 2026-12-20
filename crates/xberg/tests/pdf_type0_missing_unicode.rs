@@ -306,7 +306,7 @@ fn retained_native_markers_are_cleaned_before_structured_ocr_mixing() {
 fn genuine_ocr_replacement_characters_survive_native_cleanup() {
     let source = source_with_marker_oracle(Fixture::Retained, 1);
     let mut config = config(OutputFormat::Plain);
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     let (result, calls) = extract(&source, &config, false);
     let result = result.unwrap();
     assert!(calls > 0);
@@ -337,7 +337,7 @@ fn an_all_unmapped_page_with_failed_ocr_is_not_a_blank_success() {
 fn native_unknown_boundaries_do_not_fuse_words_or_digits_with_ocr_disabled() {
     let source = source_with_marker_oracle(Fixture::Boundaries, 2);
     let mut config = config(OutputFormat::Plain);
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     let (result, calls) = extract(&source, &config, false);
     let result = result.unwrap();
     assert_eq!(calls, 0);
@@ -357,7 +357,7 @@ fn native_unknown_boundaries_do_not_fuse_words_or_digits_with_ocr_disabled() {
 fn mixed_pages_clean_native_page_but_keep_the_ocr_marker() {
     let source = source_with_marker_oracle(Fixture::Mixed, 2);
     let mut config = config(OutputFormat::Markdown);
-    config.force_ocr_pages = Some(vec![1]);
+    config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
     let (result, calls) = extract(&source, &config, false);
     let result = result.unwrap();
     assert_eq!(calls, 1, "only the explicitly selected page reaches OCR");
@@ -405,7 +405,7 @@ fn a_lost_symbol_glyph_leaves_no_marker_with_ocr_disabled() {
     let source = source_with_symbol_oracle(Fixture::Symbol, 1);
     let control = source_with_marker_oracle(Fixture::EdgeLoss, 1);
     let mut config = config(OutputFormat::Plain);
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     for (name, bytes) in [("symbol", &source), ("edge loss", &control)] {
         let (result, calls) = extract(bytes, &config, false);
         let result = result.unwrap();

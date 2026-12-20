@@ -303,6 +303,9 @@ fn preprocessing_error(operation: &'static str) -> impl FnOnce(xberg_tesseract::
 }
 
 #[cfg(test)]
+mod deskew_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

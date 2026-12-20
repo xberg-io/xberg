@@ -218,6 +218,7 @@ async fn translate_table(
 ) -> crate::Result<()> {
     let mut positions: Vec<(usize, usize)> = Vec::new();
     let mut texts: Vec<String> = Vec::new();
+    let before = (!table.cell_annotations.is_empty()).then(|| table.cells.clone());
     for (row_index, row) in table.cells.iter().enumerate() {
         for (col_index, cell) in row.iter().enumerate() {
             positions.push((row_index, col_index));
@@ -229,6 +230,10 @@ async fn translate_table(
         for ((row_index, col_index), value) in positions.into_iter().zip(translated) {
             table.cells[row_index][col_index] = value;
         }
+    }
+
+    if let Some(before) = before {
+        table.drop_stale_cell_annotations(&before);
     }
 
     table.markdown = translate_segment(config, &table.markdown, true, "translation_table_markdown", usages).await?;
@@ -386,4 +391,63 @@ pub(super) async fn translate_secondary_fields(
     translate_metadata(&mut result.metadata, config, usages).await?;
     translate_document_structure(result.document.as_mut(), config, usages).await?;
     Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn translating_a_table_drops_the_annotations_of_changed_cells_only() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "test",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gpt-4o-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": "[\"eins\",\"x2\"]" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .mount(&server)
+            .await;
+        let config = TranslationConfig {
+            target_lang: "de".to_string(),
+            source_lang: None,
+            preserve_markup: false,
+            llm: crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                api_key: Some("test-key".to_string()),
+                base_url: Some(format!("{}/v1", server.uri())),
+                load_env: Some(false),
+                max_retries: Some(0),
+                ..Default::default()
+            },
+        };
+        let mut table = Table {
+            cells: vec![vec!["one".to_string(), "x2".to_string()]],
+            cell_annotations: [0, 1]
+                .map(|col| crate::types::TableCellAnnotation {
+                    row: 0,
+                    col,
+                    annotation: crate::types::builder::superscript(1, 2),
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+
+        translate_table(&mut table, &config, &mut Vec::new())
+            .await
+            .expect("translation succeeds");
+
+        assert_eq!(table.cells, [["eins", "x2"]]);
+        let kept: Vec<_> = table.cell_annotations.iter().map(|record| record.col).collect();
+        assert_eq!(kept, [1]);
+    }
 }

@@ -623,7 +623,7 @@ fn isolated_outline_font_resource(pdf: &PdfDocument, page: usize, font: &str) ->
             return None;
         }
     }
-    let data = pdf.get_page_content_data(page).ok()?;
+    let data = pdf.get_page_content_shared(page).ok()?;
     let operators = parse_content_stream(&data).ok()?;
     if operators.iter().any(|operator| matches!(operator, Operator::Do { .. })) {
         return None;

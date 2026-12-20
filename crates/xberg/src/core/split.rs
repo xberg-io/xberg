@@ -20,6 +20,7 @@
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
+use crate::cancellation::ExtractOptions;
 use crate::core::config::{ExtractInput, ExtractionConfig};
 use crate::error::XbergError;
 use crate::types::{Chunk, DocumentCounts, ExtractedDocument, ProcessingWarning};
@@ -75,6 +76,20 @@ pub struct SplitSegment {
 ///   `Auto` requested without the `heuristics` feature.
 /// - Any error propagated from the underlying single-document extraction.
 pub async fn split_and_extract(bytes: &[u8], config: &SplitConfig) -> Result<Vec<SplitSegment>> {
+    split_and_extract_with_options(bytes, config, &ExtractOptions::default()).await
+}
+
+/// [`split_and_extract`] with per-call [`ExtractOptions`].
+///
+/// # Errors
+///
+/// The errors of [`split_and_extract`], plus [`XbergError::Cancelled`] when `options.cancel` is cancelled.
+#[cfg_attr(alef, alef(skip))]
+pub async fn split_and_extract_with_options(
+    bytes: &[u8],
+    config: &SplitConfig,
+    options: &ExtractOptions,
+) -> Result<Vec<SplitSegment>> {
     let mime = core::mime::detect_mime_type_from_bytes(bytes)?;
     if mime != "application/pdf" {
         return Err(XbergError::UnsupportedFormat(format!(
@@ -89,7 +104,7 @@ pub async fn split_and_extract(bytes: &[u8], config: &SplitConfig) -> Result<Vec
         .extract_pages = true;
 
     let input = ExtractInput::from_bytes(bytes.to_vec(), mime, None);
-    let result = crate::extract(input, &extraction).await?;
+    let result = crate::extract_with_options(input, &extraction, options).await?;
     let doc = result
         .results
         .into_iter()

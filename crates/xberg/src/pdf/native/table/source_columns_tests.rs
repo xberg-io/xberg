@@ -467,6 +467,15 @@ fn assert_unmatched_page_frame_cannot_import_rules(segments: &[crate::pdf::hiera
 }
 
 #[test]
+fn should_keep_page_axes_under_an_oblique_overlay_but_not_on_an_oblique_page() {
+    let overlay = segment("MARK", 45.0, 10.0, 400.0);
+    let overlaid = [segment("Upright body text", 0.0, 10.0, 700.0), overlay.clone()];
+
+    assert!(supports_page_frame(&overlaid));
+    assert!(!supports_page_frame(&[overlay]));
+}
+
+#[test]
 fn should_reject_zero_lift_rotated_word_axes_as_page_rule_authority() {
     let segments = zero_lift_rotated_segments();
     let words = crate::pdf::table_reconstruct::segments_to_words(&segments, PAGE_HEIGHT);

@@ -81,6 +81,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
                 fallback_pdf_state: _,
+            #[cfg(feature = "pdf")]
+                page_reopen: _,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -124,6 +126,8 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut band_word_lines,
@@ -484,6 +488,17 @@ impl PageOcrContext<'_> {
         }
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
+        // The structure pass below reads each page where its text is upright. ~keep
+        #[cfg(feature = "pdf")]
+        let heuristically_restructured_ocr_pages =
+            |pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
+             page_heights: &[f32],
+             tables: &[crate::types::Table],
+             config: &ExtractionConfig| {
+                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
+                    heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
+                })
+            };
         let (ocr_doc, mut raw_page_paragraphs) = {
             let has_structured =
                 all_page_paragraphs
@@ -848,7 +863,7 @@ impl PageOcrContext<'_> {
             && accumulated_formulas.is_empty()
             && accumulated_llm_usage.is_empty()
             && page_failures.is_empty()
-            && config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !config.requests_scanned_pages()
             && super::document::native_preservation_is_automatic(config, 1)
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;

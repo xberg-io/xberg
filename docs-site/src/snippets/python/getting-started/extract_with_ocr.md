@@ -4,7 +4,7 @@ from xberg import ExtractInput, extract, ExtractionConfig, OcrConfig, TesseractC
 
 async def main() -> None:
     config = ExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(
             backend="tesseract",
             language="eng",

@@ -37,6 +37,9 @@ pub use element_id::InternalElementId;
 /// `styles.xml` `w:name`, walking `w:basedOn`) is exposed on `Element.metadata.additional`.
 /// Plain output leaves it out: it describes the paragraph, it is not text of the paragraph.
 pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
+
+/// The one-based heading level the source declares, on a heading whose `level` was capped at 6.
+pub(crate) const SOURCE_HEADING_LEVEL_ATTRIBUTE: &str = "source_heading_level";
 pub(crate) const MARKDOWN_PLAIN_TEXT_ATTRIBUTE: &str = "xberg:internal:markdown-plain-text";
 pub(crate) const MARKDOWN_ROW_LINES_ATTRIBUTE: &str = "xberg:internal:markdown-row-lines";
 /// Marks a paragraph, list item or table whose `\n` (in its text or its cells) are hard line
@@ -75,7 +78,7 @@ const IMAGE_OCR_TEXT_ANCHOR_ATTRIBUTE: &str = "xberg:internal:image-ocr-text-anc
 /// [`public_attributes`](InternalElement::public_attributes) filter, so it
 /// also reaches the public `DocumentStructure` tree via
 /// `DocumentNode::attributes` with no change needed in `extraction::derive`.
-const LIST_ITEM_SOURCE_LABEL_ATTRIBUTE: &str = "list_marker";
+pub(crate) const LIST_ITEM_SOURCE_LABEL_ATTRIBUTE: &str = "list_marker";
 
 /// Attribute key carrying the measured dominant font size (in points) that the PDF
 /// structure pipeline computed, stamped by `pdf::structure::assembly::push_paragraph_element`.
@@ -98,7 +101,6 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// label `push_admonition` stores there. A body can equal its label (`.. note:: note`), so
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
-pub(crate) const NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE: &str = "xberg:internal:native-pdf-headerless-table";
 
 /// One OCR page's authoritative processed-raster coordinate frame (GH#1645).
 ///
@@ -890,8 +892,17 @@ impl InternalElement {
             .ok()
     }
 
-    /// Attach a `ListItem` element's literal source marker text (e.g. `"B."`,
-    /// `"(a)"`, `"iv."`).
+    /// The element's text led by its source label, for a renderer that writes a heading as one
+    /// plain string.
+    pub(crate) fn text_with_source_label(&self) -> std::borrow::Cow<'_, str> {
+        match self.list_item_source_label() {
+            Some(label) if !label.is_empty() => format!("{label} {}", self.text).into(),
+            _ => self.text.as_str().into(),
+        }
+    }
+
+    /// Attach the literal source marker text (e.g. `"B."`, `"(a)"`, `"iv."`) of a `ListItem`, or
+    /// of a numbered `Heading`.
     ///
     /// PDF structure assembly and image layout extraction attach the marker through
     /// `InternalDocumentBuilder::set_list_item_source_label` after removing it from text;
@@ -990,7 +1001,6 @@ fn is_internal_only_attribute(key: &str) -> bool {
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
         || key == ADMONITION_BODY_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
-        || key == NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
         || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE
 }

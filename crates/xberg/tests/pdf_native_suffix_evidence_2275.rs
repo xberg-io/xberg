@@ -40,7 +40,7 @@ fn assert_native_suffix(extract_tables: bool) {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         include_document_structure: true,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pdf_options: Some(PdfConfig {

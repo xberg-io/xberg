@@ -3,7 +3,7 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   ocr: Xberg::OcrConfig.new(backend: 'tesseract'),
-  force_ocr: true
+  ocr_mode: Xberg::OcrModeForce.new
 )
 
 input = Xberg::ExtractInput.new(uri: 'document.pdf')

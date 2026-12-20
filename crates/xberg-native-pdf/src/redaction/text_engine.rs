@@ -23,7 +23,7 @@
 
 use super::region::RegionSet;
 use super::text_prune::{Glyph, TextPruneResult, prune_run};
-use crate::content::graphics_state::{GraphicsStateStack, Matrix};
+use crate::content::graphics_state::{GraphicsStateStack, MAX_GRAPHICS_STATE_DEPTH, Matrix};
 use crate::content::operators::{Operator, TextElement};
 use crate::geometry::Rect;
 
@@ -34,6 +34,12 @@ use crate::geometry::Rect;
 /// units** (thousandths of a text-space unit), the PDF `/Widths`
 /// convention (ISO 32000-1 §9.2.4).
 pub trait FontMetrics {
+    /// The font name and size the `/Font` entry of the ExtGState `dict_name` selects, as `Tf`
+    /// would; `None` when the state selects no font. The default knows of no ExtGState.
+    fn ext_g_state_font(&self, _dict_name: &str) -> Option<(String, f32)> {
+        None
+    }
+
     /// Advance width of `code` in the current font, in /1000 units.
     fn width(&self, font: &str, code: u32) -> f32;
 
@@ -114,6 +120,9 @@ pub struct TextEngineResult {
     /// original stream would risk a silent under-redaction
     /// (fail closed).
     pub unsupported_font: bool,
+    /// Set when regions exist and `q` nests deeper than the text state is saved, so the font in
+    /// force after a `Q` is unknown. The caller must treat this as a hard refusal.
+    pub excessive_nesting: bool,
 }
 
 /// Stable non-cryptographic hash of a font resource name → the `u32`
@@ -256,7 +265,28 @@ fn emit_runs(out: &mut Vec<Operator>, res: &TextPruneResult) {
     }
 }
 
-fn apply_graphics_state_operator(stack: &mut GraphicsStateStack, out: &mut Vec<Operator>, op: &Operator) -> bool {
+fn apply_graphics_state_operator(
+    stack: &mut GraphicsStateStack,
+    saved_text: &mut Vec<TextState>,
+    too_deep: &mut bool,
+    ts: &mut TextState,
+    out: &mut Vec<Operator>,
+    op: &Operator,
+) -> bool {
+    // The font and the other text parameters belong to the graphics state (§9.3). The whole text
+    // state is restored, text and line matrices included, as the text extractor does; that differs
+    // only for a `q`/`Q` inside a text object. ~keep
+    match op {
+        // Bounded as the graphics-state stack is: a saved state owns its font name. ~keep
+        Operator::SaveState if saved_text.len() < MAX_GRAPHICS_STATE_DEPTH => saved_text.push(ts.clone()),
+        Operator::SaveState => *too_deep = true,
+        Operator::RestoreState => {
+            if let Some(saved) = saved_text.pop() {
+                *ts = saved;
+            }
+        }
+        _ => {}
+    }
     match op {
         Operator::SaveState | Operator::RestoreState | Operator::Cm { .. } => {
             super::classify::apply_ctm(stack, op);
@@ -268,8 +298,20 @@ fn apply_graphics_state_operator(stack: &mut GraphicsStateStack, out: &mut Vec<O
 }
 
 /// Handle `BT`/`ET`/`Tf`/`Tc`/`Tw`/`Tz`/`TL`/`Ts`: update `ts` and pass the operator through unchanged.
-fn apply_text_state_operator(ts: &mut TextState, out: &mut Vec<Operator>, op: &Operator) -> bool {
+fn apply_text_state_operator(
+    ts: &mut TextState,
+    fonts: &dyn FontMetrics,
+    out: &mut Vec<Operator>,
+    op: &Operator,
+) -> bool {
     match op {
+        Operator::SetExtGState { dict_name } => {
+            if let Some((font, size)) = fonts.ext_g_state_font(dict_name) {
+                ts.font = font;
+                ts.tfs = size;
+            }
+            out.push(op.clone());
+        }
         Operator::BeginText => {
             ts.tm = Matrix::identity();
             ts.tlm = Matrix::identity();
@@ -542,6 +584,8 @@ pub fn redact_text_stream(
 ) -> TextEngineResult {
     let mut stack = GraphicsStateStack::new();
     let mut ts = TextState::default();
+    let mut saved_text = Vec::new();
+    let mut too_deep = false;
     let mut out: Vec<Operator> = Vec::with_capacity(ops.len());
     let mut result = TextEngineResult::default();
     let params = RedactionParams {
@@ -551,10 +595,10 @@ pub fn redact_text_stream(
     };
 
     for op in ops {
-        if apply_graphics_state_operator(&mut stack, &mut out, op) {
+        if apply_graphics_state_operator(&mut stack, &mut saved_text, &mut too_deep, &mut ts, &mut out, op) {
             continue;
         }
-        if apply_text_state_operator(&mut ts, &mut out, op) {
+        if apply_text_state_operator(&mut ts, fonts, &mut out, op) {
             continue;
         }
         if apply_text_positioning_operator(&mut ts, &mut out, op) {
@@ -592,7 +636,17 @@ pub fn redact_text_stream(
         }
     }
 
-    result.operators = out;
+    result.excessive_nesting = too_deep && !regions.is_empty();
+    // With nothing to redact nothing is refused, so the rewrite, which anchors each show from the
+    // text state, must not run on a state a deeper `Q` could not restore. ~keep
+    result.operators = if too_deep && regions.is_empty() {
+        result.glyphs_removed = 0;
+        result.bytes_removed = 0;
+        result.removed_codes.clear();
+        ops.to_vec()
+    } else {
+        out
+    };
     result
 }
 
@@ -661,6 +715,7 @@ fn account(result: &mut TextEngineResult, orig_len: usize, res: &TextPruneResult
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::parser::parse_content_stream;
     use crate::redaction::region::{DEFAULT_EDGE_PADDING, RedactionRegion, RegionSet};
 
     /// Fixed-pitch stub: every code is 500/1000 em wide, simple 1-byte.
@@ -996,5 +1051,30 @@ mod tests {
         ];
         let r = regions(0.0, 0.0, 1000.0, 1000.0);
         let _ = redact_text_stream(&ops, &r, DEFAULT_EDGE_PADDING, &Stub);
+    }
+
+    #[test]
+    fn save_nesting_past_the_graphics_state_limit_is_refused_when_regions_exist() {
+        let mut content = "q ".repeat(300);
+        content.push_str("BT /F1 12 Tf 10 10 Td (AB) Tj ET");
+        let ops = parse_content_stream(content.as_bytes()).unwrap();
+        let mut r = RegionSet::new(0);
+        r.push(RedactionRegion::from_rect(500.0, 500.0, 510.0, 510.0, None));
+        assert!(redact_text_stream(&ops, &r, DEFAULT_EDGE_PADDING, &Stub).excessive_nesting);
+        let unredacted = redact_text_stream(&ops, &RegionSet::new(0), DEFAULT_EDGE_PADDING, &Stub);
+        assert!(!unredacted.excessive_nesting);
+        assert_eq!(unredacted.operators, ops);
+    }
+
+    #[test]
+    fn deep_nesting_without_regions_reports_nothing_removed() {
+        let mut content = "q ".repeat(300);
+        content.push_str("BT /F1 12 Tf 10 10 Td <000109> Tj ET");
+        let ops = parse_content_stream(content.as_bytes()).unwrap();
+        let out = redact_text_stream(&ops, &RegionSet::new(0), DEFAULT_EDGE_PADDING, &IdentityHStub);
+        assert_eq!(out.operators, ops);
+        assert_eq!(out.bytes_removed, 0);
+        assert_eq!(out.glyphs_removed, 0);
+        assert!(out.removed_codes.is_empty());
     }
 }

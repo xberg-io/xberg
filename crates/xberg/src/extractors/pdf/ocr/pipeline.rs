@@ -85,7 +85,7 @@ use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_
 // Same two blocks as `apply_ocr_layout_content_filter` above, but their uses sit inside
 // the blocks' nested `#[cfg(feature = "pdf")]` margin-filter scopes. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-use super::super::pdf_page_limit;
+use super::super::{pdf_page_limit, pdf_reopen};
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "pdf",
@@ -1146,7 +1146,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.requested_ocr_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1195,7 +1195,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.requested_ocr_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1665,7 +1665,7 @@ impl<'a> MixedOcrContext<'a> {
             all_pages_failed_policy,
             selected.probing_hidden_layer,
             mixed_route_layout_active,
-            &config.ocr_strategy,
+            &config.requested_ocr_strategy(),
             config.ocr.as_ref(),
         ) {
             let markers = super::document::marker_native_ink_layers(
@@ -1991,7 +1991,7 @@ async fn select_mixed_ocr_pages(
 
     let mut page_indices: Vec<usize> = ocr_set.iter().map(|&p| (p - 1) as usize).collect();
     page_indices.sort_unstable();
-    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
+    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
     // Shared with each spawned pipeline task below, whose embedded-image retry reads it (#1912).
     let render_doc = std::sync::Arc::new(render_doc);
     // A listed page that carries a scan keeps the scan's segmentation mode; see
@@ -2108,7 +2108,7 @@ async fn resolve_mixed_ocr_layout(
             security_limits,
             config.images.as_ref(),
             selected_layout_pages,
-            pdf_page_limit(config),
+            pdf_reopen(config),
             config.cancel_token.as_ref(),
         )
         .await
@@ -2259,8 +2259,8 @@ fn resolve_mixed_ocr_routing(
     let automatic_mixed_prose = cfg!(auto_rotate)
         && !probing_hidden_layer
         && !mixed_route_layout_active
-        && config.force_ocr_pages.is_none()
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
+        && config.requested_ocr_pages().is_none()
+        && !config.requests_scanned_pages()
         && !capture_rasters
         && uses_default_ocr_pipeline(&ocr_config_owned)
         && config
@@ -2326,7 +2326,7 @@ fn resolve_mixed_ocr_routing(
         && crate::ocr::processor::script_retry::may_retry_khmer(
             &ocr_config_owned.effective_tesseract_language().join("+"),
         )
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto);
+        && !config.requests_scanned_pages();
 
     Ok(MixedOcrRouting {
         ocr_config_resolved,
@@ -3570,7 +3570,7 @@ impl MixedOcrContext<'_> {
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
         abandoned_pages: &mut ahash::AHashSet<usize>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         let ocr_config_resolved = self.ocr_config_resolved.clone();
         let ocr_output_thresholds = self.ocr_output_thresholds.clone();
@@ -3785,7 +3785,7 @@ impl MixedOcrContext<'_> {
                             && !sparse_glyph_read::rejected_by_page_quality(
                                 read,
                                 &thresholds,
-                                backend_clone.confidence_semantics(),
+                                backend_clone.capabilities().confidence_semantics,
                             )
                     })
                 {
@@ -3913,7 +3913,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         for (page_idx, data, width, height) in encoded {
             if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
@@ -4374,7 +4374,7 @@ impl MixedOcrContext<'_> {
             );
         }
         if correction_degrees == 0
-            && self.config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !self.config.requests_scanned_pages()
             && self
                 .config
                 .pdf_options
@@ -4846,7 +4846,7 @@ impl MixedOcrContext<'_> {
         let Some(producing_backend) = self.backend.as_ref() else {
             return;
         };
-        let confidence_semantics = producing_backend.confidence_semantics();
+        let confidence_semantics = producing_backend.capabilities().confidence_semantics;
         let producing_backend_name = producing_backend.name().to_string();
         for (page_number, text) in &mut self.ocr_results {
             let confidence = self.page_mean_confidence.get(page_number).copied();
@@ -5593,7 +5593,7 @@ impl MixedOcrContext<'_> {
         let mut lost_glyph_ink_pages = ahash::AHashMap::new();
         if self.probing_hidden_layer
             || self.mixed_route_layout_active
-            || self.config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+            || self.config.requests_scanned_pages()
             || !self.config.ocr.as_ref().is_some_and(uses_default_ocr_pipeline)
         {
             return (type0_loss_pages, lost_glyph_ink_pages);
@@ -6023,7 +6023,7 @@ pub(crate) async fn accepted_single_page_first_pass(
     page_ocr_hints: Option<PageOcrHints>,
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) -> Option<(WholeDirectOcrOutput, bool)> {
-    let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config)) else {
         return None;
     };
     if !render_budget_bounds_first_page(&document, config) {
@@ -6159,7 +6159,7 @@ async fn extract_pages_with_per_page_pipeline(
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled.into());
     }
-    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
+    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
     let page_numbers = (1..=page_count as u32).collect::<Vec<_>>();
     let native_layers = page_ocr_hints
         .as_ref()
@@ -6516,7 +6516,7 @@ fn budget_retry_backend(
     // Native preservation excludes explicit layout: the refused render produced no detections
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
-        || config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+        || config.requests_scanned_pages()
         || !super::document::native_preservation_is_automatic(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
@@ -6550,7 +6550,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some(content) = content else { return Ok(None) };
-    let Ok((document, 1, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((document, 1, _)) = open_pdf_for_full_ocr_limited(content, &pdf_reopen(config)) else {
         return Ok(None);
     };
     let Some((result, psm)) =
@@ -6608,7 +6608,7 @@ fn gray_jpeg_recovery_output(
 ) -> WholeDirectOcrOutput {
     let confidence = mean_text_conf_of(&result.metadata.additional);
     let summary = page_ocr_confidence(
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         confidence,
         word_count_of(&result.metadata.additional).unwrap_or(0),
         backend.name(),
@@ -6876,7 +6876,7 @@ fn forced_khmer_retry_allowed(config: &ExtractionConfig, ocr: &crate::core::conf
     if config.layout.is_some() {
         return false;
     }
-    config.force_ocr
+    config.ocr_mode.forces_all()
         && config
             .ocr
             .as_ref()
@@ -8234,7 +8234,7 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
         };
         backend
     };
-    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
+    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr_limited(content, &pdf_reopen(config)) else {
         return Ok(None);
     };
 
@@ -8330,7 +8330,7 @@ async fn recover_pipeline_page_from_image_xobjects(
         &mut recovery,
         page_idx,
         &route_noise_thresholds(config),
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
     ) {
         return Ok(None);
     }
@@ -8981,14 +8981,14 @@ struct PipelineStageInputs<'a> {
 /// route, else every passed image and every page of the PDF in `content`. `None` when they cannot
 /// be counted.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<usize>> {
+fn stage_run_pages(inputs: &PipelineStageInputs<'_>, config: &ExtractionConfig) -> Option<std::ops::Range<usize>> {
     let start = inputs.page_index_offset;
     if inputs.detached_page.is_some() {
         return Some(start..start + 1);
     }
     let images = inputs.images.map_or(0, <[image::DynamicImage]>::len);
     let document_pages = match inputs.content {
-        Some(content) => pdf_page_count(content)?,
+        Some(content) => pdf_page_count(content, config)?,
         None => 0,
     };
     let pages = images.max(document_pages);
@@ -8996,11 +8996,10 @@ fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<u
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn pdf_page_count(content: &[u8]) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
-        .ok()?
-        .page_count()
-        .ok()
+fn pdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
+    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
+    super::super::authenticate_for_count(&document, super::super::configured_passwords(config));
+    document.page_count().ok()
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -9081,9 +9080,9 @@ async fn diagnose_djot_budget_refusal(
     ocr: &crate::core::config::OcrConfig,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> crate::Result<crate::XbergError> {
-    use crate::core::config::{OcrStrategy, OutputFormat};
+    use crate::core::config::OutputFormat;
     if config.output_format != OutputFormat::Djot
-        || config.ocr_strategy != OcrStrategy::Auto
+        || config.requests_scanned_pages()
         || doc.page_count().ok() != Some(1)
         || !render_refused_by_source_image_budget(&error)
     {
@@ -9372,7 +9371,7 @@ async fn run_ocr_pipeline_stages(
             config.vlm_escalation_budget.as_deref(),
             first_requested,
             &stage.backend,
-            || stage_run_pages(&inputs),
+            || stage_run_pages(&inputs, config),
         ) {
             tracing::debug!(
                 backend = %stage.backend,
@@ -9388,8 +9387,7 @@ async fn run_ocr_pipeline_stages(
         }
         let mut stage_ocr = ocr_config.clone();
         super::stage_model_inputs::StageModelInputs::new(ocr_config, stage).apply_to(&mut stage_ocr);
-        if stage.paddle_ocr_config.is_some() || stage.paddle_ocr_settings.is_some() {
-            stage_ocr.paddle_ocr_config = stage.paddle_ocr_config.clone();
+        if stage.paddle_ocr_settings.is_some() {
             stage_ocr.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
         }
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
@@ -9853,7 +9851,7 @@ fn recover_automatic_latin_rows(
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) {
     let (page_index, page_number) = page;
-    if config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+    if config.requests_scanned_pages()
         || !super::document::automatic_tesseract_page(config, page_number)
         || super::document::resolved_ocr_correction_degrees(&read.metadata).is_some_and(|angle| angle != 0)
         || config
@@ -10045,15 +10043,13 @@ pub(super) fn retain_ocr_formulas_for_accepted_pages(
     });
 }
 /// Inject a page's PDF `/Rotate` value into `OcrConfig.backend_options` so a
-/// backend that can use it (currently PaddleOCR, see
-/// `paddle_ocr::backend::PaddleOcrBackend::reorder_blocks_for_page_rotation`) can
-/// correct its detector's raster-space block order into true reading order
-/// (#640). `normalize_rendered_page_for_ocr` deliberately hands every backend a
+/// `RecognisesRotatedText` backend that can use it can correct its detector's
+/// raster-space block order into true reading order (#640).
+/// `normalize_rendered_page_for_ocr` deliberately hands every backend a
 /// raster in the page's raw MediaBox orientation rather than its display
-/// orientation (see the #530 regression test in `crate::pdf::render`), which
-/// Tesseract's own layout analysis already reads correctly; PaddleOCR's detector
-/// does not, so this hint is the minimal, backend-local fix rather than changing
-/// the shared raster every backend (including Tesseract) receives.
+/// orientation (see the #530 regression test in `crate::pdf::render`), while
+/// `RequiresUpright` backends (sceptre, Tesseract since #2172, PaddleOCR since
+/// #4511) receive an upright-rotated raster via `upright_raster_for_backend`.
 ///
 /// Also injects `source_dpi`: the true resolution of the raster accompanying this call, which
 /// only this route can know because it rendered the page. Without it the OCR preprocessor
@@ -10177,15 +10173,13 @@ pub(super) fn rendered_page_source_dpi(
 /// `180`, `270`) that must later be undone on any pixel-space geometry the backend returns.
 ///
 /// `normalize_rendered_page_for_ocr` deliberately hands every backend a raster in the page's
-/// raw MediaBox orientation rather than its display orientation (#530), which PaddleOCR
-/// (`RecognisesRotatedText`) recognises correctly
-/// (only its block order needs fixing, see `ocr_config_with_page_rotation_hint`). A backend
-/// that declares `RequiresUpright` (sceptre, and Tesseract since #2172) produces character garbage on that same
-/// sideways raster instead — measured this session on `/Rotate 270` scanned pages, and
-/// confirmed by feeding the same page through an upright render. This is the backend-local
-/// fix: re-apply the page's original `/Rotate` value on top of the already-corrected raster,
-/// undoing exactly what `normalize_rendered_page_for_ocr` undid, so only that backend's input
-/// changes (#643).
+/// raw MediaBox orientation rather than its display orientation (#530). A backend
+/// that declares `RequiresUpright` (sceptre, Tesseract since #2172, and PaddleOCR since #4511)
+/// produces character garbage on that same sideways raster instead — measured on `/Rotate 90`/`270`
+/// scanned pages, and confirmed by feeding the same page through an upright render. This is the
+/// backend-local fix: re-apply the page's original `/Rotate` value on top of the already-corrected
+/// raster, undoing exactly what `normalize_rendered_page_for_ocr` undid, so only that backend's
+/// input changes (#643).
 ///
 /// A no-op — returns `data` unchanged and a correction of `0` — when `page_rotation_degrees ==
 /// 0` or `orientation_handling` is not `RequiresUpright`. In particular, `SelfCorrecting` and
@@ -10532,6 +10526,15 @@ mod recognized_table_grid_tests;
 #[path = "memory_recovery_tests.rs"]
 mod memory_recovery_tests;
 
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "tokio-runtime",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[path = "paddle_upright_raster_tests.rs"]
+mod paddle_upright_raster_tests;
+
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "ocr"))]
 #[path = "xobject_budget_parity_tests.rs"]
 mod xobject_budget_parity_tests;
@@ -10633,7 +10636,7 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr
+    if !config.ocr_mode.forces_all()
         || crate::image::dpi::render_dpi_settings(config.images.as_ref()).is_some()
         || !builtin_tesseract
         || !uses_default_ocr_pipeline(ocr)

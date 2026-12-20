@@ -33,9 +33,9 @@
     <dependency>
       <groupId>io.xberg</groupId>
       <artifactId>xberg</artifactId>
-      <version>1.6.0</version>
+      <version>2.0.0</version>
       <scope>system</scope>
-      <systemPath>${project.basedir}/../../packages/java/target/xberg-1.6.0.jar</systemPath>
+      <systemPath>${project.basedir}/../../packages/java/target/xberg-2.0.0.jar</systemPath>
     </dependency>
 
     <dependency>

@@ -1277,11 +1277,8 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
     if config.layout.is_some() {
         return false;
     }
-    !config.force_ocr
-        && !config
-            .force_ocr_pages
-            .as_ref()
-            .is_some_and(|pages| pages.contains(&page))
+    !config.ocr_mode.forces_all()
+        && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && config.ocr.as_ref().is_some_and(|ocr| {
@@ -3617,7 +3614,6 @@ pub(super) fn single_stage_pipeline_for_layout(
                 Some(ocr_config.language.clone())
             },
             tesseract_config: ocr_config.tesseract_config.clone(),
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
             backend_options: ocr_config.backend_options.clone(),
@@ -5757,6 +5753,8 @@ pub(super) fn recognized_table_to_public_table(
         table_id: Some(format!("table-{}", table_index + 1)),
         columns: recognized.cells.first().cloned(),
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 
@@ -6485,6 +6483,22 @@ mod tests {
         let empty = InternalDocumentBuilder::new("pdf").build();
 
         assert!(!restructured_document_retains_prose(&pages, &[], &empty));
+    }
+
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+    #[test]
+    fn recognized_table_keeps_its_first_row_as_the_header() {
+        let recognized = crate::RecognizedTable {
+            detection_bbox: crate::layout::BBox {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 10.0,
+                y2: 10.0,
+            },
+            cells: vec![vec!["h".to_string()], vec!["v".to_string()]],
+            markdown: String::new(),
+        };
+        assert!(recognized_table_to_public_table(&recognized, 1, 0).has_header);
     }
 }
 

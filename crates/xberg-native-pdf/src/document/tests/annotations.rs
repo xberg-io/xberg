@@ -1,5 +1,6 @@
 use super::super::*;
 use super::pdf_fixtures::*;
+use crate::annotations::{LinkAction, LinkDestination};
 
 #[test]
 fn test_decode_pdf_text_string_utf16be() {
@@ -193,5 +194,74 @@ fn warm_annotation_walks_borrow_the_cached_page_and_annotation_dictionaries() {
         doc.cached_object_clone_count(),
         copies_before,
         "warm annotation walks must not deep-copy the cached annotation array or dictionaries"
+    );
+}
+
+#[test]
+fn warm_get_annotations_does_not_copy_cached_objects() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots 4 0 R >>",
+        "[5 0 R 6 0 R 8 0 R 10 0 R]",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents (Stamped note) >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /Rect [10 60 150 90] >>",
+        "<< /FT /Tx /V (Inherited value) >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 100 150 120] /A 9 0 R >>",
+        "<< /S /URI /URI (https://example.com/) >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 130 150 150] /Dest 11 0 R >>",
+        // A page number, not a page reference: resolving a reference copies the catalog. ~keep
+        "[0 /Fit]",
+    ]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    let summary = |doc: &PdfDocument| {
+        doc.get_annotations(0)
+            .unwrap()
+            .into_iter()
+            .map(|annotation| {
+                (
+                    annotation.contents,
+                    annotation.field_value,
+                    annotation.action,
+                    annotation.destination,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let cold = summary(&doc);
+    assert_eq!(
+        cold,
+        [
+            (Some("Stamped note".to_string()), None, None, None),
+            (None, Some("Inherited value".to_string()), None, None),
+            (
+                None,
+                None,
+                Some(LinkAction::Uri("https://example.com/".to_string())),
+                None
+            ),
+            (
+                None,
+                None,
+                None,
+                Some(LinkDestination::Explicit {
+                    page: 0,
+                    fit_type: "Fit".to_string(),
+                    params: Vec::new(),
+                }),
+            ),
+        ]
+    );
+
+    // Resolving the page reference copies the catalog; reading the annotations adds no copy. ~keep
+    let before_lookup = doc.cached_object_clone_count();
+    doc.get_page_ref(0).unwrap();
+    let lookup_copies = doc.cached_object_clone_count() - before_lookup;
+    let copies_before = doc.cached_object_clone_count();
+    assert_eq!(summary(&doc), cold);
+    assert_eq!(
+        doc.cached_object_clone_count() - copies_before,
+        lookup_copies,
+        "a warm get_annotations must add no load_object copy beyond the page lookup"
     );
 }

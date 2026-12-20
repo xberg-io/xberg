@@ -110,7 +110,7 @@ fn pdf(tag_header: bool) -> Vec<u8> {
 
 fn markdown(tag_header: bool) -> String {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

@@ -44,7 +44,7 @@ fn ocr_config(max_pages: Option<usize>) -> ExtractionConfig {
             }),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,
@@ -138,7 +138,7 @@ fn multi_frame_tiff_images_are_extracted_one_per_frame_with_ocr() {
     let tiff = multi_page_tiff(3);
     let mut config = image_extraction_config();
     config.ocr = ocr_config(None).ocr;
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("OCR must not error");
     assert_one_image_per_frame(&result);
 }
@@ -147,7 +147,7 @@ fn multi_frame_tiff_images_are_extracted_one_per_frame_with_ocr() {
 fn multi_frame_tiff_images_are_extracted_one_per_frame_without_ocr() {
     let tiff = multi_page_tiff(3);
     let mut config = image_extraction_config();
-    config.disable_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Disabled;
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("metadata extraction");
     assert_one_image_per_frame(&result);
 }
@@ -217,7 +217,7 @@ fn tiff_at_the_max_pages_cap_keeps_every_frame() {
 fn multi_frame_tiff_without_ocr_reports_the_real_frame_count() {
     let tiff = multi_page_tiff(3);
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };

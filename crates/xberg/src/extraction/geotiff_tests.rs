@@ -398,7 +398,7 @@ fn decodable_geotiff() -> Vec<u8> {
 async fn image_extractor_records_geotiff_summary() {
     use crate::plugins::InternalDocumentExtractor;
     let config = crate::core::config::ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let doc = crate::extractors::image::ImageExtractor::new()

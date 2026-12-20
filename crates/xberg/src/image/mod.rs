@@ -1,3 +1,6 @@
+/// Opt-in small-angle deskew for the OCR backends that read the raster directly.
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+pub(crate) mod deskew;
 /// DPI detection and normalization for scanned images.
 pub mod dpi;
 /// Image preprocessing pipeline: denoising, deskew, binarization, rotation.

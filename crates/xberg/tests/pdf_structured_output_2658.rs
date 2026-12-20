@@ -13,7 +13,7 @@ fn extract_markdown_with(fixture: &str, keep_white_text: bool) -> ExtractedDocum
     let path = helpers::get_test_file_path(fixture);
     assert!(path.is_file(), "public PDF fixture is missing: {}", path.display());
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

@@ -2201,3 +2201,8 @@ fn should_end_only_the_outermost_list_with_a_blank_line_gh3577() {
     // How the sublist itself is set off from `Outer` is not part of this contract.
     assert!(out.contains("  - Inner\n- Next\n\nAfter.\n"), "got: {out}");
 }
+
+#[test]
+fn a_backslash_in_a_source_label_is_escaped() {
+    assert_eq!(escape_djot_label(r"a\b"), r"a\\b");
+}
