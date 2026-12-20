@@ -262,16 +262,18 @@ pub(crate) fn si(raw: &str) -> bool {
 }
 
 /// Bulgaria: nine digits (a legal entity) whose last is the sum weighted 1-8 modulo 11, redone with
-/// 3-10 when that is 10 (a second 10 reads as 0), or ten digits that are an EGN, a foreign
-/// person's number (the first nine weighted 21 19 17 13 11 9 7 3 1, modulo 10) or another
-/// number (weighted 4 3 2 7 6 5 4 3 2, 11 minus the sum modulo 11, 11 read as 0, 10 invalid).
+/// 3-10 when that is 10 (a second 10 reads as 0); or ten digits that are an EGN.
 ///
-/// Source: python-stdnum's `stdnum/bg/vat.py` (legal entity and "other" digits), `stdnum/bg/pnf.py`
-/// (foreigner weights) and `stdnum/bg/egn.py`,
-/// <https://github.com/arthurdejong/python-stdnum/tree/master/stdnum/bg>. The check digits of the
-/// ten-digit schemes are a community-documented offline heuristic: the European Commission's TIN
-/// information lists the Bulgarian 10-digit number as one its online check validates for length
-/// only, so a number failing all three schemes may still be a real registration.
+/// Sources: Registry Agency BULSTAT technical page (archived 16 April 2015),
+/// <https://web.archive.org/web/20150416055434/http://bulstat.registryagency.bg/About.html>:
+/// "Контролното число за деветцифровия Единен идентификационен код се изчислява по следния начин:
+/// изчислява се сумата: 1а1+2а2+3а3+4а4+5а5+6а6+7а7+8а8... остатъкът по модул 11... ако остатъкът е
+/// 10, се изчислява сумата…". For a ten-digit EGN, Наредба № РД-02-20-9 от 21.05.2012, чл. 104,
+/// <https://www.grao.bg/normact/NaredbaFunkcESGR.pdf>: "Единният граждански номер се състои от десет
+/// цифри... десетата цифра е контролна... На всяка от деветте цифри от ЕГН... се определят следните
+/// коефициенти: 2, 4, 8, 5, 10, 9, 7, 3 и 6... Полученият остатък е контролна цифра, която е нула
+/// при остатък 0 или 10." The ten-digit foreigner and "other" algorithms have no public
+/// specification and are not accepted.
 pub(crate) fn bg(raw: &str) -> bool {
     digits_after(raw, &["BG"]).is_some_and(|d| match d.len() {
         9 => {
@@ -284,11 +286,7 @@ pub(crate) fn bg(raw: &str) -> bool {
             };
             d[8] == check
         }
-        10 => {
-            let foreign = weighted_sum(&d[..9], &[21, 19, 17, 13, 11, 9, 7, 3, 1]) % 10 == d[9];
-            let other = (11 - weighted_sum(&d[..9], &[4, 3, 2, 7, 6, 5, 4, 3, 2]) % 11) % 11 == d[9];
-            foreign || other || super::bg::egn(&body(raw, &["BG"]).unwrap_or_default())
-        }
+        10 => super::bg::egn(&body(raw, &["BG"]).unwrap_or_default()),
         _ => false,
     })
 }
@@ -318,33 +316,47 @@ pub(crate) fn lt(raw: &str) -> bool {
     })
 }
 
-/// Latvia: eleven digits. A first digit above 3 is a legal entity, whose sum weighted
-/// 9 1 4 8 3 10 2 5 7 6 1 leaves remainder 3 modulo 11. Otherwise a natural person's personal code:
-/// `DDMMYY` and a century digit (0, 1, 2 for 18xx, 19xx, 20xx) naming a real date, or a code
-/// starting with 32, issued since 2017 without a birth date.
+/// Latvia: eleven digits. A first digit above 3 is a legal-entity registration number; the OECD
+/// "TIN for individuals and entities consists of 11 digits" sheet gives the entity prefixes
+/// `4xxxxxxxxxx` and `5xxxxxxxxxx` (Register of Enterprises) and `9xxxxxxxxxx` (State Revenue
+/// Service): <https://www.oecd.org/content/dam/oecd/en/topics/policy-issue-focus/aeoi/latvia-tin.pdf>.
+/// No public specification found states the enterprise check-digit algorithm, so the shape is
+/// accepted and a mistyped final digit is not rejected.
 ///
-/// Source: python-stdnum's `stdnum/lv/pvn.py`, <https://github.com/arthurdejong/python-stdnum/blob/master/stdnum/lv/pvn.py>
-/// (legal-entity weights and remainder 3; personal code `ddmmyy` plus century digit `1800 + 100 * c`;
-/// `32` prefix without a date). That module notes its personal-code check digit is unconfirmed by an
-/// independent source, so a personal code is checked for shape and date only, not its check digit.
+/// Otherwise a natural person's personal code, per Section 6(2) and Transitional Provisions 4 of
+/// the Law on the Register of Natural Persons, <https://likumi.lv/ta/en/en/id/296185>:
+/// "The personal identity number shall consist of eleven digits... The first digit of the personal
+/// identity number is "3", the second digit is a random digit between "2" and "9"..."; for codes
+/// assigned until 30 June 2017 "the first six digits shall indicate the day, month, and year of
+/// birth... and the seventh digit shall indicate the century: the digit "0" shall represent the 19th
+/// century, the digit "1" - the 20th century, and the digit "2" - the 21st century." No check digit
+/// is published (Cabinet Regulation No. 98 of 2009 kept the algorithm restricted), so a personal
+/// code is checked for shape and date only; a wrong final digit is accepted.
 pub(crate) fn lv(raw: &str) -> bool {
     digits_after(raw, &["LV"]).is_some_and(|d| {
         if d.len() != 11 {
             return false;
         }
-        if d[0] > 3 {
-            return weighted_sum(&d, &[9, 1, 4, 8, 3, 10, 2, 5, 7, 6, 1]) % 11 == 3;
-        }
-        if d[0] == 3 && d[1] == 2 {
+        if matches!(d[0], 4 | 5 | 9) {
             return true;
         }
-        let century = match d[6] {
-            0 => 1800,
-            1 => 1900,
-            2 => 2000,
-            _ => return false,
+        if d[0] == 3 && (2..=9).contains(&d[1]) {
+            return true;
+        }
+        let Some(century) = lv_century(d[6]) else {
+            return false;
         };
         valid_date(century + pair(&d, 4), pair(&d, 2), pair(&d, 0))
+    })
+}
+
+/// Start year of the century encoded by a Latvian personal code's seventh digit.
+fn lv_century(digit: u32) -> Option<u32> {
+    Some(match digit {
+        0 => 1800,
+        1 => 1900,
+        2 => 2000,
+        _ => return None,
     })
 }
 
@@ -432,20 +444,16 @@ mod tests {
         ("SI15012557", si),
         ("BG175074752", bg),
         ("BG7512310019", bg),
-        ("BG1234567893", bg),
-        ("BG1234567892", bg),
-        ("BG0000012346", bg),
-        ("BG0000012343", bg),
         ("BG0001012346", bg),
-        ("BG0000412341", bg),
-        ("BG0000612340", bg),
         ("RO18547290", ro),
         ("LT119511515", lt),
         ("LV40003521600", lv),
+        ("LV90000050138", lv),
         ("LV01019012345", lv),
         ("LV01010021234", lv),
         ("LV29020021234", lv),
         ("LV32123456789", lv),
+        ("LV39123456789", lv),
         ("EE100931558", ee),
         ("MT11679112", mt),
         ("CY10259033P", cy),
@@ -490,14 +498,14 @@ mod tests {
         ("SI15012558", si),
         ("BG175074753", bg),
         ("BG1234567891", bg),
+        ("BG1234567893", bg),
+        ("BG0000012346", bg),
         ("BG0000812340", bg),
         ("RO18547291", ro),
         ("LT119511516", lt),
-        ("LV40003521601", lv),
         ("LV31139012345", lv),
         ("LV01019032345", lv),
         ("LV29020011234", lv),
-        ("LV33019012345", lv),
         ("EE100931559", ee),
         ("MT11679113", mt),
         ("CY10259033Q", cy),
@@ -544,11 +552,23 @@ mod tests {
 
     #[test]
     fn latvia_reads_the_century_digit_and_the_leap_year_of_the_birth_date() {
+        assert_eq!(lv_century(0), Some(1800));
+        assert_eq!(lv_century(1), Some(1900));
+        assert_eq!(lv_century(2), Some(2000));
+        assert_eq!(lv_century(3), None);
         assert!(lv("LV01010021234"));
         assert!(lv("LV29020021234"));
         assert!(!lv("LV29020011234"));
-        assert!(!lv("LV33019012345"));
         assert!(!lv("LV01010031234"));
+    }
+
+    #[test]
+    fn latvia_accepts_the_legal_entity_and_new_personal_code_shapes_without_an_unpublished_check_digit() {
+        assert!(lv("LV40003521600"));
+        assert!(lv("LV40003521601"));
+        assert!(lv("LV32123456789"));
+        assert!(lv("LV39123456789"));
+        assert!(!lv("LV31139012345"));
     }
 
     #[test]
@@ -558,18 +578,15 @@ mod tests {
     }
 
     #[test]
-    fn bulgaria_accepts_each_ten_digit_scheme_on_its_own_and_rejects_an_unissuable_check() {
-        // Computed with the weights in the doc comment of `bg`; each vector satisfies one scheme only.
-        assert!(bg("BG0000012346"), "foreign person");
-        assert!(bg("BG0000012343"), "other number");
+    fn bulgaria_accepts_only_the_sourced_nine_digit_and_egn_forms() {
+        assert!(bg("BG175074752"), "legal entity");
         assert!(bg("BG0001012346"), "EGN");
-        // 11 minus a sum of 1 modulo 11 is 10, which no digit equals; a sum of 10 gives 1; a sum of
-        // 0 gives 11, read as 0.
+        assert!(!bg("BG0001012345"), "EGN with wrong check digit");
+        // The ten-digit foreigner and other schemes have no public specification and are removed.
+        assert!(!bg("BG0000012346"), "unsourced foreign-person rule");
+        assert!(!bg("BG0000012343"), "unsourced other rule");
         assert!(!bg("BG0000812340"));
-        assert!(bg("BG0000412341"));
-        assert!(bg("BG0000612340"));
-        // A changed last digit satisfies none of the schemes.
-        assert!(!bg("BG0000012347"));
-        assert!(!bg("BG0001012345"));
+        assert!(!bg("BG0000412341"));
+        assert!(!bg("BG0000612340"));
     }
 }

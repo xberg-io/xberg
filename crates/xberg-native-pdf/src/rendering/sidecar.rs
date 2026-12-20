@@ -437,38 +437,6 @@ impl CmykSidecar {
         let idx = self.spot_index(ink)?;
         self.spot_plane(idx)
     }
-
-    /// Overwrite the packed `(C, M, Y, K)` plane with `data`. Used by
-    /// the knockout-group cumulative replay path to restore the
-    /// group's initial backdrop state before composing each element so
-    /// later paints compose against the backdrop rather than the
-    /// accumulated paint from earlier elements
-    /// (ISO 32000-1 §11.4.6.2).
-    ///
-    /// Panics if `data.len() != self.cmyk.len()`. The caller is the
-    /// knockout-group replay which snapshots the exact buffer before
-    /// the loop.
-    pub(crate) fn restore_cmyk(&mut self, data: &[u8]) {
-        debug_assert_eq!(data.len(), self.cmyk.len());
-        self.cmyk.copy_from_slice(data);
-    }
-
-    /// Overwrite the whole spot lane state (tints and backdrop alpha, the
-    /// layout of [`Self::spot_state`]) with `data`. Companion to
-    /// [`Self::restore_cmyk`] for the spot lanes inside a knockout
-    /// group's cumulative replay. ISO 32000-1 §11.3.3 + §11.4.6.2:
-    /// "a single shape value and opacity value shall be maintained at
-    /// each point in the computed group results; they shall apply to
-    /// both process and spot colour components" — so the knockout's
-    /// "compose against backdrop" rule covers the spot lanes too,
-    /// which means each replay iteration must start from the group's
-    /// backdrop spot state, not the previously-composed state.
-    ///
-    /// Panics if `data.len() != self.spots.len()`.
-    pub(crate) fn restore_spot_state(&mut self, data: &[u8]) {
-        debug_assert_eq!(data.len(), self.spots.len());
-        self.spots.copy_from_slice(data);
-    }
 }
 
 /// Discover the set of `/Separation` and `/DeviceN` spot colorants
@@ -1855,26 +1823,6 @@ mod tests {
         alpha.copy_from_slice(&[7, 8]);
         assert_eq!(s.spot_state(), &[1, 2, 5, 6, 3, 4, 7, 8]);
         assert!(s.spot_lane_mut(2).is_none());
-    }
-
-    /// `restore_cmyk` and `restore_spot_state` overwrite the sidecar's
-    /// process and spot buffers. Used by the knockout-group cumulative
-    /// replay to reset lane state to the group's backdrop between
-    /// element compositions (ISO 32000-1 §11.4.6.2).
-    #[test]
-    fn sidecar_restore_cmyk_and_spots_overwrites_buffers() {
-        let mut s = CmykSidecar::new(2, 1, vec!["InkA".into()]);
-        s.cmyk_mut().copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-        let (tint, alpha) = s.spot_lane_mut(0).unwrap();
-        tint.copy_from_slice(&[9, 10]);
-        alpha.copy_from_slice(&[255, 255]);
-        let backdrop_cmyk = vec![100u8; 8];
-        let backdrop_spots = vec![50u8; 4];
-        s.restore_cmyk(&backdrop_cmyk);
-        s.restore_spot_state(&backdrop_spots);
-        assert_eq!(s.cmyk(), backdrop_cmyk.as_slice());
-        assert_eq!(s.spot_state(), backdrop_spots.as_slice());
-        assert_eq!(s.spot_plane(0).unwrap(), &[50, 50], "the tint plane is the first half");
     }
 
     /// A test-only `tracing_subscriber::Layer` that captures every

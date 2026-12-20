@@ -17541,7 +17541,7 @@ sealed class PiiCategory with _$PiiCategory {
   /// Passport number. Opt-in.
   const factory PiiCategory.passportNumber() = PiiCategory_PassportNumber;
 
-  /// Driving licence number. Opt-in. Detected for DE, GB, ES, FR, PL, IE and BR.
+  /// Driving licence number. Opt-in. Detected for GB, ES, FR, IE and BR.
   const factory PiiCategory.driverLicense() = PiiCategory_DriverLicense;
 
   /// VAT identification number. Opt-in. Detected for the 27 EU member states and GB, with
