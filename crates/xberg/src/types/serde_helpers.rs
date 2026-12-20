@@ -5,7 +5,7 @@
 /// JSON and other self-describing text formats emit standard padded Base64 in a string,
 /// while binary formats keep the raw bytes. Deserialization accepts either a Base64
 /// string, a byte sequence (for binary formats), or the 1.x integer-array JSON shape.
-pub mod base64_bytes {
+pub(crate) mod base64_bytes {
     use std::fmt;
 
     use base64::Engine as _;
@@ -15,7 +15,7 @@ pub mod base64_bytes {
 
     /// Serialize bytes as standard padded Base64 in human-readable formats, or raw bytes
     /// in binary formats.
-    pub fn serialize<S>(bytes: &Bytes, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(bytes: &Bytes, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -27,7 +27,7 @@ pub mod base64_bytes {
     }
 
     /// Deserialize bytes from a Base64 string, a byte sequence, or a 1.x integer array.
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Bytes, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Bytes, D::Error>
     where
         D: Deserializer<'de>,
     {

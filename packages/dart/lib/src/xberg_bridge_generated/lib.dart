@@ -494,10 +494,6 @@ Future<UrlExtractionConfig> createUrlExtractionConfigFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreateUrlExtractionConfigFromJson(json: json);
 
-Future<ImageExtractionConfig> createImageExtractionConfigFromJson({
-  required String json,
-}) => RustLib.instance.api.crateCreateImageExtractionConfigFromJson(json: json);
-
 Future<TokenReductionOptions> createTokenReductionOptionsFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreateTokenReductionOptionsFromJson(json: json);
@@ -3627,7 +3623,7 @@ enum ChunkType {
 ///   lower = more splits). Without an embedding, falls back to a
 ///   structural-boundary heuristic (ALL-CAPS headers, numbered sections,
 ///   blank-line paragraphs) and merges groups into chunks capped at
-///   `max_characters` (default 1000). `topic_threshold` has no effect in the
+///   `max_size` (default 1000). `topic_threshold` has no effect in the
 ///   fallback path. For best results, pair with an embedding model.
 enum ChunkerType {
   /// Generic whitespace- and punctuation-aware text splitter (default).
@@ -3651,7 +3647,7 @@ enum ChunkerType {
 /// Use `..Default::default()` when constructing to allow for future field additions:
 /// ```rust
 /// let config = ChunkingConfig {
-///     max_characters: 500,
+///     max_size: 500,
 ///     ..Default::default()
 /// };
 /// ```
@@ -3662,7 +3658,7 @@ class ChunkingConfig {
   /// When using token-based sizing, this is the max token count.
   ///
   /// Default: 1000
-  final PlatformInt64 maxCharacters;
+  final PlatformInt64 maxSize;
 
   /// Overlap between chunks (in units determined by `sizing`).
   ///
@@ -3734,7 +3730,7 @@ class ChunkingConfig {
   final TableChunkingMode tableChunking;
 
   const ChunkingConfig({
-    required this.maxCharacters,
+    required this.maxSize,
     required this.overlap,
     required this.trim,
     required this.chunkerType,
@@ -3749,7 +3745,7 @@ class ChunkingConfig {
 
   @override
   int get hashCode =>
-      maxCharacters.hashCode ^
+      maxSize.hashCode ^
       overlap.hashCode ^
       trim.hashCode ^
       chunkerType.hashCode ^
@@ -3766,7 +3762,7 @@ class ChunkingConfig {
       identical(this, other) ||
       other is ChunkingConfig &&
           runtimeType == other.runtimeType &&
-          maxCharacters == other.maxCharacters &&
+          maxSize == other.maxSize &&
           overlap == other.overlap &&
           trim == other.trim &&
           chunkerType == other.chunkerType &&
@@ -7538,9 +7534,9 @@ sealed class EmbeddingModelType with _$EmbeddingModelType {
   /// `show_download_progress`, `acceleration`) are ignored — the host owns the
   /// model lifecycle, so there is no download to report progress for.
   ///
-  /// Semantic chunking falls back to [`ChunkingConfig::max_characters`] when this variant
+  /// Semantic chunking falls back to [`ChunkingConfig::max_size`] when this variant
   /// is used, since there is no preset to look a chunk-size ceiling up against — size your
-  /// context window via `max_characters` directly.
+  /// context window via `max_size` directly.
   ///
   /// See `register_embedding_backend`.
   const factory EmbeddingModelType.plugin({
@@ -7924,6 +7920,9 @@ class ExtractInput {
   final ExtractInputKind kind;
 
   /// Raw bytes for `kind = "bytes"`.
+  ///
+  /// JSON serialization keeps the 1.x integer-array shape; deserialization also
+  /// accepts a base64-encoded string.
   final Uint8List? bytes;
 
   /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
@@ -7938,6 +7937,11 @@ class ExtractInput {
   /// Per-input extraction overrides.
   final FileExtractionConfig? config;
 
+  /// Override `ExtractionConfig::use_layout_for_markdown` for this input.
+  ///
+  /// `None` inherits the containing batch or base configuration.
+  final bool? useLayoutForMarkdown;
+
   const ExtractInput({
     required this.kind,
     this.bytes,
@@ -7945,6 +7949,7 @@ class ExtractInput {
     this.mimeType,
     this.filename,
     this.config,
+    this.useLayoutForMarkdown,
   });
 
   @override
@@ -7954,7 +7959,8 @@ class ExtractInput {
       uri.hashCode ^
       mimeType.hashCode ^
       filename.hashCode ^
-      config.hashCode;
+      config.hashCode ^
+      useLayoutForMarkdown.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7966,7 +7972,8 @@ class ExtractInput {
           uri == other.uri &&
           mimeType == other.mimeType &&
           filename == other.filename &&
-          config == other.config;
+          config == other.config &&
+          useLayoutForMarkdown == other.useLayoutForMarkdown;
 }
 
 /// Source kind for [`ExtractInput`].
@@ -7980,8 +7987,10 @@ enum ExtractInputKind {
 
 /// An extraction input with additional per-input options.
 ///
-/// The contained input retains its existing file overrides. An omitted layout
-/// option inherits the batch setting; an explicit boolean selects it for this input.
+/// The contained input retains its existing file overrides and its own
+/// [`ExtractInput::use_layout_for_markdown`]. An omitted wrapper layout option
+/// inherits the nested input's option (or the batch setting when both are omitted);
+/// an explicit wrapper boolean overrides it for this input.
 /// Construct with [`Self::new`] or [`Default`] to allow future options to be added.
 class ExtractInputWithOptions {
   /// The bytes or URI input, including its existing file overrides.
@@ -8400,6 +8409,9 @@ class ExtractedDocument {
 class ExtractedImage {
   /// Raw image data (PNG, JPEG, WebP, etc. bytes).
   /// Uses `bytes::Bytes` for cheap cloning of large buffers.
+  ///
+  /// In JSON this is a standard padded Base64 string. Deserialization also accepts
+  /// the 1.x integer-array shape.
   final Uint8List data;
 
   /// Image format (e.g., "jpeg", "png", "webp")
@@ -8470,10 +8482,6 @@ class ExtractedImage {
   /// `Some(vec![])` when detection ran but found nothing.
   final List<QrCode>? qrCodes;
 
-  /// Base64-encoded copy of `data`; populated when `ImageExtractionConfig::include_data_base64`
-  /// is `true`. Omitted from JSON by default; use instead of `data` in JSON-only clients.
-  final String? dataBase64;
-
   const ExtractedImage({
     required this.data,
     required this.format,
@@ -8493,7 +8501,6 @@ class ExtractedImage {
     this.clusterId,
     this.caption,
     this.qrCodes,
-    this.dataBase64,
   });
 
   @override
@@ -8515,8 +8522,7 @@ class ExtractedImage {
       kindConfidence.hashCode ^
       clusterId.hashCode ^
       caption.hashCode ^
-      qrCodes.hashCode ^
-      dataBase64.hashCode;
+      qrCodes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -8540,8 +8546,7 @@ class ExtractedImage {
           kindConfidence == other.kindConfidence &&
           clusterId == other.clusterId &&
           caption == other.caption &&
-          qrCodes == other.qrCodes &&
-          dataBase64 == other.dataBase64;
+          qrCodes == other.qrCodes;
 }
 
 /// A URI extracted from a document.
@@ -11100,14 +11105,6 @@ class ImageExtractionConfig {
   /// format is SVG.  Only available when the `svg` feature is active.
   final SvgOptions svg;
 
-  /// When `true`, populate `ExtractedImage::data_base64` with a Base64-encoded
-  /// copy of the raw image bytes.
-  ///
-  /// Useful for JSON-only clients that cannot efficiently parse the default
-  /// integer-array serialization of `data`. Defaults to `false`; enabling it
-  /// doubles the in-memory image representation for the duration of the response.
-  final bool includeDataBase64;
-
   const ImageExtractionConfig({
     required this.extractImages,
     this.targetDpi,
@@ -11124,7 +11121,6 @@ class ImageExtractionConfig {
     required this.appendOcrText,
     required this.outputFormat,
     required this.svg,
-    required this.includeDataBase64,
   });
 
   @override
@@ -11143,8 +11139,7 @@ class ImageExtractionConfig {
       ocrTextOnly.hashCode ^
       appendOcrText.hashCode ^
       outputFormat.hashCode ^
-      svg.hashCode ^
-      includeDataBase64.hashCode;
+      svg.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -11165,8 +11160,7 @@ class ImageExtractionConfig {
           ocrTextOnly == other.ocrTextOnly &&
           appendOcrText == other.appendOcrText &&
           outputFormat == other.outputFormat &&
-          svg == other.svg &&
-          includeDataBase64 == other.includeDataBase64;
+          svg == other.svg;
 }
 
 /// Heuristic classification of what an image likely depicts.
@@ -14271,21 +14265,6 @@ class OcrConfig {
   /// "disable the check".
   final SecurityLimits? securityLimits;
 
-  /// Caller-supplied Tesseract `traineddata` bytes per language code.
-  ///
-  /// Primary use case is the WASM build, which has no filesystem and cannot
-  /// download tessdata at runtime. Native builds typically rely on
-  /// `TessdataManager` and ignore this field. When present, the WASM
-  /// Tesseract backend prefers these bytes over its compile-time-bundled
-  /// English data.
-  ///
-  /// Values are `bytes::Bytes`, so cloning a config or a map entry does not copy
-  /// the model data.
-  ///
-  /// Skipped by serde to keep config files small — supply via the typed API
-  /// at runtime.
-  final Map<String, Uint8List>? tessdataBytes;
-
   /// Runtime override for tessdata directory path.
   ///
   /// When set, uses this path as the highest-priority tessdata location,
@@ -14375,7 +14354,6 @@ class OcrConfig {
     this.vlmPrompt,
     this.acceleration,
     this.securityLimits,
-    this.tessdataBytes,
     this.tessdataPath,
     this.tessdataModel,
     required this.numericRepair,
@@ -14401,7 +14379,6 @@ class OcrConfig {
       vlmPrompt.hashCode ^
       acceleration.hashCode ^
       securityLimits.hashCode ^
-      tessdataBytes.hashCode ^
       tessdataPath.hashCode ^
       tessdataModel.hashCode ^
       numericRepair.hashCode ^
@@ -14429,7 +14406,6 @@ class OcrConfig {
           vlmPrompt == other.vlmPrompt &&
           acceleration == other.acceleration &&
           securityLimits == other.securityLimits &&
-          tessdataBytes == other.tessdataBytes &&
           tessdataPath == other.tessdataPath &&
           tessdataModel == other.tessdataModel &&
           numericRepair == other.numericRepair &&

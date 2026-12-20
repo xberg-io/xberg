@@ -323,7 +323,7 @@ typedef struct XBERGChunkType XBERGChunkType;
  *   lower = more splits). Without an embedding, falls back to a
  *   structural-boundary heuristic (ALL-CAPS headers, numbered sections,
  *   blank-line paragraphs) and merges groups into chunks capped at
- *   `max_characters` (default 1000). `topic_threshold` has no effect in the
+ *   `max_size` (default 1000). `topic_threshold` has no effect in the
  *   fallback path. For best results, pair with an embedding model.
  */
 typedef struct XBERGChunkerType XBERGChunkerType;
@@ -336,7 +336,7 @@ typedef struct XBERGChunkerType XBERGChunkerType;
  * Use `..Default::default()` when constructing to allow for future field additions:
  * ```rust
  * let config = ChunkingConfig {
- *     max_characters: 500,
+ *     max_size: 500,
  *     ..Default::default()
  * };
  * ```
@@ -972,8 +972,10 @@ typedef struct XBERGExtractInputKind XBERGExtractInputKind;
 /**
  * An extraction input with additional per-input options.
  *
- * The contained input retains its existing file overrides. An omitted layout
- * option inherits the batch setting; an explicit boolean selects it for this input.
+ * The contained input retains its existing file overrides and its own
+ * `ExtractInput.use_layout_for_markdown`. An omitted wrapper layout option
+ * inherits the nested input's option (or the batch setting when both are omitted);
+ * an explicit wrapper boolean overrides it for this input.
  * Construct with `Self.new` or `Default` to allow future options to be added.
  */
 typedef struct XBERGExtractInputWithOptions XBERGExtractInputWithOptions;
@@ -5749,11 +5751,11 @@ char *xberg_chunking_config_to_json(XBERGAlefHandle handle);
 void xberg_chunking_config_free(XBERGAlefHandle handle);
 
 /**
- * Get the `max_characters` field from a `ChunkingConfig`.
+ * Get the `max_size` field from a `ChunkingConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-uintptr_t xberg_chunking_config_max_characters(XBERGAlefHandle handle);
+uintptr_t xberg_chunking_config_max_size(XBERGAlefHandle handle);
 
 /**
  * Get the `overlap` field from a `ChunkingConfig`.
@@ -11830,6 +11832,26 @@ char *xberg_extract_input_filename(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extract_input_config(XBERGAlefHandle handle);
 
 /**
+ * Get the `use_layout_for_markdown` field from a `ExtractInput`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_extract_input_use_layout_for_markdown(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `use_layout_for_markdown` field on a `ExtractInput` is `Some`.
+ *
+ * `xberg_extract_input_use_layout_for_markdown` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_extract_input_has_use_layout_for_markdown(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -12864,15 +12886,6 @@ uintptr_t xberg_extracted_image_qr_codes_len(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extracted_image_qr_codes_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
- * Get the `data_base64` field from a `ExtractedImage`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_extracted_image_data_base64(XBERGAlefHandle handle);
-
-/**
  * Create a `ExtractedUri` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -13708,7 +13721,7 @@ XBERGAlefHandle xberg_extraction_config_effective_tessdata_model(XBERGAlefHandle
  * Checks:
  * - `ocr`: backend name, VLM backend/model requirements, language codes, and the
  *   `vlm_fallback` quality threshold.
- * - `chunking`: `max_characters` is non-zero and `overlap` is smaller than it.
+ * - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
  *   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
  * - `token_reduction`: `mode` is one of the recognized reduction levels.
  * - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
@@ -16274,22 +16287,6 @@ double xberg_image_dpi_horizontal(XBERGAlefHandle handle);
 double xberg_image_dpi_vertical(XBERGAlefHandle handle);
 
 /**
- * Create a `ImageExtractionConfig` from a JSON string. Returns null on failure.
- * # Safety
- * JSON string must be valid UTF-8 and null-terminated.
- * Returned handle must be freed with `xberg_image_extraction_config_free`.
- */
-XBERGAlefHandle xberg_image_extraction_config_from_json(const char *json);
-
-/**
- * Serialize a `ImageExtractionConfig` to a JSON string. Returns null on failure.
- * # Safety
- * `handle` must be a valid, non-zero handle returned by a `xberg` function.
- * The returned string must be freed with `xberg_free_string`.
- */
-char *xberg_image_extraction_config_to_json(XBERGAlefHandle handle);
-
-/**
  * Free a `ImageExtractionConfig` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
@@ -16482,13 +16479,6 @@ XBERGAlefHandle xberg_image_extraction_config_output_format(XBERGAlefHandle hand
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_image_extraction_config_svg(XBERGAlefHandle handle);
-
-/**
- * Get the `include_data_base64` field from a `ImageExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_image_extraction_config_include_data_base64(XBERGAlefHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must

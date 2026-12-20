@@ -238,7 +238,7 @@ pub enum ExtractInputKind {
 }
 
 /// Deserialize optional input bytes from the 1.x integer-array shape or a base64 string.
-fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<Bytes>, D::Error>
+fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<Vec<u8>>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -255,10 +255,9 @@ where
     let value = Option::<BytesWire>::deserialize(deserializer)?;
     value
         .map(|wire| match wire {
-            BytesWire::Array(bytes) => Ok(Bytes::from(bytes)),
+            BytesWire::Array(bytes) => Ok(bytes),
             BytesWire::Base64(encoded) => base64::engine::general_purpose::STANDARD
                 .decode(encoded.as_bytes())
-                .map(Bytes::from)
                 .map_err(|error| D::Error::custom(format!("invalid base64 bytes: {error}"))),
         })
         .transpose()
@@ -273,16 +272,14 @@ pub struct ExtractInput {
     pub kind: ExtractInputKind,
     /// Raw bytes for `kind = "bytes"`.
     ///
-    /// Stored as [`bytes::Bytes`] so cloning an input shares the buffer. JSON
-    /// serialization keeps the 1.x integer-array shape; deserialization also
+    /// JSON serialization keeps the 1.x integer-array shape; deserialization also
     /// accepts a base64-encoded string.
-    #[cfg_attr(feature = "api", schema(value_type = Option<Vec<u8>>))]
     #[serde(
         default,
         deserialize_with = "deserialize_optional_bytes",
         skip_serializing_if = "Option::is_none"
     )]
-    pub bytes: Option<Bytes>,
+    pub bytes: Option<Vec<u8>>,
     /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
@@ -322,7 +319,7 @@ impl ExtractInput {
     pub fn from_bytes(bytes: impl Into<Bytes>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
         Self {
             kind: ExtractInputKind::Bytes,
-            bytes: Some(bytes.into()),
+            bytes: Some(bytes.into().to_vec()),
             mime_type: Some(mime_type.into()),
             filename,
             ..Default::default()
@@ -366,7 +363,7 @@ impl ExtractInput {
         }
         Ok(Self {
             kind: ExtractInputKind::Bytes,
-            bytes: Some(bytes.into()),
+            bytes: Some(bytes.into().to_vec()),
             uri: None,
             mime_type: metadata.mime_type,
             filename: metadata.filename,
@@ -1035,11 +1032,6 @@ mod tests {
         assert_eq!(vec_input.bytes.as_deref(), Some(b"vec".as_slice()));
         assert_eq!(slice_input.bytes.as_deref(), Some(b"slice".as_slice()));
         assert_eq!(bytes_input.bytes.as_deref(), Some(b"shared".as_slice()));
-        assert_eq!(
-            bytes_input.bytes.as_ref().unwrap().as_ptr(),
-            shared.as_ptr(),
-            "passing Bytes must share the input buffer"
-        );
     }
 
     #[test]
@@ -1103,14 +1095,13 @@ mod tests {
     }
 
     #[test]
-    fn extract_input_from_json_with_bytes_shares_bytes_and_reads_layout_and_config() {
-        let shared = Bytes::from_static(b"payload");
+    fn extract_input_from_json_with_bytes_reads_layout_and_config() {
         let input = ExtractInput::from_json_with_bytes(
-            shared.clone(),
+            b"payload".to_vec(),
             r#"{"kind":"bytes","filename":"p.txt","mime_type":"text/plain","use_layout_for_markdown":true,"config":{"ocr_mode":{"mode":"force"}}}"#.to_string(),
         )
         .expect("metadata with layout and config parses");
-        assert_eq!(input.bytes.as_ref().unwrap().as_ptr(), shared.as_ptr());
+        assert_eq!(input.bytes.as_deref(), Some(b"payload".as_slice()));
         assert_eq!(input.filename.as_deref(), Some("p.txt"));
         assert_eq!(input.use_layout_for_markdown, Some(true));
         assert!(input.config.and_then(|config| config.ocr_mode).is_some());

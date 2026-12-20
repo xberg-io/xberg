@@ -1088,9 +1088,6 @@ public func imageDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ jso
 public func imageDpiFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageDpi {
     try { let val = __swift_bridge__$image_dpi_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageDpi(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
-public func imageExtractionConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageExtractionConfig {
-    try { let val = __swift_bridge__$image_extraction_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageExtractionConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
-}
 public func imageMetadataTypeFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageMetadataType {
     try { let val = __swift_bridge__$image_metadata_type_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageMetadataType(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -5192,8 +5189,8 @@ public class ChunkingConfig: ChunkingConfigRefMut {
     }
 }
 extension ChunkingConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ max_characters: UInt, _ overlap: UInt, _ trim: Bool, _ chunker_type: ChunkerType, _ embedding: Optional<EmbeddingConfig>, _ sparse_embedding: Optional<SparseEmbeddingConfig>, _ late_interaction: Optional<LateInteractionConfig>, _ preset: Optional<GenericIntoRustString>, _ sizing: ChunkSizing, _ topic_threshold: Optional<Float>, _ table_chunking: TableChunkingMode) {
-        self.init(ptr: __swift_bridge__$ChunkingConfig$new(max_characters, overlap, trim, {chunker_type.isOwned = false; return chunker_type.ptr;}(), { if let val = embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = sparse_embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = late_interaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(preset) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {sizing.isOwned = false; return sizing.ptr;}(), topic_threshold.intoFfiRepr(), {table_chunking.isOwned = false; return table_chunking.ptr;}()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ max_size: UInt, _ overlap: UInt, _ trim: Bool, _ chunker_type: ChunkerType, _ embedding: Optional<EmbeddingConfig>, _ sparse_embedding: Optional<SparseEmbeddingConfig>, _ late_interaction: Optional<LateInteractionConfig>, _ preset: Optional<GenericIntoRustString>, _ sizing: ChunkSizing, _ topic_threshold: Optional<Float>, _ table_chunking: TableChunkingMode) {
+        self.init(ptr: __swift_bridge__$ChunkingConfig$new(max_size, overlap, trim, {chunker_type.isOwned = false; return chunker_type.ptr;}(), { if let val = embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = sparse_embedding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = late_interaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(preset) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {sizing.isOwned = false; return sizing.ptr;}(), topic_threshold.intoFfiRepr(), {table_chunking.isOwned = false; return table_chunking.ptr;}()))
     }
 }
 public class ChunkingConfigRefMut: ChunkingConfigRef {
@@ -5209,8 +5206,8 @@ public class ChunkingConfigRef {
     }
 }
 extension ChunkingConfigRef {
-    public func maxCharacters() -> UInt {
-        __swift_bridge__$ChunkingConfig$max_characters(ptr)
+    public func maxSize() -> UInt {
+        __swift_bridge__$ChunkingConfig$max_size(ptr)
     }
 
     public func overlap() -> UInt {
@@ -11286,8 +11283,8 @@ public class ExtractInput: ExtractInputRefMut {
     }
 }
 extension ExtractInput {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ kind: ExtractInputKind, _ bytes: Optional<RustVec<UInt8>>, _ uri: Optional<GenericIntoRustString>, _ mime_type: Optional<GenericIntoRustString>, _ filename: Optional<GenericIntoRustString>, _ config: Optional<FileExtractionConfig>) {
-        self.init(ptr: __swift_bridge__$ExtractInput$new({kind.isOwned = false; return kind.ptr;}(), { if let val = bytes { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(uri) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(mime_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(filename) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = config { val.isOwned = false; return val.ptr } else { return nil } }()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ kind: ExtractInputKind, _ bytes: Optional<RustVec<UInt8>>, _ uri: Optional<GenericIntoRustString>, _ mime_type: Optional<GenericIntoRustString>, _ filename: Optional<GenericIntoRustString>, _ config: Optional<FileExtractionConfig>, _ use_layout_for_markdown: Optional<Bool>) {
+        self.init(ptr: __swift_bridge__$ExtractInput$new({kind.isOwned = false; return kind.ptr;}(), { if let val = bytes { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(uri) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(mime_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(filename) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = config { val.isOwned = false; return val.ptr } else { return nil } }(), use_layout_for_markdown.intoFfiRepr()))
     }
 }
 public class ExtractInputRefMut: ExtractInputRef {
@@ -11325,6 +11322,10 @@ extension ExtractInputRef {
 
     public func config() -> Optional<FileExtractionConfig> {
         { let val = __swift_bridge__$ExtractInput$config(ptr); if val != nil { return FileExtractionConfig(ptr: val!) } else { return nil } }()
+    }
+
+    public func useLayoutForMarkdown() -> Optional<Bool> {
+        __swift_bridge__$ExtractInput$use_layout_for_markdown(ptr).intoSwiftRepr()
     }
 }
 extension ExtractInput: Vectorizable {
@@ -11685,10 +11686,6 @@ extension ExtractedImageRef {
 
     public func qrCodes() -> RustString {
         RustString(ptr: __swift_bridge__$ExtractedImage$qr_codes(ptr))
-    }
-
-    public func dataBase64() -> Optional<RustString> {
-        { let val = __swift_bridge__$ExtractedImage$data_base64(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 }
 extension ExtractedImage: Vectorizable {
@@ -14979,8 +14976,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}()))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -15054,10 +15051,6 @@ extension ImageExtractionConfigRef {
 
     public func svg() -> SvgOptions {
         SvgOptions(ptr: __swift_bridge__$ImageExtractionConfig$svg(ptr))
-    }
-
-    public func includeDataBase64() -> Bool {
-        __swift_bridge__$ImageExtractionConfig$include_data_base64(ptr)
     }
 }
 extension ImageExtractionConfig: Vectorizable {
@@ -18941,6 +18934,11 @@ public class OcrConfig: OcrConfigRefMut {
         }
     }
 }
+extension OcrConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ enabled: Bool, _ backend: GenericIntoRustString, _ language: RustVec<GenericIntoRustString>, _ tesseract_config: Optional<TesseractConfig>, _ output_format: Optional<OutputFormat>, _ paddle_ocr_settings: Optional<PaddleOcrConfig>, _ backend_options: Optional<GenericIntoRustString>, _ element_config: Optional<OcrElementConfig>, _ quality_thresholds: Optional<OcrQualityThresholds>, _ pipeline: Optional<OcrPipelineConfig>, _ auto_rotate: Optional<Bool>, _ vlm_fallback: VlmFallbackPolicy, _ vlm_escalation_max_pages: Optional<UInt>, _ vlm_config: Optional<LlmConfig>, _ vlm_prompt: Optional<GenericIntoRustString>, _ acceleration: Optional<AccelerationConfig>, _ security_limits: Optional<SecurityLimits>, _ tessdata_path: Optional<GenericIntoRustString>, _ tessdata_model: Optional<TessdataModel>, _ numeric_repair: Bool, _ image_paddle_fallback: Bool) {
+        self.init(ptr: __swift_bridge__$OcrConfig$new(enabled, { let rustString = backend.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = language; val.isOwned = false; return val.ptr }(), { if let val = tesseract_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = output_format { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = paddle_ocr_settings { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(backend_options) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = element_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = quality_thresholds { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pipeline { val.isOwned = false; return val.ptr } else { return nil } }(), auto_rotate.intoFfiRepr(), {vlm_fallback.isOwned = false; return vlm_fallback.ptr;}(), vlm_escalation_max_pages.intoFfiRepr(), { if let val = vlm_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(vlm_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = security_limits { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(tessdata_path) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = tessdata_model { val.isOwned = false; return val.ptr } else { return nil } }(), numeric_repair, image_paddle_fallback))
+    }
+}
 public class OcrConfigRefMut: OcrConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -19020,10 +19018,6 @@ extension OcrConfigRef {
 
     public func securityLimits() -> Optional<SecurityLimits> {
         { let val = __swift_bridge__$OcrConfig$security_limits(ptr); if val != nil { return SecurityLimits(ptr: val!) } else { return nil } }()
-    }
-
-    public func tessdataBytes() -> RustString {
-        RustString(ptr: __swift_bridge__$OcrConfig$tessdata_bytes(ptr))
     }
 
     public func tessdataPath() -> Optional<RustString> {
