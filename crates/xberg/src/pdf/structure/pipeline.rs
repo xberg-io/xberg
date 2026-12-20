@@ -7412,7 +7412,6 @@ const RUNNING_MARGIN_SHARE_NUMERATOR: usize = 1;
 const RUNNING_MARGIN_SHARE_DENOMINATOR: usize = 2;
 const RUNNING_MARGIN_BODY_CHARS: usize = 80;
 const RUNNING_MARGIN_MAX_WORDS: usize = 20;
-const RUNNING_MARGIN_MAX_CHARS: usize = 120;
 
 /// Which margin band a paragraph's box sits in: `Some(true)` for the top band a running
 /// header occupies, `Some(false)` for the bottom footer band, `None` for body text.
@@ -7454,8 +7453,7 @@ pub(super) fn running_margin_key(
     }
     let header = running_margin_band(paragraph, frame)?;
     let text = paragraph_text_whitespace_collapsed(paragraph);
-    if text.is_empty() || text.chars().count() > RUNNING_MARGIN_MAX_CHARS || has_deferred_layout_class(paragraph, hints)
-    {
+    if text.is_empty() || has_deferred_layout_class(paragraph, hints) {
         return None;
     }
     Some((running_margin_key_text(&text), header))
@@ -7883,14 +7881,18 @@ fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
         return;
     }
 
+    const MIN_SUBSTANTIVE_CHARS: usize = 80;
+
     if page_furniture_exceeds_budget(paragraphs, |_, paragraph| paragraph.is_page_furniture) {
+        // ~keep Short furniture marks are cleared so the safety valve does not delete them.
+        // ~keep Long furniture is kept either way and stays on its header/footer layer instead of becoming body text.
         for para in paragraphs.iter_mut() {
-            para.is_page_furniture = false;
+            if para.is_page_furniture && paragraph_alphanum_len(para) <= MIN_SUBSTANTIVE_CHARS {
+                para.is_page_furniture = false;
+            }
         }
         return;
     }
-
-    const MIN_SUBSTANTIVE_CHARS: usize = 80;
 
     paragraphs.retain(|p| {
         if !p.is_page_furniture {
