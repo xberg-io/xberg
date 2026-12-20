@@ -395,6 +395,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    sidecar_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     smask_form_renders: usize,
@@ -2538,7 +2540,14 @@ impl PageRenderer {
             let _group_workspace = self.knockout_resources.group(pixmap.data().len(), sidecar_bytes)?;
             let mut group_pixmap = Pixmap::new(pixmap.width(), pixmap.height())
                 .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
-            let parent_lanes = GroupSidecar::capture(self);
+            // A transparency group's content is clipped to its `/BBox` when it has one that clips. ~keep
+            let group_bounds = if clip_to_bbox {
+                let bbox = form_bbox_rect(dict, doc, combined_transform);
+                form_paint_bounds(pixmap, bbox, combined_transform, None)
+            } else {
+                PixelRect::of(pixmap)
+            };
+            let parent_lanes = GroupSidecar::capture(self, group_bounds);
             let _mask_backdrop_workspace = if invocation.is_some_and(|context| context.gs.smask.is_some()) {
                 Some(self.knockout_resources.reserve(Some(pixmap.data().len()))?)
             } else {
@@ -2673,8 +2682,7 @@ impl PageRenderer {
                 return Err(error);
             }
             if let (Some(snapshot), Some(context)) = (mask_backdrop.as_ref(), invocation) {
-                let dims = self.cmyk_sidecar.as_ref().map_or((0, 0), CmykSidecar::dims);
-                let (spots, process) = parent_lanes.map(|parent| parent.into_snapshots(dims)).unzip();
+                let (spots, process) = parent_lanes.map(GroupSidecar::into_snapshots).unzip();
                 let masked = self.apply_smask_with_cmyk(
                     pixmap,
                     snapshot,
@@ -5963,18 +5971,21 @@ fn premultiply_rgba(rgba: &mut image::RgbaImage) {
 /// rather than applied incorrectly.
 fn apply_color_key_mask(
     image: &crate::extractors::images::PdfImage,
+    dynamic: &image::DynamicImage,
     ranges: &[(u32, u32)],
     rgba: &mut image::RgbaImage,
 ) {
     use crate::extractors::images::ImageData;
 
     let ncomp = ranges.len();
-    let pixels = if let Some(samples) = image.color_key_samples() {
+    let w = rgba.width() as usize;
+    let h = rgba.height() as usize;
+    let (pixels, stride) = if let Some(samples) = image.color_key_samples() {
         if samples.len() != image.width() as usize * image.height() as usize * ncomp {
             tracing::warn!("color-key /Mask: {ncomp} ranges do not fit the image's raw samples, skipping");
             return;
         }
-        samples
+        (samples, ncomp)
     } else {
         let ImageData::Raw { pixels, format } = image.data() else {
             tracing::warn!("color-key /Mask: non-raw (e.g. JPEG) image, skipping");
@@ -5989,17 +6000,29 @@ fn apply_color_key_mask(
             );
             return;
         }
-        pixels.as_slice()
+        if !pixels.is_empty() {
+            (pixels.as_slice(), ncomp)
+        } else {
+            // The page renderer moved the raw buffer into `dynamic`; gray or RGB samples that were
+            // moved unchanged (or a gray raster widened to Rgb8) still answer the same mask test.
+            match dynamic {
+                image::DynamicImage::ImageLuma8(img) if ncomp == 1 => (img.as_raw().as_slice(), 1),
+                image::DynamicImage::ImageRgb8(img) if ncomp == 3 => (img.as_raw().as_slice(), 3),
+                image::DynamicImage::ImageRgb8(img) if ncomp == 1 => (img.as_raw().as_slice(), 3),
+                _ => {
+                    tracing::warn!("color-key /Mask: moved raster does not carry raw samples, skipping");
+                    return;
+                }
+            }
+        }
     };
-    let w = rgba.width() as usize;
-    let h = rgba.height() as usize;
-    if pixels.len() < w * h * ncomp {
+    if pixels.len() < w * h * stride {
         tracing::warn!("color-key /Mask: sample buffer too small, skipping");
         return;
     }
     for y in 0..h {
         for x in 0..w {
-            let base = (y * w + x) * ncomp;
+            let base = (y * w + x) * stride;
             if color_key_pixel_masked(&pixels[base..base + ncomp], ranges) {
                 rgba.get_pixel_mut(x as u32, y as u32)[3] = 0;
             }

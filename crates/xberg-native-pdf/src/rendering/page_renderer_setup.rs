@@ -47,6 +47,8 @@ impl PageRenderer {
             #[cfg(test)]
             rgba_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
+            sidecar_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
             group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             smask_form_renders: 0,

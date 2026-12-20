@@ -2,9 +2,12 @@
 //!
 //! Each detector is `<country>.vat_id`, matches the country prefix followed by the national layout
 //! (`DE136695976`, `FR 40 303 265 045`, `ATU13585627`) and validates the check digit the national tax
-//! authority publishes. The prefix is part of the match and is distinctive, so every detector fires
-//! without a keyword except Romania's, whose number may be as short as two digits. Greece is written
-//! `EL` or `GR`; it is reported under the country code `GR`.
+//! authority publishes where one is published. Bulgaria checks the nine-digit EIK and ten-digit EGN
+//! only, and Latvia checks the eleven-digit legal-entity shape and the statutory personal-code shape
+//! and date because their other check digits have no public specification. The prefix is part of the
+//! match and is distinctive, so every detector fires without a keyword except Romania's, whose
+//! number may be as short as two digits. Greece is written `EL` or `GR`; it is reported under the
+//! country code `GR`.
 //!
 //! Not detected: Spanish NIF types `K`, `L` and `M`, French keys that contain a letter, Dutch numbers
 //! issued to sole proprietors since 2020, Czech nine-digit numbers that start with 6 and the
@@ -164,7 +167,6 @@ mod tests {
         ("BG", "BG175074753"),
         ("RO", "RO18547291"),
         ("LT", "LT119511516"),
-        ("LV", "LV40003521601"),
         ("EE", "EE100931559"),
         ("MT", "MT11679113"),
         ("CY", "CY10259033Q"),
@@ -241,11 +243,11 @@ mod tests {
         assert_eq!(found("VAT CZ530101123", "CZ").len(), 1);
         assert_eq!(found("VAT CZ540101123", "CZ").len(), 0);
         assert_eq!(found("VAT CZ610101123", "CZ").len(), 0);
-        assert_eq!(found("VAT BG1234567893", "BG").len(), 1);
-        assert_eq!(found("VAT BG1234567892", "BG").len(), 1);
+        assert_eq!(found("VAT BG1234567893", "BG").len(), 0);
+        assert_eq!(found("VAT BG1234567892", "BG").len(), 0);
         assert_eq!(found("VAT BG1234567891", "BG").len(), 0);
-        assert_eq!(found("VAT BG0000012346", "BG").len(), 1);
-        assert_eq!(found("VAT BG0000012343", "BG").len(), 1);
+        assert_eq!(found("VAT BG0000012346", "BG").len(), 0);
+        assert_eq!(found("VAT BG0000012343", "BG").len(), 0);
         assert_eq!(found("VAT BG0001012346", "BG").len(), 1);
         assert_eq!(found("VAT BG0000812340", "BG").len(), 0);
         assert_eq!(found("VAT LV01019012345", "LV").len(), 1);
@@ -253,7 +255,9 @@ mod tests {
         assert_eq!(found("VAT LV01010021234", "LV").len(), 1);
         assert_eq!(found("VAT LV29020021234", "LV").len(), 1);
         assert_eq!(found("VAT LV29020011234", "LV").len(), 0);
-        assert_eq!(found("VAT LV33019012345", "LV").len(), 0);
+        assert_eq!(found("VAT LV33019012345", "LV").len(), 1);
+        assert_eq!(found("VAT LV40003521600", "LV").len(), 1);
+        assert_eq!(found("VAT LV40003521601", "LV").len(), 1);
     }
 
     #[test]

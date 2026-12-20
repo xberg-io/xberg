@@ -5767,6 +5767,107 @@ fn load_auto_table_models(
     }
 }
 
+/// How many pages may run table-model inference at once.
+///
+/// TATR's model pool retains at most [`crate::layout::TATR_MODEL_POOL_CAPACITY`]
+/// sessions, so more workers would only wait on leases and add resident memory.
+/// The configured thread budget caps the workers, and under the shared ONNX
+/// Runtime pool its size caps them too. When sessions own their own threads,
+/// [`table_page_thread_budget`] divides the budget across the workers.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_workers_for(
+    page_count: usize,
+    session_thread_budget: usize,
+    shared_pool_threads: Option<usize>,
+) -> usize {
+    let budget = session_thread_budget.max(1);
+    let budget = shared_pool_threads.map_or(budget, |threads| budget.min(threads.max(1)));
+    page_count
+        .min(crate::layout::TATR_MODEL_POOL_CAPACITY)
+        .min(budget)
+        .max(1)
+}
+
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_workers(page_count: usize, session_thread_budget: usize) -> usize {
+    table_page_workers_for(
+        page_count,
+        session_thread_budget,
+        crate::ort_discovery::shared_thread_pool_size(),
+    )
+}
+
+/// Per-session intra-op thread budget for table-model workers.
+///
+/// A serial pass keeps the caller's budget verbatim. Parallel workers split it
+/// so privately threaded ORT sessions stay within the configured total.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_thread_budget(session_thread_budget: usize, workers: usize) -> usize {
+    if workers <= 1 {
+        session_thread_budget
+    } else {
+        (session_thread_budget / workers).max(1)
+    }
+}
+
+/// Run `run` over the table pages, at most `workers` pages concurrently.
+///
+/// Results stay in page order and the first warning in page order wins. A
+/// cancellation stops starting new pages without interrupting one in progress.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn map_table_pages<P, T, F>(
+    pages: &[P],
+    workers: usize,
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
+    run: F,
+) -> (Vec<T>, Option<crate::types::ProcessingWarning>)
+where
+    P: Sync,
+    T: Send,
+    F: Fn(&P, &mut Option<crate::types::ProcessingWarning>) -> T + Sync,
+{
+    let is_cancelled = || cancel_token.is_some_and(|token| token.is_cancelled());
+    let workers = workers.min(pages.len()).max(1);
+    if workers <= 1 || pages.len() <= 1 {
+        let mut results = Vec::with_capacity(pages.len());
+        let mut warning = None;
+        for page in pages {
+            if is_cancelled() {
+                tracing::debug!("native structure pipeline: cancelled during table model inference");
+                break;
+            }
+            results.push(run(page, &mut warning));
+        }
+        return (results, warning);
+    }
+
+    let chunk_size = pages.len().div_ceil(workers);
+    let chunks: Vec<(Vec<T>, Option<crate::types::ProcessingWarning>)> = pages
+        .par_chunks(chunk_size)
+        .map(|chunk| {
+            let mut results = Vec::with_capacity(chunk.len());
+            let mut warning = None;
+            for page in chunk {
+                if is_cancelled() {
+                    tracing::debug!("native structure pipeline: cancelled during table model inference");
+                    break;
+                }
+                results.push(run(page, &mut warning));
+            }
+            (results, warning)
+        })
+        .fork_safe_collect();
+    let mut results = Vec::with_capacity(pages.len());
+    let mut warning = None;
+    for (chunk_results, chunk_warning) in chunks {
+        results.extend(chunk_results);
+        if warning.is_none() {
+            warning = chunk_warning;
+        }
+    }
+    (results, warning)
+}
+
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn extract_document_structure_from_segments(
     all_page_segments: Vec<Vec<SegmentData>>,
@@ -6150,9 +6251,23 @@ fn build_document_structure_with_native(
                 TableModel::Disabled => "disabled",
             };
 
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_layout_rasters = layout_images.is_some_and(|images| !images.is_empty())
+                && layout_results.is_some_and(|results| !results.is_empty());
+            #[cfg(not(target_arch = "wasm32"))]
+            let table_page_workers = if slanet_variant.is_none() && has_layout_rasters {
+                table_page_workers(table_pages.len(), session_thread_budget)
+            } else {
+                1
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let table_thread_budget = table_page_thread_budget(session_thread_budget, table_page_workers);
+            #[cfg(target_arch = "wasm32")]
+            let table_thread_budget = session_thread_budget;
+
             // The availability probe loads the model, so skip it when no page has a table to recognise.
             let has_table_model = if use_model_inference && !table_pages.is_empty() {
-                let available = (loaders.available)(table_model, acceleration, session_thread_budget);
+                let available = (loaders.available)(table_model, acceleration, table_thread_budget);
 
                 if !available {
                     table_model_warning =
@@ -6177,15 +6292,15 @@ fn build_document_structure_with_native(
             if has_table_model {
                 if let (Some(images @ [_, ..]), Some(results @ [_, ..])) = (layout_images, layout_results) {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
-                        .iter()
-                        .map(|tp| {
+                    let recognized_tables = {
+                        let recognize_page = |tp: &TablePageData,
+                                              warning: &mut Option<crate::types::ProcessingWarning>|
+                         -> super::table_grid::RecognizedNativeTables {
                             if let Some(variant) = slanet_variant {
-                                let Some(mut slanet) = (loaders.slanet)(variant, acceleration, session_thread_budget)
+                                let Some(mut slanet) = (loaders.slanet)(variant, acceleration, table_thread_budget)
                                 else {
                                     tracing::warn!("SLANeXT model unavailable in worker thread");
-                                    table_model_warning
-                                        .get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
                                     return heuristic_tables(tp).into();
                                 };
 
@@ -6194,12 +6309,7 @@ fn build_document_structure_with_native(
                                 {
                                     let hints = &hints_pages[tp.page_idx];
                                     let mut classifier_pair = if is_auto {
-                                        load_auto_table_models(
-                                            loaders,
-                                            acceleration,
-                                            session_thread_budget,
-                                            &mut table_model_warning,
-                                        )
+                                        load_auto_table_models(loaders, acceleration, table_thread_budget, warning)
                                     } else {
                                         None
                                     };
@@ -6223,10 +6333,9 @@ fn build_document_structure_with_native(
 
                                 heuristic_tables(tp).into()
                             } else {
-                                let Some(mut tatr) = (loaders.tatr)(acceleration, session_thread_budget) else {
+                                let Some(mut tatr) = (loaders.tatr)(acceleration, table_thread_budget) else {
                                     tracing::warn!("TATR model unavailable in worker thread");
-                                    table_model_warning
-                                        .get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
                                     return heuristic_tables(tp).into();
                                 };
 
@@ -6253,8 +6362,14 @@ fn build_document_structure_with_native(
 
                                 heuristic_tables(tp).into()
                             }
-                        })
-                        .collect();
+                        };
+                        let (recognized_tables, page_warning) =
+                            map_table_pages(&table_pages, table_page_workers, cancel_token, |tp, warning| {
+                                recognize_page(tp, warning)
+                            });
+                        table_model_warning = table_model_warning.or(page_warning);
+                        recognized_tables
+                    };
                     #[cfg(target_arch = "wasm32")]
                     let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
                         .iter()
