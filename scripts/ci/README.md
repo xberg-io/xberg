@@ -202,7 +202,7 @@ tokens it gained: OCR cuts and joins the same text differently from one build to
 `Commercial`), so a gained token offsets a lost one only when it plausibly is the same word, pair by pair (a maximum matching, so each token is used once). Two tokens match when
 one is a prefix or suffix of the other and the shorter holds at least 3 characters, or when they are at most two edits
 apart and the shorter holds at least 4 characters. These limits mean a shorter OCR loss (for example `Rate` read as
-`Ratify`) gets no credit and can still file. Other documents get no credit.
+`Ratify`) gets no credit and can still file. The matching does a bounded amount of work (`MAX_MATCH_WORK` comparisons and edges); past that bound, or if it fails, the document gets no credit and its loss files, so the shard is never lost to it. Other documents get no credit.
 
 A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
 it recovered; a group whose documents all fall under the filter stays open and makes no recovered claim. A document that does not read, times out or is removed is filed as before. The check itself fails on every

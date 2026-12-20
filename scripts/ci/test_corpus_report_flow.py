@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -1987,6 +1988,82 @@ class NoiseTests(unittest.TestCase):
             lost = {"Commer": 1, "Commercial": 1}
             built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, {"Commercialx": 1, "Commes": 1})
         assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (2, 2, False)
+
+    def test_should_decide_two_edits_like_a_full_levenshtein(self) -> None:
+        def levenshtein(a: str, b: str) -> int:
+            prev = list(range(len(b) + 1))
+            for i, x in enumerate(a, 1):
+                cur = [i]
+                for j, y in enumerate(b, 1):
+                    cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+                prev = cur
+            return prev[-1]
+
+        words = [
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abdc",
+            "bacd",
+            "abxd",
+            "axcxd",
+            "xxabcd",
+            "abcdxx",
+            "abcdxxx",
+            "dcba",
+            "Commercial",
+            "Commercia1",
+            "Commerical",
+            "Comercial",
+            "Cmmercial",
+            "Commer",
+            "Totals",
+            "Totaled",
+        ]
+        checked = 0
+        for a in words:
+            for b in words:
+                assert CORPUS.within_two_edits(a, b) == (levenshtein(a, b) <= 2), (a, b)
+                checked += 1
+        assert checked == 441
+
+    def test_should_finish_a_large_matching_inside_the_budget_and_credit_nothing_past_it(self) -> None:
+        rng = random.Random(7)
+
+        def stem() -> str:
+            return "".join(rng.choice("bdfklmnprstv") + rng.choice("aeiou") for _ in range(7))
+
+        stems = list(dict.fromkeys(stem() for _ in range(400)))
+        assert len(stems) == 400
+        with self.with_lists({}):
+            lost = {stem: 1 for stem in stems}
+            read = {stem[:-1] + "x": 1 for stem in stems}
+            assert len(lost) == 400
+            assert CORPUS.matched_gain(lost, read) == 400
+            assert CORPUS.matched_gain(lost, read, max_work=400 * 400 + 399) == 0
+            assert CORPUS.matched_gain(lost, read, max_work=400 * 400 + 400) == 400
+            unrelated = dict.fromkeys((stem() + "zz" for _ in range(400)), 1)
+            assert CORPUS.matched_gain(lost, unrelated) == 0
+
+    def test_should_file_the_loss_when_the_matching_exceeds_its_budget(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 9}}
+            lost = {"Commer": 1, "Remi": 1}
+            gained = {"Commercial": 1, "Remit": 1}
+            credited = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, gained)
+            with unittest.mock.patch.object(CORPUS, "MAX_MATCH_WORK", 3):
+                capped = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", lost, gained)
+        assert (credited["gained_counted"], CORPUS.filed(credited)) == (2, False)
+        assert (capped["gained_counted"], capped["lost_counted"], CORPUS.filed(capped)) == (0, 2, True)
+
+    def test_should_contain_a_failure_in_the_matching(self) -> None:
+        with self.with_lists({}):
+            ref = {"a.pdf": {"mime": None, "words": 9}}
+            with unittest.mock.patch.object(CORPUS, "same_word", side_effect=RuntimeError("boom")):
+                built = CORPUS.regression_row("a.pdf", ref, {"mime": None}, "lost", {"Commer": 1}, {"Commercial": 1})
+        assert (built["lost_counted"], built["gained_counted"], CORPUS.filed(built)) == (1, 0, True)
 
     def test_should_not_take_a_detached_thai_tone_mark_for_a_word(self) -> None:
         assert not CORPUS.is_unsegmented("\u0e48")

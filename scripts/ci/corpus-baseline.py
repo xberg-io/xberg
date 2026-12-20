@@ -461,14 +461,34 @@ def read_ledger(path: str | Path | None) -> Ledger:
     return entries
 
 
-def edit_distance(a: str, b: str) -> int:
-    prev = list(range(len(b) + 1))
+MAX_MATCH_WORK = 200_000
+
+
+class MatchBudgetExceeded(Exception):
+    pass
+
+
+def within_two_edits(a: str, b: str) -> bool:
+    """Whether `a` and `b` are at most two edits (insert, delete, substitute) apart, by a band of width 5 that stops as
+    soon as every cell of a row exceeds two.
+    """
+    if abs(len(a) - len(b)) > 2:
+        return False
+    prev = {j: j for j in range(min(len(b), 2) + 1)}
     for i, x in enumerate(a, 1):
-        cur = [i]
-        for j, y in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        cur: dict[int, int] = {}
+        for j in range(max(0, i - 2), min(len(b), i + 2) + 1):
+            if j == 0:
+                best = i
+            else:
+                best = prev.get(j - 1, 3) + (x != b[j - 1])
+                best = min(best, prev.get(j, 3) + 1, cur.get(j - 1, 3) + 1)
+            if best <= 2:
+                cur[j] = best
+        if not cur:
+            return False
         prev = cur
-    return prev[-1]
+    return prev.get(len(b), 3) <= 2
 
 
 def same_word(lost: str, gained: str) -> bool:
@@ -479,31 +499,62 @@ def same_word(lost: str, gained: str) -> bool:
     short, long = sorted((a, b), key=len)
     if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
         return True
-    return len(short) >= 4 and edit_distance(a, b) <= 2
+    return len(short) >= 4 and within_two_edits(a, b)
 
 
-def matched_gain(lost: dict[str, int], gained: dict[str, int]) -> int:
+def matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int | None = None) -> int:
     """The counted tokens of `gained` that stand for a counted lost token, each token paired at most once.
 
     The pairing is a maximum bipartite matching over the `same_word` pairs, so a lost token that could take two gained
-    tokens never starves another lost token of its only partner.
+    tokens never starves another lost token of its only partner. The work (pair comparisons plus edges walked) is capped
+    at `max_work`, in sorted order; past the cap, or on any failure, nothing is credited, so the loss stays filed.
     """
+    try:
+        return _matched_gain(lost, gained, MAX_MATCH_WORK if max_work is None else max_work)
+    except Exception:  # noqa: BLE001 - a failed matching must never lose the shard; no credit files the loss
+        return 0
+
+
+def _matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int) -> int:
     free = sorted(w for w in gained if counted_weight(w))
     lost_words = sorted(w for w in lost if counted_weight(w))
-    partner: dict[str, str] = {}
-
-    def augment(w: str, seen: set[str]) -> bool:
+    work = 0
+    edges: dict[str, list[str]] = {}
+    for w in lost_words:
+        found = []
         for g in free:
-            if g in seen or not same_word(w, g):
+            work += 1
+            if work > max_work:
+                raise MatchBudgetExceeded
+            if same_word(w, g):
+                found.append(g)
+        edges[w] = found
+    partner: dict[str, str] = {}
+    for root in lost_words:
+        seen: set[str] = set()
+        path: list[tuple[str, int]] = [(root, 0)]
+        chosen: list[str] = []
+        while path:
+            w, i = path[-1]
+            if i >= len(edges[w]):
+                path.pop()
+                if chosen:
+                    chosen.pop()
+                continue
+            path[-1] = (w, i + 1)
+            work += 1
+            if work > max_work:
+                raise MatchBudgetExceeded
+            g = edges[w][i]
+            if g in seen:
                 continue
             seen.add(g)
-            if g not in partner or augment(partner[g], seen):
-                partner[g] = w
-                return True
-        return False
-
-    for w in lost_words:
-        augment(w, set())
+            chosen.append(g)
+            if g not in partner:
+                for (u, _), gg in zip(path, chosen, strict=True):
+                    partner[gg] = u
+                break
+            path.append((partner[g], 0))
     return sum(min(counted_weight(w), counted_weight(g)) for g, w in partner.items())
 
 
@@ -535,7 +586,7 @@ def regression_row(
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
         "lost_counted": sum(counted_weight(w) for w in lost),
-        "gained_counted": matched_gain(lost, gained or {}),
+        "gained_counted": matched_gain(lost, gained or {}) if gained else 0,
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),
