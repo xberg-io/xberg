@@ -3,13 +3,14 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source scripts/ci/rust/verify-layout-models.sh
-suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-regression-pages or pdf-regression-pages-ocr}"
+suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-direct-rgb-budget, pdf-regression-pages or pdf-regression-pages-ocr}"
 case "$suite" in
 pdf-ocr) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types" ;;
 pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract" ;;
 office-pages) features="office,excel,tokio-runtime" ;;
 api-jobs) features="api,tokio-runtime" ;;
 pdf-table-paint) features="pdf,layout-detection" ;;
+pdf-direct-rgb-budget) features="pdf,ocr,tokio-runtime,layout-detection" ;;
 pdf-regression-pages) features="pdf" ;;
 pdf-regression-pages-ocr) features="pdf,ocr,layout-detection,bundle-tessdata-eng" ;;
 *)
@@ -595,6 +596,22 @@ run_api_cases() {
   run_exact 'engine::tests::single_and_batch_extraction_ignore_pre_version_cache_entries_and_reuse_current_ones' --lib
 }
 
+stage_layout_models() {
+  local staged_layout="${XBERG_STAGED_LAYOUT_DIR:-$HOME/.cache/xberg/layout}"
+  if [ ! -d "$staged_layout" ]; then
+    printf 'The layout models are not staged in %s: run the setup-layout-models step first\n' "$staged_layout" >&2
+    exit 1
+  fi
+  mkdir -p "$XBERG_CACHE_DIR"
+  cp -R "$staged_layout" "$XBERG_CACHE_DIR/layout"
+  # ~keep The setup action skips its checksum step on an exact cache hit and accepts a cache with one
+  # model, so the suites check the digests of the copy they read.
+  if ! verify_layout_models "$XBERG_CACHE_DIR/layout"; then
+    printf 'The staged layout models in %s are partial or corrupt: clear the cache and run the setup-layout-models step again\n' "$staged_layout" >&2
+    exit 1
+  fi
+}
+
 case "$suite" in
 pdf-ocr)
   expected=139
@@ -713,6 +730,22 @@ pdf-table-paint)
     run_exact "$table_module::structure::tests::$name" --lib
   done
   ;;
+pdf-direct-rgb-budget)
+  expected=9
+  stage_layout_models
+  cargo_args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_direct_rgb_budget_recovery)
+  cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
+  if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
+    printf 'Expected exactly %s collected direct RGB budget recovery tests\n' "$expected" >&2
+    exit 1
+  fi
+  cargo "${cargo_args[@]}" -- --color never 2>&1 | tee "$log_dir/run.log"
+  if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log_dir/run.log"; then
+    printf 'Expected exactly %s executed direct RGB budget recovery tests\n' "$expected" >&2
+    exit 1
+  fi
+  passed=$((passed + expected))
+  ;;
 pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
@@ -757,19 +790,7 @@ pdf-regression-pages-ocr)
   expected=${#test_names[@]}
   # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite
   # reads them offline from a copy in its own cache, so no result cache carries over between runs.
-  staged_layout="${XBERG_STAGED_LAYOUT_DIR:-$HOME/.cache/xberg/layout}"
-  if [ ! -d "$staged_layout" ]; then
-    printf 'The layout models are not staged in %s: run the setup-layout-models step first\n' "$staged_layout" >&2
-    exit 1
-  fi
-  mkdir -p "$XBERG_CACHE_DIR"
-  cp -R "$staged_layout" "$XBERG_CACHE_DIR/layout"
-  # ~keep The setup action skips its checksum step on an exact cache hit and accepts a cache with one
-  # model, so the suite checks the digests of the copy it reads.
-  if ! verify_layout_models "$XBERG_CACHE_DIR/layout"; then
-    printf 'The staged layout models in %s are partial or corrupt: clear the cache and run the setup-layout-models step again\n' "$staged_layout" >&2
-    exit 1
-  fi
+  stage_layout_models
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --exact "${test_names[@]}" --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then

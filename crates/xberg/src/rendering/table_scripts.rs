@@ -11,11 +11,16 @@ pub(crate) const TABLE_CELL_SCRIPTS_ATTRIBUTE: &str = "xberg:internal:table-cell
 /// reconstruction as plain cell text. They are removed again into [`CellScriptAnnotation`]s
 /// before the grid reaches validation or output. They sit beyond the math sentinels'
 /// U+FDD0..U+FDD3 range so the two never collide.
+#[cfg(feature = "pdf")]
 pub(crate) const SUPERSCRIPT_OPEN: char = '\u{FDD4}';
+#[cfg(feature = "pdf")]
 pub(crate) const SUPERSCRIPT_CLOSE: char = '\u{FDD5}';
+#[cfg(feature = "pdf")]
 pub(crate) const SUBSCRIPT_OPEN: char = '\u{FDD6}';
+#[cfg(feature = "pdf")]
 pub(crate) const SUBSCRIPT_CLOSE: char = '\u{FDD7}';
 
+#[cfg(feature = "pdf")]
 pub(crate) fn is_script_sentinel(character: char) -> bool {
     matches!(
         character,
@@ -23,11 +28,13 @@ pub(crate) fn is_script_sentinel(character: char) -> bool {
     )
 }
 
+#[cfg(feature = "pdf")]
 pub(crate) fn contains_script_sentinel(text: &str) -> bool {
     text.contains(is_script_sentinel)
 }
 
 /// Length of `text` in bytes with the script sentinels left out, for box interpolation.
+#[cfg(feature = "pdf")]
 pub(crate) fn script_free_byte_len(text: &str) -> usize {
     text.chars()
         .filter(|&character| !is_script_sentinel(character))
@@ -46,6 +53,7 @@ pub(crate) struct CellScriptAnnotation {
 ///
 /// An unmatched sentinel is dropped rather than left in the text; a range that would be empty is
 /// ignored. The returned annotations point into the stripped cell strings.
+#[cfg(feature = "pdf")]
 pub(crate) fn take_cell_script_markup(cells: &mut [Vec<String>]) -> Vec<CellScriptAnnotation> {
     let mut annotations: Vec<CellScriptAnnotation> = Vec::new();
     for (row, cells) in cells.iter_mut().enumerate() {

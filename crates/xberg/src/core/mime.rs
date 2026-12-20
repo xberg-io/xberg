@@ -1675,7 +1675,7 @@ pub(crate) fn looks_like_iges(content: &[u8]) -> bool {
     }
     let trimmed = trim_iges_tail(content);
     let last = if iges_is_fixed_length(content) {
-        if trimmed.len() % IGES_RECORD_BYTES != 0 {
+        if !trimmed.len().is_multiple_of(IGES_RECORD_BYTES) {
             return false;
         }
         trimmed.get(trimmed.len().saturating_sub(IGES_RECORD_BYTES)..)
@@ -1688,6 +1688,7 @@ pub(crate) fn looks_like_iges(content: &[u8]) -> bool {
 /// The lenient IGES check the extractor applies to input already typed as IGES: only a first
 /// record with `S` in column 73. Damage elsewhere (a missing terminate record, a partial last
 /// record, stray non-ASCII bytes) is left for the extractor to report as warnings.
+#[cfg(feature = "office")]
 pub(crate) fn has_iges_start_record(content: &[u8]) -> bool {
     let first = if iges_is_fixed_length(content) {
         &content[..content.len().min(IGES_RECORD_BYTES)]
@@ -1704,8 +1705,11 @@ pub(crate) fn has_iges_start_record(content: &[u8]) -> bool {
 pub(crate) fn looks_like_iges_head(content: &[u8]) -> bool {
     let records: Vec<&[u8]> = if iges_is_fixed_length(content) {
         content
-            .chunks_exact(IGES_RECORD_BYTES)
+            .as_chunks::<IGES_RECORD_BYTES>()
+            .0
+            .iter()
             .take(IGES_HEAD_RECORDS)
+            .map(|record| &record[..])
             .collect()
     } else {
         let mut parts: Vec<&[u8]> = content.split(iges_is_break).collect();

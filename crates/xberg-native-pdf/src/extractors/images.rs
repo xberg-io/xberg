@@ -554,6 +554,9 @@ impl PdfImage {
                 let expected_gray = (self.width * self.height) as usize;
                 let expected_rgb = expected_gray * 3;
 
+                // Gray ICCBased, Separation and DeviceN stay on the widening
+                // path: encoding them as L8 would change their PNG bytes, so
+                // exact encoded output is preserved instead. ~keep
                 let tinted = self.paints_through_tints();
                 if !tinted
                     && *format == PixelFormat::Grayscale
@@ -709,10 +712,16 @@ impl PdfImage {
                     .map(image::DynamicImage::ImageLuma8)
             }
             _ => {
-                let rgb_pixels = match format {
-                    PixelFormat::Grayscale => gray_to_rgb(&pixels),
-                    PixelFormat::CMYK => cmyk_to_rgb_with_transform(&pixels, self.build_icc_transform().as_deref()),
-                    PixelFormat::RGB => pixels.into_owned(),
+                let rgb_pixels = match (*format, pixels) {
+                    (PixelFormat::Grayscale, pixels) => gray_to_rgb(&pixels),
+                    (PixelFormat::CMYK, pixels) => {
+                        let transform = self.build_icc_transform();
+                        match pixels {
+                            Cow::Owned(pixels) => cmyk_to_rgb_owned_with_transform(pixels, transform.as_deref()),
+                            Cow::Borrowed(pixels) => cmyk_to_rgb_with_transform(pixels, transform.as_deref()),
+                        }
+                    }
+                    (PixelFormat::RGB, pixels) => pixels.into_owned(),
                 };
                 image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(self.width, self.height, rgb_pixels)
                     .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
@@ -1760,43 +1769,46 @@ fn extract_image(
         jpx_opacity = opacity;
         // An `/Indexed` image decodes to one index byte per pixel, looked up in the
         // dictionary's palette exactly as any other codec's index stream is below. (GH#1885) ~keep
-        if let Some(ir) = indexed_resolution.as_ref()
-            && let ImageData::Raw { pixels: indices, .. } = &jpx_data
-        {
-            samples_are_raw = false;
-            stored_bpc = 8;
-            // A colour-key /Mask on an /Indexed image states its range in these indices, not in
-            // the RGB below. (GH#1885) ~keep
-            if has_color_key_mask {
-                raw_indexed_samples = Some(indices.clone());
-            }
-            ImageData::Raw {
-                pixels: expand_indexed_image(indices, ir, width, height, 8, rendering_intent, &icc_cache)?,
-                format: PixelFormat::RGB,
-            }
-        } else {
-            // The placeholder colour space set above (dict named no /ColorSpace)
-            // was never the real one; replace it with what the codestream
-            // actually decoded to, so downstream consumers of `color_space` (the
-            // colour-key /Mask component count, in particular) see the real
-            // component count rather than the placeholder's. ~keep
-            if jpx_color_space_is_placeholder && let ImageData::Raw { format, .. } = &jpx_data {
-                color_space = match format {
-                    PixelFormat::Grayscale => ColorSpace::DeviceGray,
-                    PixelFormat::RGB => ColorSpace::DeviceRGB,
-                    PixelFormat::CMYK => ColorSpace::DeviceCMYK,
-                };
-                // The ICC decision above ran against the placeholder, and `/DeviceRGB` takes
-                // neither its ICCBased arm nor its DeviceCMYK one -- so the §14.11.5 OutputIntent
-                // fallback was never consulted for a codestream that turns out to be
-                // four-component, and the image reached its consumers with no profile at all.
-                // Redo that one decision now the real colour space is known. Nothing is
-                // overwritten: the placeholder provably yields `None`. (GH#1839) ~keep
-                if color_space == ColorSpace::DeviceCMYK {
-                    direct_icc_profile = doc.and_then(|d| d.output_intent_cmyk_profile());
+        match (indexed_resolution.as_ref(), jpx_data) {
+            (Some(ir), ImageData::Raw { pixels: indices, .. }) => {
+                samples_are_raw = false;
+                stored_bpc = 8;
+                let expanded = expand_indexed_image(&indices, ir, width, height, 8, rendering_intent, &icc_cache)?;
+                // A colour-key /Mask on an /Indexed image states its range in these indices, not in
+                // the RGB above, so the decoded index plane is moved alongside instead of cloned.
+                // (GH#1885) ~keep
+                if has_color_key_mask {
+                    raw_indexed_samples = Some(indices);
+                }
+                ImageData::Raw {
+                    pixels: expanded,
+                    format: PixelFormat::RGB,
                 }
             }
-            jpx_data
+            (_, jpx_data) => {
+                // The placeholder colour space set above (dict named no /ColorSpace)
+                // was never the real one; replace it with what the codestream
+                // actually decoded to, so downstream consumers of `color_space` (the
+                // colour-key /Mask component count, in particular) see the real
+                // component count rather than the placeholder's. ~keep
+                if jpx_color_space_is_placeholder && let ImageData::Raw { format, .. } = &jpx_data {
+                    color_space = match format {
+                        PixelFormat::Grayscale => ColorSpace::DeviceGray,
+                        PixelFormat::RGB => ColorSpace::DeviceRGB,
+                        PixelFormat::CMYK => ColorSpace::DeviceCMYK,
+                    };
+                    // The ICC decision above ran against the placeholder, and `/DeviceRGB` takes
+                    // neither its ICCBased arm nor its DeviceCMYK one -- so the §14.11.5 OutputIntent
+                    // fallback was never consulted for a codestream that turns out to be
+                    // four-component, and the image reached its consumers with no profile at all.
+                    // Redo that one decision now the real colour space is known. Nothing is
+                    // overwritten: the placeholder provably yields `None`. (GH#1839) ~keep
+                    if color_space == ColorSpace::DeviceCMYK {
+                        direct_icc_profile = doc.and_then(|d| d.output_intent_cmyk_profile());
+                    }
+                }
+                jpx_data
+            }
         }
     } else if is_jpeg_chain {
         let resolved = resolve_image_decode_parms(doc, xobject)?;
@@ -1870,13 +1882,17 @@ fn extract_image(
             samples_are_raw = false;
             stored_bpc = 8;
             // A colour-key /Mask on this image states its range in the raw
-            // index space, not the RGB above, so keep it too. (GH#1899) ~keep
-            raw_indexed_samples = Some(unpack_indexed_indices(
-                &decoded_data,
-                width,
-                height,
-                bits_per_component,
-            )?);
+            // index space, not the RGB above, so keep it too. An 8-bit stream already is
+            // the one-byte-per-pixel index plane: move it when its allocation matches,
+            // otherwise unpack a fresh plane. (GH#1899) ~keep
+            let reusable_decoded = bits_per_component == 8
+                && (width as usize).checked_mul(height as usize) == Some(decoded_data.len())
+                && decoded_data.capacity() == decoded_data.len();
+            raw_indexed_samples = Some(if reusable_decoded {
+                decoded_data
+            } else {
+                unpack_indexed_indices(&decoded_data, width, height, bits_per_component)?
+            });
             ImageData::Raw {
                 pixels: expanded,
                 format: PixelFormat::RGB,
@@ -3112,6 +3128,32 @@ pub fn cmyk_to_rgb_with_transform(cmyk: &[u8], transform: Option<&crate::color::
     rgb
 }
 
+/// [`cmyk_to_rgb_with_transform`] for an owned CMYK buffer: without a transform the RGB samples are
+/// compacted into the same allocation (3 bytes per 4-byte pixel, so the write cursor never overtakes
+/// the read cursor), avoiding a second raster-sized allocation.
+fn cmyk_to_rgb_owned_with_transform(cmyk: Vec<u8>, transform: Option<&crate::color::Transform>) -> Vec<u8> {
+    if let Some(t) = transform {
+        return t.convert_cmyk_buffer(&cmyk);
+    }
+    cmyk_to_rgb_in_place(cmyk)
+}
+
+/// Compact an owned straight-CMYK buffer to RGB in place.
+fn cmyk_to_rgb_in_place(mut cmyk: Vec<u8>) -> Vec<u8> {
+    let chunks = cmyk.len() / 4;
+    for chunk in 0..chunks {
+        let input = chunk * 4;
+        let [c, m, y, k] = [cmyk[input], cmyk[input + 1], cmyk[input + 2], cmyk[input + 3]];
+        let [r, g, b] = cmyk_pixel_to_rgb(c, m, y, k);
+        let output = chunk * 3;
+        cmyk[output] = r;
+        cmyk[output + 1] = g;
+        cmyk[output + 2] = b;
+    }
+    cmyk.truncate(chunks * 3);
+    cmyk
+}
+
 /// Decode a CMYK-colourspace JPEG to straight RGB bytes, applying Adobe's
 /// Thin wrapper that falls back to the intent-less, profile-less
 /// variant — kept as the public, backwards-compatible entry point.
@@ -3234,25 +3276,20 @@ pub fn decode_cmyk_jpeg_to_rgb_with_profile(
         )));
     }
 
-    let straight_cmyk: Vec<u8> = if cmyk_jpeg_samples_are_inverted(jpeg_data) {
-        cmyk[..expected].iter().map(|b| 255 - *b).collect()
-    } else {
-        cmyk[..expected].to_vec()
-    };
+    let mut straight_cmyk = cmyk;
+    straight_cmyk.truncate(expected);
+    if cmyk_jpeg_samples_are_inverted(jpeg_data) {
+        for b in &mut straight_cmyk {
+            *b = 255 - *b;
+        }
+    }
 
     if let Some(t) = transform {
         return Ok(t.convert_cmyk_buffer(&straight_cmyk));
     }
 
     // §10.3.5 additive-clamp fallback. ~keep
-    let mut rgb = Vec::with_capacity(pixel_count * 3);
-    for chunk in straight_cmyk.as_chunks::<4>().0 {
-        let [r, g, b] = cmyk_pixel_to_rgb(chunk[0], chunk[1], chunk[2], chunk[3]);
-        rgb.push(r);
-        rgb.push(g);
-        rgb.push(b);
-    }
-    Ok(rgb)
+    Ok(cmyk_to_rgb_in_place(straight_cmyk))
 }
 
 /// Walk the JPEG marker stream for an Adobe APP14 ("Adobe") segment and
@@ -6412,6 +6449,102 @@ mod into_dynamic_image_tests {
         let img = raw(2, 2, ColorSpace::DeviceRGB, 8, pixels, PixelFormat::RGB);
         let out = img.into_dynamic_image().expect("decode");
         assert_eq!(out.as_bytes().as_ptr(), ptr);
+    }
+
+    #[test]
+    fn into_dynamic_image_compacts_cmyk_in_place() {
+        let pixels = vec![10u8, 20, 30, 40, 50, 60, 70, 80];
+        let expected = raw(2, 1, ColorSpace::DeviceCMYK, 8, pixels.clone(), PixelFormat::CMYK)
+            .to_dynamic_image()
+            .expect("borrowed decode");
+        let ptr = pixels.as_ptr();
+        let img = raw(2, 1, ColorSpace::DeviceCMYK, 8, pixels, PixelFormat::CMYK);
+        let out = img.into_dynamic_image().expect("owned decode");
+        assert_eq!(out.as_bytes(), expected.as_bytes());
+        assert_eq!(
+            out.as_bytes().as_ptr(),
+            ptr,
+            "CMYK->RGB conversion must reuse the owned sample allocation"
+        );
+    }
+
+    #[test]
+    fn owned_cmyk_conversion_matches_borrowed_for_every_remainder() {
+        for len in [0usize, 1, 3, 4, 5, 7, 8, 9, 16, 31] {
+            let input: Vec<u8> = (0..len).map(|i| (i * 37 % 251) as u8).collect();
+            let expected = cmyk_to_rgb_with_transform(&input, None);
+            assert_eq!(
+                cmyk_to_rgb_owned_with_transform(input.clone(), None),
+                expected,
+                "owned transform, len {len}"
+            );
+            assert_eq!(cmyk_to_rgb_in_place(input), expected, "in-place transform, len {len}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod preserved_gray_png_encoding_tests {
+    use super::*;
+
+    /// PNG IHDR colour type: 0 is grayscale, 2 is truecolor RGB.
+    fn png_color_type(png: &[u8]) -> u8 {
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        png[25]
+    }
+
+    fn assert_keeps_rgb8_png(color_space: ColorSpace, label: &str) {
+        let pixels = vec![0u8, 64, 128, 255];
+        let img = PdfImage::new(
+            2,
+            2,
+            color_space,
+            8,
+            ImageData::Raw {
+                pixels: pixels.clone(),
+                format: PixelFormat::Grayscale,
+            },
+        );
+        let png = img.to_png_bytes().expect("encode PNG");
+        assert_eq!(
+            png_color_type(&png),
+            2,
+            "{label} keeps its RGB8 PNG output instead of switching to L8"
+        );
+        let decoded = image::load_from_memory(&png).expect("valid PNG").to_rgb8();
+        let expected: Vec<u8> = pixels.iter().flat_map(|&g| [g, g, g]).collect();
+        assert_eq!(decoded.as_raw(), &expected, "{label} pixel values unchanged");
+    }
+
+    #[test]
+    fn gray_iccbased_keeps_rgb8_png_output() {
+        assert_keeps_rgb8_png(ColorSpace::ICCBased(1), "Gray ICCBased");
+    }
+
+    #[test]
+    fn separation_keeps_rgb8_png_output() {
+        assert_keeps_rgb8_png(ColorSpace::Separation, "Separation");
+    }
+
+    #[test]
+    fn devicen_keeps_rgb8_png_output() {
+        assert_keeps_rgb8_png(ColorSpace::DeviceN, "DeviceN");
+    }
+
+    #[test]
+    fn device_gray_still_encodes_as_l8() {
+        let img = PdfImage::new(
+            2,
+            2,
+            ColorSpace::DeviceGray,
+            8,
+            ImageData::Raw {
+                pixels: vec![0, 64, 128, 255],
+                format: PixelFormat::Grayscale,
+            },
+        );
+        let png = img.to_png_bytes().expect("encode PNG");
+        assert_eq!(png_color_type(&png), 0);
     }
 }
 

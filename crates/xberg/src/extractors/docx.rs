@@ -2310,6 +2310,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_keep_italic_of_bold_italic_run_in_djot_issue_4712() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t xml:space="preserve">plain </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>red</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">bold </w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>red</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr><w:b/><w:i/><w:color w:val="0000FF"/></w:rPr><w:t>bolditalicblue</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> end</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+        let internal = extract_docx_internal_document(&build_test_docx(document_xml)).await;
+
+        use crate::core::config::OutputFormat;
+        let djot = crate::extraction::derive::derive_extraction_result(internal.clone(), false, OutputFormat::Djot);
+        let djot = djot.formatted_content.as_deref().unwrap_or(&djot.content);
+        assert_eq!(djot.trim(), "plain *boldred* *bold red* *_bolditalicblue_* end");
+
+        let markdown =
+            crate::extraction::derive::derive_extraction_result(internal.clone(), false, OutputFormat::Markdown);
+        let markdown = markdown.formatted_content.as_deref().unwrap_or(&markdown.content);
+        assert_eq!(
+            markdown.trim(),
+            "plain **boldred** **bold red** **_bolditalicblue_** end"
+        );
+
+        let html = crate::extraction::derive::derive_extraction_result(internal, false, OutputFormat::Html);
+        let html = html.formatted_content.as_deref().unwrap_or(&html.content);
+        assert_eq!(
+            html.trim(),
+            "<p>plain <strong>boldred</strong> <strong>bold red</strong> <strong><em>bolditalicblue</em></strong> end</p>"
+        );
+    }
+
+    #[tokio::test]
     async fn test_docx_inject_placeholders_true() {
         let drawing_xml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
                              xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
