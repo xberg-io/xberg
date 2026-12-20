@@ -68,7 +68,7 @@ fn assert_marker(glyph: Option<&str>, replacement: Option<&str>) {
         for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
             let config = ExtractionConfig {
                 output_format: output_format.clone(),
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 use_cache: false,
                 ..Default::default()
             };

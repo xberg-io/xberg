@@ -23,7 +23,7 @@ silently return native output when Pdfium was requested.
 
 - The native engine is `xberg_native_pdf` and supports the full Xberg PDF pipeline: text and structure extraction,
   page rendering/OCR fallback, tables, annotations, images, attachments, and richer metadata.
-- `config.force_ocr` forces the whole document; `config.force_ocr_pages` selects pages. Otherwise, pages without usable
+- `OcrMode::Force` in `config.ocr_mode` forces the whole document; `OcrMode::ForcePages` selects pages. Otherwise, pages without usable
   native text can enter the OCR stage inside `PdfExtractor`; OCR is not a second PDF extractor in the registry.
 - `PdfRenderSession` in `pdf/render.rs` opens document bytes once and exposes page count and page rendering. Use it for
   repeated page renders instead of reopening the same document for each page. It is a Rust primitive and need not be

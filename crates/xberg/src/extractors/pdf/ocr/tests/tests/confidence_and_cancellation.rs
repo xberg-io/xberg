@@ -876,7 +876,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
     // without one it is as if unset.
     let vlm = with_model(Some(FormulaModel::Vlm), true);
     let vlm_ocr_disabled = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..vlm.clone()
     };
     for config in [vlm, vlm_ocr_disabled] {

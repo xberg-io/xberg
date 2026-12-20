@@ -74,7 +74,7 @@ async fn extract_with(outcome: Outcome, bytes: Vec<u8>, mime: &str) -> xberg::Re
             backend: BACKEND.to_owned(),
             ..Default::default()
         }),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     };

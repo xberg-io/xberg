@@ -6,6 +6,33 @@
 
 use super::*;
 
+/// Map Unicode typographic spaces to U+0020 and strip zero-width spaces.
+///
+/// Some PDF producers use hairspace (U+200A) or other typographic space
+/// variants (U+2000–U+200A, U+202F, U+205F) as word separators in justified
+/// layouts, and encode them directly in ToUnicode CMaps. For extraction
+/// purposes every Unicode spacing character is equivalent to a regular space;
+/// keeping the original codepoints breaks word-level tokenisation downstream.
+///
+/// Zero-width space (U+200B) carries no width and is removed entirely.
+pub(super) fn normalize_unicode_spaces(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text
+        .chars()
+        .any(|c| matches!(c, '\u{2000}'..='\u{200B}' | '\u{202F}' | '\u{205F}'))
+    {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut result = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => result.push(' '),
+            '\u{200B}' => {}
+            _ => result.push(ch),
+        }
+    }
+    std::borrow::Cow::Owned(result)
+}
+
 /// Where the page's chars place a run's leading accent and the letters it may sit over, as
 /// `(origin x, glyph width)`; `None` for a glyph they do not place.
 #[derive(Clone, Copy, Debug, Default)]
@@ -516,14 +543,8 @@ impl PdfDocument {
         // normalising here gives consistent word boundaries to every downstream
         // consumer (extract_text, word-F1 scoring, etc.). ~keep
         for span in &mut spans {
-            if span
-                .text
-                .chars()
-                .any(|c| matches!(c, '\u{2000}'..='\u{200B}' | '\u{202F}' | '\u{205F}'))
-            {
-                span.text =
-                    crate::converters::text_post_processor::TextPostProcessor::normalize_unicode_spaces(&span.text)
-                        .into_owned();
+            if let std::borrow::Cow::Owned(normalized) = normalize_unicode_spaces(&span.text) {
+                span.text = normalized;
             }
         }
 
@@ -1537,7 +1558,7 @@ impl PdfDocument {
     /// }
     /// ```
     pub fn page_font_stats(&self, page_index: usize) -> Result<crate::layout::PageFontStats> {
-        let spans = self.extract_spans(page_index)?;
+        let spans = self.extract_spans_shared(page_index)?;
         Ok(crate::layout::PageFontStats::from_spans(&spans))
     }
 }

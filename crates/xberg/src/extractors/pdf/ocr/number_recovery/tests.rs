@@ -275,14 +275,24 @@ type EligibilityCase = (&'static str, fn(&mut ExtractionConfig), usize, bool);
 fn page_policy_cases() -> [EligibilityCase; 7] {
     [
         ("automatic", |_| {}, 0, true),
-        ("forced document", |c| c.force_ocr = true, 0, false),
-        ("other forced page", |c| c.force_ocr_pages = Some(vec![2]), 0, true),
-        ("actual forced page", |c| c.force_ocr_pages = Some(vec![2]), 1, false),
+        ("forced document", |c| c.ocr_mode = crate::OcrMode::Force, 0, false),
+        (
+            "other forced page",
+            |c| c.ocr_mode = crate::OcrMode::ForcePages { pages: vec![2] },
+            0,
+            true,
+        ),
+        (
+            "actual forced page",
+            |c| c.ocr_mode = crate::OcrMode::ForcePages { pages: vec![2] },
+            1,
+            false,
+        ),
         ("HTML output", |c| c.output_format = crate::OutputFormat::Html, 0, false),
         ("redaction", |c| c.redaction = Some(Default::default()), 0, false),
         (
             "scan strategy",
-            |c| c.ocr_strategy = crate::core::config::OcrStrategy::ScannedPages { min_confidence: 0.5 },
+            |c| c.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.5 },
             0,
             false,
         ),

@@ -67,7 +67,7 @@
     "reason": "Requires the liter-llm feature, a vision-capable provider, and XBERG_LLM_API_KEY; standard offline E2E jobs intentionally provide none of them"
   },
   "config": {
-    "force_ocr": true,
+    "ocr_mode": { "mode": "force" },
     "ocr": {
       "enabled": true,
       "backend": "vlm",

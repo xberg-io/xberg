@@ -211,7 +211,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
         let native = extract(
             &pdf,
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..default_tesseract()
             },
         )
@@ -221,7 +221,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
         let forced = extract(
             &pdf,
             &ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: xberg::OcrMode::Force,
                 ..default_tesseract()
             },
         )
@@ -249,7 +249,7 @@ async fn complete_hidden_layer_keeps_its_exact_native_text() {
         let native = extract(
             &pdf,
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..default_tesseract()
             },
         )
@@ -280,7 +280,7 @@ async fn automatic_ocr_keeps_hidden_words_that_the_raster_does_not_contain() {
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )
@@ -318,7 +318,7 @@ async fn unknown_hidden_font_keeps_the_existing_native_result() {
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )
@@ -342,7 +342,7 @@ async fn plain_auto_recovers_trailing_picture_words_with_no_missing_rows() {
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )
@@ -355,7 +355,7 @@ async fn plain_auto_recovers_trailing_picture_words_with_no_missing_rows() {
     let forced = extract(
         &pdf,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..default_tesseract()
         },
     )
@@ -406,7 +406,7 @@ async fn multipage_hidden_layers_recover_only_the_pages_missing_picture_words() 
         let native = extract(
             &pdf,
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..default_tesseract()
             },
         )
@@ -481,7 +481,7 @@ async fn multipage_recovery_keeps_unmatched_hidden_words_on_their_own_page() {
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )
@@ -580,7 +580,7 @@ async fn confident_ocr_replaces_an_invisible_layer_that_shares_no_words_with_the
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )
@@ -646,7 +646,7 @@ async fn low_confidence_ocr_does_not_replace_an_invisible_layer() {
     let forced = extract(
         &pdf,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             pages: Some(xberg::core::config::PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -713,7 +713,7 @@ async fn a_covered_invisible_layer_judged_plausible_prose_does_not_run_the_probe
     let native = extract(
         &pdf,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..default_tesseract()
         },
     )

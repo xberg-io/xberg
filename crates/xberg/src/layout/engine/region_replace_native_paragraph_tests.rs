@@ -256,7 +256,7 @@ fn config(server: &MockServer, region: Region, output_format: OutputFormat) -> E
     install_stub_engine(&layout, region);
     ExtractionConfig {
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         output_format,
         layout: Some(layout),
         ocr: Some(OcrConfig {

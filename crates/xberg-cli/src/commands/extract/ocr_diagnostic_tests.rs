@@ -53,7 +53,7 @@ fn extract_backend_failure() -> (XbergError, [anyhow::Error; 2]) {
     register_ocr_backend(backend.clone()).expect("register the diagnostic test backend");
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.into(),
             ..Default::default()

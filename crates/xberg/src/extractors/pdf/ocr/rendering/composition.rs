@@ -69,7 +69,7 @@ fn certify_content(
     limits: &SecurityLimits,
     context: &mut XObjectRecoveryContext<'_>,
 ) -> crate::Result<bool> {
-    let Ok(bytes) = doc.get_page_content_data(page) else {
+    let Ok(bytes) = doc.get_page_content_shared(page) else {
         return Ok(false);
     };
     if bytes.len() > limits.max_content_size {

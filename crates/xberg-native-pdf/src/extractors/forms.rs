@@ -9,6 +9,8 @@ use crate::object::{Object, ObjectRef};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
 
+mod field_pages;
+
 const MAX_FIELD_DEPTH: usize = 64;
 const MAX_FIELD_COUNT: usize = 100_000;
 const MAX_PARENT_DEPTH: usize = 64;

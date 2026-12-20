@@ -28,7 +28,7 @@ fn should_keep_company_records_in_source_order_across_painted_spacers() {
     );
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         include_document_structure: true,
         output_format: OutputFormat::Markdown,
         pages: Some(PageConfig {

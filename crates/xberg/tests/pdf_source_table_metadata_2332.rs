@@ -16,7 +16,7 @@ fn source_document(output_format: OutputFormat) -> ExtractedDocument {
         "d21fb4bd4af939c647cd07adc4afe0344b06029879f1f347a81f0aee63776bbe"
     );
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format,
@@ -308,7 +308,7 @@ fn parsebench_source() -> Vec<u8> {
 
 fn parsebench_html_config() -> ExtractionConfig {
     ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Html,

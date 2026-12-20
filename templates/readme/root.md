@@ -15,7 +15,7 @@
 
 Point Xberg at anything — a PDF, a scanned image, a spreadsheet, an audio file, a URL, a whole archive, or a source tree — and get back clean text, tables, metadata, and structured data. One engine handles format detection, reading, OCR, and extraction, so you never stitch a pipeline together from a dozen libraries.
 
-**112 formats · 146 file extensions** · **426 code languages** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
+**115 formats · 150 file extensions** · **426 code languages** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
 
 The fastest, most precise open-source document and PDF-to-Markdown engine — [see the benchmarks](https://xberg.io/benchmarks).
 
@@ -31,6 +31,17 @@ The fastest, most precise open-source document and PDF-to-Markdown engine — [s
 
 Xberg is MIT licensed and maintained in the open. Sponsorship funds its maintenance, benchmarks and releases.
 
+<p align="center">
+  <a href="https://mangoproxy.com/prod-isp-static/?utm_source=xberg_io&utm_medium=partner&utm_campaign=xberg_io_github">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/xberg-io/xberg/main/docs-site/public/assets/sponsors/mangoproxy-dark.svg">
+      <img alt="MangoProxy" height="48" src="https://raw.githubusercontent.com/xberg-io/xberg/main/docs-site/public/assets/sponsors/mangoproxy-light.svg">
+    </picture>
+  </a>
+</p>
+
+<p align="center"><a href="https://mangoproxy.com/prod-isp-static/?utm_source=xberg_io&utm_medium=partner&utm_campaign=xberg_io_github">MangoProxy</a> — Static ISP proxies. Use code <code>XBERG</code> for 7% off.</p>
+
 - **Xberg sponsor** ($250/month): your logo and link here and on the [Xberg docs](https://docs.xberg.io).
 - **Org sponsor** ($500/month): your logo and link in every xberg-io library and docs site, plus a release-notes mention.
 
@@ -44,7 +55,7 @@ Point Xberg at anything — a PDF, a spreadsheet, a scanned image, an audio file
 
 | Capability | What you get |
 |---|---|
-| **112 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 146 file extensions, with intelligent MIME detection and bounded extraction controls. |
+| **115 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 150 file extensions, with intelligent MIME detection and bounded extraction controls. |
 | **URLs & the web** | Point Xberg at an `http(s)` URL — it fetches and extracts a single document, or crawls and follows links (Auto / Document / Crawl modes via the [crawlberg](https://github.com/xberg-io/crawlberg) engine). *Requires the `url-ingestion` feature.* |
 | **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, WebM, and MP4 tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
 | **Archives, traversed** | List and **recursively** extract nested `.zip`, `.tar`, `.gz`, `.7z` — documents inside documents — guarded by zip-bomb, compression-ratio, and nesting-depth limits. |
@@ -435,9 +446,9 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 <details>
 <summary><strong>Full feature list</strong></summary>
 
-### Supported File Formats (112 formats · 146 file extensions · 56 MIME aliases)
+### Supported File Formats (115 formats · 150 file extensions · 56 MIME aliases)
 
-112 formats across 140 unique file extensions, with 56 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
+115 formats across 140 unique file extensions, with 56 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
 
 #### Office Documents
 
@@ -659,7 +670,7 @@ Join our [Discord community](https://discord.gg/xt9WY3GnKR) for questions and di
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 112 formats (146 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 115 formats (150 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

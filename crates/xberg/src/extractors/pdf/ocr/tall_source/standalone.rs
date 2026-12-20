@@ -263,7 +263,7 @@ async fn read_strips(
         let Some(png) = source.encode_rows(rows.clone()) else {
             return Ok(None);
         };
-        let Ok(result) = backend.process_image_owned(Arc::new(png), strip_config).await else {
+        let Ok(result) = backend.process_image_owned(bytes::Bytes::from(png), strip_config).await else {
             return Ok(None);
         };
         if cancelled() {

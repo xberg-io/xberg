@@ -245,14 +245,21 @@ pub(crate) fn block_publication_after_untyped_stage_failure() {
 /// without its output: a provider outage or a failed model download would otherwise be served
 /// until the entry expires.
 ///
-/// Only [`MissingDependency`](crate::XbergError::MissingDependency) still caches: a cargo feature
-/// or a runtime library this installation lacks. No other variant proves that the next run fails
-/// the same way. `Validation` also covers a tokenizer download, an unreadable credential file and
-/// a malformed model reply, and provider errors keep their HTTP status only in the message.
+/// Two failures still cache: [`MissingDependency`](crate::XbergError::MissingDependency), a cargo
+/// feature or a runtime library this installation lacks, and a provider rejection the provider
+/// repeats for the same request (bad request, context window, content policy, not found), found
+/// through the error's source chain. No other variant proves that the next run fails the same way.
+/// `Validation` also covers a tokenizer download, an unreadable credential file and a malformed
+/// model reply; authentication, rate limit, quota and server errors clear on their own.
 pub(crate) fn block_publication_after_stage_failure(error: &crate::XbergError) {
-    if !matches!(error, crate::XbergError::MissingDependency(_)) {
-        block_publication_after_untyped_stage_failure();
+    if matches!(error, crate::XbergError::MissingDependency(_)) {
+        return;
     }
+    #[cfg(feature = "liter-llm")]
+    if crate::llm::provider_failure::is_permanent_provider_failure(error) {
+        return;
+    }
+    block_publication_after_untyped_stage_failure();
 }
 
 #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]

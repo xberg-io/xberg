@@ -403,7 +403,15 @@ fn single_block_for_ocr_page_skips_a_listed_page_that_carries_a_scan() {
     let listed = std::collections::HashSet::from([1]);
     let decide = |pdf: Option<&bytes::Bytes>, page_number: usize| {
         let mut fallback_pdf_state = None;
-        single_block_for_ocr_page(Some(&listed), page_number, None, &mut fallback_pdf_state, pdf, None, 0)
+        single_block_for_ocr_page(
+            Some(&listed),
+            page_number,
+            None,
+            &mut fallback_pdf_state,
+            pdf,
+            &crate::pdf::native::PdfReopen::default(),
+            0,
+        )
     };
     let inset_scan = bytes::Bytes::from(crate::pdf::render::build_full_page_raster_pdf(
         (100.0, 100.0),
@@ -567,7 +575,13 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
         let (render_state_doc, page_count, rotations) =
             open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(bytes)).expect("fixture must open");
         let with_render_state = Some((render_state_doc, page_count, rotations));
-        let via_render_state = whole_page_raster_for_ocr_page(with_render_state.as_ref(), &mut None, None, None, 0);
+        let via_render_state = whole_page_raster_for_ocr_page(
+            with_render_state.as_ref(),
+            &mut None,
+            None,
+            &crate::pdf::native::PdfReopen::default(),
+            0,
+        );
         assert_eq!(
             via_render_state, expected,
             "{label}: the render-state branch (mirrors the non-layout OCR routes) disagrees with the fixture"
@@ -578,7 +592,7 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
             None,
             &mut fallback_pdf_state,
             Some(&bytes::Bytes::copy_from_slice(bytes)),
-            None,
+            &crate::pdf::native::PdfReopen::default(),
             0,
         );
         assert_eq!(
@@ -826,8 +840,11 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn page_orientation_handling(&self) -> PageOrientationHandling {
-            PageOrientationHandling::RequiresUpright
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                page_orientation_handling: PageOrientationHandling::RequiresUpright,
+                ..Default::default()
+            }
         }
         async fn process_image(&self, image_bytes: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             let decoded = image::load_from_memory(image_bytes).expect("captured raster bytes must decode");
@@ -929,8 +946,11 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn page_orientation_handling(&self) -> PageOrientationHandling {
-            PageOrientationHandling::SelfCorrecting
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                page_orientation_handling: PageOrientationHandling::SelfCorrecting,
+                ..Default::default()
+            }
         }
         async fn process_image(&self, image_bytes: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             self.captured_bytes.lock().unwrap().push(image_bytes.to_vec());
@@ -1051,8 +1071,11 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn page_orientation_handling(&self) -> PageOrientationHandling {
-            PageOrientationHandling::RequiresUpright
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                page_orientation_handling: PageOrientationHandling::RequiresUpright,
+                ..Default::default()
+            }
         }
         async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
             let decoded = image::load_from_memory(image_bytes).expect("captured raster bytes must decode");
@@ -1104,7 +1127,6 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -1242,7 +1264,6 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

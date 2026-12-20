@@ -38,7 +38,7 @@ fn pdf(content: &str) -> Vec<u8> {
 fn extract(bytes: &[u8], keep_white_text: bool) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
             keep_white_text,

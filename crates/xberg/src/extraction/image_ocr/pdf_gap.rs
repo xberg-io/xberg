@@ -1,5 +1,5 @@
 use crate::cancellation::check_cancelled;
-use crate::core::config::{ExtractionConfig, OcrConfig, OcrStrategy, OutputFormat, VlmFallbackPolicy};
+use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, VlmFallbackPolicy};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::OcrBackend;
 use crate::types::{
@@ -172,10 +172,10 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
     }
     config.redaction.is_none()
         && config.output_format == OutputFormat::Plain
-        && config.ocr_strategy == OcrStrategy::Auto
-        && !config.force_ocr
-        && config.force_ocr_pages.is_none()
-        && !config.disable_ocr
+        && !config.requests_scanned_pages()
+        && !config.ocr_mode.forces_all()
+        && config.requested_ocr_pages().is_none()
+        && !config.ocr_mode.is_disabled()
         && !config.include_document_structure
         && config.content_filter.is_none()
         && config.runs_ocr_on_embedded_images()
@@ -450,10 +450,10 @@ mod tests {
             ..Default::default()
         };
         assert!(eligible(&config));
-        config.force_ocr = true;
+        config.ocr_mode = crate::OcrMode::Force;
         assert!(!eligible(&config));
-        config.force_ocr = false;
-        config.force_ocr_pages = Some(vec![1]);
+        config.ocr_mode = crate::OcrMode::Auto;
+        config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
         assert!(!eligible(&config));
     }
 

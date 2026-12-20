@@ -258,6 +258,8 @@ struct HocrLinePolicy<'a> {
     line_sink: Option<&'a mut Vec<HocrLineSummary>>,
     /// Replaces the words of the lines whose box is a key, after the other policies.
     replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
+    /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of every word in the hOCR.
+    letter_spaced_pitch: Option<f64>,
 }
 
 /// One word of a read: its box, its text and its confidence.
@@ -503,6 +505,7 @@ fn parse_hocr_document_with_policy(
 ) -> HocrParseResult {
     let mut doc = InternalDocument::new("ocr");
     doc.mime_type = "application/x-hocr".to_string();
+    line_policy.letter_spaced_pitch = hocr_letter_spaced_pitch(hocr_html);
 
     let mut element_index: u32 = 0;
     let mut last_page: Option<u32> = None;
@@ -1228,7 +1231,12 @@ fn parse_paragraph(
 
     let style = aggregate_word_style(&all_words);
 
-    let text = serialize_selected_hocr_lines(&lines, element_index, line_policy.occurrences.as_deref_mut());
+    let text = serialize_selected_hocr_lines(
+        &lines,
+        element_index,
+        line_policy.letter_spaced_pitch,
+        line_policy.occurrences.as_deref_mut(),
+    );
 
     let mut min_x0 = u32::MAX;
     let mut min_y0 = u32::MAX;
@@ -1435,6 +1443,7 @@ fn parse_paragraph(
 fn serialize_selected_hocr_lines(
     lines: &[HocrLineInfo],
     element: u32,
+    letter_spaced_pitch: Option<f64>,
     mut capture: Option<&mut HocrOccurrenceCapture>,
 ) -> String {
     let mut text = String::new();
@@ -1442,15 +1451,21 @@ fn serialize_selected_hocr_lines(
         if line_index != 0 {
             text.push('\n');
         }
+        let letter_spaced_pitch = crate::table_core::word_spacing::line_letter_spaced_pitch(
+            line.words.iter().map(|word| {
+                let glyphs = word.text.chars().filter(|character| !character.is_whitespace()).count();
+                (f64::from(word.x0), f64::from(word.x1), glyphs)
+            }),
+            letter_spaced_pitch,
+        );
         for (word_index, word) in line.words.iter().enumerate() {
-            if let Some(previous) = word_index.checked_sub(1).map(|index| &line.words[index])
-                && !crate::table_core::word_spacing::joins_without_space(
-                    &previous.text,
-                    &word.text,
-                    hocr_word_gap(previous, word),
-                )
-            {
-                text.push(' ');
+            if let Some(previous) = word_index.checked_sub(1).map(|index| &line.words[index]) {
+                let gap = hocr_word_gap(previous, word);
+                if !crate::table_core::word_spacing::joins_without_space(&previous.text, &word.text, gap)
+                    && !crate::table_core::word_spacing::joins_letter_spaced(gap, letter_spaced_pitch)
+                {
+                    text.push(' ');
+                }
             }
             let start = text.len();
             text.push_str(&word.text);
@@ -1460,6 +1475,39 @@ fn serialize_selected_hocr_lines(
         }
     }
     text
+}
+
+/// [`crate::table_core::word_spacing::letter_spaced_pitch`] of the `ocrx_word`s of `hocr_html`, each
+/// line being the words after one `ocr_line` or `ocrx_line` tag.
+fn hocr_letter_spaced_pitch(hocr_html: &str) -> Option<f64> {
+    let bytes = hocr_html.as_bytes();
+    let mut lines: Vec<Vec<(f64, f64, usize)>> = Vec::new();
+    let mut pos = 0;
+    while let Some(tag_start) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) {
+        let Some(tag_end) = memchr(b'>', &bytes[tag_start..]).map(|i| tag_start + i) else {
+            break;
+        };
+        let tag_content = &hocr_html[tag_start + 1..tag_end];
+        pos = tag_end + 1;
+        if tag_content.starts_with('/') || tag_content.ends_with('/') {
+            continue;
+        }
+        if has_class(tag_content, "ocr_line") || has_class(tag_content, "ocrx_line") {
+            lines.push(Vec::new());
+        } else if has_class(tag_content, "ocrx_word")
+            && let Some(line) = lines.last_mut()
+            && let Some((x0, _, x1, _)) = parse_title_properties(&extract_title_attr(tag_content)).bbox
+        {
+            let glyphs = decode_html_entities(&extract_inner_text(hocr_html, pos))
+                .chars()
+                .filter(|character| !character.is_whitespace())
+                .count();
+            if glyphs > 0 {
+                line.push((f64::from(x0), f64::from(x1), glyphs));
+            }
+        }
+    }
+    crate::table_core::word_spacing::letter_spaced_pitch(lines)
 }
 
 /// A word without a `bbox` parses as an all-zero box, which carries no gap. ~keep
@@ -1709,6 +1757,72 @@ mod tests {
 
         let conf = elem.ocr_confidence.as_ref().unwrap();
         assert!((conf.recognition - 0.925).abs() < 0.01);
+    }
+
+    /// One paragraph whose lines hold `(word, gap after it)` pairs, `pitch` pixels per glyph.
+    fn spaced_hocr(pitch: u32, lines: &[&[(&str, u32)]]) -> String {
+        let mut hocr =
+            String::from(r#"<div class="ocr_page" title="bbox 0 0 3000 3000; ppageno 0"><p class="ocr_par">"#);
+        for (index, line) in lines.iter().enumerate() {
+            let top = 100 + 60 * index as u32;
+            hocr.push_str(r#"<span class="ocr_line">"#);
+            let mut left = 100;
+            for (word, gap) in *line {
+                let right = left + pitch * word.chars().count() as u32;
+                hocr.push_str(&format!(
+                    r#"<span class="ocrx_word" title="bbox {left} {top} {right} {}; x_wconf 90">{word}</span>"#,
+                    top + 40
+                ));
+                left = right + gap;
+            }
+            hocr.push_str("</span>");
+        }
+        hocr.push_str("</p></div>");
+        hocr
+    }
+
+    #[test]
+    fn letter_spaced_fixed_pitch_words_split_inside_a_word_are_joined() {
+        let hocr = spaced_hocr(
+            24,
+            &[
+                &[("CENTRAL", 38), ("TEXAS", 37), ("GEOTECHNICAL", 39), ("MEMORANDUM", 0)],
+                &[
+                    ("SUMMARY", 36),
+                    ("OF", 40),
+                    ("FIELD", 34),
+                    ("OBSERVATI", 22),
+                    ("ONS:", 0),
+                ],
+                &[("Concrete", 38), ("pour", 42), ("cleared", 28), ("Thursday", 0)],
+            ],
+        );
+
+        let doc = parse_hocr_to_internal_document(&hocr);
+
+        assert_eq!(
+            doc.elements[0].text,
+            "CENTRAL TEXAS GEOTECHNICAL MEMORANDUM\nSUMMARY OF FIELD OBSERVATIONS:\nConcrete pour cleared Thursday"
+        );
+    }
+
+    #[test]
+    fn proportional_words_closer_than_a_glyph_keep_their_space() {
+        let hocr = spaced_hocr(
+            24,
+            &[
+                &[("CENTRAL", 8), ("TEXAS", 7), ("GEOTECHNICAL", 9), ("MEMORANDUM", 0)],
+                &[("SUMMARY", 6), ("OF", 10), ("FIELD", 4), ("OBSERVATI", 12), ("ONS:", 0)],
+                &[("Concrete", 8), ("pour", 12), ("cleared", 8), ("Thursday", 0)],
+            ],
+        );
+
+        let doc = parse_hocr_to_internal_document(&hocr);
+
+        assert_eq!(
+            doc.elements[0].text,
+            "CENTRAL TEXAS GEOTECHNICAL MEMORANDUM\nSUMMARY OF FIELD OBSERVATI ONS:\nConcrete pour cleared Thursday"
+        );
     }
 
     #[test]

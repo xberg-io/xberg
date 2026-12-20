@@ -4,7 +4,7 @@
 //! which headings a chunk falls under based on its byte offset.
 
 use super::boundaries::PageIndex;
-use crate::types::{HeadingContext, HeadingLevel};
+use crate::types::{HeadingContext, HeadingLevel, PageBoundary};
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 
 /// An entry in the heading map: `(byte_offset, level, text)`.
@@ -16,6 +16,7 @@ type HeadingEntry = (usize, u8, String);
 pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
     let parser = Parser::new_ext(markdown, Options::all());
     let mut headings = Vec::new();
+    let mut line_ends = Vec::new();
     let mut current_heading: Option<(usize, u8)> = None;
     let mut heading_text = String::new();
 
@@ -34,12 +35,120 @@ pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((offset, level)) = current_heading.take() {
                     headings.push((offset, level, heading_text.clone()));
+                    line_ends.push(range.end);
                 }
             }
             _ => {}
         }
     }
-    HeadingMap::new(headings)
+    HeadingMap {
+        ends: line_ends,
+        ..HeadingMap::new(headings)
+    }
+}
+
+/// Build a heading map from a rendering other than the chunked text. Its offsets are not
+/// comparable with page boundaries beyond where each heading starts.
+pub(crate) fn build_foreign_heading_map(markdown: &str) -> HeadingMap {
+    let map = build_heading_map(markdown);
+    HeadingMap::new(map.entries)
+}
+
+/// Longest stretch of a chunk's first line searched for in the heading source.
+const ALIGN_LEAD_BYTES: usize = 48;
+
+/// Shortest first line trusted as an anchor; shorter ones ("1.", "Total") repeat across a page.
+const ALIGN_MIN_LEAD_BYTES: usize = 12;
+
+/// Farthest a found anchor may lie from the proportional estimate before it is taken for a repeat.
+const ALIGN_MAX_DRIFT_BYTES: usize = 16 * 1024;
+
+/// Maps byte offsets of a chunked plain text into the Markdown rendering holding its headings.
+///
+/// Both texts are cut into the same pages. A plain offset lands in its page's window of the
+/// rendering at the chunk's own first line when that line is found there, and at the same distance
+/// from the window start otherwise, clamped to the window. Chunks must be mapped in order.
+pub(crate) struct HeadingAlignment<'a> {
+    markdown: &'a str,
+    plain_windows: Vec<(usize, usize)>,
+    markdown_windows: Vec<(usize, usize)>,
+    window: usize,
+    cursor: usize,
+}
+
+impl<'a> HeadingAlignment<'a> {
+    /// `None` when the two texts are not cut into the same pages, so no offset can be mapped:
+    /// one has boundaries and the other has not, or their page numbers differ.
+    pub(crate) fn new(
+        plain_len: usize,
+        plain_pages: Option<&[PageBoundary]>,
+        markdown: &'a str,
+        markdown_pages: Option<&[PageBoundary]>,
+    ) -> Option<Self> {
+        let windows = |pages: &[PageBoundary]| pages.iter().map(|b| (b.byte_start, b.byte_end)).collect::<Vec<_>>();
+        let (plain_windows, markdown_windows) = match (plain_pages, markdown_pages) {
+            (None, None) => (vec![(0, plain_len)], vec![(0, markdown.len())]),
+            (Some(plain), Some(md))
+                if !plain.is_empty()
+                    && plain.len() == md.len()
+                    && plain.iter().zip(md).all(|(a, b)| a.page_number == b.page_number) =>
+            {
+                (windows(plain), windows(md))
+            }
+            _ => return None,
+        };
+        Some(Self {
+            markdown,
+            plain_windows,
+            markdown_windows,
+            window: usize::MAX,
+            cursor: 0,
+        })
+    }
+
+    pub(crate) fn markdown_offset(&mut self, byte_start: usize, content: &str) -> usize {
+        let index = window_index(&self.plain_windows, byte_start);
+        let (plain_start, _) = self.plain_windows[index];
+        let (start, end) = self.markdown_windows[index];
+        let end = end.min(self.markdown.len());
+        let start = start.min(end);
+        if index != self.window {
+            self.window = index;
+            self.cursor = start;
+        }
+        let estimate = (start + byte_start.saturating_sub(plain_start)).min(end);
+        let first_line = content.trim_start().lines().next().unwrap_or("").trim();
+        let lead = &first_line[..first_line.floor_char_boundary(ALIGN_LEAD_BYTES)];
+        if lead.len() >= ALIGN_MIN_LEAD_BYTES {
+            let mut from = self.cursor.max(estimate.saturating_sub(ALIGN_MAX_DRIFT_BYTES)).min(end);
+            while !self.markdown.is_char_boundary(from) {
+                from += 1;
+            }
+            let mut to = (estimate + ALIGN_MAX_DRIFT_BYTES + lead.len()).min(end);
+            while !self.markdown.is_char_boundary(to) {
+                to -= 1;
+            }
+            if let Some(found) = self.markdown.get(from..to).and_then(|window| window.find(lead)) {
+                let at = from + found;
+                if at.abs_diff(estimate) <= ALIGN_MAX_DRIFT_BYTES {
+                    // Past the anchor's first character: a repeated first line is the next
+                    // occurrence, not this one again.
+                    self.cursor = at + self.markdown[at..].chars().next().map_or(0, char::len_utf8);
+                    return at;
+                }
+            }
+        }
+        estimate
+    }
+}
+
+/// Index of the window holding `offset`, else of the closest one starting before it.
+fn window_index(windows: &[(usize, usize)], offset: usize) -> usize {
+    let containing = windows.partition_point(|&(_, end)| end <= offset);
+    if windows.get(containing).is_some_and(|&(start, _)| start <= offset) {
+        return containing;
+    }
+    windows.partition_point(|&(start, _)| start <= offset).saturating_sub(1)
 }
 
 /// Heading entries plus, for each, the index of its nearest preceding heading of a strictly
@@ -49,6 +158,8 @@ pub(crate) fn build_heading_map(markdown: &str) -> HeadingMap {
 pub(crate) struct HeadingMap {
     entries: Vec<HeadingEntry>,
     parents: Vec<Option<usize>>,
+    /// Byte offset where each heading ends.
+    ends: Vec<usize>,
 }
 
 impl HeadingMap {
@@ -62,7 +173,8 @@ impl HeadingMap {
             parents.push(open.last().copied());
             open.push(index);
         }
-        Self { entries, parents }
+        let ends = entries.iter().map(|&(offset, _, _)| offset).collect();
+        Self { entries, parents, ends }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -96,17 +208,28 @@ pub(crate) fn resolve_heading_context(
     heading_map: &HeadingMap,
     pages: Option<&PageIndex<'_>>,
 ) -> Option<HeadingContext> {
-    let page_start = pages.and_then(|pages| pages.page_start(byte_start));
     let entries = &heading_map.entries;
 
     let preceding = entries.partition_point(|&(offset, _, _)| offset <= byte_start);
+    // A chunk that starts in a heading line holding the start of the next page, as when the page
+    // was located by the heading's text behind its `# `, opens that page (#4359). ~keep
+    let page_start = pages.and_then(|pages| {
+        preceding
+            .checked_sub(1)
+            .map(|index| heading_map.ends[index])
+            .filter(|&line_end| byte_start < line_end)
+            .and_then(|line_end| pages.page_start_inside(byte_start, line_end))
+            .or_else(|| pages.page_start(byte_start))
+    });
     let mut cursor = preceding.checked_sub(1);
     let mut stack: Vec<HeadingLevel> = Vec::new();
     while let Some(index) = cursor {
         #[cfg(test)]
         HEADING_ENTRIES_VISITED.set(HEADING_ENTRIES_VISITED.get() + 1);
         let (offset, level, ref text) = entries[index];
-        if page_start.is_some_and(|page_start| offset < page_start) {
+        // A page that starts inside a heading line, as when the page was located by the heading's
+        // text behind its `# ` marker, holds that heading (#4359). ~keep
+        if page_start.is_some_and(|page_start| offset < page_start && heading_map.ends[index] <= page_start) {
             break;
         }
         stack.push(HeadingLevel {
@@ -138,7 +261,6 @@ fn heading_level_to_u8(level: pulldown_cmark::HeadingLevel) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::PageBoundary;
 
     fn resolve(byte_start: usize, map: &HeadingMap, pages: Option<&[PageBoundary]>) -> Option<HeadingContext> {
         let index = pages.map(|p| PageIndex::new(p).unwrap());
@@ -152,6 +274,321 @@ mod tests {
             .find(|b| byte_start >= b.byte_start && byte_start < b.byte_end)
             .or_else(|| page_boundaries.iter().rev().find(|b| b.byte_start <= byte_start))
             .map(|b| b.byte_start)
+    }
+
+    /// A page located by its plain text starts behind the `# ` of the rendered heading (#4359).
+    #[test]
+    fn should_keep_a_heading_whose_line_holds_the_page_start() {
+        let md = "# Alpha\n\nx\n\n## Beta\n\n### Gamma\n\ny";
+        let body = md.len() - 1;
+        let path = |map: &HeadingMap, page_start: usize| -> Vec<String> {
+            let pages = [PageBoundary {
+                byte_start: page_start,
+                byte_end: md.len(),
+                page_number: 1,
+            }];
+            let context = resolve(body, map, Some(&pages)).expect("heading context");
+            context.headings.into_iter().map(|h| h.text).collect()
+        };
+
+        let map = build_heading_map(md);
+        assert_eq!(path(&map, 2), ["Alpha", "Beta", "Gamma"]);
+        // A page starting behind the marker of `## Beta` leaves `# Alpha` on the previous page.
+        let beta = md.find("Beta").expect("heading");
+        assert_eq!(path(&map, beta), ["Beta", "Gamma"]);
+        // A page starting where the heading line ends leaves `# Alpha` on the previous page.
+        assert_eq!(path(&map, map.ends[0]), ["Beta", "Gamma"]);
+        // A chunk that starts at `## Beta` with the page starting behind its marker opens that page.
+        let beta_line = md.find("## Beta").expect("heading");
+        let two_pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: beta_line - 2,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: beta_line + 3,
+                byte_end: md.len(),
+                page_number: 2,
+            },
+        ];
+        let opening = resolve(beta_line, &build_heading_map(md), Some(&two_pages)).expect("heading context");
+        let opening: Vec<String> = opening.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(opening, ["Beta"]);
+        // Offsets of another rendering only say where a heading starts.
+        assert_eq!(path(&build_foreign_heading_map(md), 2), ["Beta", "Gamma"]);
+    }
+
+    /// With a heading source apart from the chunked text, its heading offsets and ends belong to
+    /// another rendering, so a heading from a previous page stays out of a later page (#1289)
+    /// even when its end in that rendering lies past the page start.
+    #[test]
+    fn should_scope_a_separate_heading_source_by_where_its_headings_start() {
+        use crate::chunking::{HeadingScope, chunk_text_with_heading_source};
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let text = "Intro paragraph one.\n\nSecond page body text.";
+        let page_start = text.find("Second").expect("second paragraph");
+        let pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: page_start,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: page_start,
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let source = "# A heading line that runs on far beyond the end of the first page\n\nBody.";
+        let config = ChunkingConfig {
+            max_characters: 25,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+
+        let result = chunk_text_with_heading_source(
+            text,
+            &config,
+            Some(&pages),
+            Some(source),
+            Some(&[
+                PageBoundary {
+                    byte_start: 0,
+                    byte_end: source.len(),
+                    page_number: 1,
+                },
+                PageBoundary {
+                    byte_start: source.len(),
+                    byte_end: source.len(),
+                    page_number: 2,
+                },
+            ]),
+            HeadingScope::Page,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+
+        let on_page_two = result
+            .chunks
+            .iter()
+            .find(|chunk| chunk.metadata.byte_start >= page_start)
+            .expect("a chunk on page 2");
+        assert!(on_page_two.metadata.heading_context.is_none(), "{on_page_two:#?}");
+    }
+
+    #[cfg(feature = "office")]
+    const PLAIN: &str = "Intro\n\nAlpha heading\n\nbody alpha text here\n\nBeta heading\n\nbody beta text";
+    #[cfg(feature = "office")]
+    // Longer than PLAIN by its heading markers and bold spans, so a plain offset reaches a heading
+    // of this text only well before it.
+    const MARKDOWN: &str =
+        "# Intro\n\n## Alpha heading\n\n**body** **alpha** **text** **here**\n\n## Beta heading\n\nbody beta text";
+
+    fn pages_at(starts: &[usize], len: usize) -> Vec<PageBoundary> {
+        starts
+            .iter()
+            .enumerate()
+            .map(|(i, &byte_start)| PageBoundary {
+                byte_start,
+                byte_end: starts.get(i + 1).copied().unwrap_or(len),
+                page_number: i as u32 + 1,
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "office")]
+    fn heading_paths(
+        plain_pages: Option<&[PageBoundary]>,
+        markdown_pages: Option<&[PageBoundary]>,
+        scope: crate::chunking::HeadingScope,
+    ) -> Vec<(String, Vec<String>)> {
+        use crate::chunking::chunk_text_with_heading_source;
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let config = ChunkingConfig {
+            max_characters: 30,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+        let result = chunk_text_with_heading_source(
+            PLAIN,
+            &config,
+            plain_pages,
+            Some(MARKDOWN),
+            markdown_pages,
+            scope,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+        result
+            .chunks
+            .into_iter()
+            .map(|chunk| {
+                let path = chunk
+                    .metadata
+                    .heading_context
+                    .map(|c| c.headings.into_iter().map(|h| h.text).collect())
+                    .unwrap_or_default();
+                (chunk.content, path)
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "office")]
+    fn path_of<'a>(paths: &'a [(String, Vec<String>)], needle: &str) -> &'a [String] {
+        &paths
+            .iter()
+            .find(|(content, _)| content.contains(needle))
+            .unwrap_or_else(|| panic!("no chunk holds {needle:?}: {paths:#?}"))
+            .1
+    }
+
+    /// A chunk starting in a new section resolves that section's headings, not the previous
+    /// section's, although the rendering's heading offsets run ahead of the plain offsets (#4452).
+    #[cfg(feature = "office")]
+    #[test]
+    fn should_resolve_the_section_a_plain_chunk_starts_in() {
+        let paths = heading_paths(None, None, crate::chunking::HeadingScope::Document);
+        assert_eq!(path_of(&paths, "body alpha"), ["Intro", "Alpha heading"], "{paths:#?}");
+        assert_eq!(path_of(&paths, "body beta"), ["Intro", "Beta heading"], "{paths:#?}");
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn should_map_a_plain_chunk_through_the_page_it_starts_on() {
+        let plain_beta = PLAIN.find("Beta heading").expect("heading");
+        let markdown_beta = MARKDOWN.find("## Beta heading").expect("heading");
+        let plain_pages = pages_at(&[0, plain_beta], PLAIN.len());
+        let markdown_pages = pages_at(&[0, markdown_beta], MARKDOWN.len());
+        for scope in [
+            crate::chunking::HeadingScope::Document,
+            crate::chunking::HeadingScope::Page,
+        ] {
+            let paths = heading_paths(Some(&plain_pages), Some(&markdown_pages), scope);
+            assert_eq!(
+                path_of(&paths, "body beta").last().map(String::as_str),
+                Some("Beta heading")
+            );
+        }
+    }
+
+    /// With page scope, the previous page's headings stay on that page: a page opening with body
+    /// text under a heading of the page before has none; with document scope it keeps them.
+    #[cfg(feature = "office")]
+    #[test]
+    fn should_not_carry_a_previous_page_heading_into_a_page_scoped_plain_chunk() {
+        let plain_pages = pages_at(&[0, PLAIN.find("body alpha").expect("body")], PLAIN.len());
+        let markdown_pages = pages_at(&[0, MARKDOWN.find("**body** **alpha**").expect("body")], MARKDOWN.len());
+        let paths = heading_paths(
+            Some(&plain_pages),
+            Some(&markdown_pages),
+            crate::chunking::HeadingScope::Page,
+        );
+        assert!(path_of(&paths, "body alpha").is_empty(), "{paths:#?}");
+        let paths = heading_paths(
+            Some(&plain_pages),
+            Some(&markdown_pages),
+            crate::chunking::HeadingScope::Document,
+        );
+        assert_eq!(path_of(&paths, "body alpha"), ["Intro", "Alpha heading"], "{paths:#?}");
+    }
+
+    /// A heading source cut into other pages than the chunked text cannot be mapped, so its
+    /// headings are resolved at the chunks' plain offsets instead of being dropped.
+    #[cfg(feature = "office")]
+    #[test]
+    fn should_not_guess_when_the_page_counts_of_the_two_renderings_differ() {
+        let plain_pages = pages_at(&[0, PLAIN.find("Beta heading").expect("heading")], PLAIN.len());
+        let markdown_pages = pages_at(&[0], MARKDOWN.len());
+        for markdown in [Some(markdown_pages.as_slice()), None] {
+            let paths = heading_paths(Some(&plain_pages), markdown, crate::chunking::HeadingScope::Document);
+            assert!(paths.iter().any(|(_, path)| !path.is_empty()), "{paths:#?}");
+        }
+        assert!(HeadingAlignment::new(PLAIN.len(), None, MARKDOWN, Some(&markdown_pages)).is_none());
+    }
+
+    #[test]
+    fn should_not_move_the_cursor_on_a_short_repeated_first_line() {
+        let markdown = format!(
+            "{}\n1.\n1.\n{}\nsome longer distinctive line\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        );
+        let mut alignment = HeadingAlignment::new(markdown.len(), None, &markdown, None).expect("no pages");
+        let estimate = 10;
+        assert_eq!(alignment.markdown_offset(estimate, "1."), estimate);
+        assert_eq!(alignment.cursor, 0);
+        let want = markdown.find("some longer distinctive line").expect("line");
+        assert_eq!(alignment.markdown_offset(want, "some longer distinctive line"), want);
+    }
+
+    #[test]
+    fn should_map_a_repeated_first_line_to_successive_occurrences() {
+        let markdown = "# Same heading line\n\none\n\n# Same heading line\n\ntwo\n\n# Same heading line\n\nthree\n";
+        let plain = markdown.replace("# ", "");
+        let mut alignment = HeadingAlignment::new(plain.len(), None, markdown, None).expect("no pages");
+        let wanted: Vec<usize> = markdown.match_indices("Same heading line").map(|(at, _)| at).collect();
+        let mapped: Vec<usize> = plain
+            .match_indices("Same heading line")
+            .map(|(at, _)| alignment.markdown_offset(at, "Same heading line\n\nbody"))
+            .collect();
+        assert_eq!(mapped, wanted);
+    }
+
+    /// A page located by its heading's text starts behind the `## ` marker, so the heading's own
+    /// line must still belong to that page (#4452).
+    #[test]
+    fn should_keep_the_heading_of_a_page_located_behind_its_marker() {
+        use crate::chunking::{HeadingScope, chunk_text_with_heading_source};
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let plain = "  Title Slide\nWith a subtitle\n\n  Things to think about\nHow much is enough?\n";
+        let markdown = "## Title Slide\n\nWith a subtitle\n\n## Things to think about\n\nHow much is enough?\n";
+        let at = |text: &str, needle: &str| text.find(needle).expect("needle");
+        let plain_pages = pages_at(&[at(plain, "Title"), at(plain, "Things")], plain.len());
+        let markdown_pages = pages_at(&[at(markdown, "Title"), at(markdown, "Things")], markdown.len());
+        let config = ChunkingConfig {
+            max_characters: 400,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+        let result = chunk_text_with_heading_source(
+            plain,
+            &config,
+            Some(&plain_pages),
+            Some(markdown),
+            Some(&markdown_pages),
+            HeadingScope::Page,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+        let first = result.chunks.first().expect("a chunk");
+        let path: Vec<String> = first
+            .metadata
+            .heading_context
+            .as_ref()
+            .map(|c| c.headings.iter().map(|h| h.text.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(path, ["Title Slide"], "{:?}", first.content);
+    }
+
+    #[test]
+    fn should_clamp_a_mapped_offset_to_its_markdown_page() {
+        let plain_pages = pages_at(&[0, 10], 20);
+        let markdown_pages = pages_at(&[0, 12], 14);
+        let markdown = "x".repeat(14);
+        let mut alignment =
+            HeadingAlignment::new(20, Some(&plain_pages), &markdown, Some(&markdown_pages)).expect("same pages");
+        assert_eq!(alignment.markdown_offset(15, "no such text"), 14);
+        assert_eq!(alignment.markdown_offset(3, "no such text"), 3);
     }
 
     #[test]
@@ -316,16 +753,33 @@ mod tests {
     /// The pre-index algorithm: replay every earlier heading through a stack.
     fn resolve_by_replay(
         byte_start: usize,
-        entries: &[HeadingEntry],
+        map: &HeadingMap,
         page_boundaries: Option<&[PageBoundary]>,
     ) -> Option<HeadingContext> {
-        let page_start = page_boundaries.and_then(|boundaries| page_start_for_offset(byte_start, boundaries));
+        let page_start = page_boundaries.and_then(|boundaries| {
+            let line_end = map
+                .entries
+                .iter()
+                .zip(&map.ends)
+                .rev()
+                .find(|((offset, _, _), _)| *offset <= byte_start)
+                .map(|(_, &end)| end)
+                .filter(|&end| byte_start < end);
+            line_end
+                .and_then(|end| {
+                    boundaries
+                        .iter()
+                        .map(|b| b.byte_start)
+                        .find(|&start| start > byte_start && start < end)
+                })
+                .or_else(|| page_start_for_offset(byte_start, boundaries))
+        });
         let mut stack: Vec<HeadingLevel> = Vec::new();
-        for &(offset, level, ref text) in entries {
+        for (&(offset, level, ref text), &end) in map.entries.iter().zip(&map.ends) {
             if offset > byte_start {
                 break;
             }
-            if page_start.is_some_and(|page_start| offset < page_start) {
+            if page_start.is_some_and(|page_start| offset < page_start && end <= page_start) {
                 continue;
             }
             while stack.last().is_some_and(|h| h.level >= level) {
@@ -367,7 +821,7 @@ mod tests {
             for pages in [None, Some(boundaries.as_slice())] {
                 assert_eq!(
                     format!("{:?}", resolve(byte_start, &map, pages)),
-                    format!("{:?}", resolve_by_replay(byte_start, &map.entries, pages)),
+                    format!("{:?}", resolve_by_replay(byte_start, &map, pages)),
                     "mismatch at byte {byte_start}, paged={}",
                     pages.is_some()
                 );
@@ -415,13 +869,13 @@ mod tests {
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
         };
-        let entries = build_heading_map(&md).entries;
+        let map = build_heading_map(&md);
         let result = chunk_text(&md, &config, None).unwrap();
         assert!(result.chunks.len() > 50);
         for chunk in &result.chunks {
             assert_eq!(
                 format!("{:?}", chunk.metadata.heading_context),
-                format!("{:?}", resolve_by_replay(chunk.metadata.byte_start, &entries, None)),
+                format!("{:?}", resolve_by_replay(chunk.metadata.byte_start, &map, None)),
                 "chunk at byte {}",
                 chunk.metadata.byte_start
             );

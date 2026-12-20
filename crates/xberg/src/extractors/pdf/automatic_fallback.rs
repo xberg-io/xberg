@@ -14,7 +14,7 @@ pub(super) fn automatic_page_acceptance_supported(config: &ExtractionConfig) -> 
         {
             return false;
         }
-        if config.force_ocr_pages.as_ref().is_some_and(|pages| !pages.is_empty()) {
+        if config.requests_ocr_pages() {
             return false;
         }
         // No page override remains, so the shared page-specific predicate is uniform across the document. ~keep

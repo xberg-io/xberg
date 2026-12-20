@@ -12,7 +12,7 @@ A map of what Xberg can do. Each section links to the guide or reference page wi
 
 ## Format Support
 
-112 file formats across 140 unique file extensions, with 53 compatibility MIME aliases, are handled by native Rust
+115 file formats across 140 unique file extensions, with 53 compatibility MIME aliases, are handled by native Rust
 extractors — no LibreOffice or other external tools required.
 
 <Tabs syncKey="lang">
@@ -175,7 +175,7 @@ flowchart LR
    Unknown or missing extensions are sniffed rather than rejected. Configure `mime_detection_policy` to trust a
    supported extension or ignore extensions when your input boundary requires different behavior.
 2. **Format extraction** -- The extractor pulls text, tables, metadata, and optionally images from the file. PDF extraction uses xberg-native-pdf (pure Rust); Office formats use native XML or OLE/CFB parsers; images pass directly to OCR.
-3. **OCR** -- When the extractor finds no text layer (or `force_ocr` is set), the file is routed to the configured OCR backend. The OCR result replaces or supplements the extracted text.
+3. **OCR** -- When the extractor finds no text layer (or `ocr_mode` is `force`), the file is routed to the configured OCR backend. The OCR result replaces or supplements the extracted text.
 4. **Post-processing** -- Validators, quality processing, chunking, embeddings, keyword extraction, and any registered post-processor plugins run in sequence.
 5. **Caching** -- If caching is enabled, results are stored keyed by a content hash so repeated extractions skip the entire pipeline.
 

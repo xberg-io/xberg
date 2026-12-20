@@ -63,10 +63,12 @@ pub async fn complete_with_json_schema(
         },
     });
 
-    let response = client
-        .chat(request)
-        .await
-        .map_err(|e| crate::XbergError::parsing(format!("LLM JSON-schema request failed ({source}): {e}")))?;
+    let response = client.chat(request).await.map_err(|e| {
+        crate::XbergError::parsing_with_source(
+            format!("LLM JSON-schema request failed ({source}): {e}"),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
+    })?;
 
     let usage = super::usage::extract_usage_from_chat(&response, source);
 
@@ -203,10 +205,12 @@ pub(crate) async fn extract_structured(
 
     let request = build_structured_request(content, config)?;
 
-    let response = client
-        .chat(request)
-        .await
-        .map_err(|e| crate::XbergError::parsing(format!("LLM structured extraction request failed: {e}")))?;
+    let response = client.chat(request).await.map_err(|e| {
+        crate::XbergError::parsing_with_source(
+            format!("LLM structured extraction request failed: {e}"),
+            super::provider_failure::ProviderCallFailure::new(e),
+        )
+    })?;
 
     let usage = super::usage::extract_usage_from_chat(&response, "structured_extraction");
 

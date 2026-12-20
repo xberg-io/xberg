@@ -86,7 +86,7 @@ def test_build_config_enables_requested_capabilities() -> None:
     )
     assert _build_config(options) == {
         "output_format": "plain",
-        "force_ocr": True,
+        "ocr_mode": {"mode": "force"},
         "chunking": {},
         "keywords": {},
         "ner": {},

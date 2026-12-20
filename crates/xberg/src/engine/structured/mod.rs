@@ -15,6 +15,8 @@
 //! excluded in `alef.toml` `[crates.exclude]`. Add new public items to those
 //! lists so binding generation cannot expose unsupported mechanism internals.
 //!
+//! The supported path for Rust callers is [`crate::structured`].
+//!
 //! Submodules are feature-gated to their hard dependencies so default-feature
 //! builds (and any feature subset) still compile:
 //! * [`citations`] and [`prompts`] are pure (`serde_json` + heuristics types).

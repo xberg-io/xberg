@@ -592,6 +592,7 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     let mut result = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
     let mut word_start = 0;
+    let mut not_english: Option<bool> = None;
 
     while let Some((index, ch)) = chars.next() {
         if ch == 'f' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
@@ -604,7 +605,12 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
                 let welds_a_witnessed_word =
                     is_witnessed_word(left_word, word_witnesses) || is_witnessed_word(right_word, word_witnesses);
 
-                if !welds_a_witnessed_word {
+                let joined = format!("{left_word}{right_word}");
+                if !welds_a_witnessed_word
+                    && (!is_function_word_before_i_or_l(left_word, right_word)
+                        || is_witnessed_word(&joined, word_witnesses)
+                        || *not_english.get_or_insert_with(|| is_not_english(text, word_witnesses)))
+                {
                     result.push(ch);
                     chars.next();
                     continue;
@@ -623,6 +629,28 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     } else {
         Cow::Owned(result)
     }
+}
+
+/// Lowercase function words of Spanish, Portuguese and Italian that English text does not use. `of` and `if` before
+/// an `i`- or `l`-word are English function words, so the rule that keeps them apart holds only for
+/// English: a text that carries one of these words is not English, and its `of icina` is `oficina`. ~keep
+const NON_ENGLISH_FUNCTION_WORDS: [&str; 10] = ["la", "del", "los", "una", "que", "para", "il", "della", "das", "uma"];
+
+/// Whether `text` or the document's word witnesses hold a [`NON_ENGLISH_FUNCTION_WORDS`] entry.
+fn is_not_english(text: &str, word_witnesses: &WordWitnesses) -> bool {
+    NON_ENGLISH_FUNCTION_WORDS
+        .iter()
+        .any(|word| word_witnesses.contains(*word))
+        || text
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| NON_ENGLISH_FUNCTION_WORDS.contains(&word))
+}
+
+/// "of" and "if" are the commonest words ending in `f`, so a short document that uses one only once
+/// has no witness for it. A decomposed ligature never leaves either before a word starting with `i`
+/// or `l` ("of inbound", "if line"); a split `ffi`/`ffl` ligature continues with `f` ("of fice").
+fn is_function_word_before_i_or_l(left_word: &str, right_word: &str) -> bool {
+    matches!(left_word.to_ascii_lowercase().as_str(), "of" | "if") && right_word.starts_with(['i', 'l'])
 }
 
 /// Whether `word` is long enough to count as evidence, and is attested in the
@@ -873,14 +901,15 @@ pub(super) fn normalize_text_encoding(text: &str) -> Cow<'_, str> {
 
 /// Apply a text transformation to every segment in every paragraph.
 ///
-/// The repair function returns `Cow<'_, str>`: if it returns `Cow::Borrowed`,
+/// The repair function receives the segment text and whether its face is monospace, and returns
+/// `Cow<'_, str>`: if it returns `Cow::Borrowed`,
 /// the segment text is unchanged and no allocation is performed. Only
 /// `Cow::Owned` results trigger an update.
-pub(super) fn apply_to_all_segments(paragraphs: &mut [PdfParagraph], repair_fn: impl Fn(&str) -> Cow<'_, str>) {
+pub(super) fn apply_to_all_segments(paragraphs: &mut [PdfParagraph], repair_fn: impl Fn(&str, bool) -> Cow<'_, str>) {
     for para in paragraphs {
         for line in &mut para.lines {
             for seg in &mut line.segments {
-                if let Cow::Owned(s) = repair_fn(&seg.text) {
+                if let Cow::Owned(s) = repair_fn(&seg.text, seg.is_monospace) {
                     seg.text = s;
                 }
             }
@@ -1217,6 +1246,38 @@ mod tests {
         );
     }
 
+    /// With no witness at all, `of` before an `i`-word is English only when the text is: Spanish,
+    /// Portuguese and Italian words that carry a decomposed `fi` weld, English `of inbound` does not.
+    #[test]
+    fn test_repair_ligature_spaces_welds_of_before_i_in_text_that_is_not_english() {
+        let witnesses = WordWitnesses::default();
+        for (split, joined) in [
+            ("la of icina del of icial", "la oficina del oficial"),
+            ("uma of icina das of iciais", "uma oficina das oficiais"),
+            ("il of idio della valle", "il ofidio della valle"),
+        ] {
+            assert_eq!(repair_ligature_spaces(split, &witnesses), joined);
+        }
+        for kept in ["the of inbound call", "60% of inbound PDFs if late", "of lines"] {
+            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+        }
+    }
+
+    /// A decomposed `fi` splits Spanish `oficina` into `of icina`; the joined word attested
+    /// elsewhere in the document tells it from the English boundary in `of inbound`.
+    #[test]
+    fn test_repair_ligature_spaces_welds_of_before_i_when_the_joined_word_is_attested() {
+        let witnesses: WordWitnesses = ["oficina"].into_iter().map(str::to_string).collect();
+        assert_eq!(
+            repair_ligature_spaces("la of icina abre", &witnesses),
+            "la oficina abre"
+        );
+        assert_eq!(
+            repair_ligature_spaces("the of inbound call", &witnesses),
+            "the of inbound call"
+        );
+    }
+
     /// GH#1591: the fix. When either fragment is independently attested elsewhere in
     /// the document (here supplied directly, as `pipeline::collect_word_witnesses`
     /// would gather it from another page or line), the space is recognised as a real
@@ -1254,6 +1315,20 @@ mod tests {
     fn test_repair_ligature_spaces_preserves_word_boundary_via_right_witness() {
         let witnesses: WordWitnesses = ["instructions"].into_iter().map(str::to_string).collect();
         assert_eq!(repair_ligature_spaces("of instructions", &witnesses), "of instructions");
+    }
+
+    #[test]
+    fn test_repair_ligature_spaces_keeps_unwitnessed_of_and_if_before_i_or_l() {
+        let witnesses = WordWitnesses::default();
+        assert_eq!(
+            repair_ligature_spaces("60% of inbound PDFs if late", &witnesses),
+            "60% of inbound PDFs if late"
+        );
+        assert_eq!(repair_ligature_spaces("the of fice", &witnesses), "the office");
+        for kept in ["of lines", "If inbound", "Of line", "if inbound"] {
+            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+        }
+        assert_eq!(repair_ligature_spaces("the if fy", &witnesses), "the iffy");
     }
 
     /// GH#1591: a witness shorter than `MIN_LIGATURE_WITNESS_WORD_LEN` cannot itself

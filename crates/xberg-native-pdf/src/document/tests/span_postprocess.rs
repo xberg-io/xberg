@@ -1,5 +1,39 @@
 use super::super::*;
 use super::common::*;
+use crate::document::span_postprocess::normalize_unicode_spaces;
+
+#[test]
+fn normalize_unicode_spaces_maps_hair_space_runs_to_one_ascii_space_each() {
+    let input = "The\u{200A}\u{200A}\u{200A}\u{200A}K2\u{200A}\u{200A}\u{200A}\u{200A}Australian";
+    assert_eq!(normalize_unicode_spaces(input), "The    K2    Australian");
+}
+
+#[test]
+fn normalize_unicode_spaces_removes_zero_width_space() {
+    assert_eq!(normalize_unicode_spaces("word\u{200B}boundary"), "wordboundary");
+}
+
+#[test]
+fn normalize_unicode_spaces_covers_the_whole_typographic_range() {
+    assert_eq!(
+        normalize_unicode_spaces("a\u{2000}b\u{2003}c\u{2009}d\u{200A}e\u{205F}f"),
+        "a b c d e f"
+    );
+    assert_eq!(normalize_unicode_spaces("100\u{202F}km/h"), "100 km/h");
+}
+
+#[test]
+fn normalize_unicode_spaces_converts_a_lone_medium_mathematical_space() {
+    assert_eq!(normalize_unicode_spaces("a\u{205F}b"), "a b");
+}
+
+#[test]
+fn normalize_unicode_spaces_borrows_text_without_typographic_spaces() {
+    assert!(matches!(
+        normalize_unicode_spaces("plain text \u{00A0}"),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
 
 #[test]
 fn test_run_is_signed_number() {
@@ -625,4 +659,15 @@ fn stamp_with_shared_baseline_rows_matches_per_span_selection() {
         stamped.iter().all(|&count| count > 100),
         "the oracle stamped too few spans: {stamped:?}"
     );
+}
+
+#[test]
+fn postprocess_spans_normalizes_typographic_spaces_in_span_text() {
+    let doc = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
+    let span = make_test_span("The\u{200A}K2\u{200B}Australian", 10.0, 10.0, 100.0, 12.0);
+
+    let spans = doc.postprocess_spans(0, vec![span]).unwrap();
+
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].text, "The K2Australian");
 }

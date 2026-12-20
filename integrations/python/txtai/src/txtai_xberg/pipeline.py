@@ -91,7 +91,7 @@ class XbergPipeline:
 
         Args:
             config: A Xberg ``ExtractionConfig``. Pass one to control
-                ``output_format``, ``force_ocr``, the nested ``ocr`` and
+                ``output_format``, ``ocr_mode``, the nested ``ocr`` and
                 ``chunking`` configuration, ``max_concurrent_extractions``, and
                 every other Xberg knob. When omitted, Xberg's defaults apply.
 
@@ -102,7 +102,7 @@ class XbergPipeline:
                     config = ExtractionConfig(
                         output_format="markdown",
                         ocr=OcrConfig(language="eng"),
-                        force_ocr=True,
+                        ocr_mode="force",
                         chunking=ChunkingConfig(max_characters=1000, overlap=200),
                         max_concurrent_extractions=8,
                     )

@@ -173,7 +173,7 @@ fn retain_headerless_financial_tables(
     document: Option<&mut crate::types::internal::InternalDocument>,
 ) {
     use crate::rendering::common::render_headerless_table_markdown;
-    use crate::types::internal::{ElementKind, NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE};
+    use crate::types::internal::ElementKind;
 
     if financial_rows.is_empty() {
         return;
@@ -197,13 +197,14 @@ fn retain_headerless_financial_tables(
                 .is_none_or(|grid| grid.cells.iter().all(|cell| !cell.is_header))
         {
             table.markdown = render_headerless_table_markdown(&table.cells);
+            table.has_header = false;
             proven.insert(table.page_number, table);
         }
     }
     let Some(document) = document else {
         return;
     };
-    for element in &mut document.elements {
+    for element in &document.elements {
         let ElementKind::Table { table_index } = element.kind else {
             continue;
         };
@@ -216,10 +217,7 @@ fn retain_headerless_financial_tables(
             && table.columns.is_none()
         {
             table.markdown.clone_from(&source.markdown);
-            element
-                .attributes
-                .get_or_insert_with(Default::default)
-                .insert(NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE.to_owned(), String::new());
+            table.has_header = false;
         }
     }
 }
@@ -737,7 +735,7 @@ pub(crate) fn extract_all_from_native_document(
         ocr_inline_images,
         config.content_filter.is_some(),
     );
-    if needs_structured && !config.force_ocr {
+    if needs_structured && !config.ocr_mode.forces_all() {
         // The structure pass reads every page again in preserved script geometry; the text pass's
         // content run of each page then serves that read too. ~keep
         doc.doc.expect_preserved_script_geometry();
@@ -807,7 +805,7 @@ pub(crate) fn extract_all_from_native_document(
         skipped_stages.push("document structure");
     }
     let needs_structured = needs_structured && !cut_short;
-    let retain_hierarchy_segments = needs_structured && !config.force_ocr;
+    let retain_hierarchy_segments = needs_structured && !config.ocr_mode.forces_all();
 
     // The text passes are done; table ruling decodes the Forms it walks on its own. ~keep
     doc.doc.release_form_stream_cache();
@@ -1103,7 +1101,7 @@ pub(crate) fn extract_all_from_native_document(
         .collect();
     let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
-    let mut pre_rendered_doc = if needs_structured && !config.force_ocr {
+    let mut pre_rendered_doc = if needs_structured && !config.ocr_mode.forces_all() {
         let k = hierarchy_cluster_count(config);
 
         // `HierarchyConfig::include_bbox` (default `true`): when explicitly disabled,
@@ -1567,6 +1565,39 @@ mod tests {
         page_has_exact_text_block, retain_segments_inside_page_margins, table_stage_failure_warning,
     };
     use crate::core::config::OutputFormat;
+
+    #[test]
+    fn a_proven_headerless_financial_table_reports_no_header_in_tables_and_document() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let cells = vec![
+            vec!["Rent".to_owned(), "1,200".to_owned()],
+            vec!["Fees".to_owned(), "300".to_owned()],
+        ];
+        let table = || crate::types::Table {
+            cells: cells.clone(),
+            page_number: 1,
+            ..Default::default()
+        };
+        let mut tables = vec![table()];
+        let mut document = InternalDocument::new("pdf");
+        document.tables.push(table());
+        document.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(1));
+        let financial_rows = std::collections::HashMap::from([(1_u32, cells.clone())]);
+
+        super::retain_headerless_financial_tables(
+            &mut tables,
+            &[super::NativeTableMetadata::default()],
+            &financial_rows,
+            Some(&mut document),
+        );
+
+        for table in [&tables[0], &document.tables[0]] {
+            assert!(!table.has_header, "{table:?}");
+            assert_eq!(crate::table_to_markdown(table), table.markdown);
+        }
+        let markdown = crate::rendering::render_markdown(&document);
+        assert!(markdown.starts_with("|  |  |\n"), "{markdown}");
+    }
 
     #[test]
     fn dropped_white_text_warning_names_each_page_and_its_spans() {

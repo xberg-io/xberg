@@ -7,7 +7,11 @@ fn base_config(force_ocr: bool, backend: Option<&str>) -> ExtractionConfig {
         ..Default::default()
     });
     ExtractionConfig {
-        force_ocr,
+        ocr_mode: if force_ocr {
+            xberg::OcrMode::Force
+        } else {
+            xberg::OcrMode::Auto
+        },
         ocr,
         ..Default::default()
     }
@@ -18,7 +22,7 @@ fn build_batch_input_does_not_disable_base_forced_ocr() {
     let base = base_config(true, Some("tesseract"));
     let input = build_batch_input(Path::new("/a.pdf"), false, Some("deu"), &base);
     let file_config = input.config.expect("file config should be set");
-    assert_eq!(file_config.force_ocr, Some(true));
+    assert_eq!(file_config.ocr_mode, Some(xberg::OcrMode::Force));
 }
 
 #[test]
@@ -97,6 +101,6 @@ fn build_batch_input_force_ocr_without_language_leaves_ocr_inherited() {
     let base = base_config(false, Some("paddle"));
     let input = build_batch_input(Path::new("/a.pdf"), true, None, &base);
     let file_config = input.config.expect("file config");
-    assert_eq!(file_config.force_ocr, Some(true));
+    assert_eq!(file_config.ocr_mode, Some(xberg::OcrMode::Force));
     assert!(file_config.ocr.is_none());
 }

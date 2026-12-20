@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use crate::Result;
+use crate::cancellation::ExtractOptions;
 #[cfg(all(feature = "redaction", feature = "tokio-runtime"))]
 use crate::core::config::ExtractInputKind;
 #[cfg(feature = "redaction")]
@@ -99,7 +100,21 @@ impl Engine {
     /// the caller's tokio task-locals do not cross into the extraction. It costs one task spawn and one clone
     /// of `config` per call.
     pub async fn extract(&self, input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
-        self.extract_with_input_options(ExtractInputWithOptions::new(input), config)
+        self.extract_with_options(input, config, &ExtractOptions::default())
+            .await
+    }
+
+    /// Extract content from a single bytes or URI input with per-call [`ExtractOptions`].
+    ///
+    /// Behaves as [`Engine::extract`]; `options.cancel` cancels this call when requested.
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
+        self.extract_with_input_options_and_call_options(ExtractInputWithOptions::new(input), config, options)
             .await
     }
 
@@ -108,10 +123,21 @@ impl Engine {
         input: ExtractInputWithOptions,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
+        self.extract_with_input_options_and_call_options(input, config, &ExtractOptions::default())
+            .await
+    }
+
+    pub(crate) async fn extract_with_input_options_and_call_options(
+        &self,
+        input: ExtractInputWithOptions,
+        config: &ExtractionConfig,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
+        let config = options.apply(config);
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let result = {
             let work = crate::core::runtime::pin_boxed(|| {
-                let (engine, config) = (self.clone(), config.clone());
+                let (engine, config) = (self.clone(), config.into_owned());
                 async move { crate::core::runtime::pin_boxed(|| engine.extract_on_current_stack(input, &config)).await }
             });
             #[cfg(test)]
@@ -120,7 +146,7 @@ impl Engine {
         };
 
         #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-        let result = self.extract_on_current_stack(input, config).await;
+        let result = self.extract_on_current_stack(input, &config).await;
 
         result
     }
@@ -157,8 +183,23 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<ExtractionResult> {
+        self.extract_with_layout_pages_and_call_options(input, config, pages, &ExtractOptions::default())
+            .await
+    }
+
+    /// [`Engine::extract_with_layout_pages`] with per-call [`ExtractOptions`].
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_layout_pages_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
         let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        self.extract_with_layout_selection(input, config, &selection).await
+        self.extract_with_layout_selection(input, &options.apply(config), &selection)
+            .await
     }
 
     /// Extract one PDF bytes input and collect source-proven text for explicitly selected layout pages.
@@ -173,10 +214,26 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<LayoutRegionTextExtraction> {
+        self.extract_with_layout_region_text_and_call_options(input, config, pages, &ExtractOptions::default())
+            .await
+    }
+
+    /// [`Engine::extract_with_layout_region_text`] with per-call [`ExtractOptions`].
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_layout_region_text_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+        options: &ExtractOptions,
+    ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
         let pending: layout_region_text::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
-        let extraction = self.extract_with_layout_selection(input, config, &selection).await?;
+        let extraction = self
+            .extract_with_layout_selection(input, &options.apply(config), &selection)
+            .await?;
         let pending = std::mem::take(&mut *pending.lock());
         Ok(layout_region_text::finish(extraction, pending))
     }
@@ -249,9 +306,32 @@ impl Engine {
         offset_encoding: RedactionOffsetEncoding,
         max_findings: Option<u32>,
     ) -> Result<ExtractionResult> {
+        self.extract_with_external_redaction_and_call_options(
+            input,
+            config,
+            findings,
+            offset_encoding,
+            max_findings,
+            &ExtractOptions::default(),
+        )
+        .await
+    }
+
+    /// [`Engine::extract_with_external_redaction`] with per-call [`ExtractOptions`].
+    #[cfg(feature = "redaction")]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_external_redaction_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        findings: Vec<ExternalRedactionFinding>,
+        offset_encoding: RedactionOffsetEncoding,
+        max_findings: Option<u32>,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
         #[cfg(not(feature = "tokio-runtime"))]
         {
-            let _ = (input, config, findings, offset_encoding, max_findings);
+            let _ = (input, config, findings, offset_encoding, max_findings, options);
             Err(crate::XbergError::validation(
                 "external redaction extraction requires the tokio-runtime feature".to_string(),
             ))
@@ -291,7 +371,7 @@ impl Engine {
                 max_findings,
                 include_configured_sources,
             );
-            let mut uncached_config = config.clone();
+            let mut uncached_config = options.apply(config).into_owned();
             uncached_config.use_cache = false;
             let engine = self.clone();
             let work = async move {
@@ -330,7 +410,21 @@ impl Engine {
         inputs: Vec<ExtractInput>,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
-        self.extract_batch_inputs(inputs, config).await
+        self.extract_batch_with_options(inputs, config, &ExtractOptions::default())
+            .await
+    }
+
+    /// Extract content from multiple bytes or URI inputs with per-call [`ExtractOptions`].
+    ///
+    /// Behaves as [`Engine::extract_batch`]; one `options.cancel` token cancels every input of the batch.
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_batch_with_options(
+        &self,
+        inputs: Vec<ExtractInput>,
+        config: &ExtractionConfig,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
+        self.extract_batch_inputs(inputs, config, options).await
     }
 
     /// Extract a batch whose inputs carry additional per-input options.
@@ -339,7 +433,19 @@ impl Engine {
         inputs: Vec<ExtractInputWithOptions>,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
-        self.extract_batch_inputs(inputs, config).await
+        self.extract_batch_with_input_options_and_call_options(inputs, config, &ExtractOptions::default())
+            .await
+    }
+
+    /// [`Engine::extract_batch_with_input_options`] with per-call [`ExtractOptions`].
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_batch_with_input_options_and_call_options(
+        &self,
+        inputs: Vec<ExtractInputWithOptions>,
+        config: &ExtractionConfig,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
+        self.extract_batch_inputs(inputs, config, options).await
     }
 
     /// Extract a batch and hand each input's output to `on_item` as soon as it finishes.
@@ -377,10 +483,12 @@ impl Engine {
         &self,
         inputs: Vec<I>,
         config: &ExtractionConfig,
+        options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
+        let config = options.apply(config);
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let result = {
-            let (engine, config) = (self.clone(), config.clone());
+            let (engine, config) = (self.clone(), config.into_owned());
             let work = async move {
                 Box::pin(seams::scope_progress(
                     Arc::clone(&engine.inner.progress),
@@ -398,12 +506,12 @@ impl Engine {
         let result = seams::scope_progress(
             Arc::clone(&self.inner.progress),
             None,
-            extract_impl::extract_batch(&self.inner, inputs, config),
+            extract_impl::extract_batch(&self.inner, inputs, &config),
         )
         .await;
 
         #[cfg(not(feature = "tokio-runtime"))]
-        let result = extract_impl::extract_batch(&self.inner, inputs, config).await;
+        let result = extract_impl::extract_batch(&self.inner, inputs, &config).await;
 
         result
     }
@@ -574,6 +682,116 @@ mod tests {
                 .expect("thread sink mutex poisoned")
                 .push(std::thread::current().id());
         }
+    }
+
+    fn text_input(text: &str) -> ExtractInput {
+        ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None)
+    }
+
+    fn cancelled_token() -> crate::cancellation::CancellationToken {
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        token
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_options_token_fails_a_single_extraction_with_cancelled() {
+        let options = ExtractOptions::new().with_cancel(cancelled_token());
+
+        let error = Engine::new_default()
+            .extract_with_options(text_input("hello"), &ExtractionConfig::default(), &options)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, crate::XbergError::Cancelled), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn one_options_token_cancels_every_input_of_a_batch() {
+        let options = ExtractOptions::new().with_cancel(cancelled_token());
+        let inputs = vec![text_input("one"), text_input("two"), text_input("three")];
+
+        let output = Engine::new_default()
+            .extract_batch_with_options(inputs, &ExtractionConfig::default(), &options)
+            .await;
+
+        let (results, errors) = match output {
+            Ok(output) => (output.results.len(), output.errors),
+            Err(crate::XbergError::Cancelled) => return,
+            Err(other) => panic!("unexpected error {other:?}"),
+        };
+        assert_eq!(results, 0, "no input of a cancelled batch may succeed");
+        assert_eq!(errors.len(), 3);
+        assert!(errors.iter().all(|item| item.error_type == "cancelled"), "{errors:?}");
+    }
+
+    #[tokio::test]
+    async fn options_token_takes_precedence_over_a_config_token() {
+        let config = ExtractionConfig {
+            cancel_token: Some(cancelled_token()),
+            ..Default::default()
+        };
+        let options = ExtractOptions::new().with_cancel(crate::cancellation::CancellationToken::new());
+
+        let output = Engine::new_default()
+            .extract_with_options(text_input("hello"), &config, &options)
+            .await
+            .expect("a live options token must replace the cancelled config token");
+
+        assert_eq!(output.results[0].content, "hello");
+    }
+
+    #[tokio::test]
+    async fn a_config_token_still_cancels_when_no_options_token_is_given() {
+        let config = ExtractionConfig {
+            cancel_token: Some(cancelled_token()),
+            ..Default::default()
+        };
+
+        let error = Engine::new_default()
+            .extract(text_input("hello"), &config)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, crate::XbergError::Cancelled), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn extract_without_options_is_never_cancelled() {
+        let engine = Engine::new_default();
+        let config = ExtractionConfig::default();
+
+        let single = engine.extract(text_input("hello"), &config).await.unwrap();
+        let batch = engine.extract_batch(vec![text_input("hello")], &config).await.unwrap();
+
+        assert_eq!(single.results[0].content, "hello");
+        assert!(batch.errors.is_empty());
+        assert!(
+            config.cancel_token.is_none(),
+            "the caller's config must not gain a token"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_token_is_not_reused_by_the_next_call() {
+        let engine = Engine::new_default();
+        let config = ExtractionConfig::default();
+        let options = ExtractOptions::new().with_cancel(cancelled_token());
+
+        engine
+            .extract_with_options(text_input("hello"), &config, &options)
+            .await
+            .unwrap_err();
+        let next = engine
+            .extract_with_options(text_input("hello"), &config, &ExtractOptions::new())
+            .await
+            .expect("a call without a token must not inherit the earlier cancellation");
+
+        assert_eq!(next.results[0].content, "hello");
+        assert!(
+            config.cancel_token.is_none(),
+            "the engine must not leave a token on the caller's config"
+        );
     }
 
     // A current-thread runtime stands in for an FFI host thread: every await runs on the caller's own stack.

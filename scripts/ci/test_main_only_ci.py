@@ -493,6 +493,14 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             steps[:] = [s for s in steps if WORD_LISTS_REQUIREMENTS not in s.get("run", "")]
             assert len(word_list_violations(without, pinned)) == expected, job
 
+    def test_the_word_check_of_the_push_workflow_installs_the_pinned_word_lists_before_it_reads_documents(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
+        steps = workflow["jobs"]["corpus-words"]["steps"]
+        runs = [s.get("run", "") for s in steps]
+        installs = [i for i, text in enumerate(runs) if "pip install" in text and WORD_LISTS_REQUIREMENTS in text]
+        uses = [i for i, text in enumerate(runs) if "corpus-baseline.py run" in text]
+        assert installs and uses and installs[0] < uses[0]
+
     def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         assert corpus_baseline_violations(workflow) == []
