@@ -1542,7 +1542,15 @@ impl DocxExtractor {
         }
 
         let page_contents = {
-            let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
+            // The page tables are a second copy of every table the document already holds, so
+            // they are built only when the pipeline reads them; a page still knows which pages
+            // hold a table. ~keep
+            let table_pages: Vec<u32> = tables.iter().map(|table| table.page_number).collect();
+            let arc_tables: Vec<Arc<Table>> = if config.needs_page_tables() {
+                tables.into_iter().map(Arc::new).collect()
+            } else {
+                Vec::new()
+            };
 
             if let Some(ref ps) = page_structure
                 && let Some(ref boundaries) = ps.boundaries
@@ -1579,7 +1587,7 @@ impl DocxExtractor {
                         .collect();
 
                     let is_blank = page_text.chars().filter(|c| !c.is_whitespace()).count() < 3
-                        && page_tables.is_empty()
+                        && !table_pages.contains(&page_num)
                         && page_image_indices.is_empty();
 
                     pages.push(PageContent {

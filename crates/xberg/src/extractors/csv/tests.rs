@@ -730,3 +730,43 @@ fn flat_rows_index_ragged_blank_and_quoted_rows_without_shifting_fields() {
         [vec!["a", "b\nc", "d"], vec![""], vec!["e"], vec!["f", "", ""]]
     );
 }
+
+#[test]
+fn test_into_rows_drains_a_large_buffer_in_order() {
+    let mut text = String::new();
+    let mut expected = Vec::new();
+    for row in 0..4000 {
+        let cells = vec![format!("r{row}"), "x".repeat(40), String::new(), format!("é{row}")];
+        text.push_str(&cells.join(","));
+        text.push('\n');
+        expected.push(cells);
+    }
+    assert!(text.len() > 2 * SHRINK_FLOOR);
+    assert_eq!(parse_csv(&text, ','), expected);
+}
+
+#[test]
+fn test_non_utf8_bom_is_stripped_once() {
+    // UTF-16LE BOM followed by text is not UTF-8; the decoded text must not start with U+FEFF.
+    let decoded = decode_csv_bytes(&[0xFF, 0xFE, b'a', 0, b',', 0, b'b', 0]);
+    assert!(!decoded.starts_with('\u{FEFF}'), "{decoded:?}");
+}
+
+#[tokio::test]
+async fn test_extract_shared_matches_extract_content() {
+    let mut csv = String::from("id,name\n");
+    for i in 0..30_000 {
+        csv.push_str(&format!("{i},name {i}\n"));
+    }
+    let bytes = bytes::Bytes::from(csv.into_bytes());
+    assert!(bytes.len() >= INLINE_PARSE_LIMIT);
+    let extractor = CsvExtractor::new();
+    let config = ExtractionConfig::default();
+    let borrowed = extractor.extract_content(&bytes, "text/csv", &config).await.unwrap();
+    let shared = extractor
+        .extract_shared(bytes.clone(), "text/csv", &config)
+        .await
+        .unwrap();
+    assert_eq!(borrowed.tables[0].cells, shared.tables[0].cells);
+    assert_eq!(shared.tables[0].cells.len(), 30_001);
+}

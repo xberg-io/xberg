@@ -557,6 +557,48 @@ pub(crate) fn render_table_markdown_into(out: &mut String, cells: &[Vec<String>]
     render_table_markdown_rows(out, cells, true);
 }
 
+/// Byte length of what [`render_table_markdown`] returns, counted without building it: for a caller
+/// that only charges the size against a budget.
+pub(crate) fn table_markdown_len(cells: &[Vec<String>]) -> usize {
+    let num_cols = cells.iter().map(|row| row.len()).max().unwrap_or(0);
+    if num_cols == 0 {
+        return 0;
+    }
+    // `|` and `\n` frame each row; every column adds ` ` + cell + ` |`. The separator row is `|` + ` --- |` per column.
+    let framing = 2 + 3 * num_cols;
+    let separator = 2 + 6 * num_cols;
+    let rows: usize = cells
+        .iter()
+        .map(|row| framing + row.iter().map(|cell| escaped_cell_len(cell)).sum::<usize>())
+        .sum();
+    rows + separator
+}
+
+/// Byte length of `content` after [`push_escaped_cell`].
+fn escaped_cell_len(content: &str) -> usize {
+    let bytes = content.as_bytes();
+    if memchr::memchr3(b'|', b'\n', b'\r', bytes).is_none() {
+        return bytes.len();
+    }
+    let mut len = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'|' => len += 2,
+            b'\r' => {
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    index += 1;
+                }
+                len += CELL_LINE_BREAK.len();
+            }
+            b'\n' => len += CELL_LINE_BREAK.len(),
+            _ => len += 1,
+        }
+        index += 1;
+    }
+    len
+}
+
 pub(crate) fn render_cells_markdown(cells: &[Vec<String>], has_header: bool) -> String {
     let mut out = String::new();
     render_table_markdown_rows(&mut out, cells, has_header);

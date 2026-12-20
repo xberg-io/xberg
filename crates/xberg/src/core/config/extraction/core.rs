@@ -1011,6 +1011,27 @@ impl ExtractionConfig {
         config
     }
 
+    /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
+    /// carries the pages, or a redaction pass counts its findings on them before they are dropped.
+    /// An extractor that is not asked for them keeps one copy of each table, in the document.
+    pub(crate) fn needs_page_tables(&self) -> bool {
+        self.normalized()
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.extract_pages)
+            || self.redaction_runs()
+    }
+
+    #[cfg(feature = "redaction")]
+    fn redaction_runs(&self) -> bool {
+        self.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
+    }
+
+    #[cfg(not(feature = "redaction"))]
+    fn redaction_runs(&self) -> bool {
+        false
+    }
+
     /// Normalize configuration for implicit requirements.
     ///
     /// Currently handles:
