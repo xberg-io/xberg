@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-19
 decision-makers: ["Na'aman Hirschfeld"]
 consulted: []
