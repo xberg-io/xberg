@@ -483,14 +483,12 @@ fn unique_queries(candidates: &[Candidate]) -> Vec<usize> {
 }
 
 fn quad_from_row(row: ArrayView1<'_, f32>, orig_w: u32, orig_h: u32) -> Vec<Point2D> {
-    let shift_x = 0.5 * orig_w as f32 / INPUT_SIZE as f32;
-    let shift_y = 0.5 * orig_h as f32 / INPUT_SIZE as f32;
     let max_x = orig_w as f32;
     let max_y = orig_h as f32;
     (0..QUAD_CORNERS)
         .map(|corner| {
-            let x = (row[COL_QUAD + corner * 2] + shift_x).clamp(0.0, max_x);
-            let y = (row[COL_QUAD + corner * 2 + 1] + shift_y).clamp(0.0, max_y);
+            let x = row[COL_QUAD + corner * 2].clamp(0.0, max_x);
+            let y = row[COL_QUAD + corner * 2 + 1].clamp(0.0, max_y);
             Point2D { x, y }
         })
         .collect()
@@ -836,8 +834,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [LayoutClass::Text, LayoutClass::Formula, LayoutClass::Text]
         );
-        assert_eq!(output.detections[0].bbox.x1, 10.5);
-        assert_eq!(output.detections[1].bbox.x1, 200.5);
+        assert_eq!(output.detections[0].bbox.x1, 10.0);
+        assert_eq!(output.detections[1].bbox.x1, 200.0);
     }
 
     #[test]
@@ -854,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn quad_is_shifted_clamped_and_carries_all_geometry() {
+    fn quad_is_clamped_and_carries_all_geometry() {
         let filtered_row = quad_row(14.0, 0.4, SQUARE_A);
         let output = project(&[filtered_row], &[7], &[]);
         assert!(output.detections.is_empty(), "below threshold rows are dropped");
@@ -866,14 +864,14 @@ mod tests {
         let detection = &output.detections[0];
         let quad = detection.quad.as_ref().expect("v4 always emits quads");
         assert_eq!(quad.len(), 4);
-        assert!((quad[0].x - 0.0).abs() < 1e-4);
-        assert!((quad[0].y - 20.03125).abs() < 1e-4);
-        assert!((quad[2].x - 100.0).abs() < 1e-4);
-        assert!((quad[2].y - 50.0).abs() < 1e-4);
-        assert!((detection.bbox.x1 - 0.0).abs() < 1e-4);
-        assert!((detection.bbox.y1 - 20.03125).abs() < 1e-4);
-        assert!((detection.bbox.x2 - 100.0).abs() < 1e-4);
-        assert!((detection.bbox.y2 - 50.0).abs() < 1e-4);
+        assert_eq!(quad[0].x, 0.0);
+        assert_eq!(quad[0].y, 20.0);
+        assert_eq!(quad[2].x, 100.0);
+        assert_eq!(quad[2].y, 50.0);
+        assert_eq!(detection.bbox.x1, 0.0);
+        assert_eq!(detection.bbox.y1, 20.0);
+        assert_eq!(detection.bbox.x2, 100.0);
+        assert_eq!(detection.bbox.y2, 50.0);
         let deformation = output.deformation.expect("warp params become page deformation");
         assert_eq!(deformation.roll_degrees, 1.5);
         assert_eq!(deformation.quadrant_confidence, 0.95);
@@ -950,6 +948,47 @@ mod tests {
         assert_eq!(pixels.shape(), &[1, 3, 800, 800]);
         assert_eq!(im_shape.as_slice().unwrap(), &[800.0, 800.0]);
         assert_eq!(scale_factor.as_slice().unwrap(), &[10.0, 5.0]);
+    }
+
+    #[test]
+    fn d2ro_removes_weakest_cycle_edge() {
+        let relative = vec![0.0f32; 9];
+        let successor = vec![
+            0.0, 5.0, 0.0, //
+            0.0, 0.0, 5.0, //
+            1.0, 0.0, 0.0,
+        ];
+        assert_eq!(decode_reading_order(&relative, &successor, 3), [0, 1, 2]);
+    }
+
+    #[test]
+    fn d2ro_orders_components_by_relative_votes() {
+        let size = 4;
+        let mut relative = vec![0.0f32; size * size];
+        for source in 0..size {
+            for target in 0..size {
+                if source == target {
+                    continue;
+                }
+                relative[source * size + target] = if source == 2 || source == 3 { 10.0 } else { -10.0 };
+            }
+        }
+        let mut successor = vec![0.0f32; size * size];
+        successor[0 * size + 1] = 10.0;
+        successor[2 * size + 3] = 10.0;
+        assert_eq!(decode_reading_order(&relative, &successor, size), [2, 3, 0, 1]);
+    }
+
+    #[test]
+    fn d2ro_breaks_component_ties_with_relative_logits() {
+        let size = 3;
+        let mut relative = vec![0.0f32; size * size];
+        relative[0 * size + 1] = -10.0;
+        relative[1 * size + 0] = 10.0;
+        let mut successor = vec![0.0f32; size * size];
+        successor[0 * size + 2] = 10.0;
+        successor[1 * size + 2] = 10.0;
+        assert_eq!(decode_reading_order(&relative, &successor, size), [1, 0, 2]);
     }
 
     #[test]

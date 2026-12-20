@@ -99,7 +99,7 @@ pub(crate) fn rectified_region_crop(
         return None;
     }
     match &correction.kind {
-        CorrectionKind::Rotate(rotation) => rotate_bbox_crop(rgb, bbox, *rotation),
+        CorrectionKind::Rotate(rotation) => rotate_bbox_crop(rgb, bbox, quad, *rotation),
         CorrectionKind::Homography(homography) => {
             let shape = region_shape(bbox, quad)?;
             rectify_shape_crop(rgb, &shape, homography)
@@ -107,7 +107,7 @@ pub(crate) fn rectified_region_crop(
     }
 }
 
-fn rotate_bbox_crop(rgb: &RgbImage, bbox: &BBox, rotation: u8) -> Option<RgbImage> {
+fn rotate_bbox_crop(rgb: &RgbImage, bbox: &BBox, quad: Option<&[Point2D]>, rotation: u8) -> Option<RgbImage> {
     if ![bbox.x1, bbox.y1, bbox.x2, bbox.y2]
         .iter()
         .all(|value| value.is_finite())
@@ -115,8 +115,27 @@ fn rotate_bbox_crop(rgb: &RgbImage, bbox: &BBox, rotation: u8) -> Option<RgbImag
         return None;
     }
     let (x, y, width, height) = bbox.clamp_to_image(rgb.width(), rgb.height())?;
-    let crop = image::imageops::crop_imm(rgb, x, y, width, height).to_image();
+    let mut crop = image::imageops::crop_imm(rgb, x, y, width, height).to_image();
+    if let Some(points) = quad.filter(|points| points.len() == 4)
+        && points.iter().all(|point| point.x.is_finite() && point.y.is_finite())
+    {
+        let polygon: Vec<(f64, f64)> = points
+            .iter()
+            .map(|point| (f64::from(point.x) - f64::from(x), f64::from(point.y) - f64::from(y)))
+            .collect();
+        whiten_outside_polygon(&mut crop, &polygon);
+    }
     Some(rotate_counter_clockwise(crop, rotation))
+}
+
+fn whiten_outside_polygon(image: &mut RgbImage, polygon: &[(f64, f64)]) {
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            if !point_in_polygon(f64::from(x), f64::from(y), polygon) {
+                image.put_pixel(x, y, WHITE);
+            }
+        }
+    }
 }
 
 fn rotate_counter_clockwise(image: RgbImage, turns: u8) -> RgbImage {
@@ -348,7 +367,10 @@ fn rectify_shape_crop(rgb: &RgbImage, shape: &[(f64, f64)], homography: &Matrix3
     let source_sides = sorted_pair(source_extents.0.max(1.0), source_extents.1.max(1.0));
     let warped_sides = sorted_pair(warped_extents.0 * scale, warped_extents.1 * scale);
     let grow = (warped_sides[0] / source_sides[0]).max(warped_sides[1] / source_sides[1]);
-    if grow.is_finite() && grow > MAX_SCALE {
+    if !grow.is_finite() {
+        return None;
+    }
+    if grow > MAX_SCALE {
         scale *= MAX_SCALE / grow;
     }
 
@@ -501,6 +523,28 @@ mod tests {
         assert_eq!(crop.get_pixel(1, 0), &Rgb([0, 0, 7]));
         assert_eq!(crop.get_pixel(1, 3), &Rgb([90, 0, 7]));
         assert_eq!(crop.get_pixel(0, 0), &Rgb([0, 80, 7]));
+    }
+
+    #[test]
+    fn quarter_turn_crop_masks_outside_quad_before_rotating() {
+        let source = RgbImage::from_pixel(4, 2, Rgb([10, 20, 30]));
+        let correction = plan_page_correction(4, 2, &deformation(90.0, 1.0, 0.0, 0.0, 0.0)).expect("turn");
+        let quad = [
+            Point2D { x: 0.5, y: 0.0 },
+            Point2D { x: 2.5, y: 0.0 },
+            Point2D { x: 2.5, y: 2.0 },
+            Point2D { x: 0.5, y: 2.0 },
+        ];
+        let crop = rectified_region_crop(&source, &BBox::new(0.0, 0.0, 4.0, 2.0), Some(&quad), &correction)
+            .expect("rotated quad crop");
+        assert_eq!(crop.dimensions(), (2, 4));
+        // Original columns 0 and 3 are outside the quad; after a clockwise turn they become outer rows.
+        assert_eq!(crop.get_pixel(0, 0), &WHITE);
+        assert_eq!(crop.get_pixel(1, 0), &WHITE);
+        assert_eq!(crop.get_pixel(0, 3), &WHITE);
+        assert_eq!(crop.get_pixel(1, 3), &WHITE);
+        assert_eq!(crop.get_pixel(1, 1), &Rgb([10, 20, 30]));
+        assert_eq!(crop.get_pixel(1, 2), &Rgb([10, 20, 30]));
     }
 
     #[test]
