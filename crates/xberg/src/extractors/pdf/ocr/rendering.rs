@@ -95,6 +95,7 @@ pub(super) fn page_dimensions_pt(doc: &xberg_native_pdf::PdfDocument, page_index
 /// which can be non-zero or negative. Conversions from OCR raster pixels must therefore
 /// map pixel `(0, 0)` to `(llx, ury)` rather than to `(0, height)`. A missing or degenerate
 /// MediaBox falls back to the US Letter box `(0, 0, 612, 792)`.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PageBoxPt {
     pub(super) llx: f32,

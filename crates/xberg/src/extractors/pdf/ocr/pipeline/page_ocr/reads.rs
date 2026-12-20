@@ -72,10 +72,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             mut preprocessing_render_dpi,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -558,9 +554,7 @@ impl PageOcrContext<'_> {
                     let read_config = &config_clone;
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     let read = super::read_reuse::read(
-                        probe_reads
-                            .as_ref()
-                            .filter(|_| primary_config.is_none() && !force_khmer_retry),
+                        probe_reads.as_ref().filter(|_| primary_config.is_none()),
                         super::read_reuse::ReadIdentity {
                             page: (page_index_offset + idx + 1) as u32,
                             backend: &backend_clone,
@@ -602,16 +596,6 @@ impl PageOcrContext<'_> {
                             retry.read_primary(&config_clone, read).await
                         } else {
                             read.await
-                        }
-                    };
-                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                    let primary = async {
-                        if force_khmer_retry {
-                            crate::ocr::processor::script_retry::MIXED_PDF_KHMER_RETRY
-                                .scope(true, primary)
-                                .await
-                        } else {
-                            primary.await
                         }
                     };
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -1097,10 +1081,6 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 tall_ordered_primary,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                forced_khmer_supplements,
                 preprocessing_render_dpi,
                 capture_rasters,
                 #[cfg(feature = "pdf")]

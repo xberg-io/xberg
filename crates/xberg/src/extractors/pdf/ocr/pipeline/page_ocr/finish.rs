@@ -65,10 +65,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry: _,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             preprocessing_render_dpi: _,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -923,25 +919,6 @@ impl PageOcrContext<'_> {
                 attach_page_segmentation_modes(doc, accepted_modes);
             }
             ocr_doc
-        };
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        let ocr_doc = if forced_khmer_supplements.is_empty() {
-            ocr_doc
-        } else {
-            forced_khmer_supplements
-                .retain(|&index, _| !rejected_pages[index] && !pages_with_recovered_xobject_payload[index]);
-            let mut document = ocr_doc;
-            if let Some(document) = document.as_mut() {
-                append_forced_script_paragraphs(document, &forced_khmer_supplements, page_index_offset);
-            }
-            for (index, supplement) in forced_khmer_supplements {
-                if !page_texts[index].is_empty() {
-                    page_texts[index].push_str("\n\n");
-                }
-                page_texts[index].push_str(&supplement);
-            }
-            result = join_pages(&page_texts);
-            document
         };
         // Without `pdf` there is no page renderer, so no page-level OCR runs and the vector is
         // always empty; bind it so the non-pdf build does not warn about an unused value.

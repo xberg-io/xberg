@@ -120,10 +120,6 @@ pub(super) struct PageOcrContext<'a> {
         not(target_arch = "wasm32")
     ))]
     tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    force_khmer_retry: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    forced_khmer_supplements: ahash::AHashMap<usize, String>,
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
     #[cfg(feature = "pdf")]

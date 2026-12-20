@@ -569,14 +569,41 @@ pub(super) fn get_processors_from_cache() -> Result<ProcessorStages> {
     Ok(cached_processor_stages(cache))
 }
 
-#[cfg(all(test, feature = "tokio-runtime"))]
+#[cfg(test)]
 mod registry_state;
-#[cfg(all(test, feature = "tokio-runtime"))]
+#[cfg(test)]
 pub(super) use registry_state::{ProcessorRegistryState, processor_snapshot_from_state};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
+    const GLOBAL_CACHE_CHILD_ROOT: &str = "XBERG_PIPELINE_INITIALIZATION_CHILD";
+
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
+    fn run_initialization_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, GLOBAL_CACHE_CHILD_ROOT, child, |_| {});
+    }
+
+    #[cfg(any(
+        all(feature = "quality", feature = "summarization"),
+        feature = "keywords-yake",
+        feature = "keywords-rake"
+    ))]
+    fn in_initialization_child() -> bool {
+        crate::utils::test_support::child_test_root(GLOBAL_CACHE_CHILD_ROOT).is_some()
+    }
 
     #[cfg(all(feature = "quality", feature = "summarization"))]
     fn cached_processor_names() -> Vec<String> {
@@ -590,12 +617,21 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     #[cfg(all(feature = "quality", feature = "summarization"))]
     fn cache_snapshot_rejects_clear_started_after_feature_fast_path() {
+        run_initialization_child("cache_snapshot_rejects_clear_started_after_feature_fast_path_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by cache_snapshot_rejects_clear_started_after_feature_fast_path"]
+    #[cfg(all(feature = "quality", feature = "summarization"))]
+    fn cache_snapshot_rejects_clear_started_after_feature_fast_path_child() {
         use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::mpsc;
 
+        if !in_initialization_child() {
+            return;
+        }
         let _guard = PostProcessorRegistryGuard::acquire();
         initialize_features();
         initialize_processor_cache().unwrap();
@@ -632,14 +668,23 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     #[cfg(all(feature = "quality", feature = "summarization"))]
     fn cache_initialization_waits_without_polling_during_registry_update() {
+        run_initialization_child("cache_initialization_waits_without_polling_during_registry_update_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by cache_initialization_waits_without_polling_during_registry_update"]
+    #[cfg(all(feature = "quality", feature = "summarization"))]
+    fn cache_initialization_waits_without_polling_during_registry_update_child() {
         use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, mpsc};
         use std::time::Duration;
 
+        if !in_initialization_child() {
+            return;
+        }
         let _guard = PostProcessorRegistryGuard::acquire();
         initialize_processor_cache().unwrap();
         let (fast_path_sender, fast_path_receiver) = mpsc::channel();
@@ -665,19 +710,12 @@ mod tests {
         let (update_started_sender, update_started_receiver) = mpsc::channel();
         let (update_release_sender, update_release_receiver) = mpsc::channel();
         let update_thread = std::thread::spawn(move || {
-            // `with_registration_update` refuses the mutation, without running the closure, while
-            // any snapshot lease is live, and that counter is process-global: a concurrent
-            // non-`#[serial]` extraction in this binary holds one. The refusal is documented as
-            // retryable and the shared helper bounds the tries; the initializing thread stays
-            // parked until `update_started` fires, so refused attempts cannot perturb the retry
-            // count asserted below. ~keep
-            crate::plugins::registry::test_support::retry_registry_clear(|| {
-                with_post_processor_suppressed("unregistered-test-processor", || {
-                    update_started_sender.send(()).unwrap();
-                    update_release_receiver.recv().unwrap();
-                    Ok::<(), crate::XbergError>(())
-                })
+            with_post_processor_suppressed("unregistered-test-processor", || {
+                update_started_sender.send(()).unwrap();
+                update_release_receiver.recv().unwrap();
+                Ok::<(), crate::XbergError>(())
             })
+            .unwrap();
         });
         let update_started_deadline = web_time::Instant::now() + Duration::from_secs(30);
         loop {
@@ -711,18 +749,27 @@ mod tests {
         assert_eq!(retry_count.load(Ordering::Relaxed), 1);
 
         update_release_sender.send(()).unwrap();
-        update_thread.join().unwrap().unwrap();
+        update_thread.join().unwrap();
         initialize_thread.join().unwrap().unwrap();
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    #[serial_test::serial]
+    #[test]
     #[cfg(all(feature = "tokio-runtime", feature = "quality", feature = "summarization"))]
-    async fn stable_cache_handoff_skips_blocking_initialization() {
+    fn stable_cache_handoff_skips_blocking_initialization() {
+        run_initialization_child("stable_cache_handoff_skips_blocking_initialization_child");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "run in an isolated subprocess by stable_cache_handoff_skips_blocking_initialization"]
+    #[cfg(all(feature = "tokio-runtime", feature = "quality", feature = "summarization"))]
+    async fn stable_cache_handoff_skips_blocking_initialization_child() {
         use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
+        if !in_initialization_child() {
+            return;
+        }
         let _guard = PostProcessorRegistryGuard::acquire();
         initialize_processor_cache().unwrap();
         let blocking_initializations = Arc::new(AtomicUsize::new(0));
@@ -731,28 +778,13 @@ mod tests {
             hook_count.fetch_add(1, Ordering::SeqCst);
         })));
 
-        // `try_get_processor_snapshot` probes `PROCESSOR_CACHE` with a non-blocking `try_read`,
-        // which yields `None` while any other thread holds the write side -- and dozens of
-        // non-`#[serial]` tests in this binary run real extractions that take it. A single
-        // contended probe therefore diverts to the blocking path for reasons unrelated to the
-        // behaviour under test. Retrying keeps the assertion meaningful: a genuinely broken fast
-        // path fails every attempt, so this still fails outright rather than being weakened into
-        // a check no defect could trip. ~keep
-        const HANDOFF_ATTEMPTS: usize = 50;
-        const HANDOFF_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
-        let mut warm_snapshot = None;
-        for _ in 0..HANDOFF_ATTEMPTS {
-            blocking_initializations.store(0, Ordering::SeqCst);
-            let candidate = initialize_processor_cache_for_async_pipeline().await.unwrap();
-            if blocking_initializations.load(Ordering::SeqCst) == 0 {
-                warm_snapshot = Some(candidate);
-                break;
-            }
-            tokio::time::sleep(HANDOFF_RETRY_DELAY).await;
-        }
-        let snapshot =
-            warm_snapshot.expect("the warm-cache fast path never won an uncontended probe across HANDOFF_ATTEMPTS");
+        let snapshot = initialize_processor_cache_for_async_pipeline().await.unwrap();
         test_support::set_before_blocking_cache_initialization_hook(None);
+        assert_eq!(
+            blocking_initializations.load(Ordering::SeqCst),
+            0,
+            "a warm processor cache must hand out its snapshot without blocking initialization"
+        );
         let names = snapshot
             .early
             .iter()
@@ -766,12 +798,21 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     fn keyword_recovery_runs_after_a_concurrent_clear() {
+        run_initialization_child("keyword_recovery_runs_after_a_concurrent_clear_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by keyword_recovery_runs_after_a_concurrent_clear"]
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    fn keyword_recovery_runs_after_a_concurrent_clear_child() {
         use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::mpsc;
 
+        if !in_initialization_child() {
+            return;
+        }
         let _guard = PostProcessorRegistryGuard::acquire();
         initialize_processor_cache().unwrap();
         let (reached_sender, reached_receiver) = mpsc::channel();
@@ -786,25 +827,7 @@ mod tests {
             initialize_processor_cache()
         });
         reached_receiver.recv().unwrap();
-        // `clear_post_processors` is refused whenever ACTIVE_PROCESSOR_SNAPSHOTS is non-zero,
-        // and that counter is process-global: ANY concurrent test in this binary holding an
-        // extraction lease refuses this clear, not just the parked initialize this test set up.
-        // `#[serial]` does not help, since it excludes only other `#[serial]` tests. Retrying is
-        // what the refusal itself instructs ("retry the lifecycle mutation after extraction
-        // completes"), so the test now follows the contract instead of assuming exclusivity --
-        // it was failing roughly one run in twenty. Only that specific refusal is retried; any
-        // other error still fails the test. ~keep
-        const REGISTRY_IN_USE: &str = "post-processor registry is in use by an active extraction; retry the lifecycle mutation after extraction completes";
-        let mut clear_result = crate::plugins::clear_post_processors();
-        for _ in 0..200 {
-            match &clear_result {
-                Err(crate::XbergError::Other(message)) if message == REGISTRY_IN_USE => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    clear_result = crate::plugins::clear_post_processors();
-                }
-                _ => break,
-            }
-        }
+        let clear_result = crate::plugins::clear_post_processors();
         release_sender.send(()).unwrap();
         initialize_thread.join().unwrap().unwrap();
         clear_result.unwrap();

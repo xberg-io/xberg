@@ -87,7 +87,7 @@ type PostProcessorHandle = std::sync::Arc<dyn crate::plugins::PostProcessor>;
 /// binary against the process-wide statics (#1749). ~keep
 enum ProcessorSource {
     Global,
-    #[cfg(all(test, feature = "tokio-runtime"))]
+    #[cfg(test)]
     Isolated(std::sync::Arc<initialization::ProcessorRegistryState>),
 }
 
@@ -585,7 +585,7 @@ pub(crate) async fn run_pipeline_from_extractor(
 /// Isolated-registry counterpart of [`run_pipeline`] for the #1749 tests described on
 /// [`ProcessorSource`]: identical behavior, except the post-processing stage reads `state`
 /// instead of the process-wide registry, cache and registration gate.
-#[cfg(all(test, feature = "tokio-runtime"))]
+#[cfg(test)]
 async fn run_pipeline_with_isolated_registry(
     doc: InternalDocument,
     config: &ExtractionConfig,
@@ -846,7 +846,7 @@ async fn run_pipeline_impl(
                 push_builtin_registration_warning(&mut doc, builtin_registration_error());
                 snapshot
             }
-            #[cfg(all(test, feature = "tokio-runtime"))]
+            #[cfg(test)]
             ProcessorSource::Isolated(state) => initialization::processor_snapshot_from_state(state).await?,
         };
         Some(processor_stages)
@@ -1062,7 +1062,12 @@ async fn run_pipeline_impl(
     drop(processor_stages);
 
     execute_token_reduction(&mut result, config)?;
-    execute_validators(&result, config).await?;
+    let validator_registry = match &processor_source {
+        ProcessorSource::Global => None,
+        #[cfg(test)]
+        ProcessorSource::Isolated(state) => Some(state.validator_registry()),
+    };
+    execute_validators(&result, config, validator_registry).await?;
 
     // NFC normalization moved ahead of the element transform so the divergence check below
     // sees the final plain-text `content`, and so the fallback element build reads the same
@@ -2928,6 +2933,14 @@ mod issue_213_chunk_offset_ordering_tests {
 mod issue_271_builtin_registration_warning_tests {
     use super::*;
 
+    const CHILD_ROOT: &str = "XBERG_PIPELINE_BUILTIN_WARNING_CHILD";
+
+    fn run_global_state_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, CHILD_ROOT, child, |_| {});
+    }
+
     #[test]
     fn pushes_a_warning_naming_the_registration_error() {
         let mut doc = InternalDocument::new("plain");
@@ -2963,12 +2976,20 @@ mod issue_271_builtin_registration_warning_tests {
     /// injectable variant, so a concurrent pipeline run expecting `None` would race
     /// this test — same reasoning as the other process-global-static tests in this
     /// crate (see `initialization::tests::processor_cache_rebuilds_when_registry_changes_after_first_use`).
+    #[test]
+    fn run_pipeline_surfaces_a_forced_builtin_registration_failure() {
+        run_global_state_child("run_pipeline_surfaces_a_forced_builtin_registration_failure_child");
+    }
+
     #[tokio::test]
-    #[serial_test::serial]
-    async fn run_pipeline_surfaces_a_forced_builtin_registration_failure() {
+    #[ignore = "run in an isolated subprocess by run_pipeline_surfaces_a_forced_builtin_registration_failure"]
+    async fn run_pipeline_surfaces_a_forced_builtin_registration_failure_child() {
         use crate::core::pipeline::initialization::test_support::set_registration_error;
         use crate::types::internal::InternalDocument;
 
+        if crate::utils::test_support::child_test_root(CHILD_ROOT).is_none() {
+            return;
+        }
         set_registration_error(Some("summarization: boom".to_string()));
 
         let mut doc = InternalDocument::new("plain");
