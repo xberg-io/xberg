@@ -68,6 +68,9 @@ jobs:
     name: Build the CLI
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # The report job names the build when it failed. ~keep
+    outputs:
+      build: ${{ steps.build.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -88,6 +91,7 @@ jobs:
           dest-dir: ort-libs
 
       - name: Build the release CLI
+        id: build
         run: cargo build --locked --release -p xberg-cli
 
       # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
@@ -254,8 +258,9 @@ jobs:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
-      (needs.check.result == 'success' || needs.check.result == 'failure') }}
-    needs: [check]
+      (needs.check.result == 'success' || needs.check.result == 'failure' ||
+      needs.build-cli.outputs.build == 'failure') }}
+    needs: [build-cli, check]
     name: File the word regressions
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -284,7 +289,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REBASELINE: ${{ inputs.rebaseline }}
+          BUILD_OUTCOME: ${{ needs.build-cli.outputs.build }}
+          READ_OUTCOME: ${{ needs.check.result }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --expect 2 parts/*
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --expect 2 parts/*

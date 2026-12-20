@@ -4,7 +4,8 @@
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
                          [--ledger F] [--jobs N] [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
   corpus-baseline.py merge --out DIR --commit SHA PART...
-  corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N] DIR...
+  corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N]
+                            [--build-outcome O] [--read-outcome O] DIR...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
 characters, no case folding. `run` reads the documents and writes their word lists to `--out`: `manifest.tsv`
@@ -1652,7 +1653,14 @@ def cmd_report(a: argparse.Namespace) -> int:
     failures = [f["text"] for d in data for f in d["run"]]
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
-        failures.append(f"only {len(data)} of {want} shards wrote findings")
+        # The workflow reports how the build step and the read step ended. A job that stopped before it read one
+        # document wrote no findings, and the count of shards would hide the step that failed. ~keep
+        if a.build_outcome == "failure":
+            failures.append(f"the CLI did not build, see {a.run_url}")
+        elif a.read_outcome in ("skipped", "cancelled") and not data:
+            failures.append(f"the documents were not read, see {a.run_url}")
+        else:
+            failures.append(f"only {len(data)} of {want} shards wrote findings")
     if len(refs) > 1:
         failures.append("the shards compared with different references")
     if not failures and refs == {None}:  # a run that failed as a whole files its failure, whatever the survivors hold
@@ -1696,6 +1704,9 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--limit", type=int, default=10, help="new issues for one run; the epic lists the rest")
     r.add_argument("--pause", type=float, default=1.0, help="seconds between two writes")
     r.add_argument("--expect", type=int, default=1, help="the shards that the run holds; fewer is a failed run")
+    outcomes = "success, failure, skipped or cancelled"
+    r.add_argument("--build-outcome", default="", help=f"how the step that builds the CLI ended: {outcomes}")
+    r.add_argument("--read-outcome", default="", help=f"how the step that reads the documents ended: {outcomes}")
     r.add_argument("parts", nargs="*", type=Path, help="the folders that hold findings.json")
     return ap
 

@@ -2138,5 +2138,44 @@ class NoiseTests(unittest.TestCase):
             assert [CORPUS.counted_weight(w) for w in words] == [1] * len(words)
 
 
+class StepOutcomeTests(Base):
+    """The report names the step that failed when the job wrote no findings, and counts shards only for a lost shard."""
+
+    def run_issue_body(self) -> str:
+        found = self.by_title(RUN_TITLE)
+        assert len(found) == 1, found
+        return self.issue(found[0])["body"]
+
+    def test_should_say_the_cli_did_not_build_and_link_the_run_when_the_build_failed(self) -> None:
+        self.ok(extra=("--expect", "1", "--build-outcome", "failure", "--read-outcome", "skipped"))
+        body = self.run_issue_body()
+        assert f"the CLI did not build, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+        assert self.groups() == []
+
+    def test_should_say_the_cli_did_not_build_for_every_shard_of_a_nightly_run(self) -> None:
+        self.ok(extra=("--expect", "2", "--build-outcome", "failure", "--read-outcome", "skipped"))
+        body = self.run_issue_body()
+        assert f"the CLI did not build, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+
+    def test_should_say_the_read_did_not_start_when_a_step_before_it_failed(self) -> None:
+        self.ok(extra=("--expect", "1", "--build-outcome", "success", "--read-outcome", "skipped"))
+        body = self.run_issue_body()
+        assert f"the documents were not read, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+
+    def test_should_count_the_shards_when_the_build_passed_and_a_shard_wrote_no_findings(self) -> None:
+        self.ok(part([], ok=["a"]), extra=("--expect", "2", "--build-outcome", "success", "--read-outcome", "failure"))
+        body = self.run_issue_body()
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "did not build" not in body, body
+
+    def test_should_file_a_lost_word_when_the_build_passed_and_the_read_failed(self) -> None:
+        self.ok(part(docs(3)), extra=("--build-outcome", "success", "--read-outcome", "failure"))
+        assert self.by_title(RUN_TITLE) == []
+        assert len(self.groups()) == 1
+
+
 if __name__ == "__main__":
     unittest.main()
