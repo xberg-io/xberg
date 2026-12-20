@@ -1179,6 +1179,16 @@ fn bounded_filled_paths_read_past_a_page_clip_and_drop_the_fills_it_hides() {
 #[test]
 fn the_bounded_read_hides_no_later_fill_behind_a_clip_whose_path_is_malformed() {
     let cases = [
+        (
+            "a rectangle with missing operands",
+            "0 0 50 re W n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "an even-odd clip with missing operands",
+            "0 0 50 re W* n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
         ("a clip with no path", "W n 20 20 1 1 re f", vec![(20.0, 20.0)]),
         (
             "a fill that a clip of an earlier path leaves",
@@ -1451,120 +1461,6 @@ fn a_followed_read_refuses_a_form_whose_indirect_resources_do_not_load() {
         !followed(&page_with_logo_form(Some("7 0 R"), "<< /XObject << >> >>", false)),
         "a Resources object that loads and does not bind /Logo"
     );
-}
-
-/// The boxes of the filled paths that the read cut to the page clip keeps: x, y, width, height.
-fn clipped_fill_boxes(paint: &str, forms: &[(&str, String)]) -> Vec<(f32, f32, f32, f32)> {
-    let doc = page_with_forms(paint, forms);
-    let paths = doc.extract_paths_cut_to_clip(0).unwrap();
-    paths
-        .iter()
-        .filter(|p| p.has_fill())
-        .map(|p| (p.bbox.x, p.bbox.y, p.bbox.width, p.bbox.height))
-        .collect()
-}
-
-#[test]
-fn a_filled_path_cut_to_the_page_clip_has_the_visible_box() {
-    let rule = "0 0 100 2 re W* n 0 0 100 40 re f";
-    assert_eq!(clipped_fill_boxes(rule, &[]), vec![(0.0, 0.0, 100.0, 2.0)]);
-    let exact = clipped_fill_boxes("0 0 100 2 re f", &[]);
-    assert_eq!(
-        clipped_fill_boxes(rule, &[]),
-        exact,
-        "a clipped fill and the exact fill of the same rule"
-    );
-}
-
-#[test]
-fn a_path_cut_to_the_page_clip_is_cut_by_every_clip_that_encloses_it() {
-    let cases = [
-        ("no clip", "0 0 100 40 re f", (0.0, 0.0, 100.0, 40.0)),
-        (
-            "a clip that holds the path",
-            "0 0 200 200 re W n 0 0 100 40 re f",
-            (0.0, 0.0, 100.0, 40.0),
-        ),
-        (
-            "a clip on one edge",
-            "50 0 10 10 re W n 0 0 100 40 re f",
-            (50.0, 0.0, 10.0, 10.0),
-        ),
-        (
-            "two clips",
-            "0 0 100 30 re W n q 0 20 100 30 re W n 0 0 100 40 re f Q",
-            (0.0, 20.0, 100.0, 10.0),
-        ),
-        (
-            "a clip that ended",
-            "q 0 0 100 2 re W n Q 0 0 100 40 re f",
-            (0.0, 0.0, 100.0, 40.0),
-        ),
-        (
-            "a path that the clip hides keeps its box",
-            "0 0 10 10 re W n 20 20 5 5 re f",
-            (20.0, 20.0, 5.0, 5.0),
-        ),
-    ];
-    for (name, paint, expected) in cases {
-        assert_eq!(
-            clipped_fill_boxes(paint, &[]).last(),
-            Some(&expected),
-            "{name}: `{paint}`"
-        );
-    }
-}
-
-/// The boxes of every path of `paint` that the read cut to the page clip keeps, painted with or without a
-/// fill. The page of [`page_with_forms`] ends with a stroked curve of its own, which this leaves out.
-fn clipped_path_boxes(paint: &str) -> Vec<(f32, f32, f32, f32)> {
-    let doc = page_with_forms(paint, &[]);
-    let paths = doc.extract_paths_cut_to_clip(0).unwrap();
-    let own = paths.len() - 1;
-    paths[..own]
-        .iter()
-        .map(|p| (p.bbox.x, p.bbox.y, p.bbox.width, p.bbox.height))
-        .collect()
-}
-
-#[test]
-fn a_clip_takes_hold_after_the_paint_operator_of_its_own_path() {
-    // The stroke of `10 50 m 90 50 l W S` is painted before its clip holds, so the stroke keeps its box.
-    assert_eq!(clipped_path_boxes("10 50 m 90 50 l W S"), vec![(10.0, 50.0, 80.0, 0.0)]);
-    // The clip of a line has no area and hides the next path, which the cut read keeps with its own box.
-    assert_eq!(
-        clipped_path_boxes("10 50 m 90 50 l W S 0 0 100 100 re f").last(),
-        Some(&(0.0, 0.0, 100.0, 100.0))
-    );
-}
-
-#[test]
-fn a_stroke_next_to_a_clip_keeps_the_strip_of_its_width_inside_the_clip() {
-    let paint = "0 0 50 50 re W n 4 w 10 51 m 40 51 l S";
-    assert_eq!(clipped_path_boxes(paint), vec![(10.0, 49.0, 30.0, 1.0)]);
-    let doc = page_with_forms(paint, &[]);
-    let boxes: Vec<_> = doc
-        .extract_paths(0)
-        .unwrap()
-        .iter()
-        .map(|p| (p.bbox.x, p.bbox.y))
-        .collect();
-    assert_eq!(boxes.first(), Some(&(10.0, 49.0)), "the full read");
-}
-
-#[test]
-fn a_rectangle_with_missing_operands_before_a_clip_hides_no_later_path() {
-    for paint in [
-        "0 0 50 re W n 20 20 1 1 re f",
-        "0 0 50 re W* n 20 20 1 1 re f",
-        "W n 20 20 1 1 re f",
-    ] {
-        assert_eq!(
-            clipped_fill_boxes(paint, &[]),
-            vec![(20.0, 20.0, 1.0, 1.0)],
-            "cut read: `{paint}`"
-        );
-    }
 }
 
 #[test]

@@ -67,10 +67,8 @@ enum ClipRead {
 /// Which paths a walk of the page stream keeps, and what the page clip does to them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKeep {
-    /// Every path, as the clip does not touch it.
+    /// Every path.
     All,
-    /// Every path, with its bounding box cut to the page clip.
-    CutToClip,
     /// The filled paths the page clip leaves visible.
     VisibleFills,
 }
@@ -444,22 +442,6 @@ impl PdfDocument {
         self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, PathKeep::All)
     }
 
-    /// Every painted path of the page, as [`Self::extract_paths`] returns them, with the bounding box of
-    /// each cut to the page clip: the clip is the bounding box of its path, cut to the clips that enclose
-    /// it. A path the clip hides keeps its box. A clip inside a form stays in the form.
-    pub fn extract_paths_cut_to_clip(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
-        self.walk_page_paths_kept(
-            page_index,
-            FormPathBudget::new(
-                MAX_FORM_VISITS_PER_PAGE,
-                MAX_FORM_BYTES_PER_PAGE,
-                MAX_FORM_OPERATORS_PER_PAGE,
-            ),
-            None,
-            PathKeep::CutToClip,
-        )
-    }
-
     /// The filled paths of the page, as [`Self::extract_paths`] builds them, in one read of the page
     /// stream with the fast path parser. A path painted without a visible fill is dropped as soon as it
     /// is painted. So is a fill that lies outside the page clip: the clip is the bounding box of its
@@ -537,7 +519,6 @@ impl PdfDocument {
         let fills_only = keep == PathKeep::VisibleFills;
         match keep {
             PathKeep::All => {}
-            PathKeep::CutToClip => extractor.cut_boxes_to_clip(),
             PathKeep::VisibleFills => extractor.keep_fills_only(),
         }
         let mut refused = false;

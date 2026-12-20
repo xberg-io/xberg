@@ -291,8 +291,6 @@ pub struct PathExtractor {
     painted: usize,
     /// Whether a path painted without a visible fill is dropped instead of kept.
     fills_only: bool,
-    /// Whether a path the page clip hides is kept with its own bounding box instead of dropped.
-    keeps_hidden: bool,
     /// Current path being constructed
     current_operations: Vec<PathOperation>,
     /// Current point (set by MoveTo, LineTo, CurveTo, etc.)
@@ -358,7 +356,6 @@ impl PathExtractor {
             paths: Vec::new(),
             painted: 0,
             fills_only: false,
-            keeps_hidden: false,
             current_operations: Vec::new(),
             current_point: None,
             subpath_start: None,
@@ -681,11 +678,6 @@ impl PathExtractor {
         self.fills_only = true;
     }
 
-    /// Keep every path, as [`Self::new`] does, and keep one the page clip hides with its own bounding box.
-    pub(crate) fn cut_boxes_to_clip(&mut self) {
-        self.keeps_hidden = true;
-    }
-
     /// Push an XObject and its inherited paint state before entering the Form.
     pub(crate) fn push_xobject(&mut self, xobject_ref: crate::object::ObjectRef) {
         self.xobject_processing_stack.push(self.form_path_key(xobject_ref));
@@ -982,6 +974,16 @@ impl PathExtractor {
         if self.current_operations.is_empty() {
             return;
         }
+        // The bounded fills read takes a lone rectangle without width or height for one whose operands are
+        // missing: the lenient parser reads those as zeros, and such a clip must not hide every later fill. ~keep
+        if self.fills_only
+            && matches!(
+                self.current_operations.as_slice(),
+                [PathOperation::Rectangle(_, _, width, height)] if *width == 0.0 || *height == 0.0
+            )
+        {
+            return;
+        }
         // ISO 32000 §8.5.4: W/W* takes effect after the next path-painting operator. ~keep
         self.pending_clip = Some(path_operations_bbox(&self.current_operations));
     }
@@ -1004,7 +1006,7 @@ impl PathExtractor {
         }
 
         let active_clip = self.active_clip();
-        if active_clip == ClipRegion::Empty && !self.keeps_hidden {
+        if active_clip == ClipRegion::Empty {
             self.end_path();
             return;
         }
@@ -1045,14 +1047,11 @@ impl PathExtractor {
                 }
                 clip_bbox(path.rendered_bbox(), clip).or_else(|| clip_bbox(miter_reach_bbox(&path), clip))
             });
-            match clipped {
-                Some(bbox) => path.bbox = bbox,
-                None if self.keeps_hidden => {}
-                None => {
-                    self.end_path();
-                    return;
-                }
-            }
+            let Some(bbox) = clipped else {
+                self.end_path();
+                return;
+            };
+            path.bbox = bbox;
         }
 
         // Attach the active Optional Content Group (PDF "layer") name, if
