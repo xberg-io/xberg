@@ -4279,6 +4279,17 @@ fn reconstruct_region_grid(
     // have silently switched the repair off rather than reporting anything (#688).
     let (mut grid, mut column_positions) =
         crate::table_core::reconstruct_table_with_columns(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
+    let ledger_columns = grid.iter().map(Vec::len).max().unwrap_or(0);
+    let ledger = grid.len() >= 2
+        && crate::pdf::table_reconstruct::exclusive_value_pair_fills(&grid[0], &grid[1..], ledger_columns) > 0;
+    if ledger {
+        let (ledger_grid, ledger_positions) =
+            crate::table_core::reconstruct_table_with_columns_for_ledger(region, col_gap, REGION_ROW_THRESHOLD_RATIO);
+        if !ledger_grid.is_empty() && ledger_grid.len() == grid.len() {
+            grid = ledger_grid;
+            column_positions = ledger_positions;
+        }
+    }
     // Takes `column_positions` by &mut so a successful repair drops the merged boundary from
     // BOTH: the repair collapses two grid columns into one, and a stale extra position would
     // leave `grid` one column narrower than `column_positions` for every consumer below —

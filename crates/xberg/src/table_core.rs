@@ -816,16 +816,29 @@ fn is_pure_punctuation(text: &str) -> bool {
 fn group_words_into_cell_tokens<'a>(
     words: &'a [HocrWord],
     row_positions: &[u32],
+    narrative_ledger: bool,
 ) -> Vec<(HocrWord, Vec<&'a HocrWord>)> {
     if words.len() <= 1 || row_positions.is_empty() {
         return words.iter().map(|word| (word.clone(), vec![word])).collect();
     }
 
-    cell_token_rows(words, row_positions).into_iter().flatten().collect()
+    cell_token_rows_with_mode(words, row_positions, narrative_ledger)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// The cell tokens of [`group_words_into_cell_tokens`], one list per row of `row_positions`.
 fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
+    cell_token_rows_with_mode(words, row_positions, false)
+}
+
+/// [`cell_token_rows`], with a borderless ledger's narrative rules enabled or left off.
+fn cell_token_rows_with_mode<'a>(
+    words: &'a [HocrWord],
+    row_positions: &[u32],
+    narrative_ledger: bool,
+) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
     let median_height = median_word_height(words);
     let merge_gap = median_height as f64 * CELL_MERGE_GAP_HEIGHT_RATIO;
 
@@ -839,10 +852,14 @@ fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<
     for row_words in &mut rows {
         row_words.sort_by_key(|w| w.left);
     }
-    let column_edges = repeated_column_edge_words(&rows, median_height);
+    let column_edges = if narrative_ledger {
+        repeated_column_edge_words_with_crossing(&rows, median_height, true)
+    } else {
+        repeated_column_edge_words(&rows, median_height)
+    };
 
     rows.iter()
-        .map(|row_words| merge_row_into_cell_tokens(row_words, merge_gap, &column_edges))
+        .map(|row_words| merge_row_into_cell_tokens(row_words, merge_gap, &column_edges, narrative_ledger))
         .collect()
 }
 
@@ -883,13 +900,55 @@ pub(crate) fn text_row_count(words: &[HocrWord], row_threshold_ratio: f64) -> us
 /// a column boundary the cell merge must not cross (xberg-io/xberg#2140).
 const COLUMN_EDGE_MIN_ROWS: usize = 8;
 
+/// Share of the whitespace byte after a word that a capitalised word's box takes when a
+/// borderless ledger is reconstructed.
+///
+/// Byte-proportional geometry gives that space the advance of an average glyph, but a space glyph
+/// is about half as wide. In a capitalised 8pt run the average glyph (about 5pt) exceeds the
+/// cell-merge gap (`CELL_MERGE_GAP_HEIGHT_RATIO` of the 8pt height, 4.8pt), so every word of a
+/// ledger's `INWARD TRANSFER FUNMI DANJUMA` description would become its own cell token and the
+/// description would split across columns. Only the right edge moves: word lefts, which column
+/// detection reads, keep their byte-proportional positions.
+///
+/// Only a capitalised word takes it ([`takes_space_share`]), the case where a byte's advance
+/// exceeds the gap, and only while a ledger is reconstructed: applying it to every table widened
+/// mixed-case words and regrouped the columns of budget, tax and rate tables. ~keep
+const INTER_WORD_SPACE_SHARE: f64 = 0.5;
+
+/// Whether `word` takes [`INTER_WORD_SPACE_SHARE`]: it holds a capital letter and no lowercase
+/// letter, no digit, and no leader run of two or more dots.
+fn takes_space_share(word: &str) -> bool {
+    word.chars().any(char::is_uppercase)
+        && !word.chars().any(|c| c.is_lowercase() || c.is_ascii_digit())
+        && !word.contains("..")
+}
+
+/// Right-edge width a capitalised word takes from the space that follows it in a ledger row.
+fn inter_word_space_share(word: &HocrWord) -> f64 {
+    if !takes_space_share(&word.text) {
+        return 0.0;
+    }
+    let bytes = word.text.len().max(1) as f64;
+    word.width as f64 / bytes * INTER_WORD_SPACE_SHARE
+}
+
 /// Words that start a column the cell merge must not swallow: the non-leading word's left edge
 /// (all within a fifth of the median height of the leftmost) repeats across at least [`COLUMN_EDGE_MIN_ROWS`] rows,
-/// and both the word and its left neighbour vary from row to row in at least half of those rows.
+/// and both the word and its left neighbour vary from row to row in at least half of those rows,
+/// and, in a ledger, text crosses that edge in fewer rows than half of those ([`rows_crossing_edge`]).
 /// Without this, a column sitting closer than the merge gap to its neighbour (`ROW0004` then
 /// `21`, 10-16px apart in 32 rows) vanishes into one token and its cells come out empty.
 /// Requiring variation on both sides keeps repeated phrases ("Item 1", "12 Jan") merged. ~keep
 fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> HashSet<*const HocrWord> {
+    repeated_column_edge_words_with_crossing(rows, median_height, false)
+}
+
+/// [`repeated_column_edge_words`], optionally rejecting an edge free text runs across.
+fn repeated_column_edge_words_with_crossing(
+    rows: &[Vec<&HocrWord>],
+    median_height: u32,
+    reject_crossed_edges: bool,
+) -> HashSet<*const HocrWord> {
     let tolerance = median_height / 5;
     let mut candidates: Vec<(u32, usize, &HocrWord, &HocrWord)> = Vec::new();
     for (row_index, row_words) in rows.iter().enumerate() {
@@ -921,7 +980,10 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
         let window_len = end - start;
         let is_column_edge = rows_seen.distinct() >= COLUMN_EDGE_MIN_ROWS
             && words_seen.distinct() * 2 >= window_len
-            && neighbours_seen.distinct() * 2 >= window_len;
+            && neighbours_seen.distinct() * 2 >= window_len
+            && (!reject_crossed_edges
+                || rows_crossing_edge(rows, candidates[start].0, candidates[end - 1].0, tolerance) * 2
+                    < rows_seen.distinct());
         // Slide to the next distinct edge rather than jumping past a failed window: a stray edge
         // just left of a column would otherwise take the window start and split the column below
         // the row floor. Each candidate enters and leaves the counts once, so the scan is O(n).
@@ -940,6 +1002,31 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
         start = next_start;
     }
     blocked
+}
+
+/// How many rows hold a word, other than a value or a glyph, that runs across the edge spanning
+/// `low..=high` in a ledger region.
+///
+/// Words of a free-text column start wherever the text before them ends, so in a long ledger the
+/// same few lefts recur, with varied words on both sides, and pass every other test of
+/// [`repeated_column_edge_words`]. A bank statement's `INWARD TRANSFER FUNMI | DANJUMA` would then
+/// split its description column in two. Text in the other rows of such a column runs across that
+/// edge; only values (a wider amount in a right-aligned column) cross a real column's edge. A word
+/// with no letter or digit is a marker, not text: a chart legend's `•` glyph box can reach past the
+/// left of the label beside it. A row of one word is a section label spanning the table, not a cell
+/// of the column the edge splits; the last word of a longer row is still a cell (`ID | Description`). ~keep
+fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u32) -> usize {
+    rows.iter()
+        .filter(|row_words| {
+            row_words.iter().any(|word| {
+                word.left + tolerance < low
+                    && word.right() > high + tolerance
+                    && word.text.chars().any(char::is_alphanumeric)
+                    && !text_is_value(&word.text)
+                    && row_words.len() > 1
+            })
+        })
+        .count()
 }
 
 /// Occurrence counts over the candidates in the column-edge scan window. A key leaves the map
@@ -1023,6 +1110,7 @@ fn merge_row_into_cell_tokens<'a>(
     row_words: &[&'a HocrWord],
     merge_gap: f64,
     column_edges: &HashSet<*const HocrWord>,
+    narrative_ledger: bool,
 ) -> Vec<(HocrWord, Vec<&'a HocrWord>)> {
     let mut groups: Vec<(HocrWord, Vec<&HocrWord>)> = Vec::new();
     let mut current: Option<(HocrWord, Vec<&HocrWord>)> = None;
@@ -1033,7 +1121,13 @@ fn merge_row_into_cell_tokens<'a>(
         current = Some(match current.take() {
             None => (word.clone(), vec![word]),
             Some((mut token, mut members)) => {
-                let gap = word.left as f64 - (token.left + token.width) as f64;
+                let previous = members.last().copied().unwrap_or(&token);
+                let space_share = if narrative_ledger {
+                    inter_word_space_share(previous)
+                } else {
+                    0.0
+                };
+                let gap = word.left as f64 - (token.left + token.width) as f64 - space_share;
                 let (allowed_gap, is_connector) = allowed_merge_gap(word, next_word, merge_gap, previous_was_connector);
                 if gap <= allowed_gap && !column_edges.contains(&std::ptr::from_ref(word)) {
                     let unspaced = crate::table_core::word_spacing::hocr_words_join_without_space(&token, word);
@@ -1107,6 +1201,26 @@ pub(crate) fn reconstruct_table_with_columns(
     column_threshold: u32,
     row_threshold_ratio: f64,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
+    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false)
+}
+
+/// [`reconstruct_table_with_columns`] for a borderless ledger whose text column is capitalised:
+/// a capitalised word's box takes half of the space after it, and free text crossing a recurring
+/// left edge vetoes that edge, so a description stays one cell instead of splitting into columns.
+pub(crate) fn reconstruct_table_with_columns_for_ledger(
+    words: &[HocrWord],
+    column_threshold: u32,
+    row_threshold_ratio: f64,
+) -> (Vec<Vec<String>>, Vec<u32>) {
+    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, true)
+}
+
+fn reconstruct_table_with_columns_mode(
+    words: &[HocrWord],
+    column_threshold: u32,
+    row_threshold_ratio: f64,
+    narrative_ledger: bool,
+) -> (Vec<Vec<String>>, Vec<u32>) {
     if words.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -1114,7 +1228,7 @@ pub(crate) fn reconstruct_table_with_columns(
     let median_height = median_word_height(words);
     let (row_positions, stacked_header) =
         collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
-    let groups = group_words_into_cell_tokens(words, &row_positions);
+    let groups = group_words_into_cell_tokens(words, &row_positions, narrative_ledger);
     let cell_tokens: Vec<HocrWord> = groups.iter().map(|(token, _)| token.clone()).collect();
     let columns = detect_columns(&cell_tokens, &row_positions, column_threshold);
 
@@ -3434,7 +3548,7 @@ mod tests {
     fn row_token_merge_joins_adjacent_cjk_words_without_a_space() {
         let words = [word("基准", 100, 100, 60, 30), word("值", 165, 100, 30, 30)];
         let row = words.iter().collect::<Vec<_>>();
-        let tokens = merge_row_into_cell_tokens(&row, 20.0, &HashSet::new());
+        let tokens = merge_row_into_cell_tokens(&row, 20.0, &HashSet::new(), false);
         assert_eq!(
             tokens.iter().map(|(token, _)| token.text.as_str()).collect::<Vec<_>>(),
             ["基准值"]
@@ -4860,6 +4974,117 @@ mod tests {
         let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
 
         assert!(repeated_column_edge_words(&rows, 32).is_empty());
+    }
+
+    /// A description column whose second words start at one left in ten rows, with varied words on
+    /// both sides, while the descriptions of twelve other rows run across that left. In a ledger
+    /// the edge is inside free text, so nothing is blocked; the amount column at 600 still is.
+    /// Leaving the crossing rule off keeps the false edge, as non-ledger tables do.
+    #[test]
+    fn edge_inside_a_free_text_column_is_not_a_column_edge() {
+        let mut row_words: Vec<Vec<HocrWord>> = (0..10u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                vec![
+                    word(&format!("LEAD{i}"), 100, top, 90, 32),
+                    word(&format!("NAME{i}"), 200, top, 120, 32),
+                    word(&format!("{},000.00", 10 + i), 600, top, 80, 32),
+                ]
+            })
+            .collect();
+        row_words.extend((10..22u32).map(|i| {
+            let top = 100 + i * 60;
+            vec![
+                word(&format!("TRANSFER{i}"), 100, top, 160, 32),
+                word(&format!("{},000.00", 10 + i), 600, top, 80, 32),
+            ]
+        }));
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        let blocked = repeated_column_edge_words_with_crossing(&rows, 32, true);
+
+        let amounts: HashSet<*const HocrWord> = row_words
+            .iter()
+            .map(|row| std::ptr::from_ref(row.last().expect("an amount")))
+            .collect();
+        assert_eq!(blocked, amounts);
+        let names: HashSet<*const HocrWord> = row_words[..10].iter().map(|row| std::ptr::from_ref(&row[1])).collect();
+        assert!(
+            !names.is_disjoint(&repeated_column_edge_words(&rows, 32)),
+            "the non-ledger scan still blocks the repeated text edge"
+        );
+    }
+
+    /// The last cell of an `ID | Description` row runs across an edge as text does, though nothing
+    /// follows it: twelve one-word descriptions cross the edge where ten two-word ones start their
+    /// second word, so that edge splits no column.
+    #[test]
+    fn trailing_description_cells_still_cross_an_edge() {
+        let mut row_words: Vec<Vec<HocrWord>> = (0..10u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                vec![
+                    word(&format!("ID{i:03}"), 0, top, 60, 32),
+                    word(&format!("first{i}"), 100, top, 90, 32),
+                    word(&format!("second{i}"), 200, top, 120, 32),
+                ]
+            })
+            .collect();
+        row_words.extend((10..22u32).map(|i| {
+            let top = 100 + i * 60;
+            vec![
+                word(&format!("ID{i:03}"), 0, top, 60, 32),
+                word(&format!("description{i}"), 100, top, 160, 32),
+            ]
+        }));
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        assert_eq!(rows_crossing_edge(&rows, 200, 200, 6), 12);
+    }
+
+    /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
+    /// `•` markers' boxes reach past that edge in six rows, but a glyph is not text running across
+    /// a column, so the label edge stays blocked even in a ledger.
+    #[test]
+    fn marker_glyphs_reaching_past_an_edge_do_not_cross_it() {
+        let row_words: Vec<Vec<HocrWord>> = (0..10u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                let marker = if i < 6 {
+                    word("•", 400, top, 60, 32)
+                } else {
+                    word(&format!("m{i}"), 400, top, 12, 32)
+                };
+                vec![marker, word(&format!("{i}, label{i}"), 440, top, 120, 32)]
+            })
+            .collect();
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        assert_eq!(rows_crossing_edge(&rows, 440, 440, 6), 0);
+        let blocked = repeated_column_edge_words_with_crossing(&rows, 32, true);
+        let labels: HashSet<*const HocrWord> = row_words.iter().map(|row| std::ptr::from_ref(&row[1])).collect();
+        assert_eq!(blocked, labels);
+    }
+
+    /// A capitalised word takes half the space after it only in ledger mode: the gap that splits
+    /// `INWARD | TRANSFER` at a 20px merge gap closes below it, while a mixed-case word keeps the
+    /// full gap and non-ledger table reconstruction never widens the box.
+    #[test]
+    fn capitalised_word_space_share_applies_only_to_a_ledger() {
+        let words = [word("INWARD", 100, 100, 60, 8), word("TRANSFER", 184, 100, 80, 8)];
+        let row: Vec<&HocrWord> = words.iter().collect();
+        let default_tokens = merge_row_into_cell_tokens(&row, 20.0, &HashSet::new(), false);
+        assert_eq!(default_tokens.len(), 2);
+        let ledger_tokens = merge_row_into_cell_tokens(&row, 20.0, &HashSet::new(), true);
+        assert_eq!(ledger_tokens.len(), 1);
+        assert_eq!(ledger_tokens[0].0.text, "INWARD TRANSFER");
+
+        let mixed = [word("Inward", 100, 100, 60, 8), word("transfer", 184, 100, 80, 8)];
+        let mixed_row: Vec<&HocrWord> = mixed.iter().collect();
+        assert_eq!(
+            merge_row_into_cell_tokens(&mixed_row, 20.0, &HashSet::new(), true).len(),
+            2
+        );
     }
 
     /// Runs the column-edge scan over `row_words` with a tolerance spanning every edge, returning
