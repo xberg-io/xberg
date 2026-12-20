@@ -24098,6 +24098,7 @@ float xberg_point2_d_x(XBERGAlefHandle handle);
 float xberg_point2_d_y(XBERGAlefHandle handle);
 #endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Create a `PolygonAnnotationInput` from a JSON string. Returns null on failure.
  * # Safety
@@ -24105,7 +24106,9 @@ float xberg_point2_d_y(XBERGAlefHandle handle);
  * Returned handle must be freed with `xberg_polygon_annotation_input_free`.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_from_json(const char *json);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Serialize a `PolygonAnnotationInput` to a JSON string. Returns null on failure.
  * # Safety
@@ -24113,14 +24116,18 @@ XBERGAlefHandle xberg_polygon_annotation_input_from_json(const char *json);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_polygon_annotation_input_to_json(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Free a `PolygonAnnotationInput` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
 void xberg_polygon_annotation_input_free(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `vertices` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24129,7 +24136,9 @@ void xberg_polygon_annotation_input_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_vertices(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `rect` field from a `PolygonAnnotationInput`.
  * A non-null returned handle is owned by the caller.
@@ -24138,7 +24147,9 @@ char *xberg_polygon_annotation_input_vertices(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_rect(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `contents` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24147,7 +24158,9 @@ XBERGAlefHandle xberg_polygon_annotation_input_rect(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_contents(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `subject` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24156,7 +24169,9 @@ char *xberg_polygon_annotation_input_contents(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_subject(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `measure` field from a `PolygonAnnotationInput`.
  * A non-null returned handle is owned by the caller.
@@ -24165,7 +24180,9 @@ char *xberg_polygon_annotation_input_subject(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_measure(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `color` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24174,7 +24191,9 @@ XBERGAlefHandle xberg_polygon_annotation_input_measure(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_color(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Create a `PolygonAnnotationPlacement` from a JSON string. Returns null on failure.
  * # Safety
@@ -24182,7 +24201,9 @@ char *xberg_polygon_annotation_input_color(XBERGAlefHandle handle);
  * Returned handle must be freed with `xberg_polygon_annotation_placement_free`.
  */
 XBERGAlefHandle xberg_polygon_annotation_placement_from_json(const char *json);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Serialize a `PolygonAnnotationPlacement` to a JSON string. Returns null on failure.
  * # Safety
@@ -24190,21 +24211,27 @@ XBERGAlefHandle xberg_polygon_annotation_placement_from_json(const char *json);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_polygon_annotation_placement_to_json(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Free a `PolygonAnnotationPlacement` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
 void xberg_polygon_annotation_placement_free(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `page_index` field from a `PolygonAnnotationPlacement`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
 uintptr_t xberg_polygon_annotation_placement_page_index(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `annotation` field from a `PolygonAnnotationPlacement`.
  * A non-null returned handle is owned by the caller.
@@ -24213,6 +24240,7 @@ uintptr_t xberg_polygon_annotation_placement_page_index(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_polygon_annotation_placement_annotation(XBERGAlefHandle handle);
+#endif
 
 /**
  * Create a `PostProcessorConfig` from a JSON string. Returns null on failure.

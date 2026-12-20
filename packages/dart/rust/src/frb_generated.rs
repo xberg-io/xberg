@@ -9184,6 +9184,7 @@ fn wire__crate__create_point2_d_from_json_impl(
         },
     )
 }
+#[cfg(feature = "pdf")]
 fn wire__crate__create_polygon_annotation_input_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -9212,6 +9213,7 @@ fn wire__crate__create_polygon_annotation_input_from_json_impl(
         },
     )
 }
+#[cfg(feature = "pdf")]
 fn wire__crate__create_polygon_annotation_placement_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -29483,7 +29485,9 @@ fn pde_ffi_dispatcher_primary_impl(
         310 => wire__crate__create_plan_region_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
         311 => wire__crate__create_point2_d_from_json_impl(port, ptr, rust_vec_len, data_len),
+        #[cfg(feature = "pdf")]
         312 => wire__crate__create_polygon_annotation_input_from_json_impl(port, ptr, rust_vec_len, data_len),
+        #[cfg(feature = "pdf")]
         313 => wire__crate__create_polygon_annotation_placement_from_json_impl(port, ptr, rust_vec_len, data_len),
         314 => wire__crate__create_post_processor_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         315 => wire__crate__create_post_processor_dart_impl_impl(port, ptr, rust_vec_len, data_len),
