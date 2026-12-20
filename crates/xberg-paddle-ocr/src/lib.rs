@@ -47,7 +47,7 @@ pub mod scale_param;
 pub use inference::Backend as InferenceBackend;
 #[cfg(feature = "ort")]
 pub use inference::ort_backend::{
-    adopt_environment as adopt_ort_environment, adopt_environment_with_shared_thread_pool,
+    adopt_environment as adopt_ort_environment, adopt_environment_with_shared_thread_pool, shared_thread_pool_active,
 };
 pub use ocr_error::OcrError;
 pub use ocr_lite::PaddleOcrEngine;
