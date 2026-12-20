@@ -68,9 +68,6 @@ jobs:
     name: Build the CLI
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # The report job names the build when it failed. ~keep
-    outputs:
-      build: ${{ steps.build.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,7 +88,6 @@ jobs:
           dest-dir: ort-libs
 
       - name: Build the release CLI
-        id: build
         run: cargo build --locked --release -p xberg-cli
 
       # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
@@ -252,14 +248,15 @@ jobs:
 
   # The only job that writes to GitHub. It runs after a red `check` too, because a lost word is what it reports, and
   # never on a push or a pull request. A manual run without `rebaseline` is a complete run, so it reports like the
-  # nightly run; a rebaseline run compares nothing and reports nothing. Two reports queue, so a later run reads the
-  # issues that the earlier run wrote. ~keep
+  # nightly run; a rebaseline run compares nothing and reports nothing. A `test` job or a `build-cli` job that failed
+  # leaves the check unrun, and the report names that job. Two reports queue, so a later run reads the issues that the
+  # earlier run wrote. ~keep
   report:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
       (needs.check.result == 'success' || needs.check.result == 'failure' || needs.test.result == 'failure' ||
-      needs.build-cli.outputs.build == 'failure') }}
+      needs.build-cli.result == 'failure') }}
     needs: [test, build-cli, check]
     name: File the word regressions
     runs-on: ubuntu-latest
@@ -289,7 +286,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REBASELINE: ${{ inputs.rebaseline }}
-          BUILD_OUTCOME: ${{ needs.build-cli.outputs.build }}
+          BUILD_OUTCOME: ${{ needs.build-cli.result }}
           READ_OUTCOME: ${{ needs.check.result }}
           TEST_OUTCOME: ${{ needs.test.result }}
         run: |

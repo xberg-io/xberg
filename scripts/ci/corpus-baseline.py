@@ -1707,7 +1707,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--pause", type=float, default=1.0, help="seconds between two writes")
     r.add_argument("--expect", type=int, default=1, help="the shards that the run holds; fewer is a failed run")
     outcomes = "success, failure, skipped or cancelled"
-    r.add_argument("--build-outcome", default="", help=f"how the step that builds the CLI ended: {outcomes}")
+    r.add_argument("--build-outcome", default="", help=f"how the job or step that builds the CLI ended: {outcomes}")
     r.add_argument("--read-outcome", default="", help=f"how the step that reads the documents ended: {outcomes}")
     r.add_argument("--test-outcome", default="", help=f"how the job that tests the word check ended: {outcomes}")
     r.add_argument("parts", nargs="*", type=Path, help="the folders that hold findings.json")

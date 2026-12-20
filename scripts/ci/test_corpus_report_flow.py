@@ -2179,6 +2179,62 @@ class StepOutcomeTests(Base):
         assert "shards wrote findings" not in body, body
         assert "documents were not read" not in body, body
 
+    def body_for(self, *flags: str, shards: int = 2, found: tuple[dict, ...] = ()) -> str:
+        self.ok(*found, extra=("--expect", str(shards), *flags))
+        return self.run_issue_body()
+
+    def test_should_count_the_shards_when_the_read_failed_and_no_shard_wrote_findings(self) -> None:
+        body = self.body_for("--build-outcome", "success", "--read-outcome", "failure")
+        assert "only 0 of 2 shards wrote findings" in body, body
+        assert "documents were not read" not in body, body
+        assert "did not build" not in body, body
+
+    def test_should_count_the_shards_when_the_read_passed_and_no_shard_wrote_findings(self) -> None:
+        body = self.body_for("--build-outcome", "success", "--read-outcome", "success")
+        assert "only 0 of 2 shards wrote findings" in body, body
+        assert "documents were not read" not in body, body
+
+    def test_should_say_the_read_did_not_start_when_the_read_was_cancelled(self) -> None:
+        body = self.body_for("--build-outcome", "success", "--read-outcome", "cancelled")
+        assert f"the documents were not read, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+
+    def test_should_count_the_shards_when_a_shard_wrote_findings_and_the_read_was_skipped(self) -> None:
+        body = self.body_for("--read-outcome", "skipped", found=(part([], ok=["a"]),))
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "documents were not read" not in body, body
+
+    def test_should_count_the_shards_when_a_shard_wrote_findings_and_the_read_was_cancelled(self) -> None:
+        body = self.body_for("--read-outcome", "cancelled", found=(part([], ok=["a"]),))
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "documents were not read" not in body, body
+
+    def test_should_count_the_shards_when_the_build_was_skipped_and_the_read_failed(self) -> None:
+        body = self.body_for("--build-outcome", "skipped", "--read-outcome", "failure")
+        assert "only 0 of 2 shards wrote findings" in body, body
+        assert "did not build" not in body, body
+
+    def test_should_count_the_shards_when_the_build_was_cancelled_and_the_read_failed(self) -> None:
+        body = self.body_for("--build-outcome", "cancelled", "--read-outcome", "failure")
+        assert "only 0 of 2 shards wrote findings" in body, body
+        assert "did not build" not in body, body
+
+    def test_should_count_the_shards_when_no_outcome_is_given(self) -> None:
+        body = self.body_for()
+        assert "only 0 of 2 shards wrote findings" in body, body
+        assert "did not build" not in body, body
+        assert "documents were not read" not in body, body
+
+    def test_should_say_the_tests_failed_and_not_the_build_when_both_failed(self) -> None:
+        body = self.body_for("--build-outcome", "failure", "--read-outcome", "skipped", "--test-outcome", "failure")
+        assert f"the tests of the word check failed, see {RUN_URL}" in body, body
+        assert "did not build" not in body, body
+
+    def test_should_say_the_build_failed_when_the_test_job_was_cancelled(self) -> None:
+        body = self.body_for("--build-outcome", "failure", "--read-outcome", "skipped", "--test-outcome", "cancelled")
+        assert f"the CLI did not build, see {RUN_URL}" in body, body
+        assert "tests of the word check" not in body, body
+
     def test_should_file_a_lost_word_when_the_build_passed_and_the_read_failed(self) -> None:
         self.ok(part(docs(3)), extra=("--build-outcome", "success", "--read-outcome", "failure"))
         assert self.by_title(RUN_TITLE) == []
