@@ -193,6 +193,26 @@ fn expected(rows: &[usize]) -> Vec<&'static str> {
         .collect()
 }
 
+/// The read holds every word of the native result once and every word of the picture: the picture's words,
+/// plus the native words the picture does not show.
+fn assert_native_words_kept_once_with_the_picture(doc: &ExtractedDocument, native: &[&str]) {
+    let mut actual = words(doc);
+    let mut source: Vec<&str> = expected(COMPLETE);
+    let mut picture = source.clone();
+    for word in native {
+        if let Some(at) = picture.iter().position(|seen| seen == word) {
+            picture.swap_remove(at);
+        } else {
+            source.push(*word);
+        }
+    }
+    actual.sort_unstable();
+    source.sort_unstable();
+    assert_eq!(actual, source);
+    assert_eq!(doc.extraction_method, Some(ExtractionMethod::Mixed));
+    assert!(doc.metadata.ocr_used);
+}
+
 fn assert_exact_word_inventory(doc: &ExtractedDocument) {
     let mut actual = doc.content.split_whitespace().collect::<Vec<_>>();
     let mut source = expected(COMPLETE);
@@ -287,9 +307,7 @@ async fn automatic_ocr_keeps_hidden_words_that_the_raster_does_not_contain() {
     .await;
     let automatic = extract(&pdf, &default_tesseract()).await;
     assert!(words(&native).contains(&"X512"));
-    assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
-    assert!(!automatic.metadata.ocr_used);
-    assert_eq!(words(&automatic), words(&native));
+    assert_native_words_kept_once_with_the_picture(&automatic, &words(&native));
 }
 
 #[tokio::test]
@@ -310,7 +328,7 @@ async fn explicit_page_ocr_opt_out_keeps_the_partial_native_layer() {
 }
 
 #[tokio::test]
-async fn unknown_hidden_font_keeps_the_existing_native_result() {
+async fn unknown_hidden_font_keeps_every_native_word_and_adds_the_picture_words() {
     let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
     add_text(&mut operators, PARTIAL, 1.0, 0.0, 3, None);
     assert_eq!(operators.matches("/F1 ").count(), 1);
@@ -325,10 +343,7 @@ async fn unknown_hidden_font_keeps_the_existing_native_result() {
     .await;
     assert_eq!(words(&native), expected(PARTIAL));
     let automatic = extract(&pdf, &default_tesseract()).await;
-    assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
-    assert!(!automatic.metadata.ocr_used);
-    assert_eq!(automatic.content, native.content);
-    assert_eq!(words(&automatic), words(&native));
+    assert_native_words_kept_once_with_the_picture(&automatic, &words(&native));
 }
 
 #[tokio::test]
@@ -610,8 +625,23 @@ async fn an_invisible_layer_that_mostly_matches_the_picture_keeps_its_unmatched_
     add_text(&mut operators, PARTIAL, 1.0, 0.0, 3, Some("Sealed voucher X512"));
     let pdf = page_pdf(operators, Some(raster));
     let automatic = extract(&pdf, &default_tesseract()).await;
-    assert!(!automatic.metadata.ocr_used);
-    assert!(words(&automatic).contains(&"X512"));
+    let mut native = expected(PARTIAL);
+    native.extend(["Sealed", "voucher", "X512"]);
+    assert_native_words_kept_once_with_the_picture(&automatic, &native);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_probe_judges_a_thin_hidden_layer_once() {
+    let raster = make_raster();
+    let (document, decisions) = probe_capture::capture(
+        extract(&junk_layer_scan(&raster, PARTIAL, 3), &default_tesseract()),
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    assert_eq!((decisions[0].0.as_str(), decisions[0].2.as_str()), ("1", "true"));
+    assert_eq!(words(&document), expected(COMPLETE));
 }
 
 // Averaging 4x4 blocks leaves the lines readable at mean confidence 0.30, below the 0.75 gate.
@@ -783,4 +813,25 @@ async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ran
         document.content.get(boundary.byte_start..boundary.byte_end),
         Some(page.content.as_str())
     );
+}
+
+/// A short label laid over a picture sits where the picture has no words, so it is not a transcript of the
+/// picture and the read does not replace it.
+#[tokio::test]
+async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_picture() {
+    let raster = make_raster();
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
+    add_text(&mut operators, PARTIAL, 1.0, 8.0, 3, None);
+    for &index in PARTIAL {
+        let text = LINES[index].1;
+        operators = operators.replace(&format!("({text})"), &format!("({})", rot(text)));
+    }
+    let pdf = page_pdf(operators, Some(raster));
+
+    let automatic = extract(&pdf, &default_tesseract()).await;
+
+    let kept = words(&automatic);
+    for word in junk_words(PARTIAL) {
+        assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
+    }
 }
