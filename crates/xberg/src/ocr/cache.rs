@@ -4,7 +4,7 @@ use crate::cache::version::cache_version_tag;
 use crate::core::config::OutputFormat;
 use crate::core::extractor::cacheability;
 use crate::telemetry::conventions;
-use crate::types::internal::InternalDocument;
+use crate::types::internal::{InternalDocument, OcrWordLine};
 use crate::types::{OcrExtractionResult, formats::RawOcrSourceFrame};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -33,6 +33,9 @@ struct CachedOcrResult {
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
     ocr_text_claimed_by_tables: bool,
+    /// The document field of the same name, which its own `Serialize` impl skips.
+    #[serde(default)]
+    ocr_word_lines: Vec<OcrWordLine>,
 }
 
 /// Borrowing counterpart of [`CachedOcrResult`] used on the write path.
@@ -48,6 +51,7 @@ struct CachedOcrResultRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
     ocr_text_claimed_by_tables: bool,
+    ocr_word_lines: &'a [OcrWordLine],
 }
 
 impl CachedOcrResult {
@@ -58,6 +62,7 @@ impl CachedOcrResult {
         result.raw_ocr_source_frame = self.raw_ocr_source_frame;
         if let Some(document) = result.internal_document.as_mut() {
             document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
+            document.ocr_word_lines = self.ocr_word_lines;
         }
         result
     }
@@ -176,6 +181,10 @@ impl OcrCache {
                 .internal_document
                 .as_ref()
                 .is_some_and(|document| document.ocr_text_claimed_by_tables),
+            ocr_word_lines: result
+                .internal_document
+                .as_ref()
+                .map_or(&[], |document| document.ocr_word_lines.as_slice()),
         };
         rmp_serde::to_vec_named(&envelope).map_err(|e| {
             tracing::warn!(
@@ -880,6 +889,38 @@ mod tests {
                 .internal_document
                 .is_some_and(|document| document.ocr_text_claimed_by_tables),
             "a cache hit must not let the PDF route refill a page its tables emptied"
+        );
+    }
+
+    #[test]
+    fn cached_result_should_preserve_the_word_boxes_of_each_hocr_line() {
+        use crate::types::internal::{OcrWordBox, OcrWordLine};
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let lines = vec![OcrWordLine {
+            page: Some(1),
+            words: vec![OcrWordBox {
+                text: "Header".into(),
+                bounds: [0.1, 0.05, 0.3, 0.08],
+            }],
+        }];
+        let mut original = result_with_internal_document();
+        if let Some(document) = original.internal_document.as_mut() {
+            document.ocr_word_lines = lines.clone();
+        }
+        cache
+            .set_cached_result("img", "tesseract", "eng", None, &original)
+            .unwrap();
+
+        let cached = cache
+            .get_cached_result("img", "tesseract", "eng", None)
+            .unwrap()
+            .expect("the entry must be a hit");
+
+        assert_eq!(
+            cached.internal_document.map(|document| document.ocr_word_lines),
+            Some(lines),
+            "a cache hit must let the PDF route find the OCR rows that read the text layer again"
         );
     }
 

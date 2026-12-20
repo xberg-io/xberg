@@ -656,7 +656,7 @@ impl InternalDocument {
 /// right, bottom]` with the top edge at zero. A word with no box in the hOCR holds zeros. `pub` for the same
 /// reason as `OcrPageCoordinateFrame`: a field of `InternalDocument` cannot be `pub(crate)`. ~keep
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrWordBox {
     pub text: Box<str>,
     pub bounds: [f32; 4],
@@ -664,7 +664,7 @@ pub struct OcrWordBox {
 
 /// The words of one line of an hOCR read, and the page of the line. ~keep
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrWordLine {
     pub page: Option<u32>,
     pub words: Vec<OcrWordBox>,
