@@ -13,7 +13,8 @@ Row kinds:
   pinned     a page of the #4153 and #1806 tests: exact block list, equal to the base.
   real-keep  a real public page whose sentence runs on across the column break: joined at base, joined at head.
   real-gain  a real public page whose two sides are different items (index, table, side note): joined at base,
-             and a change to two blocks is the expected gain. Not required for the issue.
+             and a change to two blocks is the expected gain. Not required for the issue. The read-back rows
+             of this kind (arxiv p4, the slide list) are apart at base and must stay apart.
 Plain output is another assembly path (issue says Markdown); its cells must equal the recorded base cells.
 
 Usage: python3 -I scripts/pdf_column_join_acceptance_4499.py --bin <xberg> --out <dir>
@@ -735,6 +736,61 @@ REAL = [
         "subsub2 code and",
         False,
         "pdftotext -layout: two side-by-side cells of a diagram, 'subsub1 code and' | 'subsub2 code and'",
+    ),
+    # Read-back rows: a lowercase line of the left column read after a line of the right column. The break
+    # that keeps the two apart must fire where the right column runs on under its line (the weld), and nowhere
+    # else (a one-column page, a caption beside one column).
+    (
+        "real-arxiv-p4-weld",
+        "real-gain",
+        "pdf/regression_pages/arxiv-2403.01333v1-p4.pdf",
+        None,
+        "specifiedcontrol",
+        "specifiedcontrol",
+        False,
+        (
+            "pdftotext -layout: 'the user specified-' ends a line of the right column and 'control magnitude' "
+            "opens a line of the left; joined here means the welded word 'specifiedcontrol' is printed"
+        ),
+    ),
+    (
+        "real-readme-p1-one-column",
+        "real-keep",
+        "pdf/338298584.pdf",
+        1,
+        "code is actively being developed",
+        "and thus unstable and poorly documented",
+        True,
+        (
+            "pdftotext -layout: one sentence of a one-column page, '... The code is actively being developed' / "
+            "'and thus unstable and poorly documented.'"
+        ),
+    ),
+    (
+        "real-ciml-p95-caption",
+        "real-keep",
+        "pdf/a_course_in_machine_learning_ciml_v0_9_all.pdf",
+        95,
+        "(for convex functions)",
+        "is the set of all such lines",
+        True,
+        (
+            "pdftotext -layout: one sentence of the main column, 'The subderivative,' / 'denoted d f, is the set "
+            "of all such lines'; a margin caption sits beside its first line"
+        ),
+    ),
+    (
+        "real-slides-p3-list",
+        "real-gain",
+        "pdf/perfect_hash_functions_slides.pdf",
+        3,
+        "sort them in that order:",
+        "polyhymnia",
+        False,
+        (
+            "pdftotext -layout: a list of names in the left column beside the slide text; 'polyhymnia' is a list "
+            "entry, not the next word of 'then sort them in that order:'"
+        ),
     ),
 ]
 for rid, kind, rel, page, a, b, expect, note in REAL:
