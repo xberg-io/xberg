@@ -1171,6 +1171,39 @@ mod tests {
         }
     }
 
+    /// A plain chunk that opens at a heading takes that heading even when the heading line repeats
+    /// text already seen earlier in the document (#4684).
+    #[test]
+    fn plain_chunk_opening_at_a_repeated_heading_line_takes_that_heading() {
+        let heading = "Applied Logistic Regression Second Edition Book And Solutions Manual Set";
+        let plain = format!("Download Ebook {heading}\n\n{heading}\n\nRight here, we have countless book.");
+        let markdown = format!("Download Ebook {heading}\n\n# {heading}\n\nRight here, we have countless book.");
+        let mut result = ExtractedDocument {
+            content: plain,
+            mime_type: std::borrow::Cow::Borrowed("text/markdown"),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 100,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let opening = chunks
+            .iter()
+            .find(|chunk| chunk.content.starts_with(heading))
+            .unwrap_or_else(|| panic!("no chunk opens with the heading: {chunks:#?}"));
+        assert_eq!(opening.metadata.heading_path, [heading], "{chunks:#?}");
+    }
+
     /// Plain output chunked against a longer Markdown rendering: each chunk takes the heading of its
     /// own page, although the rendering's offsets run ahead of the plain ones (#4452).
     #[test]
