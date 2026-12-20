@@ -284,6 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** embedded files of a user-password PDF are extracted when `pdf_options.passwords` holds its password. The attachment scan loads the document through lopdf with the configured passwords tried in order after the empty password, instead of reading the encrypted attachment streams as empty (#4551).
 - **pdf:** the decomposed-ligature repair joins `of icina` and `of icial` in Spanish, Italian, Polish and other non-English text again, deciding English from the language's stopwords instead of a ten-word list, and no longer reads the document's lower-cased word witnesses, so an English document that names `Los Angeles` keeps `of inbound` (#4568).
 - **pdf:** a stream whose `/Filter` array holds a reference that resolves to an integer, a dictionary or a stream is read as having no such filter instead of failing to decode and losing the page content (#4570).
 - **pdf:** with `table_model = "slanet_auto"`, a missing table classifier or SLANeXT wireless model now gives one `pdf_tables` processing warning naming it and keeps the result out of the extraction cache, as for a table model that fails to load; table recognition still falls back to the wired model (#4468).
