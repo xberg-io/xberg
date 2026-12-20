@@ -160,6 +160,40 @@ pub(crate) fn bounded_unknown_raster_dpi(
     target_dpi: i32,
     available_workspace: u64,
 ) -> Result<f64> {
+    check_glyph_workspace(width, height, target_dpi, available_workspace)?;
+    Ok(unknown_raster_dpi(rgb_data, width, height, target_dpi))
+}
+
+/// The two resolutions a placed picture can be read at, `(base, small)`: the one
+/// [`bounded_unknown_raster_dpi`] gives (from the median letter), and the one that the smallest
+/// text of the picture implies. A picture with one text size gives the same value twice.
+#[cfg(feature = "ocr")]
+pub(crate) fn bounded_picture_stamps_dpi(
+    rgb_data: &[u8],
+    width: usize,
+    height: usize,
+    target_dpi: i32,
+    available_workspace: u64,
+) -> Result<(f64, f64)> {
+    check_glyph_workspace(width, height, target_dpi, available_workspace)?;
+    let max_scale = f64::from(target_dpi) / PDF_POINTS_PER_INCH;
+    if max_scale <= 1.0 {
+        return Ok((PDF_POINTS_PER_INCH, PDF_POINTS_PER_INCH));
+    }
+    Ok(super::text_height::text_heights(rgb_data, width, height).map_or(
+        (PDF_POINTS_PER_INCH, PDF_POINTS_PER_INCH),
+        |(base, small)| {
+            (
+                dpi_for_glyph_height(base, target_dpi, max_scale),
+                dpi_for_glyph_height(small, target_dpi, max_scale),
+            )
+        },
+    ))
+}
+
+/// Refuse a raster whose glyph estimate needs more workspace than the caller allows.
+#[cfg(feature = "ocr")]
+fn check_glyph_workspace(width: usize, height: usize, target_dpi: i32, available_workspace: u64) -> Result<()> {
     if f64::from(target_dpi) > PDF_POINTS_PER_INCH {
         let peak = super::text_height::glyph_workspace_bound(width, height)
             .ok_or_else(|| XbergError::validation("OCR image DPI estimation workspace calculation overflowed"))?;
@@ -170,7 +204,12 @@ pub(crate) fn bounded_unknown_raster_dpi(
             ));
         }
     }
-    Ok(unknown_raster_dpi(rgb_data, width, height, target_dpi))
+    Ok(())
+}
+
+/// The resolution at which glyphs of `glyph_height` pixels reach [`TARGET_GLYPH_HEIGHT_PX`] at `target_dpi`.
+fn dpi_for_glyph_height(glyph_height: f64, target_dpi: i32, max_scale: f64) -> f64 {
+    f64::from(target_dpi) / (TARGET_GLYPH_HEIGHT_PX / glyph_height).clamp(1.0, max_scale)
 }
 
 fn unknown_raster_dpi(rgb_data: &[u8], width: usize, height: usize, target_dpi: i32) -> f64 {
@@ -183,8 +222,7 @@ pub(crate) fn inferred_raster_dpi(rgb_data: &[u8], width: usize, height: usize, 
         return None;
     }
     let glyph_height = super::text_height::median_glyph_height(rgb_data, width, height)?;
-    let scale = (TARGET_GLYPH_HEIGHT_PX / glyph_height).clamp(1.0, max_scale);
-    Some(f64::from(target_dpi) / scale)
+    Some(dpi_for_glyph_height(glyph_height, target_dpi, max_scale))
 }
 
 /// The DPI decision both outcomes of `normalize_image_dpi_owned` record in their metadata.
@@ -444,6 +482,21 @@ mod tests {
         let error = bounded_unknown_raster_dpi(&rgb, 400, 200, 300, peak - 1).unwrap_err();
         assert!(error.to_string().contains("DPI estimation workspace"));
         assert_eq!(bounded_unknown_raster_dpi(&rgb, 400, 200, 72, 0).unwrap(), 72.0);
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn picture_stamps_give_the_unknown_raster_resolution_twice_for_one_text_size() {
+        let rgb = raster_of_glyphs(400, 200, 26, 15);
+        let peak = super::super::text_height::glyph_workspace_bound(400, 200).unwrap();
+        let single = unknown_raster_dpi(&rgb, 400, 200, 300);
+        assert_eq!(
+            bounded_picture_stamps_dpi(&rgb, 400, 200, 300, peak).unwrap(),
+            (single, single)
+        );
+        let error = bounded_picture_stamps_dpi(&rgb, 400, 200, 300, peak - 1).unwrap_err();
+        assert!(error.to_string().contains("DPI estimation workspace"));
+        assert_eq!(bounded_picture_stamps_dpi(&rgb, 400, 200, 72, 0).unwrap(), (72.0, 72.0));
     }
 
     fn normalize_unknown(glyph_height: usize, config: &ExtractionConfig) -> NormalizeResult {
