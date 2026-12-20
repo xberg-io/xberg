@@ -75,8 +75,16 @@ pub(crate) fn has_structured_html_djot_prerender(doc: &crate::types::internal::I
 pub(super) fn derive_markdown(
     doc: &crate::types::internal::InternalDocument,
     observer: &mut impl DerivationObserver,
-) -> String {
+    page_of_element: Option<&[Option<u32>]>,
+) -> (String, Option<crate::rendering::PageSegments>) {
     let all_owned = crate::rendering::markdown_tag_exemptions_are_owned(doc);
+    if let Some(page_of_element) = page_of_element {
+        let (rendered, pages) = crate::rendering::render_markdown_paged(doc, page_of_element);
+        observer.formatted_from_source(true, &rendered, all_owned);
+        observer.formatted_written();
+        observer.formatted_tag_ranges(None);
+        return (rendered, pages);
+    }
     let budget = if all_owned {
         None
     } else {
@@ -86,25 +94,29 @@ pub(super) fn derive_markdown(
     observer.formatted_from_source(true, &rendered, all_owned);
     observer.formatted_written();
     observer.formatted_tag_ranges(ranges);
-    rendered
+    (rendered, None)
 }
 
 pub(super) fn derive_djot(
     doc: &mut crate::types::internal::InternalDocument,
     observer: &mut impl DerivationObserver,
     plain_from_ir: bool,
-) -> Option<String> {
-    let (rendered, verified) =
-        if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("djot") {
-            (doc.pre_rendered_content.take()?, false)
-        } else {
-            let rendered = crate::rendering::render_djot(doc);
-            let verified =
-                observer.captures_verified_markup() && plain_from_ir && crate::rendering::has_djot_plain_body(doc);
-            (rendered, verified)
+    page_of_element: Option<&[Option<u32>]>,
+) -> (Option<String>, Option<crate::rendering::PageSegments>) {
+    if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("djot") {
+        let Some(rendered) = doc.pre_rendered_content.take() else {
+            return (None, None);
         };
+        observer.formatted_markup(VerifiedMarkup::Djot, &rendered, false);
+        return (Some(rendered), None);
+    }
+    let (rendered, pages) = match page_of_element {
+        Some(page_of_element) => crate::rendering::render_djot_paged(doc, page_of_element),
+        None => (crate::rendering::render_djot(doc), None),
+    };
+    let verified = observer.captures_verified_markup() && plain_from_ir && crate::rendering::has_djot_plain_body(doc);
     observer.formatted_markup(VerifiedMarkup::Djot, &rendered, verified);
-    Some(rendered)
+    (Some(rendered), pages)
 }
 
 pub(crate) trait ProcessingDocument: Send {

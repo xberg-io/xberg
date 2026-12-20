@@ -40,6 +40,7 @@ fn written_dates_after_a_keyword() {
 #[test]
 fn cjk_dates_after_a_keyword() {
     assert_eq!(dobs("生年月日：1990年1月2日", &[]), one(15, 30, "1990年1月2日"));
+    assert_eq!(dobs("出生年月日：1990年1月2日", &["CN"]), one(18, 33, "1990年1月2日"));
 }
 
 #[test]
@@ -67,6 +68,15 @@ fn impossible_dates_are_not_reported() {
     assert_eq!(dobs("born 32.13.1980", &[]), vec![]);
     assert_eq!(dobs("born 12.03.1850", &[]), vec![]);
     assert_eq!(dobs("born 1980-13-12", &[]), vec![]);
+    // Year-first written dates still enforce the day range.
+    assert_eq!(dobs("született: 1980. március 32.", &["HU"]), vec![]);
+    assert_eq!(
+        dobs("született: 1980. március 31.", &["HU"]),
+        one(12, 30, "1980. március 31.")
+    );
+    // The upper year bound is 2099, not the end of the 2100s.
+    assert_eq!(dobs("born 12.03.2099", &[]), one(5, 15, "12.03.2099"));
+    assert_eq!(dobs("born 12.03.2100", &[]), vec![]);
 }
 
 #[test]
@@ -166,6 +176,12 @@ fn spanish_keywords_follow_the_spanish_speaking_countries() {
     assert_eq!(dobs("fecha de nacimiento: 12/03/1980", &["ES"]).len(), 1);
     assert_eq!(dobs("fecha de nacimiento: 12/03/1980", &["FR"]), vec![]);
     assert_eq!(dobs("datum narození 12.3.1980", &["PL"]), vec![]);
+}
+
+#[test]
+fn maltese_dob_matches_the_always_active_english_keywords() {
+    assert_eq!(dobs("born 12.03.1980", &["MT"]), one(5, 15, "12.03.1980"));
+    assert!(super::supported_countries().any(|code| code == "MT"));
 }
 
 #[test]

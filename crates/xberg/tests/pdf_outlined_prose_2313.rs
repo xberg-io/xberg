@@ -177,8 +177,17 @@ async fn a_single_outlined_caption_leaves_native_text_untouched() {
     assert!(!document.metadata.ocr_used);
 }
 
+/// The page paints the prose and the page number. The text layer holds a heading that the read lacks.
+/// The page keeps every prose line the read found and gains the heading once.
+fn assert_keeps_read_and_heading(document: &xberg::ExtractedDocument) {
+    assert!(PROSE.iter().all(|line| document.content.contains(line)));
+    assert!(document.content.contains("Page 7"));
+    assert_eq!(document.content.matches(HEADER).count(), 1);
+    assert!(document.metadata.ocr_used);
+}
+
 #[tokio::test]
-async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
+async fn an_ocr_read_that_loses_the_native_heading_keeps_the_read_and_gains_the_heading() {
     let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
     let page = pdf.get_pages()[&1];
     let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).expect("one content stream");
@@ -207,13 +216,14 @@ async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
     assert!(!forced.content.contains(HEADER));
     assert!(PROSE.iter().all(|line| forced.content.contains(line)));
 
+    // The page paints the five prose lines (the forced read above holds them), and only the text layer holds
+    // the heading. The read keeps the page and the heading follows it, so neither is lost. ~keep
     let automatic = read_with(&bytes, false, None, keep_white_text()).await;
-    assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
-    assert!(!automatic.metadata.ocr_used);
+    assert_keeps_read_and_heading(&automatic);
 }
 
 #[tokio::test]
-async fn a_hidden_heading_beside_white_margin_text_the_read_drops_keeps_the_native_page() {
+async fn a_hidden_heading_beside_white_margin_text_the_read_drops_gains_the_heading() {
     // The heading is drawn in render mode 3. A white copy of it sits in the same margin over no painted
     // content, so the read drops it. ~keep
     let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
@@ -241,8 +251,7 @@ async fn a_hidden_heading_beside_white_margin_text_the_read_drops_keeps_the_nati
     assert!(!forced.content.contains(HEADER));
 
     let automatic = read_with(&bytes, false, None, pdf_options).await;
-    assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
-    assert!(!automatic.metadata.ocr_used);
+    assert_keeps_read_and_heading(&automatic);
 }
 
 /// The five outlined rows painted `copies` times, cycling through three heights, between the same native stubs.
@@ -447,28 +456,44 @@ async fn vector_inventory_abstains_at_an_inline_image() {
     stays_native(&page).await;
 }
 
-#[tokio::test]
-async fn vector_inventory_abstains_at_a_clip() {
-    let page = outlined_rows_behind("0 0 612 792 re W n");
-    assert_eq!(page_local_paths(&page), 0, "the audit stops at a clip");
+#[test]
+fn the_page_local_path_list_stops_at_a_clip() {
+    for clip in ["W n", "W* n"] {
+        assert_eq!(
+            page_local_paths(&outlined_rows_behind(&format!("0 0 612 792 re {clip}"))),
+            0,
+            "the list stops at `{clip}`"
+        );
+    }
     assert_eq!(
         page_local_paths(&outlined_rows_behind("0 0 612 792 re n")),
         1,
         "the same rectangle ended without a clip leaves the outline readable"
     );
-    stays_native(&page).await;
 }
 
 #[tokio::test]
-async fn vector_inventory_abstains_at_an_even_odd_clip() {
-    let page = outlined_rows_behind("0 0 612 792 re W* n");
-    assert_eq!(page_local_paths(&page), 0, "the audit stops at an even-odd clip");
-    assert_eq!(
-        page_local_paths(&outlined_rows_behind("0 0 612 792 re n")),
-        1,
-        "the same rectangle ended without a clip leaves the outline readable"
-    );
-    stays_native(&page).await;
+async fn auto_ocr_recovers_outlined_rows_inside_a_page_clip() {
+    for clip in ["0 0 612 792 re W n", "0 0 612 792 re W* n"] {
+        let document = read(&outlined_rows_behind(clip), false, None).await;
+        assert_eq!(
+            document.extraction_method,
+            Some(xberg::types::ExtractionMethod::Mixed),
+            "clip `{clip}`"
+        );
+        for line in std::iter::once(HEADER).chain(PROSE).chain(std::iter::once("Page 7")) {
+            assert!(
+                document.content.contains(line),
+                "missing {line:?} in {:?} under `{clip}`",
+                document.content
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_clip_that_hides_the_outlined_rows_keeps_the_page_native() {
+    stays_native(&outlined_rows_behind("0 0 50 50 re W n")).await;
 }
 
 #[test]

@@ -1117,32 +1117,189 @@ fn bounded_filled_paths_are_the_filled_paths_of_the_full_read() {
 }
 
 #[test]
-fn bounded_filled_paths_stop_at_a_page_clip_an_inline_image_or_the_byte_limit() {
+fn bounded_filled_paths_stop_at_an_inline_image_or_the_byte_limit() {
     let doc = page_with_xobject("0 0 1 1 re f", IMAGE_X1);
     assert_eq!(doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(), 1);
     assert_eq!(doc.extract_bounded_page_filled_paths(0, 10).unwrap().len(), 0);
-    for paint in [
-        "0 0 1 1 re f 0 0 2 2 re W n",
-        "0 0 1 1 re f 0 0 2 2 re W* n",
-        "0 0 1 1 re f q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q",
-    ] {
-        let doc = page_with_xobject(paint, IMAGE_X1);
+    let paint = "0 0 1 1 re f q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q";
+    let doc = page_with_xobject(paint, IMAGE_X1);
+    assert_eq!(
+        doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(),
+        0,
+        "`{paint}`"
+    );
+}
+
+/// The lower-left corners of the filled paths that the bounded read keeps.
+fn bounded_fills(paint: &str, forms: &[(&str, String)]) -> Vec<(f32, f32)> {
+    let doc = page_with_forms(paint, forms);
+    filled_bboxes(&doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap())
+}
+
+#[test]
+fn bounded_filled_paths_read_past_a_page_clip_and_drop_the_fills_it_hides() {
+    let cases = [
+        (
+            "a fill the clip holds",
+            "0 0 10 10 re W n 2 2 1 1 re f",
+            vec![(2.0, 2.0)],
+        ),
+        ("a fill outside the clip", "0 0 10 10 re W n 20 20 1 1 re f", vec![]),
+        (
+            "an even-odd clip",
+            "0 0 10 10 re W* n 2 2 1 1 re f 20 20 1 1 re f",
+            vec![(2.0, 2.0)],
+        ),
+        (
+            "a fill that crosses the clip edge",
+            "0 0 10 10 re W n 8 8 5 5 re f",
+            vec![(8.0, 8.0)],
+        ),
+        (
+            "a fill painted before the clip",
+            "20 20 1 1 re f 0 0 10 10 re W n",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "a path that clips and fills",
+            "0 0 10 10 re W f 20 20 1 1 re f",
+            vec![(0.0, 0.0)],
+        ),
+        (
+            "the bounding box of a triangle",
+            "0 0 m 10 0 l 0 10 l h W n 9 9 1 1 re f",
+            vec![(9.0, 9.0)],
+        ),
+    ];
+    for (name, paint, kept) in cases {
+        assert_eq!(bounded_fills(paint, &[]), kept, "{name}: `{paint}`");
+    }
+}
+
+#[test]
+fn the_bounded_read_hides_no_later_fill_behind_a_clip_whose_path_is_malformed() {
+    let cases = [
+        (
+            "a rectangle with missing operands",
+            "0 0 50 re W n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "an even-odd clip with missing operands",
+            "0 0 50 re W* n 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        ("a clip with no path", "W n 20 20 1 1 re f", vec![(20.0, 20.0)]),
+        (
+            "a fill that a clip of an earlier path leaves",
+            "0 0 50 50 re W n 10 10 5 5 re f",
+            vec![(10.0, 10.0)],
+        ),
+    ];
+    for (name, paint, expected) in cases {
+        assert_eq!(bounded_fills(paint, &[]), expected, "{name}: `{paint}`");
+    }
+}
+
+#[test]
+fn the_bounded_read_hides_every_fill_behind_a_zero_area_rectangle_clip() {
+    for clip in ["0 0 100 0 re W n", "0 0 100 0 re W* n", "0 0 0 100 re W n"] {
+        let paint = format!("{clip} 0 0 5 5 re f");
+        assert_eq!(bounded_fills(&paint, &[]), Vec::<(f32, f32)>::new(), "`{paint}`");
+    }
+}
+
+#[test]
+fn a_page_clip_ends_with_the_save_that_holds_it() {
+    let cases = [
+        (
+            "a clip closed by its restore",
+            "q 0 0 10 10 re W n Q 20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "an inner restore returns the outer clip",
+            "0 0 20 20 re W n q 10 10 20 20 re W n Q 5 5 1 1 re f 25 25 1 1 re f",
+            vec![(5.0, 5.0)],
+        ),
+        (
+            "a restore that has no save",
+            "Q 0 0 10 10 re W n 20 20 1 1 re f",
+            vec![],
+        ),
+    ];
+    for (name, paint, kept) in cases {
+        assert_eq!(bounded_fills(paint, &[]), kept, "{name}: `{paint}`");
+    }
+}
+
+#[test]
+fn a_page_clip_inside_a_clip_keeps_only_their_overlap() {
+    let cases = [
+        (
+            "the overlap of two clips",
+            "0 0 20 20 re W n q 10 10 20 20 re W n 5 5 1 1 re f 25 25 1 1 re f 15 15 1 1 re f Q",
+            vec![(15.0, 15.0)],
+        ),
+        (
+            "clips that do not meet hide a fill that spans both",
+            "0 0 5 5 re W n q 10 10 5 5 re W n 0 0 20 20 re f 12 12 1 1 re f 1 1 1 1 re f Q",
+            vec![],
+        ),
+    ];
+    for (name, paint, kept) in cases {
+        assert_eq!(bounded_fills(paint, &[]), kept, "{name}: `{paint}`");
+    }
+}
+
+#[test]
+fn a_page_clip_hides_the_fills_of_a_form_it_paints_over_and_a_form_clip_stays_in_the_form() {
+    let cases = [
+        (
+            "a form under a clip that hides it",
+            "0 0 10 10 re W n /X1 Do",
+            "20 20 1 1 re f",
+            vec![],
+        ),
+        (
+            "a form under a clip that holds it",
+            "0 0 30 30 re W n /X1 Do",
+            "20 20 1 1 re f",
+            vec![(20.0, 20.0)],
+        ),
+        (
+            "a clip inside a form",
+            "/X1 Do 20 20 1 1 re f",
+            "0 0 1 1 re W n",
+            vec![(20.0, 20.0)],
+        ),
+    ];
+    for (name, paint, form, kept) in cases {
         assert_eq!(
-            doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(),
-            0,
-            "`{paint}`"
+            bounded_fills(paint, &[("X1", form_with(form))]),
+            kept,
+            "{name}: `{paint}`"
         );
     }
 }
 
 #[test]
-fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
+fn bounded_page_local_paths_still_stop_at_a_page_clip() {
+    let clipped = page_with_forms("0 0 10 10 re W n", &[]);
+    let plain_page = page_with_forms("0 0 10 10 re n", &[]);
+    assert_eq!(page_local_path_count(&clipped), 0);
+    assert_eq!(page_local_path_count(&plain_page), 1);
+}
+
+#[test]
+fn bounded_read_passes_a_page_with_a_clip_and_no_painting_form() {
     let cases = [
         ("", FORM_X1.to_string(), true),
         ("/X1 Do", FORM_X1.to_string(), false),
         ("/X1 Do", TEXT_FORM_X1.to_string(), true),
         ("/X1 Do", form_with("0 0 1 1 re W n"), true),
-        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string(), false),
+        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string(), true),
+        ("0 0 1 1 re W* n /X1 Do", FORM_X1.to_string(), false),
     ];
     for (paint, form, passes) in cases {
         let doc = page_with_xobject(paint, &form);
@@ -1312,4 +1469,24 @@ fn a_followed_read_refuses_a_form_whose_indirect_resources_do_not_load() {
         !followed(&page_with_logo_form(Some("7 0 R"), "<< /XObject << >> >>", false)),
         "a Resources object that loads and does not bind /Logo"
     );
+}
+
+#[test]
+fn the_full_read_hides_every_fill_behind_a_zero_height_rectangle_clip() {
+    let doc = page_with_forms("0 0 100 0 re W n 0 0 5 5 re f", &[]);
+    let fills = doc.extract_paths(0).unwrap().iter().filter(|p| p.has_fill()).count();
+    assert_eq!(fills, 0, "a clip of no area leaves no fill visible on the full read");
+}
+
+#[test]
+fn the_full_read_cuts_the_box_of_a_clipped_path_to_the_clip() {
+    let doc = page_with_forms("0 0 100 2 re W* n 0 0 100 40 re f", &[]);
+    let boxes: Vec<_> = doc
+        .extract_paths(0)
+        .unwrap()
+        .iter()
+        .filter(|p| p.has_fill())
+        .map(|p| p.bbox.height)
+        .collect();
+    assert_eq!(boxes, vec![2.0]);
 }

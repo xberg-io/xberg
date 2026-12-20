@@ -2295,6 +2295,10 @@ typedef struct XBERGPoint2D XBERGPoint2D;
  */
 typedef struct XBERGPolygonAnnotationInput XBERGPolygonAnnotationInput;
 /**
+ * A Polygon annotation and the zero-based page it is appended to.
+ */
+typedef struct XBERGPolygonAnnotationPlacement XBERGPolygonAnnotationPlacement;
+/**
  * Trait for post-processor plugins.
  *
  * Post-processors transform or enrich extraction results after the initial
@@ -24094,6 +24098,7 @@ float xberg_point2_d_x(XBERGAlefHandle handle);
 float xberg_point2_d_y(XBERGAlefHandle handle);
 #endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Create a `PolygonAnnotationInput` from a JSON string. Returns null on failure.
  * # Safety
@@ -24101,7 +24106,9 @@ float xberg_point2_d_y(XBERGAlefHandle handle);
  * Returned handle must be freed with `xberg_polygon_annotation_input_free`.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_from_json(const char *json);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Serialize a `PolygonAnnotationInput` to a JSON string. Returns null on failure.
  * # Safety
@@ -24109,14 +24116,18 @@ XBERGAlefHandle xberg_polygon_annotation_input_from_json(const char *json);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_polygon_annotation_input_to_json(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Free a `PolygonAnnotationInput` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
 void xberg_polygon_annotation_input_free(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `vertices` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24125,7 +24136,9 @@ void xberg_polygon_annotation_input_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_vertices(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `rect` field from a `PolygonAnnotationInput`.
  * A non-null returned handle is owned by the caller.
@@ -24134,7 +24147,9 @@ char *xberg_polygon_annotation_input_vertices(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_rect(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `contents` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24143,7 +24158,9 @@ XBERGAlefHandle xberg_polygon_annotation_input_rect(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_contents(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `subject` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24152,7 +24169,9 @@ char *xberg_polygon_annotation_input_contents(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_subject(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `measure` field from a `PolygonAnnotationInput`.
  * A non-null returned handle is owned by the caller.
@@ -24161,7 +24180,9 @@ char *xberg_polygon_annotation_input_subject(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_polygon_annotation_input_measure(XBERGAlefHandle handle);
+#endif
 
+#if defined(XBERG_FEATURE_PDF)
 /**
  * Get the `color` field from a `PolygonAnnotationInput`.
  * A non-null returned pointer is owned by the caller.
@@ -24170,6 +24191,56 @@ XBERGAlefHandle xberg_polygon_annotation_input_measure(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_polygon_annotation_input_color(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
+ * Create a `PolygonAnnotationPlacement` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_polygon_annotation_placement_free`.
+ */
+XBERGAlefHandle xberg_polygon_annotation_placement_from_json(const char *json);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
+ * Serialize a `PolygonAnnotationPlacement` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_polygon_annotation_placement_to_json(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
+ * Free a `PolygonAnnotationPlacement` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_polygon_annotation_placement_free(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
+ * Get the `page_index` field from a `PolygonAnnotationPlacement`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uintptr_t xberg_polygon_annotation_placement_page_index(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
+ * Get the `annotation` field from a `PolygonAnnotationPlacement`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_polygon_annotation_input_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_polygon_annotation_placement_annotation(XBERGAlefHandle handle);
+#endif
 
 /**
  * Create a `PostProcessorConfig` from a JSON string. Returns null on failure.
@@ -34532,6 +34603,22 @@ void xberg_cancel_token_free(XBERGAlefHandle token);
 int32_t xberg_append_polygon_annotation(const uint8_t *pdf, uintptr_t pdf_len, uintptr_t page_index,
                                         XBERGAlefHandle annotation, uint8_t **out_ptr,
                                         uintptr_t *out_len, uintptr_t *out_cap);
+
+/**
+ * Append several Polygon annotations in one incremental update and return the complete PDF.
+ *
+ * Each placement names a zero-based page index and the annotation to add to that page. The
+ * source bytes are copied once, each touched page dictionary is rewritten once, and one
+ * xref section plus trailer covers every new object. Annotations for one page keep their
+ * order in `/Annots`. An empty slice returns the source bytes unchanged.
+ * \note Returns the errors of `append_polygon_annotation` when any entry is invalid; nothing
+ * is written unless every entry is valid.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+int32_t xberg_append_polygon_annotations(const uint8_t *pdf, uintptr_t pdf_len,
+                                         const char *annotations, uint8_t **out_ptr,
+                                         uintptr_t *out_len, uintptr_t *out_cap);
 
 /**
  * Classify a document's chunks and return the updated document.

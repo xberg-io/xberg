@@ -938,3 +938,183 @@ fn page_content_json_format_pages_stay_raw() {
         pages[0].content,
     );
 }
+
+/// Markdown pages split the single document rendering: no page repeats another page's
+/// text, and each page keeps the format and trailing newline of the full rendering.
+#[test]
+fn formatted_pages_markdown_splits_rendered_content_per_page() {
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Heading { level: 1 }, "Chapter One", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body one.", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Heading { level: 1 }, "Chapter Two", 0).with_page(2));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body two.", 0).with_page(2));
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    assert_eq!(
+        result.content,
+        "# Chapter One\n\nBody one.\n\n# Chapter Two\n\nBody two.\n"
+    );
+    let pages = result.pages.expect("pages");
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0].content, "# Chapter One\n\nBody one.\n");
+    assert_eq!(pages[1].content, "# Chapter Two\n\nBody two.\n");
+}
+
+/// An ordered list that crosses a page boundary keeps its document-wide numbering in
+/// each page slice instead of restarting at 1 on every page.
+#[test]
+fn formatted_pages_ordered_list_keeps_numbering_across_pages() {
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::ListStart { ordered: true }, "", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: true }, "one", 1).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: true }, "two", 1).with_page(2));
+    doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: true }, "three", 1).with_page(2));
+    doc.push_element(InternalElement::text(ElementKind::ListEnd, "", 0));
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    let pages = result.pages.expect("pages");
+    assert_eq!(pages[0].content, "1. one\n");
+    assert_eq!(pages[1].content, "2. two\n3. three\n");
+}
+
+/// Footnote definitions are rendered once in the document and appear only on the page
+/// that owns the definition; every page still carries the reference marker.
+#[test]
+fn formatted_pages_footnote_definition_is_deduplicated_across_pages() {
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "First", 0).with_page(1));
+    let mut ref_one = InternalElement::text(ElementKind::FootnoteRef, "1", 0).with_page(1);
+    ref_one.anchor = Some("fn1".to_string());
+    doc.push_element(ref_one);
+    let mut def = InternalElement::text(ElementKind::FootnoteDefinition, "Note.", 0).with_page(1);
+    def.anchor = Some("fn1".to_string());
+    def.layer = crate::types::document_structure::ContentLayer::Footnote;
+    doc.push_element(def);
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Second", 0).with_page(2));
+    let mut ref_two = InternalElement::text(ElementKind::FootnoteRef, "1", 0).with_page(2);
+    ref_two.anchor = Some("fn1".to_string());
+    doc.push_element(ref_two);
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    assert_eq!(
+        result.content.matches("[^1]:").count(),
+        1,
+        "one definition: {:?}",
+        result.content
+    );
+    let pages = result.pages.expect("pages");
+    assert!(pages[0].content.contains("First[^1]"), "page 1: {:?}", pages[0].content);
+    assert!(
+        pages[0].content.contains("[^1]:"),
+        "page 1 owns the definition: {:?}",
+        pages[0].content
+    );
+    assert!(
+        pages[1].content.contains("Second[^1]"),
+        "page 2: {:?}",
+        pages[1].content
+    );
+    assert!(
+        !pages[1].content.contains("[^1]:"),
+        "definition is not repeated: {:?}",
+        pages[1].content
+    );
+}
+
+/// HTML and Djot keep their own formats in page slices from the single rendering.
+#[test]
+fn formatted_pages_html_and_djot_split_rendered_content() {
+    for (format, expected_p1_prefix, expected_p2_prefix) in [
+        (crate::core::config::OutputFormat::Html, "<h1>One</h1>", "<h1>Two</h1>"),
+        (crate::core::config::OutputFormat::Djot, "# One", "# Two"),
+    ] {
+        let mut doc = make_doc("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Heading { level: 1 }, "One", 0).with_page(1));
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "First body.", 0).with_page(1));
+        doc.push_element(InternalElement::text(ElementKind::Heading { level: 1 }, "Two", 0).with_page(2));
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Second body.", 0).with_page(2));
+
+        let raw = derive_extraction_result(doc, false, format.clone());
+        let result = crate::core::pipeline::apply_output_format(raw, format);
+        let pages = result.pages.expect("pages");
+        assert_eq!(pages.len(), 2);
+        assert!(
+            pages[0].content.starts_with(expected_p1_prefix),
+            "{:?}",
+            pages[0].content
+        );
+        assert!(
+            pages[1].content.starts_with(expected_p2_prefix),
+            "{:?}",
+            pages[1].content
+        );
+        assert!(!pages[0].content.contains("Second body"), "{:?}", pages[0].content);
+        assert!(!pages[1].content.contains("First body"), "{:?}", pages[1].content);
+    }
+}
+
+/// When a page's last element is shaped so an inline marker could change comrak's
+/// escaping (a paragraph ending in emphasis), the derivation falls back to rendering
+/// pages separately and still produces formatted page content.
+#[test]
+fn formatted_pages_fall_back_when_marker_would_alter_escaping() {
+    let mut doc = make_doc("pdf");
+    let annotation = crate::types::document_structure::TextAnnotation {
+        start: 0,
+        end: 4,
+        kind: crate::types::document_structure::AnnotationKind::Bold,
+    };
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Bold", 0).with_page(1));
+    doc.elements.last_mut().unwrap().annotations.push(annotation);
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Second page.", 0).with_page(2));
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    let pages = result.pages.expect("pages");
+    assert_eq!(pages[0].content, "**Bold**\n");
+    assert_eq!(pages[1].content, "Second page.\n");
+}
+
+/// A code block ending a page keeps its fence and still splits cleanly, and a table on the
+/// next page keeps its rows.
+#[test]
+fn formatted_pages_split_code_and_table_boundaries() {
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Code, "fn main() {}", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(2));
+    doc.tables.push(crate::types::Table {
+        cells: vec![
+            vec!["A".to_string(), "B".to_string()],
+            vec!["1".to_string(), "2".to_string()],
+        ],
+        page_number: 2,
+        ..Default::default()
+    });
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    let pages = result.pages.expect("pages");
+    assert_eq!(pages[0].content, "```\nfn main() {}\n```\n");
+    assert!(pages[1].content.contains("| A | B |"), "{:?}", pages[1].content);
+    assert_eq!(result.content.matches("fn main() {}").count(), 1);
+}
+
+/// A document holding the internal marker delimiters falls back to the unmarked rendering
+/// rather than treating document text as a boundary.
+#[test]
+fn formatted_pages_fall_back_when_document_holds_marker_delimiters() {
+    let marker_text = "text \u{F8E0}M0\u{F8E1} kept";
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, marker_text, 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Second page.", 0).with_page(2));
+
+    let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
+    let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
+    assert!(result.content.contains(marker_text), "{:?}", result.content);
+    let pages = result.pages.expect("pages");
+    assert!(pages[0].content.contains(marker_text), "{:?}", pages[0].content);
+    assert_eq!(pages[1].content, "Second page.\n");
+}

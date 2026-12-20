@@ -974,7 +974,7 @@ mod tests {
             }
         }
         let mut successor = vec![0.0f32; size * size];
-        successor[0 * size + 1] = 10.0;
+        successor[1] = 10.0;
         successor[2 * size + 3] = 10.0;
         assert_eq!(decode_reading_order(&relative, &successor, size), [2, 3, 0, 1]);
     }
@@ -983,11 +983,11 @@ mod tests {
     fn d2ro_breaks_component_ties_with_relative_logits() {
         let size = 3;
         let mut relative = vec![0.0f32; size * size];
-        relative[0 * size + 1] = -10.0;
-        relative[1 * size + 0] = 10.0;
+        relative[1] = -10.0;
+        relative[size] = 10.0;
         let mut successor = vec![0.0f32; size * size];
-        successor[0 * size + 2] = 10.0;
-        successor[1 * size + 2] = 10.0;
+        successor[2] = 10.0;
+        successor[size + 2] = 10.0;
         assert_eq!(decode_reading_order(&relative, &successor, size), [1, 0, 2]);
     }
 

@@ -878,7 +878,7 @@ fn cell_token_rows_with_mode<'a>(
 /// column's header. A word at most 0.8 of the median height, horizontally within one cell-merge
 /// gap of a taller left neighbour and within a line height vertically, belongs to that
 /// neighbour's row. ~keep
-fn adopt_small_row_neighbours<'a>(rows: &mut [Vec<&'a HocrWord>], median_height: u32, merge_gap: f64) {
+fn adopt_small_row_neighbours(rows: &mut [Vec<&HocrWord>], median_height: u32, merge_gap: f64) {
     if median_height == 0 {
         return;
     }
@@ -919,7 +919,7 @@ fn adopt_small_row_neighbours<'a>(rows: &mut [Vec<&'a HocrWord>], median_height:
         }
     }
     for (pointer, from, to) in moves {
-        if let Some(position) = rows[from].iter().position(|word| (*word as *const HocrWord) == pointer) {
+        if let Some(position) = rows[from].iter().position(|word| std::ptr::eq(*word, pointer)) {
             let word = rows[from].remove(position);
             rows[to].push(word);
         }
