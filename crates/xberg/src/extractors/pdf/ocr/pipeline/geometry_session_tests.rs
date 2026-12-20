@@ -76,6 +76,7 @@ fn source_pages(bytes: &[u8]) -> Vec<RunPageParagraphs> {
                 dominant_font_size: 10.,
                 is_bold: false,
                 is_monospace: false,
+                hard_end: false,
             };
             RunPageParagraphs {
                 preserve_ordered_layout: false,

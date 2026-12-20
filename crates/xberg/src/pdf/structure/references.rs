@@ -237,6 +237,7 @@ mod tests {
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
+            hard_end: false,
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {

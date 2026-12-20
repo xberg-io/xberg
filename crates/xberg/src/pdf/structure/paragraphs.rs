@@ -801,6 +801,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         dominant_font_size: font_size,
         is_bold,
         is_monospace: false,
+        hard_end: false,
     };
 
     let lines = vec![line];
@@ -860,6 +861,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold: false,
             is_monospace: false,
+            hard_end: false,
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {
@@ -1426,6 +1428,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            hard_end: false,
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {

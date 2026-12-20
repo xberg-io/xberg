@@ -15,6 +15,8 @@ pub(crate) struct PdfLine {
     #[allow(dead_code)]
     pub is_bold: bool,
     pub is_monospace: bool,
+    /// The line ends its paragraph by its layout: the paragraph line join prints a break after it.
+    pub hard_end: bool,
 }
 
 impl PdfLine {
