@@ -6810,6 +6810,132 @@ async fn should_extract_fully_when_page_count_is_at_max_pages() {
     );
 }
 
+/// Configuration for the `max_pages` reuse tests: capped or uncapped, with optional passwords
+/// and an optional PDF page limit set on the cancellation token.
+#[cfg(feature = "pdf")]
+fn page_limit_reuse_config(
+    max_pages: Option<usize>,
+    passwords: Option<Vec<String>>,
+    limit: Option<usize>,
+) -> ExtractionConfig {
+    use crate::core::config::pdf::PdfConfig;
+
+    let mut token = crate::cancellation::CancellationToken::new();
+    token.pdf_page_limit = limit;
+    ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        cancel_token: Some(token),
+        security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
+            max_pages: Some(max_pages),
+            ..Default::default()
+        }),
+        pdf_options: Some(PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "pdf")]
+fn plain_pdf_output(doc: crate::types::internal::InternalDocument) -> (String, Vec<String>) {
+    let warnings = doc
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.to_string())
+        .collect();
+    let content =
+        crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain)
+            .content;
+    (content, warnings)
+}
+
+/// `max_pages` reuses the document it counted for the main native extraction: one parse, with
+/// the same rendered output and page-limit warning as an uncapped run.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_view() {
+    let extractor = PdfExtractor::new();
+    let content = build_two_page_text_pdf();
+    let (baseline_text, baseline_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(None, None, Some(1)),
+            )
+            .await
+            .expect("the uncapped page-limited extraction succeeds"),
+    );
+    crate::pdf::native::reset_native_document_opens();
+    let (capped_text, capped_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(Some(5), None, Some(1)),
+            )
+            .await
+            .expect("the capped page-limited extraction succeeds"),
+    );
+    assert_eq!(
+        crate::pdf::native::native_document_opens(),
+        1,
+        "max_pages must count and extract from one native parse"
+    );
+    assert_eq!(capped_text, baseline_text);
+    assert_eq!(capped_warnings, baseline_warnings);
+}
+
+/// `max_pages` keeps the configured passwords and their error for the one preopened document.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+async fn max_pages_shares_the_counted_document_without_changing_the_password_view() {
+    use base64::Engine as _;
+
+    let extractor = PdfExtractor::new();
+    let encrypted = base64::engine::general_purpose::STANDARD
+        .decode(ENCRYPTED_THREE_PAGE_PDF_BASE64)
+        .expect("fixture must be valid base64");
+    let password = Some(vec![ENCRYPTED_THREE_PAGE_PDF_PASSWORD.to_string()]);
+    let (encrypted_baseline, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(None, password.clone(), None),
+            )
+            .await
+            .expect("the uncapped encrypted extraction succeeds"),
+    );
+    crate::pdf::native::reset_native_document_opens();
+    let (encrypted_capped, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(Some(3), password, None),
+            )
+            .await
+            .expect("the capped encrypted extraction succeeds"),
+    );
+    assert_eq!(crate::pdf::native::native_document_opens(), 1);
+    assert_eq!(encrypted_capped, encrypted_baseline);
+    let error = extractor
+        .extract_content(
+            &encrypted,
+            "application/pdf",
+            &page_limit_reuse_config(Some(3), None, None),
+        )
+        .await
+        .expect_err("the capped path still requires the password");
+    assert!(
+        error.to_string().contains("encrypted") || error.to_string().contains("password"),
+        "the password error must remain actionable: {error}"
+    );
+}
+
 /// The default `SecurityLimits` (no override) must extract a multi-page document exactly
 /// as before #1451: `max_pages` defaulting to anything other than `None` (unlimited) would
 /// silently start rejecting existing callers' documents.
@@ -10790,6 +10916,7 @@ mod native_text_stop_tests {
             #[cfg(feature = "layout-detection")]
             None,
             #[cfg(feature = "layout-detection")]
+            None,
             None,
         )
         .expect("the native extraction must succeed")

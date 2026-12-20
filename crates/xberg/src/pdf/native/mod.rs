@@ -157,6 +157,21 @@ pub(crate) fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, p
     })
 }
 
+#[cfg(test)]
+static NATIVE_DOCUMENT_OPENS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Reset the test-only count of native document opens that parse PDF bytes.
+#[cfg(test)]
+pub(crate) fn reset_native_document_opens() {
+    NATIVE_DOCUMENT_OPENS.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Number of native documents parsed through [`NativeDocument`] since the last reset.
+#[cfg(test)]
+pub(crate) fn native_document_opens() -> usize {
+    NATIVE_DOCUMENT_OPENS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 impl NativeDocument {
     /// Open a PDF from in-memory bytes with no password. Test-only convenience;
     /// production opens through `open_bytes_with_passwords` so configured
@@ -182,15 +197,43 @@ impl NativeDocument {
     }
 
     pub(crate) fn open_owned_bytes_with_passwords(bytes: bytes::Bytes, passwords: &[String]) -> Result<Self> {
+        Self::open_owned_bytes_with_passwords_counting(bytes, passwords).1
+    }
+
+    /// Open an owned-byte document and also return the native page count observed with the same
+    /// bytes, configured passwords and authentication state the main extraction will use.
+    ///
+    /// The caller can enforce `security_limits.max_pages` from the count and hand the opened
+    /// document to [`Self::open_owned_bytes_with_passwords`]'s consumer without parsing the file
+    /// twice. A failed open/auth still leaves the count `None` so page-limit enforcement keeps
+    /// its lopdf fallback and the stored result reports the original open error.
+    pub(crate) fn open_owned_bytes_with_passwords_counting(
+        bytes: bytes::Bytes,
+        passwords: &[String],
+    ) -> (Option<usize>, Result<Self>) {
         configure_font_cache();
-        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).map_err(|e| XbergError::Parsing {
-            message: format!("xberg_native_pdf: failed to load bytes: {e}"),
-            source: None,
-        })?;
-
-        authenticate_with_passwords(&doc, passwords)?;
-
-        Ok(Self { doc })
+        #[cfg(test)]
+        NATIVE_DOCUMENT_OPENS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let opened = xberg_native_pdf::PdfDocument::from_bytes(bytes);
+        let (native_count, auth) = match &opened {
+            Ok(doc) => {
+                let auth = authenticate_with_passwords(doc, passwords);
+                let count = doc.page_count().ok();
+                (count, Some(auth))
+            }
+            Err(_) => (None, None),
+        };
+        let result = match opened {
+            Ok(doc) => match auth.expect("a successful open records its authentication result") {
+                Ok(()) => Ok(Self { doc }),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(XbergError::Parsing {
+                message: format!("xberg_native_pdf: failed to load bytes: {error}"),
+                source: None,
+            }),
+        };
+        (native_count, result)
     }
 }
 
