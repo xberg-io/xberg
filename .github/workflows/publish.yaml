@@ -4994,7 +4994,7 @@ jobs:
 
       - uses: xberg-io/actions/publish-crates@v1
         with:
-          crates: xberg-tesseract xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf xberg-pdfium-render xberg xberg-cli
+          crates: xberg-tesseract xberg-model2vec xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf xberg-pdfium-render xberg xberg-cli
           version: ${{ needs.prepare.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
@@ -6865,6 +6865,18 @@ jobs:
           [ -s cli-archives/cli-SHA256SUMS ] || { echo "::error::the release lists no sha256 digests for its CLI archives"; exit 1; }
           python3 -I scripts/release/package_cli_npm.py --archives cli-archives --version "$VERSION" --out cli-npm-packages
 
+      # ~keep Stage the packages as npm installs them and drive the launcher over MCP stdio, on the
+      # runner and inside Debian 12 (glibc 2.36, which cannot load the GNU binary) with no network,
+      # so a binary that cannot start never reaches npm.
+      - name: Smoke the staged packages over MCP
+        if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/smoke_npm_mcp.mjs cli-npm-packages cli-proxy/npm
+          docker run --rm --network none -v "$PWD:/work:ro" -w /work node:22-bookworm \
+            node scripts/release/smoke_npm_mcp.mjs cli-npm-packages cli-proxy/npm
+
       # ~keep Platform packages first and the root last: a partial failure never leaves a root whose
       # optionalDependencies are unpublished, and a rerun skips what is already on npm.
       - name: Publish the platform packages
@@ -6955,6 +6967,13 @@ jobs:
           set -euo pipefail
           jq -e --arg v "$VERSION" '.version == $v and ([.packages[].version] | all(. == $v))' server.json >/dev/null \
             || { echo "::error::server.json version does not match release $VERSION; run mise run version:sync"; exit 1; }
+
+      # ~keep The registry validates against npm, and the wrapper alone resolving is not enough: its
+      # platform packages must resolve at the same version or an install has no binary.
+      - name: Wait for the npm wrapper and platform packages
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash scripts/release/wait_npm_packages.sh "$VERSION"
 
       # Registry versions are immutable, so a re-run (or force_republish) must skip rather
       # than fail on a version it already holds. 404 is the only "absent" answer; anything

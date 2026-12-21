@@ -212,7 +212,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox, None)
+        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox)
     }
 
     /// Push a table whose source also declares its column labels.
@@ -228,7 +228,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox, None)
+        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox)
     }
 
     /// [`Self::push_table_from_cells_with_columns`] for a caller that owns the grid: the cells move
@@ -240,7 +240,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_owned_table_with_roles(cells, &[], columns, page, bbox, None)
+        self.push_owned_table_with_roles(cells, &[], columns, page, bbox)
     }
 
     fn push_table_from_cells_with_roles(
@@ -250,9 +250,8 @@ impl InternalDocumentBuilder {
         columns: Option<Vec<String>>,
         page: Option<u32>,
         bbox: Option<BoundingBox>,
-        markdown: Option<String>,
     ) -> u32 {
-        self.push_owned_table_with_roles(cells.to_vec(), cell_styles, columns, page, bbox, markdown)
+        self.push_owned_table_with_roles(cells.to_vec(), cell_styles, columns, page, bbox)
     }
 
     fn push_owned_table_with_roles(
@@ -262,7 +261,6 @@ impl InternalDocumentBuilder {
         columns: Option<Vec<String>>,
         page: Option<u32>,
         bbox: Option<BoundingBox>,
-        markdown: Option<String>,
     ) -> u32 {
         // A cell keeps its equation in the cell, so the equation cannot also be
         // an element without emptying the cell or repeating it beside the table.
@@ -288,10 +286,8 @@ impl InternalDocumentBuilder {
             }
         }
 
-        let markdown = markdown.unwrap_or_else(|| crate::rendering::common::render_table_markdown(&cells));
         let table = Table {
             cells,
-            markdown,
             page_number: page.unwrap_or(0),
             bounding_box: bbox,
             cell_styles: cell_styles.to_vec(),
@@ -301,8 +297,7 @@ impl InternalDocumentBuilder {
         self.push_table(table, page, bbox)
     }
 
-    /// Push a table whose cells carry encoded equations and scripts. `markdown` is the table's
-    /// Markdown when the caller already rendered it; otherwise it is rendered here, once.
+    /// Push a table whose cells carry encoded equations and scripts.
     pub(crate) fn push_annotated_table(
         &mut self,
         cells: &[Vec<String>],
@@ -310,11 +305,8 @@ impl InternalDocumentBuilder {
         cell_styles: &[crate::types::TableCellStyle],
         columns: Option<Vec<String>>,
         page: Option<u32>,
-        markdown: Option<String>,
     ) -> u32 {
-        let markdown = markdown.unwrap_or_else(|| annotations.render_markdown(cells));
-        let element_index =
-            self.push_table_from_cells_with_roles(cells, cell_styles, columns, page, None, Some(markdown));
+        let element_index = self.push_table_from_cells_with_roles(cells, cell_styles, columns, page, None);
         annotations.attach(self, element_index);
         element_index
     }

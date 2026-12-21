@@ -111,7 +111,6 @@ pub(crate) fn repair_consistently_merged_numeric_column(table: &mut Table) -> bo
     {
         columns.insert(*column, String::new());
     }
-    table.markdown = crate::pdf::table_reconstruct::table_to_markdown(&table.cells);
     true
 }
 
@@ -292,7 +291,7 @@ mod tests {
         assert_eq!(table.cells[0][MERGED_COLUMN + 1], "Loan /Lease");
         assert_eq!(&table.cells[1][MERGED_COLUMN..=MERGED_COLUMN + 1], ["1.000", "1.000"]);
         assert_eq!(table.columns.as_ref().map(Vec::len), Some(24));
-        assert!(table.markdown.contains("| 1.000 | 1.000 |"));
+        assert!(crate::table_to_markdown(&table).contains("| 1.000 | 1.000 |"));
     }
 
     #[test]

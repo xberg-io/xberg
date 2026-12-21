@@ -108,6 +108,19 @@ fn test_layout_model_applied() {
 
 #[cfg(feature = "layout-detection")]
 #[test]
+fn test_layout_model_v4_applied() {
+    let mut config = ExtractionConfig::default();
+    let overrides = ExtractionOverrides {
+        layout_model: Some("pp_doc_layout_v4".to_string()),
+        ..default_overrides()
+    };
+    overrides.apply(&mut config);
+    let layout = config.layout.unwrap();
+    assert_eq!(layout.model, xberg::LayoutDetectionModel::PpDocLayoutV4);
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
 fn test_layout_model_defaults_to_rtdetr() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
@@ -204,7 +217,7 @@ fn capture_logs<T>(body: impl FnOnce() -> T) -> (T, String) {
 }
 
 /// Regression test for contract point 4: enabling layout detection while
-/// `output_format` stays `Plain` (the default) wastes the layout pass -- the extraction
+/// `output_format` is `Plain` wastes the layout pass -- the extraction
 /// still pays the model's cost (20s-202s per the WP-E measurements) and `Plain` never
 /// renders the headings/lists/tables it detects. Before this warning was wired in
 /// (i.e. removing the `warn_layout_wastes_plain_output` call from `apply`), `apply_layout`
@@ -216,6 +229,7 @@ fn test_warns_when_layout_enabled_with_plain_output_format() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
         layout: Some(true),
+        output_format: Some(ContentOutputFormatArg::Plain),
         ..default_overrides()
     };
 
@@ -225,7 +239,7 @@ fn test_warns_when_layout_enabled_with_plain_output_format() {
     assert_eq!(
         config.output_format,
         xberg::OutputFormat::Plain,
-        "Plain must stay the default"
+        "--content-format plain must still select Plain"
     );
     assert!(
         logs.contains("layout detection is enabled but the output format is 'plain'"),
@@ -253,12 +267,14 @@ fn test_does_not_warn_when_layout_enabled_with_markdown_output_format() {
     );
 }
 
-/// Companion guard: `Plain` output alone, with layout left off (the double default),
-/// must not warn.
+/// Companion guard: `Plain` output alone, with layout left off, must not warn.
 #[cfg(feature = "layout-detection")]
 #[test]
 fn test_does_not_warn_when_layout_disabled_with_plain_output_format() {
-    let mut config = ExtractionConfig::default();
+    let mut config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..ExtractionConfig::default()
+    };
     let overrides = default_overrides();
 
     let (_, logs) = capture_logs(|| overrides.apply(&mut config));

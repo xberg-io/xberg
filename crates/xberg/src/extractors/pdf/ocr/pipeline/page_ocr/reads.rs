@@ -72,10 +72,6 @@ impl PageOcrContext<'_> {
                 not(target_arch = "wasm32")
             ))]
             mut tall_ordered_primary,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut force_khmer_retry,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-            mut forced_khmer_supplements,
             mut preprocessing_render_dpi,
             mut capture_rasters,
             #[cfg(feature = "pdf")]
@@ -423,7 +419,7 @@ impl PageOcrContext<'_> {
                 )?;
                 #[cfg(not(feature = "pdf"))]
                 let (upright_data, upright_width, upright_height, correction_degrees) =
-                    (Arc::clone(image_data), *width, *height, 0u32);
+                    (image_data.clone(), *width, *height, 0u32);
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 let retry = orientation_retry
                     .as_ref()
@@ -435,7 +431,7 @@ impl PageOcrContext<'_> {
                             *page_idx,
                         )
                     })
-                    .map(|retry| (Arc::clone(retry), Arc::clone(&upright_data)));
+                    .map(|retry| (Arc::clone(retry), upright_data.ocr_page()));
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 let mut recognition_recovery = if images.is_none() {
                     super::orientation_retry::RecognitionRecovery::TableOrProse
@@ -473,7 +469,7 @@ impl PageOcrContext<'_> {
                     (capture_caption && retry.is_some() && page_rotation_degrees == 0 && correction_degrees == 0).then(
                         || {
                             (
-                                Arc::clone(&upright_data),
+                                upright_data.ocr_page(),
                                 super::caption_conversion::proof_limits(config, base_ocr_config),
                             )
                         },
@@ -493,7 +489,7 @@ impl PageOcrContext<'_> {
                     && detached_page.is_none()
                     && lazy_pdf_render_state.is_some()
                     && config.pages.as_ref().is_none_or(|pages| !pages.insert_page_markers))
-                .then_some((*width, *height, image_data.capacity()));
+                .then_some((*width, *height, image_data.retained_bytes()));
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let observe_detached_frame = detached_page
                     .is_some_and(|source| detached_mixed_frame::supports(config, source.document.page_count().ok()))
@@ -528,7 +524,7 @@ impl PageOcrContext<'_> {
                     && super::column_retry::request_admits_retry(config, base_ocr_config)
                     && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
                     && xobject_document.is_none_or(|pdf| pdf.page_count().ok() == Some(1)))
-                .then(|| Arc::clone(&upright_data));
+                .then(|| upright_data.ocr_page());
                 let task = crate::engine::seams::inherit_progress(async move {
                     if cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                         return PageRead::failed(
@@ -558,9 +554,7 @@ impl PageOcrContext<'_> {
                     let read_config = &config_clone;
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     let read = super::read_reuse::read(
-                        probe_reads
-                            .as_ref()
-                            .filter(|_| primary_config.is_none() && !force_khmer_retry),
+                        probe_reads.as_ref().filter(|_| primary_config.is_none()),
                         super::read_reuse::ReadIdentity {
                             page: (page_index_offset + idx + 1) as u32,
                             backend: &backend_clone,
@@ -568,10 +562,10 @@ impl PageOcrContext<'_> {
                             whole_page_raster,
                             correction_degrees,
                         },
-                        upright_data,
+                        upright_data.ocr_page(),
                         cancel_token.as_ref(),
                         |data| {
-                            crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                            crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                                 &backend_clone,
                                 data,
                                 &original_config,
@@ -585,9 +579,9 @@ impl PageOcrContext<'_> {
                         },
                     );
                     #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
-                    let read = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                    let read = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                         &backend_clone,
-                        upright_data,
+                        upright_data.ocr_page(),
                         &original_config,
                         read_config,
                         crate::extractors::image::SparseRetryPolicy {
@@ -602,16 +596,6 @@ impl PageOcrContext<'_> {
                             retry.read_primary(&config_clone, read).await
                         } else {
                             read.await
-                        }
-                    };
-                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                    let primary = async {
-                        if force_khmer_retry {
-                            crate::ocr::processor::script_retry::MIXED_PDF_KHMER_RETRY
-                                .scope(true, primary)
-                                .await
-                        } else {
-                            primary.await
                         }
                     };
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -977,7 +961,7 @@ impl PageOcrContext<'_> {
                 )?;
                 #[cfg(not(feature = "pdf"))]
                 let (upright_data, upright_width, upright_height, correction_degrees) =
-                    (Arc::clone(image_data), *width, *height, 0u32);
+                    (image_data.clone(), *width, *height, 0u32);
                 // Route token cancellation through the same terminal result check as backend cancellation. ~keep
                 let ocr_result = if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                     Err(crate::XbergError::Cancelled)
@@ -995,9 +979,9 @@ impl PageOcrContext<'_> {
                                 (ocr_config_owned.clone(), config_for_page.as_ref().clone()),
                                 retained,
                             )?;
-                            crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+                            crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                                 &backend,
-                                upright_data,
+                                upright_data.ocr_page(),
                                 &original,
                                 &effective,
                                 crate::extractors::image::SparseRetryPolicy {
@@ -1013,7 +997,7 @@ impl PageOcrContext<'_> {
                     #[cfg(target_arch = "wasm32")]
                     {
                         backend
-                            .process_image(upright_data.as_slice(), config_for_page.as_ref())
+                            .process_image(upright_data.png()?.as_slice(), config_for_page.as_ref())
                             .await
                     }
                 };
@@ -1097,10 +1081,6 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 tall_ordered_primary,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                force_khmer_retry,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                forced_khmer_supplements,
                 preprocessing_render_dpi,
                 capture_rasters,
                 #[cfg(feature = "pdf")]

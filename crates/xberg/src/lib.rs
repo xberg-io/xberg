@@ -34,8 +34,7 @@
 //!
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
 //! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
-//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits, their in-crate implementations and
-//!   `ProgressEvent`
+//!   `ProgressSink` and `LlmClient` traits, their in-crate implementations and `ProgressEvent`
 //! - `core::config`: the configuration types it exports; in `core::config::layout`,
 //!   `FormulaModel` and `TableOverlapPreference`
 //! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
@@ -64,7 +63,7 @@
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (150 file extensions)
+//! - Comprehensive MIME type detection (152 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
@@ -201,7 +200,9 @@ pub(crate) mod onnx;
 // exposes them without having a session to apply them to.
 mod ort_options;
 
-pub use ort_options::{OrtSessionOptions, ort_session_options, set_ort_session_options};
+pub use ort_options::{
+    OrtSessionOptions, ort_session_options, ort_sessions_per_model, set_ort_session_options, set_ort_sessions_per_model,
+};
 
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
 #[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
@@ -394,6 +395,8 @@ pub use core::extract::{
 };
 #[cfg(feature = "pdf")]
 pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
+#[cfg(feature = "pdf")]
+pub use extraction::plan_geometry::write::{PolygonAnnotationInput, PolygonAnnotationPlacement};
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 
@@ -406,8 +409,9 @@ pub use core::config::{
     ImageClassificationConfig, ImageExtractionConfig, JupyterCellRendering, LanguageDetectionConfig, LlmBudgetConfig,
     LlmCacheConfig, LlmConfig, LlmProviderConfig, LlmRateLimitConfig, MergeMode, MimeDetectionPolicy, NerBackendKind,
     NerConfig, OcrConfig, OutputFormat, PageClassificationConfig, PageConfig, PostProcessorConfig, RedactionConfig,
-    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RerankerConfig, RerankerHead, RerankerModelType,
-    SpreadsheetConfig, StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataModel,
+    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RenderAdmissionDecision, RenderAdmissionHook,
+    RenderAdmissionRequest, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
+    StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataBytes, TessdataModel,
     TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use core::config::{
@@ -493,7 +497,7 @@ pub use cache::CacheStats;
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
 #[cfg(feature = "layout-types")]
-pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
 #[cfg(feature = "layout-types")]
 pub use layout::types::RecognizedTable;
@@ -554,7 +558,7 @@ pub fn detect_mime_type(path: String, check_exists: bool) -> crate::Result<Strin
 }
 
 #[cfg(feature = "pdf")]
-pub use pdf::render::{pdf_page_count, render_pdf_page_to_png};
+pub use pdf::render::{pdf_page_count, pdf_page_proven_source_dpi, render_pdf_page_to_png};
 
 pub use doctor::{DoctorCheck, DoctorReport, ProbeStatus, doctor};
 
@@ -672,9 +676,20 @@ pub fn clear_engine_caches() -> usize {
     removed
 }
 
+#[cfg(all(test, feature = "onnx-runtime"))]
+static ONNX_ENGINE_CACHE_CLEAR_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of times [`clear_onnx_engine_caches`] ran in this test binary.
+#[cfg(all(test, feature = "onnx-runtime"))]
+pub(crate) fn onnx_engine_cache_clear_count() -> usize {
+    ONNX_ENGINE_CACHE_CLEAR_CALLS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Drop only engines whose sessions use the shared ONNX Runtime session options. ~keep
 #[cfg(feature = "onnx-runtime")]
 pub(crate) fn clear_onnx_engine_caches() -> usize {
+    #[cfg(test)]
+    ONNX_ENGINE_CACHE_CLEAR_CALLS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let removed = 0;
     #[cfg(feature = "embeddings")]
     let removed = removed + embeddings::clear_onnx_engine_cache();

@@ -22,7 +22,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extraction::{cells_to_markdown, cells_to_text};
+use crate::extraction::cells_to_text;
+use crate::extraction::markdown::cells_to_markdown;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
@@ -804,7 +805,6 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
                             output.push('\n');
                             tables.push(Table {
                                 cells: std::mem::take(&mut current_table),
-                                markdown,
                                 page_number: table_index + 1,
                                 bounding_box: None,
                                 ..Default::default()

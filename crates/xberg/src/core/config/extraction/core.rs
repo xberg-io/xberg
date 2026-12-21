@@ -254,11 +254,11 @@ pub struct ExtractionConfig {
     #[serde(default = "ExtractionConfig::default_max_embedded_file_bytes")]
     pub max_embedded_file_bytes: Option<u64>,
 
-    /// Content text format (default: Plain).
+    /// Content text format (default: Markdown).
     ///
     /// Controls the format of the extracted content:
-    /// - `Plain`: Raw extracted text (default)
-    /// - `Markdown`: Markdown formatted output
+    /// - `Plain`: Raw extracted text
+    /// - `Markdown`: Markdown formatted output (default)
     /// - `Djot`: Djot markup format (requires djot feature)
     /// - `Html`: HTML formatted output
     ///
@@ -574,6 +574,18 @@ pub struct ExtractionConfig {
     #[cfg_attr(alef, alef(skip))]
     pub vlm_escalation_budget: Option<std::sync::Arc<crate::extractors::security::VlmEscalationBudget>>,
 
+    /// Rust-only callback run before automatic mixed PDF OCR page rasterization with each page's
+    /// planned width and height in pixels.
+    ///
+    /// Return [`crate::core::config::RenderAdmissionDecision::Skip`] to omit the page from OCR
+    /// rendering, keeping any native text it already has. `None` renders every selected page as
+    /// before. Callers that budget memory can reserve only for pages the hook admits.
+    ///
+    /// Excluded from serialization and generated language bindings.
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub render_admission_hook: Option<super::super::render_admission::RenderAdmissionHook>,
+
     /// Transient source-filename hint for extension-based language detection.
     ///
     /// Set internally during extraction (from `ExtractInput::filename` or a
@@ -667,7 +679,7 @@ impl Default for ExtractionConfig {
             transcription: None,
             use_layout_for_markdown: false,
             result_format: crate::types::ResultFormat::Unified,
-            output_format: OutputFormat::Plain,
+            output_format: OutputFormat::Markdown,
             escape_markdown: true,
             table_anchors: false,
             jupyter_cell_rendering: JupyterCellRendering::Both,
@@ -699,6 +711,7 @@ impl Default for ExtractionConfig {
             pdf_region_ocr_calls: None,
             archive_budget: None,
             vlm_escalation_budget: None,
+            render_admission_hook: None,
             source_name: None,
         }
     }
@@ -1011,6 +1024,44 @@ impl ExtractionConfig {
         config
     }
 
+    /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
+    /// carries the pages, a redaction pass counts its findings on them before they are dropped,
+    /// or a custom (user-registered) post-processor may inspect `pages[].tables` before unrequested
+    /// pages are dropped. The built-in post-processors are always registered and never read page
+    /// tables, so only processors registered through the public API count: gating on the whole
+    /// registry would keep every table copy for every run. Otherwise an extractor keeps one copy
+    /// of each table, in the document.
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    pub(crate) fn needs_page_tables(&self) -> bool {
+        self.page_tables_needed(crate::plugins::registry::get_post_processor_registry().read().has_custom())
+    }
+
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn page_tables_needed(&self, custom_post_processor: bool) -> bool {
+        self.normalized()
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.extract_pages)
+            || self.redaction_runs()
+            || custom_post_processor
+    }
+
+    #[cfg(all(
+        feature = "redaction",
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
+    fn redaction_runs(&self) -> bool {
+        self.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
+    }
+
+    #[cfg(all(
+        not(feature = "redaction"),
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
+    fn redaction_runs(&self) -> bool {
+        false
+    }
+
     /// Normalize configuration for implicit requirements.
     ///
     /// Currently handles:
@@ -1137,7 +1188,7 @@ impl ExtractionConfig {
     /// Checks:
     /// - `ocr`: backend name, VLM backend/model requirements, language codes, and the
     ///   `vlm_fallback` quality threshold.
-    /// - `chunking`: `max_characters` is non-zero and `overlap` is smaller than it.
+    /// - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
     /// - `token_reduction`: `mode` is one of the recognized reduction levels.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
@@ -1202,11 +1253,11 @@ impl ExtractionConfig {
             }
 
             // Only meaningful when the raw fields are the ones that will be used. A `preset`
-            // replaces both `max_characters` and `overlap` in `ChunkingConfig::resolve_preset`,
+            // replaces both `max_size` and `overlap` in `ChunkingConfig::resolve_preset`,
             // and both fields carry serde defaults, so validating them alongside a preset would
             // reject a config on values the preset discards before anything reads them. ~keep
             if chunking.preset.is_none() {
-                validate_chunking_params(chunking.max_characters, chunking.overlap)?;
+                validate_chunking_params(chunking.max_size, chunking.overlap)?;
             }
         }
 
@@ -1426,6 +1477,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn page_tables_are_kept_for_a_custom_post_processor_only() {
+        let config = ExtractionConfig::default();
+        assert!(!config.page_tables_needed(false), "built-ins only: one copy of each table");
+        assert!(config.page_tables_needed(true), "a custom post-processor sees pages[].tables");
+    }
+
+    #[test]
     fn pages_are_requested_only_by_the_flag_or_an_option_that_needs_them() {
         assert!(!pages_requested(&ExtractionConfig::default()));
         assert!(pages_requested(&ExtractionConfig {
@@ -1603,6 +1662,18 @@ mod tests {
             .validate()
             .expect_err("V3 must not silently fall back to RT-DETR");
         assert!(error.to_string().contains("pp_doc_layout_v3"), "{error}");
+
+        let v4_config = ExtractionConfig {
+            layout: Some(LayoutDetectionConfig {
+                model: LayoutDetectionModel::PpDocLayoutV4,
+                ..LayoutDetectionConfig::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let error = v4_config
+            .validate()
+            .expect_err("V4 must not silently fall back to RT-DETR");
+        assert!(error.to_string().contains("pp_doc_layout_v4"), "{error}");
 
         let default_layout = ExtractionConfig {
             layout: Some(LayoutDetectionConfig::default()),
@@ -2127,6 +2198,17 @@ mod tests {
         let json = r#"{"ocr": {"backend": "tesseract"}}"#;
         let config: ExtractionConfig = serde_json::from_str(json).unwrap();
         assert!(!config.effective_disable_ocr(), "OCR should be enabled by default");
+    }
+
+    #[test]
+    fn output_format_defaults_to_markdown() {
+        assert_eq!(
+            ExtractionConfig::default().output_format,
+            OutputFormat::Markdown,
+            "the v2 default output format is Markdown"
+        );
+        let parsed: ExtractionConfig = serde_json::from_str("{}").expect("an empty config must deserialize");
+        assert_eq!(parsed.output_format, OutputFormat::Markdown);
     }
 
     #[cfg(feature = "layout-detection")]

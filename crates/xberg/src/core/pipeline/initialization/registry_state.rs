@@ -39,6 +39,7 @@ impl Drop for EpochUpdateGuard<'_> {
 #[cfg(test)]
 pub(crate) struct ProcessorRegistryState {
     registry: std::sync::Arc<parking_lot::RwLock<crate::plugins::registry::PostProcessorRegistry>>,
+    validators: std::sync::Arc<parking_lot::RwLock<crate::plugins::registry::ValidatorRegistry>>,
     cache: parking_lot::RwLock<Option<ProcessorCache>>,
     registration_lock: Mutex<()>,
     registration_epoch: AtomicU64,
@@ -53,6 +54,9 @@ impl ProcessorRegistryState {
         Self {
             registry: std::sync::Arc::new(parking_lot::RwLock::new(
                 crate::plugins::registry::PostProcessorRegistry::new(),
+            )),
+            validators: std::sync::Arc::new(parking_lot::RwLock::new(
+                crate::plugins::registry::ValidatorRegistry::new(),
             )),
             cache: parking_lot::RwLock::new(None),
             registration_lock: Mutex::new(()),
@@ -94,6 +98,18 @@ impl ProcessorRegistryState {
     /// Unregister a post-processor from this isolated registry by name.
     pub(crate) fn unregister(&self, name: &str) -> Result<()> {
         self.with_mutation(|| self.registry.write().remove(name))
+    }
+
+    /// Register a validator into this isolated registry.
+    pub(crate) fn register_validator(&self, validator: std::sync::Arc<dyn crate::plugins::Validator>) -> Result<()> {
+        self.validators.write().register(validator)
+    }
+
+    /// The isolated validator registry this state exposes to the pipeline.
+    pub(crate) fn validator_registry(
+        &self,
+    ) -> std::sync::Arc<parking_lot::RwLock<crate::plugins::registry::ValidatorRegistry>> {
+        std::sync::Arc::clone(&self.validators)
     }
 
     /// Run `update` under this instance's registration gate without touching the registry
@@ -211,4 +227,14 @@ pub(crate) async fn processor_snapshot_from_state(
         .spawn_blocking(move || state.build_snapshot_sync())
         .await
         .map_err(|error| crate::XbergError::Other(format!("processor cache task failed to join: {error}")))?
+}
+
+#[cfg(all(test, not(feature = "tokio-runtime")))]
+pub(crate) async fn processor_snapshot_from_state(
+    state: &std::sync::Arc<ProcessorRegistryState>,
+) -> Result<ProcessorSnapshot> {
+    if let Some(snapshot) = state.try_get_snapshot() {
+        return Ok(snapshot);
+    }
+    state.build_snapshot_sync()
 }

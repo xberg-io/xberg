@@ -288,11 +288,14 @@ fn sanitize_svg(data: &[u8]) -> Result<String, EncodeWarning> {
         ..usvg::Options::default()
     };
 
+    // `font` exists only when another crate turns on usvg's `text` feature.
+    #[allow(clippy::needless_update)]
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _, _| None),
             resolve_string: Box::new(|_, _, _| None),
         },
+        ..Default::default()
     };
     let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),
@@ -330,11 +333,14 @@ fn rasterize_svg(
         ..usvg::Options::default()
     };
 
+    // `font` exists only when another crate turns on usvg's `text` feature.
+    #[allow(clippy::needless_update)]
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _, _| None),
             resolve_string: Box::new(|_, _, _| None),
         },
+        ..Default::default()
     };
     let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),

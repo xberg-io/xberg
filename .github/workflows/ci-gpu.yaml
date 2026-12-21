@@ -2,6 +2,11 @@ name: CI GPU
 
 on:
   workflow_dispatch:
+    inputs:
+      candle_ops_only:
+        description: "Run only the candle-ops-gpu-tests job (CUDA tensor-op checks); works from any branch"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-gpu-${{ github.ref }}
@@ -20,7 +25,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
     name: "Build ORT test binary"
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -67,7 +72,7 @@ jobs:
           retention-days: 1
 
   gpu-tests:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
     name: "GPU Tests: ONNX/ORT (paddle-ocr, layout, embeddings)"
     needs: build
     runs-on: runner-gpu-l4
@@ -147,7 +152,7 @@ jobs:
           TEST_DOCUMENTS_DIR: ${{ github.workspace }}/test_documents
 
   build-candle:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
     name: "Build Candle (${{ matrix.model.name }})"
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -231,7 +236,7 @@ jobs:
           retention-days: 1
 
   candle-gpu-tests:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
     name: "GPU Tests: Candle VLM-OCR (${{ matrix.model.name }})"
     needs: build-candle
     runs-on: runner-gpu-l4
@@ -381,3 +386,67 @@ jobs:
         with:
           path: ${{ github.workspace }}/models/${{ matrix.model.name }}
           key: hf-weights-${{ matrix.model.name }}-v1
+
+  # Verifies candle's CUDA matmul on strided K/V (xberg-candle-ocr `CUDA_STRIDED_KV_VERIFIED`, #4249).
+  # Unlike the jobs above it is not restricted to main, so a branch can run it:
+  # `gh workflow run ci-gpu.yaml --ref <branch> -f candle_ops_only=true`.
+  candle-ops-gpu-tests:
+    if: github.ref == 'refs/heads/main' || inputs.candle_ops_only
+    name: "GPU Tests: Candle CUDA tensor ops"
+    runs-on: runner-gpu-l4
+    timeout-minutes: 120
+    env:
+      CUDA_COMPUTE_CAP: "89"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Verify GPU
+        run: nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          toolchain: "1.100.1"
+          cache-key-prefix: candle-ops-gpu
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup CUDA toolkit (nvcc)
+        run: |
+          set -euxo pipefail
+          if command -v nvcc >/dev/null 2>&1; then
+            echo "nvcc already present: $(command -v nvcc)"
+          elif [ -x /usr/local/cuda/bin/nvcc ]; then
+            echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
+            echo "CUDA_PATH=/usr/local/cuda" >> "$GITHUB_ENV"
+            echo "CUDA_HOME=/usr/local/cuda" >> "$GITHUB_ENV"
+          else
+            arch="$(uname -m)"
+            case "$arch" in
+              x86_64) repo_arch="x86_64" ;;
+              aarch64) repo_arch="sbsa" ;;
+              *) echo "Unsupported arch: $arch"; exit 1 ;;
+            esac
+            . /etc/os-release
+            distro="${ID}${VERSION_ID//./}"
+            keyring="cuda-keyring_1.1-1_all.deb"
+            curl -fsSL -o "${keyring}" "https://developer.download.nvidia.com/compute/cuda/repos/${distro}/${repo_arch}/${keyring}"
+            sudo dpkg -i "${keyring}"
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends cuda-toolkit-12-6
+            echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
+            echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
+            echo "CUDA_HOME=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify nvcc
+        run: nvcc --version
+
+      - name: Strided K/V matmul on CUDA
+        run: cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture --test-threads=1

@@ -620,7 +620,7 @@ async fn run(
     cacheability::scope(async {
         let (selected, backend) = retry_with(
             paddle.map(|paddle| paddle as Arc<dyn OcrBackend>),
-            Arc::new(Vec::new()),
+            Arc::new(Vec::<u8>::new()).into(),
             (&config, &config),
             None,
             primary,

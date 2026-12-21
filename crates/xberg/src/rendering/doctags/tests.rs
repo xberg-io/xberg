@@ -21,7 +21,6 @@ fn image(description: Option<&str>) -> crate::types::ExtractedImage {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     }
 }
 

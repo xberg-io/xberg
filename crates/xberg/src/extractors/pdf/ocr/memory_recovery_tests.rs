@@ -109,9 +109,17 @@ fn register_backend() -> (BackendGuard, Arc<AtomicUsize>) {
     (BackendGuard, calls)
 }
 
+/// The page raster's PNG-encode admission, which every limit below fails by one byte.
+fn page_raster_peak() -> usize {
+    usize::try_from(estimate_png_encode_page_peak_bytes(WIDTH, HEIGHT).unwrap()).unwrap()
+}
+
+/// A limit that refuses the page raster. A raster page is turned in place, which costs less than the
+/// admission that made it, so (unlike the PNG route's decode, turn and re-encode) the turn is never
+/// the step a limit stops: the admission is.
 fn limits() -> SecurityLimits {
     SecurityLimits {
-        max_content_size: usize::try_from(estimate_png_encode_page_peak_bytes(WIDTH, HEIGHT).unwrap()).unwrap(),
+        max_content_size: page_raster_peak() - 1,
         ..Default::default()
     }
 }
@@ -135,9 +143,14 @@ fn encode_png(image: &image::DynamicImage) -> Vec<u8> {
 
 fn assert_decode_budget_failure(image: &image::DynamicImage) {
     let limits = limits();
-    validate_png_encode_pages_individually(std::iter::once(image), &limits)
-        .expect("the real page-raster encode budget passes");
-    let bytes = Arc::new(encode_png(image));
+    let refused = validate_png_encode_pages_individually(std::iter::once(image), &limits)
+        .expect_err("a limit below the page raster's encode budget must refuse it");
+    assert!(
+        refused.to_string().contains("security_limits.max_content_size"),
+        "{refused}"
+    );
+    // A PNG page's turn (decode, turn and re-encode) stays a hard stop under the same limit.
+    let bytes = crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(encode_png(image)));
     let error = upright_raster_for_backend(
         &bytes,
         WIDTH,
@@ -273,7 +286,7 @@ async fn run_case_with_thresholds(
 }
 
 #[test]
-fn page_raster_budget_passes_but_decode_peak_remains_a_hard_stop() {
+fn page_raster_budget_refusal_and_png_decode_peak_are_hard_stops() {
     assert_decode_budget_failure(&raster());
 }
 
@@ -451,16 +464,17 @@ fn assert_rotation_remains_a_decode_budget_failure(cap: usize) {
         max_content_size: cap,
         ..Default::default()
     };
-    validate_png_encode_pages_individually(std::iter::once(&image), &limits).unwrap();
+    validate_png_encode_pages_individually(std::iter::once(&image), &limits)
+        .expect_err("both explicit limits must refuse the page raster");
     let error = upright_raster_for_backend(
-        &Arc::new(encode_png(&image)),
+        &crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(encode_png(&image))),
         WIDTH,
         HEIGHT,
         90,
         PageOrientationHandling::RequiresUpright,
         Some(&limits),
     )
-    .expect_err("both explicit limits must reject page decoding, not page encoding");
+    .expect_err("both explicit limits must reject page decoding as well");
     assert!(error.to_string().contains("live image-processing bytes"));
 }
 
@@ -539,13 +553,13 @@ async fn assert_recovery_uses_the_lower_explicit_cap(extraction_cap: usize, ocr_
 #[tokio::test]
 #[serial_test::serial]
 async fn detached_recovery_backend_observes_the_lower_extraction_cap() {
-    assert_recovery_uses_the_lower_explicit_cap(1_462_144, 1_463_144).await;
+    assert_recovery_uses_the_lower_explicit_cap(1_462_142, 1_462_143).await;
 }
 
 #[tokio::test]
 #[serial_test::serial]
 async fn detached_recovery_backend_observes_the_lower_ocr_cap() {
-    assert_recovery_uses_the_lower_explicit_cap(1_463_144, 1_462_144).await;
+    assert_recovery_uses_the_lower_explicit_cap(1_462_143, 1_462_142).await;
 }
 
 fn embedded_jpeg_after_unsupported_image_on_second_page() -> Vec<u8> {

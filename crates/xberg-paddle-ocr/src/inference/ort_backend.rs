@@ -28,6 +28,25 @@ pub fn adopt_environment(environment: &ort::environment::Environment) -> bool {
     ENVIRONMENT.set(environment.clone()).is_ok()
 }
 
+static SHARED_THREAD_POOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this crate adopted an environment backed by ONNX Runtime's shared global thread pool.
+pub fn shared_thread_pool_active() -> bool {
+    SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// [`adopt_environment`] for an environment built with ONNX Runtime's global thread pool.
+///
+/// Sessions then compute on that pool, so this crate stops setting per-session thread counts and
+/// spinning. Returns `false`, using nothing, when this crate already holds an environment.
+pub fn adopt_environment_with_shared_thread_pool(environment: &ort::environment::Environment) -> bool {
+    let adopted = adopt_environment(environment);
+    if adopted {
+        SHARED_THREAD_POOL.store(true, std::sync::atomic::Ordering::Release);
+    }
+    adopted
+}
+
 #[cfg(test)]
 thread_local! {
     static APPLIED_THREADS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -111,6 +130,9 @@ impl OrtBackend {
     /// operators and take CPU from the host's own worker threads. The single inter-op thread
     /// runs no pool in sequential execution, so it has nothing to spin.
     fn apply_thread_limits(builder: SessionBuilder, num_thread: usize) -> Result<SessionBuilder, OcrError> {
+        if SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(builder);
+        }
         #[cfg(test)]
         APPLIED_THREADS.with(|cell| cell.set(Some(num_thread)));
         let builder = builder

@@ -9,7 +9,7 @@ const CUBIC_BORDER: u32 = 2;
 const RGB_CHANNELS: usize = 3;
 const U8_MAX: f32 = 255.0;
 
-pub(super) fn preprocess_cubic(img: &RgbImage, target: u32) -> Result<Array4<f32>, LayoutError> {
+pub(crate) fn preprocess_cubic(img: &RgbImage, target: u32) -> Result<Array4<f32>, LayoutError> {
     if img.width() == 0 || img.height() == 0 {
         return Err(preprocess_error("cannot resize an empty image"));
     }

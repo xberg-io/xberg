@@ -438,7 +438,6 @@ fn assemble_tatr_table(
         grid: Some(grid),
         table: Table {
             cells: grid_output.grid,
-            markdown: grid_output.markdown,
             columns,
             page_number: (context.page_index + 1) as u32,
             bounding_box: Some(bounding_box),
@@ -1866,7 +1865,6 @@ pub(in crate::pdf::structure) fn recognize_tables_slanet(
 
         tables.push(Table {
             cells: grid,
-            markdown,
             page_number: (page_index + 1) as u32,
             bounding_box,
             ..Default::default()
@@ -2451,7 +2449,6 @@ mod tests {
                     vec!["name".to_string(), "value".to_string()],
                     vec!["Fund".to_string(), "10.0".to_string()],
                 ],
-                markdown: "| name | value |\n| --- | --- |\n| Fund | 10.0 |".to_string(),
                 page_number: 1,
                 bounding_box: Some(BoundingBox {
                     x0: hint.left as f64,
@@ -2797,7 +2794,6 @@ mod tests {
                 let mut sparse = recognized_table(candidate, allowed);
                 sparse.table = Table {
                     cells: vec![vec!["value".to_string()]],
-                    markdown: "| value |".to_string(),
                     page_number: 1,
                     bounding_box: None,
                     ..Default::default()

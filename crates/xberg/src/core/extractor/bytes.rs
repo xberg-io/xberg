@@ -52,6 +52,13 @@ use crate::types::ExtractedDocument;
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(
+    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    allow(
+        dead_code,
+        reason = "only embedded-document and archive extractors call the borrowed-slice entry"
+    )
+)]
 #[cfg_attr(feature = "otel", tracing::instrument(
     skip(config, content),
     fields(
@@ -71,8 +78,36 @@ pub(crate) async fn extract_bytes(
     extract_bytes_with_layout_pages(content, mime_type, config, None).await
 }
 
+/// [`extract_bytes`] for a caller that already holds the payload as shared [`bytes::Bytes`].
+///
+/// The handle reaches the extractor's [`extract_shared`](crate::plugins::InternalDocumentExtractor::extract_shared)
+/// entry point, so one that moves its input onto a blocking task or into a native engine
+/// shares the buffer instead of copying it.
+pub(crate) async fn extract_shared_bytes_with_layout_pages(
+    content: &bytes::Bytes,
+    mime_type: &str,
+    config: &ExtractionConfig,
+    pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+) -> Result<ExtractedDocument> {
+    extract_bytes_impl(content, Some(content), mime_type, config, pages).await
+}
+
+#[cfg_attr(
+    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    allow(dead_code, reason = "only called through extract_bytes")
+)]
 pub(crate) async fn extract_bytes_with_layout_pages(
     content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+) -> Result<ExtractedDocument> {
+    extract_bytes_impl(content, None, mime_type, config, pages).await
+}
+
+async fn extract_bytes_impl(
+    content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -110,7 +145,7 @@ pub(crate) async fn extract_bytes_with_layout_pages(
         config
     };
 
-    let extraction_future = Box::pin(run_byte_extraction(content, mime_type, config, pages));
+    let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages));
     // Type-erase before adding the OCR scope to bound the Send proof for native batches. ~keep
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let extraction_future: std::pin::Pin<
@@ -218,6 +253,7 @@ fn resolve_validated_mime(content: &[u8], mime_type: &str, config: &ExtractionCo
 /// readable; the returned future is still only polled at the original await point.
 async fn run_byte_extraction(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -268,6 +304,7 @@ async fn run_byte_extraction(
     }
     Box::pin(super::file::extract_bytes_with_extractor_and_layout_pages(
         content,
+        shared,
         &validated_mime,
         config,
         pages,

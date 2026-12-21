@@ -6,6 +6,7 @@ mod recognition;
 #[cfg(auto_rotate)]
 mod two_tables;
 
+use crate::extractors::image::OcrPage;
 use std::sync::Arc;
 
 use crate::cancellation::{CancellationToken, check_cancelled};
@@ -122,11 +123,18 @@ impl OrientationRetry {
         *self
             .cached_model_ready
             .get_or_init(|| async {
-                tokio::task::spawn_blocking(|| tesseract_detector().prepare_cached())
+                tokio::task::spawn_blocking(|| tesseract_detector().prepare_fetching())
                     .await
                     .unwrap_or(false)
             })
             .await
+    }
+
+    /// Whether the next `prepare_retry` step would pass, without spending it: an exhausted budget must
+    /// not download the classifier for a read that cannot run. ~keep
+    #[cfg(auto_rotate)]
+    fn can_attempt(&self) -> bool {
+        self.attempts.lock().clone().step().is_ok()
     }
 
     #[cfg(auto_rotate)]
@@ -139,21 +147,22 @@ impl OrientationRetry {
         if self.attempts.lock().step().is_err() {
             return Ok(false);
         }
-        let ready = self.classifier_ready().await;
-        check_cancelled(cancel)?;
-        if !ready {
-            return Ok(false);
-        }
+        // The probe runs first: a page with no text evidence never starts a model download. ~keep
         let has_evidence = probe.await;
         check_cancelled(cancel)?;
-        Ok(has_evidence)
+        if !has_evidence {
+            return Ok(false);
+        }
+        let ready = self.classifier_ready().await;
+        check_cancelled(cancel)?;
+        Ok(ready)
     }
 
     /// `configs` are the caller's OCR config and the one the primary read used.
     pub(super) async fn after_ocr(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -176,7 +185,7 @@ impl OrientationRetry {
     async fn after_ocr_unscrubbed(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -218,7 +227,7 @@ impl OrientationRetry {
     pub(super) async fn after_mixed_prose(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         config: &OcrConfig,
         original: crate::Result<ExtractedDocument>,
         cancel: Option<&CancellationToken>,
@@ -244,7 +253,7 @@ impl OrientationRetry {
     async fn after_implicit(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         (caller_config, config): (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
@@ -262,11 +271,15 @@ impl OrientationRetry {
             if !empty {
                 return true;
             }
-            let raster = Arc::clone(&raster);
+            let raster = raster.clone();
             let limits = config.security_limits.clone().unwrap_or_default();
-            tokio::task::spawn_blocking(move || raster_has_glyphs(&raster, &limits))
-                .await
-                .unwrap_or(false)
+            tokio::task::spawn_blocking(move || {
+                raster
+                    .encoded()
+                    .is_ok_and(|encoded| raster_has_glyphs(&encoded, &limits))
+            })
+            .await
+            .unwrap_or(false)
         };
         if !self.prepare_retry(cancel, probe).await? {
             return Ok(original);
@@ -276,10 +289,7 @@ impl OrientationRetry {
         // The turned page is read as an upright primary read is: a sparse read that cut its lines
         // apart is read again as one column. ~keep
         let read = async {
-            match backend
-                .process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config)
-                .await
-            {
+            match raster.read(backend.as_ref(), &rotated_config).await {
                 Ok(read) => {
                     crate::extractors::image::retry_split_sparse_lines(
                         backend,
@@ -349,7 +359,7 @@ impl OrientationRetry {
     async fn after_recognition(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         configs: (&OcrConfig, &OcrConfig),
         original: ExtractedDocument,
         cancel: Option<&CancellationToken>,
@@ -357,7 +367,8 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         let config = configs.1;
         let confidence = backend.capabilities().confidence_semantics;
-        if !recognition::plain_primary(&original)
+        let tables_allowed = !recovery.prose_only() && recognition::tabled_primary(&original);
+        if !(tables_allowed || recognition::plain_primary(&original))
             || !recognition::within_certificate_limits(&original)
             || !self.noise(&original, confidence).low_confidence
         {
@@ -365,7 +376,7 @@ impl OrientationRetry {
         }
         let probe = lookup_osd_directory(config.clone());
         let Some(directory) = self.prepare_recognition(cancel, probe).await? else {
-            if recovery.prose_only() {
+            if recovery.prose_only() || !recognition::plain_primary(&original) {
                 return Ok(original);
             }
             // Without a cached OSD model the omitted policy takes the classifier route that
@@ -376,6 +387,9 @@ impl OrientationRetry {
             {
                 // A read kept because the classifier is not installed yet must not be served
                 // after it is: the cache context tracks OSD readiness, not the classifier's. ~keep
+                if !self.can_attempt() {
+                    return Ok(original);
+                }
                 if !self.classifier_ready().await {
                     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                     crate::core::extractor::cacheability::invalidate_current();
@@ -399,10 +413,7 @@ impl OrientationRetry {
         let mut retry_config = recognition::capture_words(config);
         retry_config.tessdata_path = Some(directory.into());
         retry_config.tesseract_config.get_or_insert_default().psm = Some(1);
-        let candidate = requesting_page_down(
-            backend.process_image_owned(crate::plugins::shared_image_bytes(&raster), &retry_config),
-        )
-        .await;
+        let candidate = requesting_page_down(raster.read(backend.as_ref(), &retry_config)).await;
         check_cancelled(cancel)?;
         match candidate {
             Ok(mut candidate) => {
@@ -448,7 +459,7 @@ impl OrientationRetry {
     async fn after_half_turn(
         &self,
         backend: &Arc<dyn OcrBackend>,
-        raster: Arc<Vec<u8>>,
+        raster: OcrPage,
         config: &OcrConfig,
         original: ExtractedDocument,
         witness: &[String],
@@ -463,7 +474,11 @@ impl OrientationRetry {
             .acquire()
             .await
             .expect("half-turn semaphore never closes");
-        let half_turned = match tokio::task::spawn_blocking(move || half_turn(&raster, &limits)).await {
+        let half_turned = match tokio::task::spawn_blocking(move || {
+            raster.encoded().ok().and_then(|encoded| half_turn(&encoded, &limits))
+        })
+        .await
+        {
             Ok(half_turned) => half_turned,
             Err(error) if error.is_cancelled() => return Err(crate::XbergError::Cancelled),
             Err(error) => {
@@ -670,9 +685,10 @@ fn complete_table_text(
     matches: impl Fn(&[Vec<String>], &[OcrElement], BoundingBox, f64) -> bool,
 ) -> Option<String> {
     let (table, bbox, _) = single_table(result)?;
+    let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
-        || (table.markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
+        || (markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
     {
         return None;
     }
@@ -753,7 +769,11 @@ pub(super) fn scale_recovered_table_to_raster(result: &mut ExtractedDocument, ra
     }
     let scale_x = f64::from(raster.0) / f64::from(width);
     let scale_y = f64::from(raster.1) / f64::from(height);
-    for bbox in result.tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
+    for bbox in result
+        .tables
+        .iter_mut()
+        .filter_map(|table| std::sync::Arc::make_mut(table).bounding_box.as_mut())
+    {
         bbox.x0 *= scale_x;
         bbox.x1 *= scale_x;
         bbox.y0 *= scale_y;
@@ -766,6 +786,8 @@ pub(super) fn scale_recovered_table_to_raster(result: &mut ExtractedDocument, ra
 mod tests {
     use super::*;
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+
+    mod half_turn;
 
     #[tokio::test]
     #[cfg(auto_rotate)]
@@ -807,17 +829,35 @@ mod tests {
 
     #[tokio::test]
     #[cfg(auto_rotate)]
-    async fn cold_retry_does_not_probe() {
+    async fn cold_retry_probes_first_and_then_declines() {
         let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
         retry
             .cached_model_ready
             .set(false)
             .expect("model cache starts uninitialized");
+        let probed = std::sync::atomic::AtomicBool::new(false);
+        let ready = retry
+            .prepare_retry(None, async {
+                probed.store(true, std::sync::atomic::Ordering::SeqCst);
+                true
+            })
+            .await
+            .unwrap();
         assert!(
-            !retry
-                .prepare_retry(None, async { panic!("cold retry probed") })
-                .await
-                .unwrap()
+            probed.load(std::sync::atomic::Ordering::SeqCst),
+            "the glyph probe runs first"
+        );
+        assert!(!ready, "a page whose model is not available is read as it is");
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_page_without_evidence_never_looks_the_model_up() {
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+        assert!(!retry.prepare_retry(None, async { false }).await.unwrap());
+        assert!(
+            retry.cached_model_ready.get().is_none(),
+            "a page with no text evidence must not start a model lookup or download"
         );
     }
 
@@ -837,6 +877,328 @@ mod tests {
             })
             .await;
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    }
+
+    #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    mod first_use {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        use tracing_subscriber::layer::{Context, SubscriberExt as _};
+        use tracing_subscriber::{Layer, Registry};
+
+        use super::*;
+
+        const CACHE_ROOT: &str = "XBERG_ORIENTATION_FIRST_USE_ROOT";
+        const MODEL_FILE: &str = "PP-LCNet_x1_0_doc_ori.onnx";
+
+        /// A local Hub that answers every request with 404 and records each request line. With a hold
+        /// directory it writes `requested` there on the first model request and answers only once
+        /// `release` exists. ~keep
+        struct LocalHub {
+            endpoint: String,
+            requests: Arc<Mutex<Vec<String>>>,
+            stop: Arc<AtomicBool>,
+            thread: Option<std::thread::JoinHandle<()>>,
+        }
+
+        impl LocalHub {
+            fn start(hold: Option<std::path::PathBuf>) -> Self {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the local hub");
+                listener.set_nonblocking(true).expect("non-blocking listener");
+                let endpoint = format!("http://{}", listener.local_addr().expect("local address"));
+                let requests = Arc::new(Mutex::new(Vec::new()));
+                let stop = Arc::new(AtomicBool::new(false));
+                let (seen, done) = (Arc::clone(&requests), Arc::clone(&stop));
+                let thread = std::thread::spawn(move || {
+                    while !done.load(Ordering::SeqCst) {
+                        let Ok((mut stream, _)) = listener.accept() else {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                            continue;
+                        };
+                        stream.set_nonblocking(false).expect("blocking stream");
+                        stream
+                            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                            .expect("read timeout");
+                        let mut head = Vec::new();
+                        let mut byte = [0_u8; 1];
+                        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                            head.push(byte[0]);
+                        }
+                        let line = String::from_utf8_lossy(&head)
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_string();
+                        let held = hold.clone().filter(|_| line.contains(MODEL_FILE));
+                        seen.lock().unwrap().push(line);
+                        if let Some(dir) = held {
+                            let _ = std::fs::write(dir.join("requested"), b"");
+                            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30);
+                            while !dir.join("release").exists() && web_time::Instant::now() < deadline {
+                                std::thread::sleep(std::time::Duration::from_millis(5));
+                            }
+                        }
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                });
+                Self {
+                    endpoint,
+                    requests,
+                    stop,
+                    thread: Some(thread),
+                }
+            }
+
+            fn model_requests(&self) -> usize {
+                self.requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|line| line.contains(MODEL_FILE))
+                    .count()
+            }
+        }
+
+        impl Drop for LocalHub {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct Message(String);
+
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct Warnings(Arc<Mutex<Vec<String>>>);
+
+        impl<S: tracing::Subscriber> Layer<S> for Warnings {
+            fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
+                if *event.metadata().level() == tracing::Level::WARN {
+                    let mut message = Message::default();
+                    event.record(&mut message);
+                    self.0.lock().unwrap().push(message.0);
+                }
+            }
+        }
+
+        fn run_first_use_child(name: &str, offline: bool, hold: bool) -> LocalHub {
+            let cache = tempfile::TempDir::new().unwrap();
+            run_child_in_cache(name, cache.path(), offline, hold)
+        }
+
+        fn run_child_in_cache(name: &str, cache: &std::path::Path, offline: bool, hold: bool) -> LocalHub {
+            let hub = LocalHub::start(hold.then(|| cache.to_path_buf()));
+            crate::utils::test_support::run_child_test(
+                &format!("extractors::pdf::ocr::orientation_retry::tests::first_use::{name}"),
+                CACHE_ROOT,
+                cache,
+                |command| {
+                    command
+                        .env("HF_HOME", cache)
+                        .env("HF_ENDPOINT", &hub.endpoint)
+                        .env_remove("HF_HUB_CACHE")
+                        .env_remove("HUGGINGFACE_HUB_CACHE")
+                        .env_remove("HUGGINGFACE_HUB_OFFLINE");
+                    if offline {
+                        command.env("HF_HUB_OFFLINE", "1");
+                    } else {
+                        command.env_remove("HF_HUB_OFFLINE");
+                    }
+                },
+            );
+            hub
+        }
+
+        /// With the model missing, one document warns once and a second document warns again. ~keep
+        async fn missing_model_warns_once_per_document(expected_warnings_per_document: usize) {
+            let warnings = Warnings::default();
+            tracing::subscriber::set_global_default(Registry::default().with(warnings.clone()))
+                .expect("the child process has no subscriber yet");
+            let count = || {
+                warnings
+                    .0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|message| message.contains(MODEL_FILE))
+                    .count()
+            };
+
+            let first = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+            assert!(!first.classifier_ready().await);
+            assert!(!first.classifier_ready().await);
+            assert_eq!(count(), expected_warnings_per_document, "one warning for one document");
+
+            let second = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+            assert!(!second.classifier_ready().await);
+            assert_eq!(count(), 2 * expected_warnings_per_document, "each document warns once");
+        }
+
+        #[test]
+        fn a_missing_model_is_requested_from_the_hub_on_first_use() {
+            let hub = run_first_use_child(
+                "a_missing_model_is_requested_from_the_hub_on_first_use_child",
+                false,
+                false,
+            );
+            assert!(
+                hub.model_requests() >= 2,
+                "each document asks the hub for the model: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_missing_model_is_requested_from_the_hub_on_first_use"]
+        fn a_missing_model_is_requested_from_the_hub_on_first_use_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(missing_model_warns_once_per_document(1));
+        }
+
+        #[test]
+        fn an_offline_host_never_asks_the_hub_and_says_so_once_per_document() {
+            let hub = run_first_use_child(
+                "an_offline_host_never_asks_the_hub_and_says_so_once_per_document_child",
+                true,
+                false,
+            );
+            assert_eq!(
+                hub.requests.lock().unwrap().len(),
+                0,
+                "HF_HUB_OFFLINE stops the request"
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by an_offline_host_never_asks_the_hub_and_says_so_once_per_document"]
+        fn an_offline_host_never_asks_the_hub_and_says_so_once_per_document_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(missing_model_warns_once_per_document(1));
+        }
+
+        /// The pinned model is already in the cache, as on a machine that ran an explicit rotation
+        /// before. The retry finds it ready and sends the hub no request. The model comes from
+        /// `XBERG_ORIENTATION_TEST_MODEL`; without it the test is skipped unless `XBERG_REQUIRE_MODELS=1`. ~keep
+        #[test]
+        fn a_cached_model_is_ready_with_no_hub_request() {
+            let Some(model) = std::env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
+                assert_ne!(
+                    std::env::var("XBERG_REQUIRE_MODELS").as_deref(),
+                    Ok("1"),
+                    "provide the pinned orientation model"
+                );
+                return;
+            };
+            let cache = tempfile::TempDir::new().unwrap();
+            let cached = cache.path().join(
+                "hub/models--xberg-io--paddleocr-onnx-models/snapshots/bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8/v2/classifiers",
+            );
+            std::fs::create_dir_all(&cached).unwrap();
+            std::fs::copy(model, cached.join(MODEL_FILE)).unwrap();
+            let hub = run_child_in_cache(
+                "a_cached_model_is_ready_with_no_hub_request_child",
+                cache.path(),
+                false,
+                false,
+            );
+            assert_eq!(
+                hub.requests.lock().unwrap().len(),
+                0,
+                "a cached model needs no request: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_cached_model_is_ready_with_no_hub_request"]
+        fn a_cached_model_is_ready_with_no_hub_request_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+                    assert!(retry.classifier_ready().await, "a cached model is ready");
+                });
+        }
+
+        #[test]
+        fn a_busy_initializer_makes_the_retry_wait_and_then_read_the_page_as_it_is() {
+            let hub = run_first_use_child("a_busy_initializer_makes_the_retry_wait_child", false, true);
+            assert!(
+                hub.model_requests() >= 2,
+                "the explicit loader and the retry each ask the hub: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        /// An explicit run holds the model download open. The retry waits for it, and when the model
+        /// is still missing afterwards it reads the page as it is. A retry that gave up at once would
+        /// finish inside the first 600 ms. ~keep
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_busy_initializer_makes_the_retry_wait_and_then_read_the_page_as_it_is"]
+        fn a_busy_initializer_makes_the_retry_wait_child() {
+            let Some(root) = crate::utils::test_support::child_test_root(CACHE_ROOT) else {
+                return;
+            };
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let explicit = std::thread::spawn(|| tesseract_detector().prepare_fetching());
+                    let release = root.join("release");
+                    let deadline = web_time::Instant::now() + std::time::Duration::from_secs(20);
+                    while !root.join("requested").exists() && web_time::Instant::now() < deadline {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    if !root.join("requested").exists() {
+                        std::fs::write(&release, b"").unwrap();
+                        panic!("the explicit loader never asked the hub for the model");
+                    }
+
+                    let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+                    let mut waiting = tokio::spawn(async move { retry.classifier_ready().await });
+                    let early = tokio::time::timeout(std::time::Duration::from_millis(600), &mut waiting).await;
+                    std::fs::write(&release, b"").unwrap();
+
+                    assert!(early.is_err(), "the retry waits for the busy initializer");
+                    assert!(
+                        !waiting.await.unwrap(),
+                        "a model that stays missing reads the page as it is"
+                    );
+                    assert!(!explicit.join().unwrap());
+                });
+        }
     }
 
     #[tokio::test]
@@ -866,6 +1228,50 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[cfg(auto_rotate)]
+    #[tokio::test]
+    async fn an_exhausted_budget_never_fetches_the_classifier_for_a_primary_without_osd() {
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(models.path().join("eng.traineddata"), b"fixture").unwrap();
+        let ocr = OcrConfig {
+            tessdata_path: Some(models.path().into()),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            security_limits: Some(SecurityLimits {
+                max_iterations: 0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+        let scripted = Arc::new(ScriptedBackend {
+            replies: parking_lot::Mutex::new(Default::default()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let result = retry
+            .after_recognition(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&ocr, &ocr),
+                inverted_primary(),
+                None,
+                RecognitionRecovery::Table,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.content, "zzq xkv");
+        assert!(scripted.rasters.lock().is_empty());
+        assert_eq!(
+            retry.cached_model_ready.get(),
+            None,
+            "the classifier is not looked up or downloaded once no attempt is left"
         );
     }
 
@@ -974,7 +1380,7 @@ mod tests {
         candidate.metadata.additional.insert("mean_text_conf".into(), 67.into());
         assert!(!retry.accepts(&candidate, confidence, 0.5));
         candidate.metadata.additional.insert("mean_text_conf".into(), 94.into());
-        candidate.tables.push(crate::types::Table::default());
+        candidate.tables.push(Arc::new(crate::types::Table::default()));
         assert!(!retry.accepts(&candidate, confidence, 0.5));
     }
 
@@ -1013,7 +1419,7 @@ mod tests {
     pub(super) fn table_candidate() -> ExtractedDocument {
         let mut candidate = ExtractedDocument {
             content: "Cash 100 31,290 Rent 107 77,078 Fuel 114 71,433".into(),
-            tables: vec![crate::types::Table {
+            tables: vec![std::sync::Arc::new(crate::types::Table {
                 cells: vec![
                     vec!["Cash 100".into(), "31,290".into()],
                     vec!["Rent 107".into(), "77,078".into()],
@@ -1026,7 +1432,7 @@ mod tests {
                     y1: 160.0,
                 }),
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         };
         candidate.ocr_elements = Some(table_iterator_evidence());
@@ -1055,15 +1461,12 @@ mod tests {
         assert!(retry.accepts(&candidate, confidence, 0.5));
 
         let mut markdown_table = candidate.clone();
-        markdown_table.tables[0].markdown =
-            "| Cash 100 | 31,290 |\n| --- | --- |\n| Rent 107 | 77,078 |\n| Fuel 114 | 71,433 |".into();
-        markdown_table.content = markdown_table.tables[0].markdown.clone();
+        markdown_table.content = crate::table_to_markdown(&markdown_table.tables[0]);
         assert!(retry.accepts(&markdown_table, confidence, 0.5));
 
         let mut substituted = markdown_table.clone();
-        substituted.tables[0].cells[0][1] = "31,299".into();
-        substituted.tables[0].markdown = substituted.tables[0].markdown.replace("31,290", "31,299");
-        substituted.content = substituted.tables[0].markdown.clone();
+        std::sync::Arc::make_mut(&mut substituted.tables[0]).cells[0][1] = "31,299".into();
+        substituted.content = crate::table_to_markdown(&substituted.tables[0]);
         assert!(
             !retry.accepts(&substituted, confidence, 0.5),
             "rendered markup cannot vouch for its own cells"
@@ -1084,7 +1487,7 @@ mod tests {
         let confidence = ConfidenceSemantics::Legibility { scale_max: 100.0 };
         let mut candidate = table_candidate();
         let mut sparse_table = candidate.clone();
-        sparse_table.tables[0].cells[1][1].clear();
+        std::sync::Arc::make_mut(&mut sparse_table.tables[0]).cells[1][1].clear();
         sparse_table.content = "Cash 100 31,290 Rent 107 Fuel 114 71,433".into();
         assert!(!retry.accepts(&sparse_table, confidence, 0.5));
 
@@ -1093,7 +1496,11 @@ mod tests {
         assert!(!retry.accepts(&duplicate, confidence, 0.5));
 
         let mut off_page = candidate.clone();
-        off_page.tables[0].bounding_box.as_mut().unwrap().y1 = 201.0;
+        std::sync::Arc::make_mut(&mut off_page.tables[0])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y1 = 201.0;
         assert!(!retry.accepts(&off_page, confidence, 0.5));
 
         let mut three_tables = candidate.clone();
@@ -1302,7 +1709,7 @@ mod tests {
         let result = retry
             .after_ocr(
                 &backend,
-                Arc::new(png_with_one_red_corner()),
+                Arc::new(png_with_one_red_corner()).into(),
                 (&ocr, &ocr),
                 Ok(primary),
                 None,
@@ -1337,7 +1744,7 @@ mod tests {
         let result = retry
             .after_ocr(
                 &backend,
-                Arc::new(png_with_one_red_corner()),
+                Arc::new(png_with_one_red_corner()).into(),
                 (&ocr, &ocr),
                 Ok(inverted_primary()),
                 None,
@@ -1415,7 +1822,7 @@ mod tests {
             let result = retry
                 .after_ocr(
                     &backend,
-                    Arc::new(png_with_one_red_corner()),
+                    Arc::new(png_with_one_red_corner()).into(),
                     (read_config, read_config),
                     Ok(inverted_primary()),
                     None,
@@ -1483,7 +1890,7 @@ mod tests {
     #[tokio::test]
     async fn a_rejected_half_turn_keeps_the_primary_and_no_marker() {
         let mut broken = table_candidate();
-        broken.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut broken.tables[0]).cells[0][1] = "31,299".into();
         let (result, rasters) = run_recognition_retry(vec![marked_recognition_read(), broken], None).await;
         assert_eq!(rasters.len(), 2);
         assert_eq!(result.content, "zzq xkv");

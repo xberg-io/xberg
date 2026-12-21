@@ -174,6 +174,18 @@ mod tests {
     use crate::plugins::Plugin;
     use crate::plugins::registry::test_support::EmbeddingRegistryGuard;
 
+    const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_EMBEDDING_GLOBAL_REGISTRY_CHILD";
+
+    fn run_global_registry_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
+    }
+
+    fn in_global_registry_child() -> bool {
+        crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_some()
+    }
+
     struct MockEmbeddingBackend {
         name: String,
         dimensions: usize,
@@ -207,6 +219,15 @@ mod tests {
 
     #[test]
     fn register_list_unregister_roundtrip() {
+        run_global_registry_child("register_list_unregister_roundtrip_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by register_list_unregister_roundtrip"]
+    fn register_list_unregister_roundtrip_child() {
+        if !in_global_registry_child() {
+            return;
+        }
         let _guard = EmbeddingRegistryGuard::acquire();
         let name = "mock-roundtrip".to_string();
         register_embedding_backend(Arc::new(MockEmbeddingBackend {
@@ -223,6 +244,15 @@ mod tests {
 
     #[test]
     fn empty_name_rejected_via_global_api() {
+        run_global_registry_child("empty_name_rejected_via_global_api_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by empty_name_rejected_via_global_api"]
+    fn empty_name_rejected_via_global_api_child() {
+        if !in_global_registry_child() {
+            return;
+        }
         let _guard = EmbeddingRegistryGuard::acquire();
         let result = register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: String::new(),
@@ -237,6 +267,15 @@ mod tests {
 
     #[test]
     fn zero_dimensions_rejected_via_global_api() {
+        run_global_registry_child("zero_dimensions_rejected_via_global_api_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by zero_dimensions_rejected_via_global_api"]
+    fn zero_dimensions_rejected_via_global_api_child() {
+        if !in_global_registry_child() {
+            return;
+        }
         let _guard = EmbeddingRegistryGuard::acquire();
         let result = register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: "mock-zero".to_string(),
@@ -265,6 +304,15 @@ mod tests {
 
     #[test]
     fn register_list_clear_list_roundtrip() {
+        run_global_registry_child("register_list_clear_list_roundtrip_child");
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by register_list_clear_list_roundtrip"]
+    fn register_list_clear_list_roundtrip_child() {
+        if !in_global_registry_child() {
+            return;
+        }
         let _guard = EmbeddingRegistryGuard::acquire();
         let name = "mock-clear".to_string();
         register_embedding_backend(Arc::new(MockEmbeddingBackend {

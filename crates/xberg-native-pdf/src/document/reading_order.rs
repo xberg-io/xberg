@@ -574,6 +574,7 @@ impl PdfDocument {
         let x_min = line.iter().map(|s| s.bbox.x).fold(f32::MAX, f32::min);
         let x_max = line.iter().map(|s| s.bbox.x + s.bbox.width).fold(f32::MIN, f32::max);
         merged.text = text;
+        merged.inferred_space_offsets.clear();
         merged.bbox.x = x_min;
         merged.bbox.width = (x_max - x_min).max(0.0);
         merged.char_widths = Vec::new();
@@ -648,13 +649,16 @@ impl PdfDocument {
                 Some(ActualTextAction::EmitAndSuppress(repl)) => {
                     if emit_used.insert(key) {
                         s.text = repl.to_string();
+                        s.inferred_space_offsets.clear();
                     } else {
                         s.text.clear();
+                        s.inferred_space_offsets.clear();
                         drop_idx.push(i);
                     }
                 }
                 Some(ActualTextAction::Suppress) => {
                     s.text.clear();
+                    s.inferred_space_offsets.clear();
                     drop_idx.push(i);
                 }
                 None => {}

@@ -278,9 +278,28 @@ mod tests {
     }
 
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_KEYWORDS_GLOBAL_REGISTRY_CHILD";
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    fn run_global_registry_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     #[test]
-    #[serial_test::serial]
     fn keyword_processor_recovers_after_a_post_processor_registry_guard_cycle() {
+        run_global_registry_child("keyword_processor_recovers_after_a_post_processor_registry_guard_cycle_child");
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by the registry guard cycle test"]
+    fn keyword_processor_recovers_after_a_post_processor_registry_guard_cycle_child() {
+        if crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_none() {
+            return;
+        }
         ensure_initialized().expect("first call must register the keyword processor");
         assert!(
             post_processor_registry_lists("keyword-extraction"),

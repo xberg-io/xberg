@@ -192,7 +192,7 @@ impl ExtractionConfig {
 
             if let Some(ref mut chunking) = self.chunking {
                 validate_chunking_params(max_chars, chunking.overlap)?;
-                chunking.max_characters = max_chars;
+                chunking.max_size = max_chars;
             }
         }
         Ok(())
@@ -213,7 +213,7 @@ impl ExtractionConfig {
             }
 
             if let Some(ref mut chunking) = self.chunking {
-                validate_chunking_params(chunking.max_characters, max_overlap)?;
+                validate_chunking_params(chunking.max_size, max_overlap)?;
                 chunking.overlap = max_overlap;
             }
         }

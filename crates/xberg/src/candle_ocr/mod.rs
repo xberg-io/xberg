@@ -114,6 +114,9 @@ mod ocr_result;
 #[cfg(feature = "candle-trocr")]
 pub mod trocr_backend;
 
+#[cfg(feature = "candle-trocr")]
+mod trocr_segmentation;
+
 #[cfg(feature = "candle-paddleocr-vl")]
 pub mod paddleocr_vl_backend;
 

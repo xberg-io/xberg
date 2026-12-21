@@ -48,6 +48,7 @@ fn test_adjacent_table_cell_values_not_concatenated() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -81,6 +82,7 @@ fn test_adjacent_table_cell_values_not_concatenated() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -133,6 +135,7 @@ fn test_adjacent_numeric_values_not_concatenated() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -166,6 +169,7 @@ fn test_adjacent_numeric_values_not_concatenated() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -218,6 +222,7 @@ fn test_word_fragments_zero_gap_no_space() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -251,6 +256,7 @@ fn test_word_fragments_zero_gap_no_space() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -305,6 +311,7 @@ fn test_merge_decimal_dollar_value_split_boxes() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -338,6 +345,7 @@ fn test_merge_decimal_dollar_value_split_boxes() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -392,6 +400,7 @@ fn test_merge_decimal_value_small_integer_part() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -425,6 +434,7 @@ fn test_merge_decimal_value_small_integer_part() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -471,6 +481,7 @@ fn test_no_decimal_merge_for_non_digit_spans() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -504,6 +515,7 @@ fn test_no_decimal_merge_for_non_digit_spans() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -555,6 +567,7 @@ fn test_no_decimal_merge_for_long_decimal_part() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -588,6 +601,7 @@ fn test_no_decimal_merge_for_long_decimal_part() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -634,6 +648,7 @@ fn digit_test_span(text: &str, bbox: Rect, font_size: f32) -> TextSpan {
         mirrored: false,
         page_rotation_applied: 0,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -764,6 +779,7 @@ fn test_no_decimal_merge_for_wide_subscript_digits() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -797,6 +813,7 @@ fn test_no_decimal_merge_for_wide_subscript_digits() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 
@@ -856,6 +873,7 @@ fn test_decimal_merge_just_under_ceiling_still_joins() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -889,6 +907,7 @@ fn test_decimal_merge_just_under_ceiling_still_joins() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 

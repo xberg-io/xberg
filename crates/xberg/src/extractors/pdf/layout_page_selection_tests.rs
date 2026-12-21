@@ -289,6 +289,32 @@ async fn should_accept_default_native_settings_for_explicit_layout_pages_gh2255(
     );
 }
 
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+#[tokio::test]
+async fn explicit_layout_pages_refuse_deskew_for_a_raster_deskewing_ocr_backend() {
+    let config = ExtractionConfig {
+        ocr_mode: crate::OcrMode::Auto,
+        ocr: Some(crate::core::config::OcrConfig {
+            backend: "paddle-ocr".to_string(),
+            backend_options: Some(serde_json::json!({ "deskew": true })),
+            ..Default::default()
+        }),
+        ..config()
+    };
+    let input = ExtractInput::from_bytes(
+        b"not a pdf".to_vec(),
+        "application/pdf",
+        Some("selected.pdf".to_string()),
+    );
+    let error = crate::extract_with_layout_pages(input, &config, vec![1])
+        .await
+        .expect_err("explicit layout-page extraction must refuse deskew");
+    assert!(
+        error.to_string().contains("deskew is not supported for PDF input"),
+        "{error}"
+    );
+}
+
 #[test]
 fn should_bound_the_public_explicit_layout_future_size_gh2255() {
     const MAX_ENTRYPOINT_FUTURE_RATIO: usize = 2;

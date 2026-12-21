@@ -23,7 +23,7 @@ pub fn chunk_command(text: String, config: xberg::ChunkingConfig, format: WireFo
                 "chunks": chunks,
                 "chunk_count": result.chunk_count,
                 "config": {
-                    "max_characters": config.max_characters,
+                    "max_size": config.max_size,
                     "overlap": config.overlap,
                     "chunker_type": format!("{:?}", config.chunker_type),
                 },
@@ -40,7 +40,7 @@ pub fn chunk_command(text: String, config: xberg::ChunkingConfig, format: WireFo
                 "chunks": chunks,
                 "chunk_count": result.chunk_count,
                 "config": {
-                    "max_characters": config.max_characters,
+                    "max_size": config.max_size,
                     "overlap": config.overlap,
                     "chunker_type": format!("{:?}", config.chunker_type),
                 },

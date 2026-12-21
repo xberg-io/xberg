@@ -21,6 +21,7 @@ pub(super) fn derive_pages(
     output_format: &crate::core::config::OutputFormat,
     content_is_plain: bool,
     spans: Option<&crate::rendering::ElementSpans>,
+    formatted_pages: Option<(&str, &crate::rendering::PageSegments)>,
     observer: &mut impl super::surfaces::DerivationObserver,
 ) -> Option<Vec<PageContent>> {
     // ~keep Renderer spans own native page text and ranges. Adopted OCR documents can
@@ -40,7 +41,7 @@ pub(super) fn derive_pages(
         Some(ranges) => raw_pages.map(|pages| with_plain_page_text(pages, content, ranges)),
         None => raw_pages,
     };
-    let mut pages = apply_page_content_format(raw_pages, doc, output_format, observer);
+    let mut pages = apply_page_content_format(raw_pages, doc, output_format, formatted_pages, observer);
     if let Some(ranges) = native_ranges {
         if let Some(omitted) = set_plain_page_boundaries(&mut doc.metadata, pages.as_deref(), ranges) {
             crate::core::diagnostics::push_warning(
@@ -1133,6 +1134,7 @@ pub(super) fn apply_page_content_format(
     pages: Option<Vec<PageContent>>,
     doc: &InternalDocument,
     output_format: &crate::core::config::OutputFormat,
+    formatted_pages: Option<(&str, &crate::rendering::PageSegments)>,
     observer: &mut impl super::surfaces::DerivationObserver,
 ) -> Option<Vec<PageContent>> {
     use crate::core::config::OutputFormat;
@@ -1152,6 +1154,31 @@ pub(super) fn apply_page_content_format(
     let pages = pages?;
     let elements_by_page = compute_page_membership(doc);
     if elements_by_page.is_empty() && !observe_markup {
+        return Some(pages);
+    }
+
+    if !observe_markup && let Some((content, segments)) = formatted_pages {
+        let pages = pages
+            .into_iter()
+            .enumerate()
+            .map(|(index, page)| match elements_by_page.get(&page.page_number) {
+                Some(_) => {
+                    if let Some(rendered) = crate::rendering::page_slice_content(content, segments, page.page_number) {
+                        let mut page = page;
+                        page.content = rendered;
+                        page
+                    } else {
+                        page
+                    }
+                }
+                None => {
+                    if observe_markup {
+                        observe_literal_page(&page, index, "", observer);
+                    }
+                    page
+                }
+            })
+            .collect();
         return Some(pages);
     }
 
@@ -1203,6 +1230,24 @@ pub(crate) fn render_plain_selected_pages(
             Some((rendered.page_number, rendered.content))
         })
         .collect()
+}
+
+/// The page each element belongs to, by element index. `None` when the document has no
+/// page-tagged elements.
+pub(super) fn page_of_element_map(doc: &InternalDocument) -> Option<Vec<Option<u32>>> {
+    let membership = compute_page_membership(doc);
+    if membership.is_empty() {
+        return None;
+    }
+    let mut pages = vec![None; doc.elements.len()];
+    for (page, indices) in membership {
+        for index in indices {
+            if let Some(slot) = pages.get_mut(index) {
+                *slot = Some(page);
+            }
+        }
+    }
+    Some(pages)
 }
 
 /// Which element indices belong to each page, keyed by page number.
@@ -1721,7 +1766,7 @@ mod plain_page_rerender_tests {
     }
 
     fn derive(doc: &mut InternalDocument, content: &str) -> Vec<PageContent> {
-        derive_pages(doc, content, &OutputFormat::Plain, true, None, &mut ()).expect("pages")
+        derive_pages(doc, content, &OutputFormat::Plain, true, None, None, &mut ()).expect("pages")
     }
 
     fn warned(doc: &InternalDocument) -> bool {
@@ -1855,7 +1900,10 @@ mod plain_page_rerender_tests {
         let native_text = "| a | b |\n| --- | --- |\n| 1 | 2 |[^1]\n\n1: THE NOTE";
         let mut native = page(1, native_text);
         native.tables.push(Arc::new(Table {
-            markdown: "| a | b |\n| --- | --- |\n| 1 | 2 |".to_string(),
+            cells: vec![
+                vec!["a".to_string(), "b".to_string()],
+                vec!["1".to_string(), "2".to_string()],
+            ],
             ..Default::default()
         }));
         let mut doc = office_doc_with(vec![native, page(2, "Next")], &[(1, "Body"), (2, "Next")]);
@@ -1872,7 +1920,6 @@ mod plain_page_rerender_tests {
         let mut doc = InternalDocument::new("pdf");
         let table = |cell: &str| Table {
             cells: vec![vec![cell.to_string()]],
-            markdown: cell.to_string(),
             ..Default::default()
         };
         assert_eq!(doc.push_table(table("first")), 0);
@@ -1960,6 +2007,7 @@ mod plain_page_rerender_tests {
             &OutputFormat::Plain,
             true,
             Some(&rendering.spans),
+            None,
             &mut (),
         )
         .expect("pages");

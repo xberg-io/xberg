@@ -3217,11 +3217,17 @@ fn build_path_operator(name: &str, operands: &[Object]) -> Option<Operator> {
         }
         "h" => Operator::ClosePath,
         "re" => {
-            let x = get_number(operands, 0).unwrap_or(0.0);
-            let y = get_number(operands, 1).unwrap_or(0.0);
-            let width = get_number(operands, 2).unwrap_or(0.0);
-            let height = get_number(operands, 3).unwrap_or(0.0);
-            Operator::Rectangle { x, y, width, height }
+            // A rectangle with a missing or non-numeric operand has no defined shape. Defaulting it to zero
+            // would make it indistinguishable from a valid empty rectangle, so it is kept as an unknown
+            // operator and adds no subpath. ~keep
+            let numbers: Option<Vec<f32>> = (0..4).map(|i| get_number(operands, i)).collect();
+            match numbers.as_deref() {
+                Some(&[x, y, width, height]) => Operator::Rectangle { x, y, width, height },
+                _ => Operator::Other {
+                    name: "re".to_string(),
+                    operands: Box::new(operands.to_vec()),
+                },
+            }
         }
         "S" => Operator::Stroke,
         "s" => Operator::CloseStroke,

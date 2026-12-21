@@ -792,11 +792,8 @@ impl ModelSelection {
                 && (pdf || children || mime.is_none_or(str::is_empty))
                 && cfg!(feature = "pdf")
                 && config.ocr.is_some()
-                && if config.ocr_mode.forces_all() {
-                    languages.as_slice() == ["eng"]
-                } else {
-                    !config.requests_scanned_pages()
-                };
+                && !config.ocr_mode.forces_all()
+                && !config.requests_scanned_pages();
             if !mixed_pdf_khmer && !crate::ocr::processor::script_retry::may_retry_language(&languages.join("+")) {
                 return None;
             }

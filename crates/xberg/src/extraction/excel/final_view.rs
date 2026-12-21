@@ -91,6 +91,10 @@ impl Default for SheetVisibilityHints {
 #[derive(Debug, Clone, Default)]
 struct HiddenColumns {
     spans: BTreeMap<u32, u32>,
+    /// Number of span inserts attempted, so a test can assert the parser's work scales
+    /// with `<col>` elements rather than with the columns each one covers.
+    #[cfg(test)]
+    work: usize,
 }
 
 impl HiddenColumns {
@@ -102,6 +106,10 @@ impl HiddenColumns {
     fn insert_range(&mut self, start: u32, end: u32) {
         if start > end {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.work += 1;
         }
         let mut merged_start = start;
         let mut merged_end = end;
@@ -1218,14 +1226,14 @@ mod tests {
         }
         xml.push_str("</cols></worksheet>");
 
-        let started = web_time::Instant::now();
         let hints = parse_sheet_visibility(&xml).expect("the worksheet parses");
         assert_eq!(hints.hidden_cols.len(), 16_384);
         assert!(hints.hidden_cols.contains(0));
         assert!(hints.hidden_cols.contains(16_383));
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "repeated hidden ranges must not insert every column of every range"
+            hints.hidden_cols.work <= 30_000,
+            "repeated hidden ranges must insert one merged span per range, not every covered column: {} span inserts",
+            hints.hidden_cols.work
         );
     }
 

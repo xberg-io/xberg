@@ -10,7 +10,7 @@ Future<void> main() async {
 
   for (final table in result.results[0].tables) {
     print('Table on page ${table.pageNumber} with ${table.cells.length} rows');
-    print(table.markdown);
+    print(await XbergBridge.tableToMarkdown(table));
 
     for (final row in table.cells) {
       print(row);

@@ -167,6 +167,48 @@ fn should_not_touch_ordinary_prose_numbers() {
     }
 }
 
+#[test]
+fn should_repair_a_decimal_comma_read_as_a_dot() {
+    for (before, expected) in [
+        ("Total 2.685.95 and 2.691.15", "Total 2.685,95 and 2.691,15"),
+        ("R$ 1.234.567.89", "R$ 1.234.567,89"),
+        ("(12.345.67)", "(12.345,67)"),
+        ("amount 2.685.95, next", "amount 2.685,95, next"),
+    ] {
+        assert_eq!(repair_ocr_numeric_tokens(before).as_ref(), expected);
+        assert_eq!(repair_ocr_decimal_comma_tokens(before).as_ref(), expected);
+    }
+}
+
+#[test]
+fn should_leave_locale_valid_or_non_amount_dotted_numbers_alone() {
+    for text in [
+        "grouped integer 1.234.567",
+        "version 1.2.3",
+        "address 192.168.1.1",
+        "phone 555.123.4567",
+        "leading group 1234.567.89",
+        "one decimal digit 1.234.5",
+        "four decimal digits 1.234.5678",
+        "suffix 2.685.95x",
+        "percent 2.685.95%",
+        "already local 2.685,95",
+    ] {
+        let out = repair_ocr_decimal_comma_tokens(text);
+        assert!(
+            matches!(out, std::borrow::Cow::Borrowed(_)),
+            "unexpectedly rewrote {text} to {}",
+            out.as_ref()
+        );
+        assert_eq!(out.as_ref(), text);
+        assert_eq!(
+            repair_ocr_numeric_tokens(text).as_ref(),
+            text,
+            "numeric repair rewrote {text}"
+        );
+    }
+}
+
 /// A bare 4-digit year with no `FY ` prefix is indistinguishable from a genuine 4-digit
 /// amount to the separator rule alone -- this is exactly the limitation the issue's own
 /// "Suggested fix" names ("in prose, a four-digit number is often a year or an identifier")
@@ -356,7 +398,6 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_the_text_the_document_and_
                 vec!["Item".to_string(), "Amount".to_string()],
                 vec!["Services".to_string(), "1172".to_string()],
             ],
-            markdown: "| Item | Amount |\n| --- | --- |\n| Services | 1172 |".to_string(),
             columns: Some(vec!["Item".to_string(), "Amount".to_string()]),
             page_number: 1,
             ..Default::default()
@@ -390,16 +431,16 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_the_text_the_document_and_
         "a table carried on the document must be repaired too"
     );
     assert_eq!(
-        document.tables[0].markdown,
-        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&document.tables[0]),
+        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
     assert_eq!(
         tables[0].cells[1][1], "1,172",
         "and so must the separately returned table list, which is a different object by this point"
     );
     assert_eq!(
-        tables[0].markdown,
-        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&tables[0]),
+        "| Item | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
 }
 
@@ -410,7 +451,6 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_text_and_tables_without_a_
     let mut text = "Total: 1172 units".to_string();
     let mut tables = vec![crate::types::Table {
         cells: vec![vec!["1172".to_string()]],
-        markdown: "| 1172 |".to_string(),
         page_number: 1,
         ..Default::default()
     }];
@@ -419,7 +459,7 @@ fn apply_numeric_repair_to_whole_document_ocr_repairs_text_and_tables_without_a_
 
     assert_eq!(text, "Total: 1,172 units");
     assert_eq!(tables[0].cells[0][0], "1,172");
-    assert_eq!(tables[0].markdown, "| 1,172 |");
+    assert_eq!(crate::table_to_markdown(&tables[0]), "| 1,172 |\n| --- |\n");
 }
 
 #[test]
@@ -470,7 +510,6 @@ fn apply_numeric_repair_to_structured_ocr_pages_repairs_elements_tables_and_head
             vec!["Year 2019".to_string(), "Amount".to_string()],
             vec!["Services".to_string(), "1172".to_string()],
         ],
-        markdown: "| Year 2019 | Amount |\n| --- | --- |\n| Services | 1172 |".to_string(),
         columns: Some(vec!["Year 2019".to_string(), "Amount".to_string()]),
         page_number: 1,
         ..Default::default()
@@ -490,8 +529,8 @@ fn apply_numeric_repair_to_structured_ocr_pages_repairs_elements_tables_and_head
         "the header-row copy must move with cells[0], or the two disagree"
     );
     assert_eq!(
-        page.tables[0].markdown,
-        "| Year 2,019 | Amount |\n| --- | --- |\n| Services | 1,172 |"
+        crate::table_to_markdown(&page.tables[0]),
+        "| Year 2,019 | Amount |\n| --- | --- |\n| Services | 1,172 |\n"
     );
 }
 

@@ -17,9 +17,8 @@
 //! [`MAX_BATCH_ITEMS`] segments into a single JSON-schema-constrained LLM
 //! call (`complete_with_json_schema`, asking for a same-length JSON array
 //! back). Concretely, for one document this module issues:
-//! - 1 call per table (cells, batched) + 1 call per table (markdown) — tables
-//!   are typically few and markdown must preserve table syntax, which the
-//!   plain-text cell batch call does not.
+//! - 1 call per table (cells, batched) — the table Markdown is rendered from
+//!   the translated cells.
 //! - 1 call per page (page content) + 1 call per page for the
 //!   native-content/speaker-notes/section-name/sheet-name bundle (only when at least one is
 //!   present) + 1 call per page for hierarchy blocks (batched) + 2 calls per
@@ -208,9 +207,7 @@ async fn translate_string_list(
     Ok(())
 }
 
-/// Translate one table's cells (batched, plain text) and its rendered
-/// markdown (its own call, with markup preservation forced on since the
-/// markdown IS table syntax that must survive verbatim).
+/// Translate one table's cells (batched, plain text).
 async fn translate_table(
     table: &mut Table,
     config: &TranslationConfig,
@@ -236,17 +233,16 @@ async fn translate_table(
         table.drop_stale_cell_annotations(&before);
     }
 
-    table.markdown = translate_segment(config, &table.markdown, true, "translation_table_markdown", usages).await?;
     Ok(())
 }
 
 async fn translate_tables(
-    tables: &mut [Table],
+    tables: &mut [std::sync::Arc<Table>],
     config: &TranslationConfig,
     usages: &mut Vec<LlmUsage>,
 ) -> crate::Result<()> {
     for table in tables.iter_mut() {
-        translate_table(table, config, usages).await?;
+        translate_table(std::sync::Arc::make_mut(table), config, usages).await?;
     }
     Ok(())
 }

@@ -513,3 +513,189 @@ fn custom_renderer_runs_once_per_extraction() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+/// A custom format name that resolves to a built-in renderer keeps the picture words in
+/// `content` and page content exactly as that built-in output format does, with
+/// `append_ocr_text` on and off.
+#[test]
+fn custom_format_names_for_builtin_renderers_match_the_builtin_output() {
+    let formats = [
+        ("markdown", OutputFormat::Markdown),
+        ("html", OutputFormat::Html),
+        ("plain", OutputFormat::Plain),
+    ];
+    let backends = [
+        "picture-text-custom-markdown-on",
+        "picture-text-builtin-markdown-on",
+        "picture-text-custom-markdown-off",
+        "picture-text-builtin-markdown-off",
+        "picture-text-custom-html-on",
+        "picture-text-builtin-html-on",
+        "picture-text-custom-html-off",
+        "picture-text-builtin-html-off",
+        "picture-text-custom-plain-on",
+        "picture-text-builtin-plain-on",
+        "picture-text-custom-plain-off",
+        "picture-text-builtin-plain-off",
+    ];
+    let mut backends = backends.into_iter();
+    for (name, builtin) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let custom_backend = backends.next().expect("one stub for each custom run");
+            let builtin_backend = backends.next().expect("one stub for each builtin run");
+            let custom = extract_with_page_content_built_from_elements(
+                custom_backend,
+                OutputFormat::Custom(name.to_string()),
+                append_ocr_text,
+            );
+            let reference =
+                extract_with_page_content_built_from_elements(builtin_backend, builtin.clone(), append_ocr_text);
+
+            assert_eq!(
+                custom.document.content, reference.document.content,
+                "{name}, {setting}: content"
+            );
+            if append_ocr_text {
+                assert_eq!(
+                    words_in(&custom.document.content),
+                    1,
+                    "{name}, {setting}: content {:?}",
+                    custom.document.content
+                );
+                assert_eq!(
+                    words_in(custom.page_content(1)),
+                    words_in(reference.page_content(1)),
+                    "{name}, {setting}: page 1 {:?}, reference {:?}",
+                    custom.page_content(1),
+                    reference.page_content(1)
+                );
+                assert_eq!(
+                    words_in(custom.page_content(1)),
+                    1,
+                    "{name}, {setting}: page 1 {:?}",
+                    custom.page_content(1)
+                );
+            }
+        }
+    }
+}
+
+/// A registered renderer whose render call fails after declaring that its output would leave
+/// out the text of a picture with an image element.
+struct FailingRenderer;
+
+impl xberg::plugins::Plugin for FailingRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-failing"
+    }
+}
+
+impl xberg::plugins::Renderer for FailingRenderer {
+    fn render_result(&self, _result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::validation("the renderer failed"))
+    }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            picture_text: false,
+            ..Default::default()
+        }
+    }
+}
+
+/// When the custom renderer fails its output falls back to plain `content`, which has the
+/// picture words, so page content keeps them too. The withheld-text record stays internal.
+#[test]
+fn page_content_keeps_the_picture_words_when_a_custom_renderer_fails() {
+    register_renderer(Arc::new(FailingRenderer)).expect("the renderer registers");
+    let backends = ["picture-text-failing-renderer-on", "picture-text-failing-renderer-off"];
+    for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
+        let run = extract_with_page_content_built_from_elements(
+            backend,
+            OutputFormat::Custom("pdf-picture-text-failing".to_string()),
+            append_ocr_text,
+        );
+
+        assert_eq!(
+            words_in(&run.document.content),
+            1,
+            "{setting}: content {:?}",
+            run.document.content
+        );
+        assert_eq!(
+            words_in(run.page_content(1)),
+            words_in(&run.document.content),
+            "{setting}: page 1 {:?}, content {:?}",
+            run.page_content(1),
+            run.document.content
+        );
+        assert_eq!(
+            words_in(run.page_content(1)),
+            1,
+            "{setting}: page 1 {:?}",
+            run.page_content(1)
+        );
+        let published: Vec<_> = run
+            .document
+            .metadata
+            .additional
+            .keys()
+            .map(|key| key.as_ref())
+            .filter(|key| key.starts_with("xberg:internal:"))
+            .collect();
+        assert!(
+            published.is_empty(),
+            "{setting}: internal keys published: {published:?}"
+        );
+    }
+}
+
+/// Document `content` keeps its own format's picture words across the images settings; the
+/// page-content picture rule does not apply to it.
+#[test]
+fn document_content_keeps_the_picture_words_for_every_format_and_setting() {
+    let cases: [(&str, OutputFormat, [usize; 2]); 7] = [
+        ("plain", OutputFormat::Plain, [1, 1]),
+        ("markdown", OutputFormat::Markdown, [1, 0]),
+        ("html", OutputFormat::Html, [1, 0]),
+        ("custom markdown", OutputFormat::Custom("markdown".to_string()), [1, 0]),
+        ("custom html", OutputFormat::Custom("html".to_string()), [1, 0]),
+        ("custom plain", OutputFormat::Custom("plain".to_string()), [1, 1]),
+        (
+            "custom no renderer",
+            OutputFormat::Custom("no-such-renderer".to_string()),
+            [1, 1],
+        ),
+    ];
+    let backends = [
+        "picture-text-matrix-plain-on",
+        "picture-text-matrix-markdown-on",
+        "picture-text-matrix-html-on",
+        "picture-text-matrix-custom-markdown-on",
+        "picture-text-matrix-custom-html-on",
+        "picture-text-matrix-custom-plain-on",
+        "picture-text-matrix-custom-none-on",
+        "picture-text-matrix-plain-off",
+        "picture-text-matrix-markdown-off",
+        "picture-text-matrix-html-off",
+        "picture-text-matrix-custom-markdown-off",
+        "picture-text-matrix-custom-html-off",
+        "picture-text-matrix-custom-plain-off",
+        "picture-text-matrix-custom-none-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format, expected) in cases {
+        for ((setting, append_ocr_text), expected) in APPEND_ON_AND_OFF.into_iter().zip(expected) {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract_with_page_content_built_from_elements(backend, format.clone(), append_ocr_text);
+            counts.push((format_name, setting, words_in(&run.document.content), expected));
+        }
+    }
+
+    let mismatches: Vec<_> = counts.iter().filter(|(_, _, got, expected)| got != expected).collect();
+    assert!(
+        mismatches.is_empty(),
+        "each row: format, setting, words, expected; {counts:?}"
+    );
+}

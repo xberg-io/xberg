@@ -1,0 +1,603 @@
+use super::*;
+use crate::core::config::OcrConfig;
+use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
+use crate::extractors::security::SecurityLimits;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::types::OcrConfidence;
+use crate::types::ProcessingWarning;
+use crate::types::extraction::BoundingBox;
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use std::sync::{Arc, Mutex};
+
+type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
+
+fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
+    let [left, top, right, bottom] = bounds;
+    OcrElement {
+        text: text.to_owned(),
+        geometry: OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width: right.saturating_sub(left),
+            height: bottom.saturating_sub(top),
+        },
+        confidence: OcrConfidence {
+            detection: None,
+            recognition: 0.9,
+        },
+        level,
+        rotation: None,
+        page_number: 1,
+        parent_id: None,
+        backend_metadata: Default::default(),
+    }
+}
+
+fn word(text: &str, bounds: [u32; 4]) -> OcrElement {
+    element(text, bounds, OcrElementLevel::Word)
+}
+
+fn line(text: &str, bounds: [u32; 4]) -> OcrElement {
+    element(text, bounds, OcrElementLevel::Line)
+}
+
+/// One OCR line with its word boxes, as the Tesseract backend returns them.
+fn document(lines: &[LineSpec]) -> ExtractedDocument {
+    let mut elements = Vec::new();
+    for (text, bounds, _) in lines {
+        elements.push(line(text, *bounds));
+    }
+    for (_, _, words) in lines {
+        for (text, bounds) in *words {
+            elements.push(word(text, *bounds));
+        }
+    }
+    let mut internal = InternalDocument::new("ocr");
+    for (text, bounds, _) in lines {
+        let mut element = InternalElement::text(
+            ElementKind::OcrText {
+                level: OcrElementLevel::Block,
+            },
+            (*text).to_owned(),
+            0,
+        );
+        element.bbox = Some(BoundingBox {
+            x0: f64::from(bounds[0]),
+            y0: f64::from(bounds[1]),
+            x1: f64::from(bounds[2]),
+            y1: f64::from(bounds[3]),
+        });
+        internal.push_element(element);
+    }
+    let content = crate::rendering::render_plain(&internal);
+    ExtractedDocument {
+        content,
+        ocr_elements: Some(elements),
+        ocr_internal_document: Some(internal),
+        ..Default::default()
+    }
+}
+
+fn words_of(document: &ExtractedDocument) -> Vec<&str> {
+    document
+        .ocr_elements
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|element| element.level == OcrElementLevel::Word)
+        .map(|element| element.text.as_str())
+        .collect()
+}
+
+#[test]
+fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_words() {
+    let mut primary = document(&[(
+        "alpha bravo delta",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("delta", [230, 10, 300, 40]),
+        ],
+    )]);
+    let candidate = document(&[(
+        "alpha bravo charlie delta",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("charlie", [150, 10, 220, 40]),
+            ("delta", [230, 10, 300, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo charlie delta");
+    assert_eq!(
+        words_of(&primary),
+        ["alpha", "bravo", "charlie", "delta"],
+        "every default word stays once and the missing word is added once"
+    );
+    let internal = primary.ocr_internal_document.as_ref().unwrap();
+    assert_eq!(internal.elements[0].text, "alpha bravo charlie delta");
+}
+
+#[test]
+fn adds_a_line_only_the_second_read_has_in_reading_order() {
+    let mut primary = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+    ]);
+    let candidate = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "charlie delta",
+            [10, 55, 200, 85],
+            &[("charlie", [10, 55, 80, 85]), ("delta", [90, 55, 150, 85])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(
+        primary.content, "alpha bravo\n\ncharlie delta\n\necho foxtrot",
+        "the second-only line sits between its neighbours"
+    );
+    assert_eq!(
+        words_of(&primary),
+        ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
+    );
+}
+
+#[test]
+fn leaves_the_default_read_unchanged_when_the_second_read_has_no_new_words() {
+    let lines: &[LineSpec] = &[(
+        "alpha bravo",
+        [10, 10, 200, 40],
+        &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+    )];
+    let mut primary = document(lines);
+    let original_content = primary.content.clone();
+    let original_elements = primary.ocr_elements.clone();
+    let candidate = document(lines);
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(
+        primary.ocr_elements.as_ref().map(|elements| elements.len()),
+        original_elements.as_ref().map(Vec::len)
+    );
+}
+
+#[test]
+fn aligns_shifted_boxes_so_duplicates_are_not_added_and_a_gap_word_is() {
+    let mut primary = document(&[(
+        "alpha delta",
+        [10, 10, 300, 40],
+        &[("alpha", [10, 10, 70, 40]), ("delta", [230, 10, 300, 40])],
+    )]);
+    let candidate = document(&[(
+        "alpha charlie delta",
+        [20, 10, 310, 40],
+        &[
+            ("alpha", [20, 10, 80, 40]),
+            ("charlie", [160, 10, 230, 40]),
+            ("delta", [240, 10, 310, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha charlie delta");
+    assert_eq!(words_of(&primary), ["alpha", "charlie", "delta"]);
+}
+
+#[test]
+fn repeated_words_keep_the_default_occurrence_and_add_only_the_missing_one() {
+    let mut primary = document(&[(
+        "time person",
+        [10, 10, 300, 40],
+        &[("time", [80, 10, 140, 40]), ("person", [150, 10, 230, 40])],
+    )]);
+    let candidate = document(&[(
+        "time time person",
+        [10, 10, 300, 40],
+        &[
+            ("time", [10, 10, 70, 40]),
+            ("time", [80, 10, 140, 40]),
+            ("person", [150, 10, 230, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "time time person");
+    let words = words_of(&primary);
+    assert_eq!(words.iter().filter(|word| **word == "time").count(), 2);
+    assert_eq!(words.iter().filter(|word| **word == "person").count(), 1);
+}
+
+fn scan_config() -> OcrConfig {
+    OcrConfig {
+        backend: "tesseract".to_owned(),
+        backend_options: Some(serde_json::json!({ KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: true })),
+        ..OcrConfig::default()
+    }
+}
+
+struct StubBackend {
+    primary: Option<ExtractedDocument>,
+    candidate: ExtractedDocument,
+    calls: Arc<Mutex<Vec<OcrConfig>>>,
+    cancel_during_read: Option<CancellationToken>,
+    error: Option<&'static str>,
+}
+
+impl Plugin for StubBackend {
+    fn name(&self) -> &str {
+        "stub-unbinarized"
+    }
+    fn version(&self) -> String {
+        "1".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for StubBackend {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities::default()
+    }
+    async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+        self.process_image_owned(bytes::Bytes::copy_from_slice(bytes), config)
+            .await
+    }
+    async fn process_image_owned(&self, _: bytes::Bytes, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+        let call_index = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(config.clone());
+            calls.len() - 1
+        };
+        if let Some(token) = &self.cancel_during_read {
+            token.cancel();
+        }
+        if let Some(message) = self.error {
+            return Err(crate::XbergError::Other(message.to_owned()));
+        }
+        if call_index == 0
+            && let Some(primary) = &self.primary
+        {
+            return Ok(primary.clone());
+        }
+        Ok(self.candidate.clone())
+    }
+}
+
+fn primary_document() -> ExtractedDocument {
+    document(&[(
+        "alpha bravo delta",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("delta", [230, 10, 300, 40]),
+        ],
+    )])
+}
+
+fn candidate_document() -> ExtractedDocument {
+    document(&[(
+        "alpha bravo charlie delta",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("charlie", [150, 10, 220, 40]),
+            ("delta", [230, 10, 300, 40]),
+        ],
+    )])
+}
+
+async fn run_retry(
+    config: &OcrConfig,
+    primary: ExtractedDocument,
+    candidate: ExtractedDocument,
+    cancel: Option<&CancellationToken>,
+) -> (crate::Result<ExtractedDocument>, Vec<OcrConfig>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(StubBackend {
+        primary: None,
+        candidate,
+        calls: Arc::clone(&calls),
+        cancel_during_read: None,
+        error: None,
+    });
+    let result = retry(
+        &(backend as Arc<dyn OcrBackend>),
+        bytes::Bytes::from_static(&[1, 2, 3]),
+        config,
+        cancel,
+        primary,
+    )
+    .await;
+    let calls = calls.lock().unwrap().clone();
+    (result, calls)
+}
+
+#[tokio::test]
+async fn a_known_scan_gets_a_second_unbinarized_contrast_read_merged_additively() {
+    let effective = OcrConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 12_345_678,
+            ..Default::default()
+        }),
+        ..scan_config()
+    };
+    let before = effective.clone();
+    let (result, calls) = run_retry(&effective, primary_document(), candidate_document(), None).await;
+    let result = result.unwrap();
+    assert_eq!(calls.len(), 1, "exactly one second read");
+    let preprocessing = calls[0]
+        .tesseract_config
+        .as_ref()
+        .and_then(|config| config.preprocessing.as_ref())
+        .expect("the second read carries explicit preprocessing");
+    assert_eq!(preprocessing.binarization_method, "none");
+    assert!(preprocessing.contrast_enhance);
+    assert!(!preprocessing.deskew);
+    assert_eq!(
+        calls[0].security_limits.as_ref().map(|limits| limits.max_content_size),
+        Some(12_345_678),
+        "the caller's limits reach the second read"
+    );
+    assert_eq!(result.content, "alpha bravo charlie delta");
+    assert_eq!(words_of(&result), ["alpha", "bravo", "charlie", "delta"]);
+    assert_eq!(
+        effective.backend_options, before.backend_options,
+        "the caller's configuration is not mutated"
+    );
+    assert!(
+        effective
+            .tesseract_config
+            .as_ref()
+            .and_then(|config| config.preprocessing.as_ref())
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
+    let cases: Vec<(&str, OcrConfig, ExtractedDocument)> = vec![
+        (
+            "not a known scan",
+            OcrConfig {
+                backend: "tesseract".to_owned(),
+                ..OcrConfig::default()
+            },
+            primary_document(),
+        ),
+        (
+            "explicit preprocessing",
+            OcrConfig {
+                tesseract_config: Some(crate::types::TesseractConfig {
+                    preprocessing: Some(ImagePreprocessingConfig {
+                        deskew: false,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..scan_config()
+            },
+            primary_document(),
+        ),
+        (
+            "best model already reads unbinarized contrast",
+            OcrConfig {
+                tessdata_model: Some(crate::core::config::ocr::TessdataModel::Best),
+                ..scan_config()
+            },
+            primary_document(),
+        ),
+        (
+            "another backend",
+            OcrConfig {
+                backend: "paddle-ocr".to_owned(),
+                ..scan_config()
+            },
+            primary_document(),
+        ),
+        (
+            "hocr output",
+            OcrConfig {
+                tesseract_config: Some(crate::types::TesseractConfig {
+                    output_format: "hocr".to_owned(),
+                    ..Default::default()
+                }),
+                ..scan_config()
+            },
+            primary_document(),
+        ),
+        (
+            "no word boxes",
+            scan_config(),
+            ExtractedDocument {
+                content: "alpha bravo delta".to_owned(),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (name, config, primary) in cases {
+        let (result, calls) = run_retry(&config, primary, candidate_document(), None).await;
+        let result = result.unwrap();
+        assert!(calls.is_empty(), "{name}: no second Tesseract read");
+        assert_eq!(result.content, "alpha bravo delta", "{name}: primary text kept");
+    }
+}
+
+#[tokio::test]
+async fn cancellation_before_during_or_after_the_read_returns_cancelled() {
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let (result, calls) = run_retry(
+        &scan_config(),
+        primary_document(),
+        candidate_document(),
+        Some(&cancelled),
+    )
+    .await;
+    assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    assert!(calls.is_empty(), "a cancelled extraction starts no second read");
+
+    let during = CancellationToken::new();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(StubBackend {
+        primary: None,
+        candidate: candidate_document(),
+        calls: Arc::clone(&calls),
+        cancel_during_read: Some(during.clone()),
+        error: None,
+    });
+    let result = retry(
+        &(backend as Arc<dyn OcrBackend>),
+        bytes::Bytes::from_static(&[1, 2, 3]),
+        &scan_config(),
+        Some(&during),
+        primary_document(),
+    )
+    .await;
+    assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_second_read_keeps_the_default_read_and_its_warnings() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(StubBackend {
+        primary: None,
+        candidate: candidate_document(),
+        calls,
+        cancel_during_read: None,
+        error: Some("second read failed"),
+    });
+    let mut primary = primary_document();
+    primary.processing_warnings.push(ProcessingWarning {
+        source: "primary".into(),
+        message: "kept".into(),
+    });
+    let result = retry(
+        &(backend as Arc<dyn OcrBackend>),
+        bytes::Bytes::from_static(&[1, 2, 3]),
+        &scan_config(),
+        None,
+        primary,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.content, "alpha bravo delta");
+    assert_eq!(result.processing_warnings.len(), 1);
+    assert_eq!(result.processing_warnings[0].source, "primary");
+}
+
+#[tokio::test]
+async fn merged_reads_carry_both_reads_warnings_without_duplicates() {
+    let mut primary = primary_document();
+    let warning = ProcessingWarning {
+        source: "shared".into(),
+        message: "warning".into(),
+    };
+    primary.processing_warnings.push(warning.clone());
+    let mut candidate = candidate_document();
+    candidate.processing_warnings.push(warning);
+    candidate.processing_warnings.push(ProcessingWarning {
+        source: "second".into(),
+        message: "from the second read".into(),
+    });
+    let (result, _) = run_retry(&scan_config(), primary, candidate, None).await;
+    let result = result.unwrap();
+    let codes: Vec<&str> = result
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.source.as_ref())
+        .collect();
+    assert_eq!(codes, ["shared", "second"]);
+}
+
+#[tokio::test]
+async fn the_whole_image_route_adds_the_second_read_for_a_known_scan_and_not_otherwise() {
+    for known_scan in [true, false] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend: Arc<dyn OcrBackend> = Arc::new(StubBackend {
+            primary: Some(primary_document()),
+            candidate: candidate_document(),
+            calls: Arc::clone(&calls),
+            cancel_during_read: None,
+            error: None,
+        });
+        let config = if known_scan {
+            scan_config()
+        } else {
+            OcrConfig {
+                backend: "tesseract".to_owned(),
+                ..OcrConfig::default()
+            }
+        };
+        let mut effective = config.clone();
+        effective.tesseract_config.get_or_insert_default().psm = Some(11);
+        let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+            &backend,
+            Arc::new(vec![1, 2, 3]),
+            &config,
+            &effective,
+            crate::extractors::image::SparseRetryPolicy {
+                whole_page_raster: true,
+                allow_standard_retry: false,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), if known_scan { 2 } else { 1 });
+        if known_scan {
+            assert_eq!(result.content, "alpha bravo charlie delta");
+        } else {
+            assert_eq!(result.content, "alpha bravo delta");
+        }
+    }
+}
+
+#[test]
+fn adds_a_corrected_overlapping_word_without_dropping_the_default_word() {
+    let mut primary = document(&[(
+        "moming company",
+        [10, 10, 200, 40],
+        &[("moming", [10, 10, 80, 40]), ("company", [90, 10, 190, 40])],
+    )]);
+    let candidate = document(&[(
+        "morning company",
+        [10, 10, 200, 40],
+        &[("morning", [10, 10, 80, 40]), ("company", [90, 10, 190, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "moming morning company");
+    assert_eq!(words_of(&primary), ["moming", "morning", "company"]);
+}

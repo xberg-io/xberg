@@ -534,17 +534,16 @@ jobs:
   # unexercised rather than passing until a Windows run reports on it.
   # The cause: model2vec-rs's tokenizers instance used to pull `tokenizers/esaxx_fast` (=
   # `esaxx-rs/cpp`, whose build.rs forces `.static_crt(true)` i.e. /MT) while the Tesseract
-  # capi object links dynamically (/MD). The fix (crates/xberg/Cargo.toml, 2026-08-06) takes
-  # neither of model2vec-rs's regex features and instead hands its shared tokenizers 0.21
-  # instance `fancy-regex` via the `tokenizers-model2vec` alias dep, so esaxx_fast is never
-  # activated. That fix was previously verified only via `cargo tree` feature inspection and
+  # capi object links dynamically (/MD). The fix vendors model2vec-rs as `xberg-model2vec`
+  # (vendored/model2vec-rs), whose tokenizers 0.23 dependency uses `fancy-regex` only, so
+  # esaxx_fast is never activated. That fix was previously verified only via `cargo tree` feature inspection and
   # an isolated macOS compile probe -- nothing exercised the actual MSVC LINK step, so a
   # future dependency bump silently re-enabling `esaxx_fast` would go undetected.
   #
   # `--features "ocr,static-embeddings"` (not `--no-default-features --features full`) is
   # the minimal combination that genuinely reproduces both halves of the mismatch:
   #   - `ocr` pulls `dep:xberg-tesseract`, whose native capi object is the /MD side.
-  #   - `static-embeddings` pulls `dep:model2vec-rs` + `dep:tokenizers-model2vec`, the path
+  #   - `static-embeddings` pulls `dep:xberg-model2vec`, the path
   #     that used to pull the /MT `esaxx-rs/cpp` object.
   # Neither feature needs ONNX Runtime (static-embeddings's whole point is a pure-Rust,
   # ORT-free embedder), so this leg skips the ORT setup step entirely and stays cheap
@@ -666,13 +665,15 @@ jobs:
       # `--lib` with TRACT_FEATURES ("ocr,...") compiles extraction::image's
       # `#[cfg(test)]`/`#[cfg(all(test, feature = "ocr"))]` modules unconditionally --
       # their include_bytes! jp2 fixtures must exist at compile time. `email`/`office`
-      # are not in TRACT_FEATURES, so no other corpus dirs are pulled in. ~keep
+      # are not in TRACT_FEATURES, so no other corpus dirs are pulled in. The lease
+      # scan is read by the orientation qualification step below. ~keep
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
         with:
           include: |
             images/**
             pdf/ocr_test*.pdf
+            pdf/evalmatch/scanned_lease_rotated_180.pdf
 
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1

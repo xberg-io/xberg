@@ -398,7 +398,6 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
         .is_some_and(crate::cancellation::CancellationToken::result_is_partial);
     if super::cacheability::can_publish_outer_result()
         && !stopped_early
-        && !has_tokenizer_failure_warning(&result)
         && lifecycle_generations_before == lifecycle_generations_after
         && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
         && super::cacheability::can_publish_outer_result()
@@ -431,28 +430,6 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
     }
 
     Ok(result)
-}
-
-/// A result chunked while a tokenizer backend failed is degraded, and so is one whose archive
-/// entries or attachments were; a healed backend must re-extract it. ~keep
-pub(crate) fn has_tokenizer_failure_warning(result: &ExtractedDocument) -> bool {
-    #[cfg(feature = "chunking")]
-    {
-        result
-            .processing_warnings
-            .iter()
-            .any(crate::chunking::is_tokenizer_failure_warning)
-            || result
-                .children
-                .iter()
-                .flatten()
-                .any(|child| has_tokenizer_failure_warning(&child.result))
-    }
-    #[cfg(not(feature = "chunking"))]
-    {
-        let _ = result;
-        false
-    }
 }
 
 fn publish_file_cache_when_validated(write: impl FnOnce() + Send + 'static) {
@@ -761,12 +738,11 @@ mod tests {
         ExtractedDocument {
             content: "| Name | Age |\n| --- | --- |\n| Ada | 36 |".to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["Name".to_string(), "Age".to_string()]],
-                markdown: "| Name | Age |".to_string(),
                 page_number: 1,
                 ..Default::default()
-            }],
+            })],
             document: Some(DocumentStructure {
                 nodes: vec![DocumentNode {
                     id: "table-0".to_string(),
@@ -1121,13 +1097,7 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
     if let Some(ocr) = normalized.ocr.as_ref()
         && let Some(tessdata) = ocr.tessdata_bytes.as_ref()
     {
-        let mut keys: Vec<&String> = tessdata.keys().collect();
-        keys.sort();
-        for key in keys {
-            hasher.update(key.as_bytes());
-            hasher.update(&(tessdata[key].len() as u64).to_le_bytes());
-            hasher.update(&tessdata[key]);
-        }
+        hasher.update(&tessdata.digest());
     }
 
     let hash = hasher.finalize();
@@ -1146,6 +1116,7 @@ fn get_extraction_cache() -> Option<&'static crate::cache::GenericCache> {
 
 pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_pages(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -1159,16 +1130,20 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     let (extractor, is_builtin) = super::helpers::get_extractor_with_layout_pages(mime_type, pages)?;
 
+    let run_extractor = || async {
+        match shared {
+            Some(shared) => extractor.extract_shared(shared.clone(), mime_type, config).await,
+            None => extractor.extract_content(content, mime_type, config).await,
+        }
+    };
     let extraction = async {
         #[cfg(feature = "otel")]
         {
             let stage_span = crate::telemetry::spans::extraction_stage_span(extractor.name(), extractor.priority());
-            Box::pin(extractor.extract_content(content, mime_type, config))
-                .instrument(stage_span)
-                .await
+            Box::pin(run_extractor()).instrument(stage_span).await
         }
         #[cfg(not(feature = "otel"))]
-        Box::pin(extractor.extract_content(content, mime_type, config)).await
+        Box::pin(run_extractor()).await
     };
     #[cfg(all(
         feature = "pdf",
@@ -1315,26 +1290,65 @@ mod cache_key_tests {
     }
 
     #[test]
+    fn tessdata_digest_is_computed_once_per_map_across_cache_keys_and_clones() {
+        use crate::core::config::{OcrConfig, TessdataBytes};
+        use std::collections::HashMap;
+
+        let models: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        let config = |models: &TessdataBytes| ExtractionConfig {
+            ocr: Some(OcrConfig {
+                tessdata_bytes: Some(models.clone()),
+                ..OcrConfig::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(models.digests_computed(), 0, "nothing is hashed until a key needs it");
+        let first = hash_extraction_config(&config(&models), "image/png");
+        for _ in 0..3 {
+            assert_eq!(hash_extraction_config(&config(&models), "image/png"), first);
+        }
+        assert_eq!(
+            models.digests_computed(),
+            1,
+            "four cache keys over one shared map hash the models once"
+        );
+
+        let equal: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        assert_eq!(
+            hash_extraction_config(&config(&equal), "image/png"),
+            first,
+            "equal bytes in a new map share a key"
+        );
+        let different: TessdataBytes =
+            HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[3, 2, 1]))]).into();
+        assert_ne!(
+            hash_extraction_config(&config(&different), "image/png"),
+            first,
+            "different bytes change the key"
+        );
+    }
+
+    #[test]
     #[cfg(feature = "ocr")]
     fn tessdata_bytes_changes_the_cache_key() {
         use crate::core::config::OcrConfig;
         use std::collections::HashMap;
 
         let mut eng = HashMap::new();
-        eng.insert("eng".to_string(), vec![1u8, 2, 3]);
+        eng.insert("eng".to_string(), bytes::Bytes::from_static(&[1u8, 2, 3]));
         let mut deu = HashMap::new();
-        deu.insert("eng".to_string(), vec![9u8, 9, 9]);
+        deu.insert("eng".to_string(), bytes::Bytes::from_static(&[9u8, 9, 9]));
 
         let a = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(eng),
+                tessdata_bytes: Some(eng.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()
         };
         let b = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(deu),
+                tessdata_bytes: Some(deu.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()
@@ -2472,45 +2486,5 @@ mod issue_217_fallback_tests {
         async fn a_token_reused_after_a_partial_bytes_result_starts_unstopped() {
             assert_reused_token_starts_unstopped(Route::Bytes).await;
         }
-    }
-}
-
-#[cfg(all(test, feature = "chunking-tokenizers"))]
-mod tokenizer_failure_warning_tests {
-    use super::has_tokenizer_failure_warning;
-    use crate::types::{ArchiveEntry, ExtractedDocument, ProcessingWarning};
-    use std::borrow::Cow;
-
-    fn failed() -> ExtractedDocument {
-        ExtractedDocument {
-            processing_warnings: vec![ProcessingWarning {
-                source: Cow::Borrowed("chunking"),
-                message: Cow::Borrowed("tokenizer backend 'b' reported zero tokens for non-empty text"),
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn entry(result: ExtractedDocument) -> ArchiveEntry {
-        ArchiveEntry {
-            path: "entry.txt".to_string(),
-            mime_type: "text/plain".to_string(),
-            result: Box::new(result),
-        }
-    }
-
-    #[test]
-    fn a_failure_inside_a_nested_entry_marks_the_parent_degraded() {
-        let middle = ExtractedDocument {
-            children: Some(vec![entry(failed())]),
-            ..Default::default()
-        };
-        let parent = ExtractedDocument {
-            children: Some(vec![entry(ExtractedDocument::default()), entry(middle)]),
-            ..Default::default()
-        };
-
-        assert!(has_tokenizer_failure_warning(&parent));
-        assert!(!has_tokenizer_failure_warning(&ExtractedDocument::default()));
     }
 }

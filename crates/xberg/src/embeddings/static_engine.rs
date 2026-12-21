@@ -1,6 +1,6 @@
 //! Pure-Rust static (model2vec) embedding inference engine.
 //!
-//! Wraps [`model2vec_rs::model::StaticModel`]: a tokenize → embedding-table
+//! Wraps [`xberg_model2vec::model::StaticModel`]: a tokenize → embedding-table
 //! lookup → mean-pool pipeline with no ONNX Runtime dependency. This is the
 //! only dense-embedding backend available on `no-ort-target` (WASM, Android
 //! x86_64 emulator).
@@ -17,7 +17,7 @@
 //!   integration; `from_bytes` is the seam a WASM host binds to.
 //!
 
-use model2vec_rs::model::StaticModel;
+use xberg_model2vec::model::StaticModel;
 
 /// A loaded static (model2vec) embedding model with thread-safe inference.
 ///

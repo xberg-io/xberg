@@ -28,10 +28,10 @@ impl OcrBackend for CellOnlyTableBackend {
         Ok(ExtractedDocument {
             content: READ.into(),
             ocr_internal_document: Some(flat_ocr_page_document(READ)),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec![CELL.into(), "42".into()]],
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         })
     }

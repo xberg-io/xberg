@@ -207,7 +207,6 @@ fn test_render_djot_image() {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     };
     b.push_image(Some("A diagram"), image, None, None);
     let doc = b.build();
@@ -402,7 +401,7 @@ fn test_render_djot_multiple_non_overlapping_annotations() {
 }
 
 #[test]
-fn test_render_djot_overlapping_annotations_inner_skipped() {
+fn test_render_djot_overlapping_annotations_inner_nested() {
     let mut b = InternalDocumentBuilder::new("test");
     let ann = vec![
         TextAnnotation {
@@ -419,8 +418,58 @@ fn test_render_djot_overlapping_annotations_inner_skipped() {
     b.push_paragraph("Hello world", ann, None, None);
     let doc = b.build();
     let out = render_djot(&doc);
-    assert!(out.contains("*Hello world*"), "got: {}", out);
-    assert!(!out.contains("_world_"), "overlapping should be skipped, got: {}", out);
+    assert!(out.contains("*Hello _world_*"), "got: {}", out);
+}
+
+#[test]
+fn should_keep_italic_of_bold_italic_run_in_djot_issue_4712() {
+    let mut b = InternalDocumentBuilder::new("test");
+    let ann = vec![
+        TextAnnotation {
+            start: 6,
+            end: 13,
+            kind: AnnotationKind::Bold,
+        },
+        TextAnnotation {
+            start: 14,
+            end: 22,
+            kind: AnnotationKind::Bold,
+        },
+        TextAnnotation {
+            start: 23,
+            end: 37,
+            kind: AnnotationKind::Bold,
+        },
+        TextAnnotation {
+            start: 23,
+            end: 37,
+            kind: AnnotationKind::Italic,
+        },
+        TextAnnotation {
+            start: 6,
+            end: 13,
+            kind: AnnotationKind::Color {
+                value: "#FF0000".to_string(),
+            },
+        },
+        TextAnnotation {
+            start: 19,
+            end: 22,
+            kind: AnnotationKind::Color {
+                value: "#FF0000".to_string(),
+            },
+        },
+        TextAnnotation {
+            start: 23,
+            end: 37,
+            kind: AnnotationKind::Color {
+                value: "#0000FF".to_string(),
+            },
+        },
+    ];
+    b.push_paragraph("plain boldred bold red bolditalicblue end", ann, None, None);
+    let out = render_djot(&b.build());
+    assert_eq!(out, "plain *boldred* *bold red* *_bolditalicblue_* end\n");
 }
 
 #[test]
@@ -799,6 +848,72 @@ fn should_render_issue_2123_nested_math_as_native_djot() {
             .count(),
         1
     );
+}
+
+#[test]
+fn should_keep_issue_2123_math_inside_transparent_djot_annotation() {
+    let text = r"$\alpha  + x$";
+    for kind in [
+        AnnotationKind::Color {
+            value: "red".to_string(),
+        },
+        AnnotationKind::FontSize {
+            value: "12pt".to_string(),
+        },
+        AnnotationKind::Custom {
+            name: "style".to_string(),
+            value: None,
+        },
+    ] {
+        let annotations = vec![
+            TextAnnotation {
+                start: 0,
+                end: text.len() as u32,
+                kind: AnnotationKind::math(false),
+            },
+            TextAnnotation {
+                start: 0,
+                end: text.len() as u32,
+                kind,
+            },
+            TextAnnotation {
+                start: 0,
+                end: text.len() as u32,
+                kind: AnnotationKind::Bold,
+            },
+        ];
+        assert_eq!(
+            render_djot_annotated(text, &annotations),
+            r"*$`\alpha  + x`*",
+            "{annotations:?}"
+        );
+    }
+}
+
+#[test]
+fn should_drop_nested_markup_under_transparent_djot_annotation() {
+    for kind in [
+        AnnotationKind::Color {
+            value: "red".to_string(),
+        },
+        AnnotationKind::FontSize {
+            value: "12pt".to_string(),
+        },
+        AnnotationKind::Custom {
+            name: "style".to_string(),
+            value: None,
+        },
+    ] {
+        let annotations = vec![
+            TextAnnotation { start: 0, end: 5, kind },
+            TextAnnotation {
+                start: 0,
+                end: 5,
+                kind: AnnotationKind::Bold,
+            },
+        ];
+        assert_eq!(render_djot_annotated("plain", &annotations), "plain", "{annotations:?}");
+    }
 }
 
 fn leader_paragraph_doc(text: &str, marked: bool) -> InternalDocument {

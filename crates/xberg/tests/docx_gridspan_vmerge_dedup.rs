@@ -114,12 +114,12 @@ fn test_grid_span_and_vmerge_do_not_duplicate_cell_text_in_tables() {
          covered column and copied down every covered row"
     );
 
-    let answer_occurrences = table.markdown.matches(ANSWER_TEXT).count();
+    let markdown = xberg::table_to_markdown(table);
+    let answer_occurrences = markdown.matches(ANSWER_TEXT).count();
     assert_eq!(
         answer_occurrences, 1,
         "the merged answer cell must appear exactly once in the table's markdown, not once \
-         per covered column/row: {}",
-        table.markdown
+         per covered column/row: {markdown}"
     );
 }
 

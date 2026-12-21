@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
-from xberg import ExtractInput, ExtractionResult, extract, extract_batch
+from xberg import ExtractInput, ExtractionResult, extract, extract_batch, table_to_markdown
 
 OutputFormat = Literal["plain", "markdown", "html"]
 
@@ -161,7 +161,8 @@ def _format_document(document: Any) -> str:
 
     tables = getattr(document, "tables", None)
     if tables:
-        blocks = [table.markdown for table in tables if getattr(table, "markdown", None)]
+        blocks = [table_to_markdown(table).strip() for table in tables]
+        blocks = [block for block in blocks if block]
         if blocks:
             parts.append("## Tables\n" + "\n\n".join(blocks))
 
@@ -194,14 +195,14 @@ def _metadata_to_lines(metadata: object) -> list[str]:
 class XbergExtractTool(BaseTool):
     """Extract text content from a single document file or URL.
 
-    Supports 115 file formats including PDF, DOCX, XLSX, HTML, and images with
+    Supports 116 file formats including PDF, DOCX, XLSX, HTML, and images with
     OCR. The agent picks the output format and can enable OCR, chunking, keyword
     extraction, named-entity recognition, and summarization per call.
     """
 
     name: str = "Extract Document"
     description: str = (
-        "Extract text content from a document file or URL. Supports 115 file formats "
+        "Extract text content from a document file or URL. Supports 116 file formats "
         "including PDF, DOCX, XLSX, HTML, and images with OCR. Optionally force OCR, "
         "chunk the document, or extract keywords, entities, and a summary."
     )
@@ -231,7 +232,7 @@ class XbergExtractBatchTool(BaseTool):
     name: str = "Extract Documents (Batch)"
     description: str = (
         "Extract text from multiple document files or URLs in a single batched call — "
-        "faster than extracting them one at a time. Supports 115 file formats and the "
+        "faster than extracting them one at a time. Supports 116 file formats and the "
         "same OCR, chunking, keyword, entity, and summary options as single extraction."
     )
     args_schema: type[BaseModel] = ExtractBatchInput
@@ -273,13 +274,13 @@ class XbergExtractMetadataTool(BaseTool):
     """Extract metadata from a document file.
 
     Returns metadata such as title, authors, dates, page count, and format-specific
-    details as a formatted string. Supports 115 file formats.
+    details as a formatted string. Supports 116 file formats.
     """
 
     name: str = "Extract Document Metadata"
     description: str = (
         "Extract metadata from a document file such as title, authors, dates, "
-        "page count, and format-specific details. Supports 115 file formats "
+        "page count, and format-specific details. Supports 116 file formats "
         "including PDF, DOCX, XLSX, HTML, images, and more."
     )
     args_schema: type[BaseModel] = ExtractMetadataInput

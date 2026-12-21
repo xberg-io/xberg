@@ -63,8 +63,6 @@ struct SourceTable {
     columns: Option<Vec<String>>,
     /// The cells' `<sup>`/`<sub>` the conversion wrote, as annotations on cell text without them.
     scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
-    /// The table's Markdown, from the cells as the conversion wrote them.
-    markdown: String,
 }
 
 impl SourceTable {
@@ -83,7 +81,6 @@ impl SourceTable {
                 )
             }),
         );
-        let markdown = crate::rendering::common::render_table_markdown(&cells);
         let scripts = match source_scripts {
             Some(source_scripts) if grid.cells.len() == source_scripts.len() => {
                 // The flattening keeps each row's cells in order and the rows in order, so a
@@ -111,7 +108,6 @@ impl SourceTable {
             grid,
             columns,
             scripts,
-            markdown,
         }
     }
 
@@ -134,14 +130,13 @@ impl SourceTable {
             grid,
             columns,
             scripts,
-            markdown,
         } = self;
         let annotations = crate::rendering::table_math::EncodedCellAnnotations {
             math: None,
             scripts: (!scripts.is_empty())
                 .then(|| serde_json::to_string(&scripts).expect("table script annotations are serialisable")),
         };
-        let element = b.push_annotated_table(&cells, annotations, &[], columns, None, Some(markdown));
+        let element = b.push_annotated_table(&cells, annotations, &[], columns, None);
         if carries_structure {
             let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
             b.merge_attribute(element, crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE, encoded);
@@ -1316,7 +1311,7 @@ impl SyncExtractor for HtmlExtractor {
         let html_options = apply_content_filter_to_html_options(Some(html_options), config.content_filter.as_ref());
         // The LaTeX pass converts with these same options, before the plain pass takes them.
         #[cfg(feature = "office")]
-        let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
+        let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref(), false);
 
         let should_extract_images = config.needs_image_data();
 
@@ -1485,7 +1480,6 @@ impl SyncExtractor for HtmlExtractor {
                     cluster_id: None,
                     caption: None,
                     qr_codes: None,
-                    data_base64: None,
                 };
                 let description = extracted.description.clone();
                 let image_index = doc.push_image(extracted);
@@ -1536,6 +1530,29 @@ impl InternalDocumentExtractor for HtmlExtractor {
             .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
         }
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        // A batch always parses off the async worker, as `extract_content` does, however small the
+        // input; the blocking task takes a handle on the shared buffer instead of a copy.
+        #[cfg(feature = "tokio-runtime")]
+        if crate::core::batch_mode::is_batch_mode() {
+            let mime_owned = mime_type.to_string();
+            let config_owned = config.clone();
+            let span = tracing::Span::current();
+            return tokio::task::spawn_blocking(move || {
+                let _guard = span.entered();
+                HtmlExtractor::new().extract_sync(&content, &mime_owned, &config_owned)
+            })
+            .await
+            .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
+        }
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
     #[cfg(feature = "tokio-runtime")]
@@ -1642,8 +1659,7 @@ mod tests {
             .map(|(i, t)| {
                 let source = SourceTable::from_grid(&t.grid, None);
                 Table {
-                    cells: source.cells,
-                    markdown: t.markdown,
+                    cells: source.cells.clone(),
                     page_number: (i + 1) as u32,
                     columns: source.columns,
                     bounding_box: None,
@@ -1701,8 +1717,9 @@ mod tests {
         assert_eq!(table.cells[1], vec!["Row1Col1", "Row1Col2"]);
         assert_eq!(table.cells[2], vec!["Row2Col1", "Row2Col2"]);
         assert_eq!(table.page_number, 1);
-        assert!(table.markdown.contains("Header1"));
-        assert!(table.markdown.contains("Row1Col1"));
+        let markdown = crate::table_to_markdown(table);
+        assert!(markdown.contains("Header1"));
+        assert!(markdown.contains("Row1Col1"));
     }
 
     /// A non-ASCII document whose link annotation lands mid-codepoint must not panic
@@ -2049,10 +2066,10 @@ mod tests {
             "embedded-image OCR renders from elements"
         );
         assert_eq!(doc.tables[0].cells[1], ["109 H2O"]);
+        let table_markdown = crate::rendering::render_markdown(&doc);
         assert!(
-            doc.tables[0].markdown.contains("| 10<sup>9</sup> H<sub>2</sub>O |"),
-            "{}",
-            doc.tables[0].markdown
+            table_markdown.contains("| 10<sup>9</sup> H<sub>2</sub>O |"),
+            "{table_markdown}"
         );
         // A cell whose source spells a tag as text keeps its text as converted; the others split. ~keep
         assert_eq!(doc.tables[1].cells, [vec!["H2O"], vec!["<sub>x</sub>"]]);
@@ -2090,12 +2107,12 @@ mod tests {
         .await;
         assert_eq!(doc.tables[0].cells[0][3], "H2O");
         assert!(has_cell_scripts(&doc));
-        let first_row = doc.tables[0].markdown.lines().next().map(str::to_owned);
+        let rendered = crate::rendering::render_markdown(&doc);
+        let first_row = rendered.lines().next().map(str::to_owned);
         assert_eq!(
             first_row.as_deref(),
-            Some("| `k` | ~~old~~ | <https://x.io> | H<sub>2</sub>O |"),
-            "{}",
-            doc.tables[0].markdown
+            Some("| \\`k\\` | \\~\\~old\\~\\~ | \\<https://x.io\\> | H<sub>2</sub>O |"),
+            "{rendered}"
         );
     }
 

@@ -59,12 +59,34 @@ impl PixelRect {
         })
     }
 
-    fn width(self) -> usize {
+    pub(super) fn left(self) -> usize {
+        self.left
+    }
+
+    pub(super) fn top(self) -> usize {
+        self.top
+    }
+
+    pub(super) fn width(self) -> usize {
         self.right - self.left
     }
 
+    pub(super) fn height(self) -> usize {
+        self.bottom - self.top
+    }
+
     fn area(self) -> usize {
-        self.width() * (self.bottom - self.top)
+        self.width() * self.height()
+    }
+
+    /// The row-after-row index inside this rectangle of `parent`, in a `parent_width`-wide raster.
+    pub(super) fn parent_to_local(self, parent: usize, parent_width: usize) -> Option<usize> {
+        let (x, y) = (parent % parent_width, parent / parent_width);
+        if (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y) {
+            Some((y - self.top) * self.width() + (x - self.left))
+        } else {
+            None
+        }
     }
 
     /// The whole-pixel rectangle holding `bounds` grown by `margin` on every side, clipped to a
@@ -113,16 +135,59 @@ impl PixelRect {
 /// group is not fully transparent, or where a non-isolated group (which starts as a copy of the
 /// parent) differs from it. A transparent source and an unchanged backdrop composite to the
 /// parent's own bytes under every blend mode, opacity and clip.
+#[cfg(test)]
 pub(super) fn group_change_bounds(parent: &Pixmap, group: &Pixmap, isolated: bool) -> Option<PixelRect> {
-    let width = parent.width() as usize;
-    let height = parent.height() as usize;
-    let parent = parent.data().as_chunks::<4>().0;
-    let group = group.data().as_chunks::<4>().0;
-    if isolated {
-        PixelRect::bounding(width, height, |pixel| group[pixel] != [0; 4])
-    } else {
-        PixelRect::bounding(width, height, |pixel| group[pixel] != parent[pixel])
+    let rect = PixelRect::full(parent.width() as usize, parent.height() as usize);
+    group_change_bounds_in(parent, group, isolated, rect)
+}
+
+/// [`group_change_bounds`] for a group canvas holding `rect` of `parent`.
+pub(super) fn group_change_bounds_in(
+    parent: &Pixmap,
+    group: &Pixmap,
+    isolated: bool,
+    rect: PixelRect,
+) -> Option<PixelRect> {
+    let parent_width = parent.width() as usize;
+    let group_width = group.width() as usize;
+    let parent_pixels = parent.data().as_chunks::<4>().0;
+    let group_pixels = group.data().as_chunks::<4>().0;
+    let mut bounds: Option<PixelRect> = None;
+    for row in 0..group.height() as usize {
+        let group_row = row * group_width;
+        let parent_row = (rect.top() + row) * parent_width + rect.left();
+        let touched = |column: usize| {
+            let pixel = group_pixels[group_row + column];
+            if isolated {
+                pixel != [0; 4]
+            } else {
+                pixel != parent_pixels[parent_row + column]
+            }
+        };
+        let Some(first) = (0..group_width).find(|&column| touched(column)) else {
+            continue;
+        };
+        let last = (first..group_width)
+            .rev()
+            .find(|&column| touched(column))
+            .unwrap_or(first);
+        let row_bounds = PixelRect {
+            left: rect.left() + first,
+            top: rect.top() + row,
+            right: rect.left() + last + 1,
+            bottom: rect.top() + row + 1,
+        };
+        bounds = Some(match bounds {
+            None => row_bounds,
+            Some(mut held) => {
+                held.left = held.left.min(row_bounds.left);
+                held.right = held.right.max(row_bounds.right);
+                held.bottom = row_bounds.bottom;
+                held
+            }
+        });
     }
+    bounds
 }
 
 /// The pixels a clip mask lets paint reach: those with non-zero coverage.
@@ -255,20 +320,26 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         }
     }
 
-    /// Every pixel of every `width` by `height` plane in `data`, without copying it.
-    pub(super) fn whole(data: Vec<u8>, (width, height): (u32, u32)) -> Self {
-        let stride = width as usize;
-        Self {
-            rect: Some(PixelRect::full(stride, height as usize)),
-            stride,
-            plane_pixels: stride * height as usize,
-            data,
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn byte_len(&self) -> usize {
         self.data.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.data.capacity()
+    }
+
+    /// The rectangle of pixels the snapshot holds.
+    pub(super) fn bounds(&self) -> Option<PixelRect> {
+        self.rect
+    }
+
+    /// Zero every held pixel in `dest`, which must be the raster the snapshot was taken from.
+    pub(super) fn clear(&self, dest: &mut [u8]) {
+        for (first, bytes) in self.rows() {
+            dest[first * CHANNELS..first * CHANNELS + bytes.len()].fill(0);
+        }
     }
 
     /// Bytes per held row; never zero, so an empty snapshot yields no rows.
@@ -308,6 +379,27 @@ impl<const CHANNELS: usize> RegionSnapshot<CHANNELS> {
         let (x, y) = (pixel % self.stride, pixel / self.stride);
         self.rect
             .is_some_and(|rect| (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y))
+    }
+
+    /// Each held row of one stacked plane, as the raster pixel index of its first pixel and its
+    /// bytes.
+    pub(super) fn plane_rows(&self, plane: usize) -> impl Iterator<Item = (usize, &[u8])> {
+        let (rect, stride, plane_pixels) = (self.rect, self.stride, self.plane_pixels);
+        let row_bytes = rect.map_or(0, |rect| rect.width() * CHANNELS);
+        let rows = rect.map_or(0, |rect| rect.bottom - rect.top);
+        let plane_bytes = rows * row_bytes;
+        let start = plane * plane_bytes;
+        let data: &[u8] = if plane_bytes > 0 && start + plane_bytes <= self.data.len() {
+            &self.data[start..start + plane_bytes]
+        } else {
+            &[]
+        };
+        data.chunks_exact(row_bytes.max(CHANNELS))
+            .enumerate()
+            .map(move |(row, bytes)| {
+                let first = rect.map_or(0, |rect| plane * plane_pixels + (rect.top + row) * stride + rect.left);
+                (first, bytes)
+            })
     }
 
     /// The raster index of every held pixel of one plane.
@@ -392,6 +484,16 @@ impl super::PageRenderer {
         bounds
     }
 
+    /// The parent-canvas rectangle a transparency group renders into: `bounds`, or the whole
+    /// raster when a test asks for the whole-page control or no bounds were found.
+    pub(super) fn group_canvas_bounds(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> PixelRect {
+        #[cfg(test)]
+        if self.full_group_snapshots {
+            return PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+        }
+        bounds.unwrap_or_else(|| PixelRect::full(pixmap.width() as usize, pixmap.height() as usize))
+    }
+
     /// Snapshot the pixels of `pixmap` inside `bounds`.
     pub(super) fn rgba_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> RgbaSnapshot {
         let bounds = self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds);
@@ -400,6 +502,12 @@ impl super::PageRenderer {
         self.rgba_snapshot_bytes
             .fetch_add(snapshot.byte_len(), std::sync::atomic::Ordering::Relaxed);
         snapshot
+    }
+
+    #[cfg(test)]
+    pub(super) fn charge_sidecar_snapshot(&self, bytes: usize) {
+        self.sidecar_snapshot_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

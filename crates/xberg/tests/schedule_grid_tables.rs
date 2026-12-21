@@ -36,6 +36,7 @@ fn span(text: &str, left: f32, bottom: f32, width: f32, height: f32, rotation: f
         primary_detected: false,
         char_widths: vec![],
         char_x_offsets: Vec::new(),
+        inferred_space_offsets: Vec::new(),
         heading_level: None,
         rotation_degrees: rotation,
         wmode: 0,

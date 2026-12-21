@@ -37,8 +37,9 @@ Two surfaces, picked via `--format` (CLI shape) and `--content-format`
 - **Markdown tables in `content`** — `--content-format markdown`. Tables
   appear inline as `| col | col |` blocks. Good for LLM ingestion.
 - **Structured `tables` array** — `--format json`. Each entry has
-  `cells[][]` (rows × cols), `markdown` (pre-rendered), `page_number`,
-  `bounding_box`. Use this when downstream code needs exact cell access.
+  `cells[][]` (rows × cols), `page_number`, `bounding_box`; render Markdown
+  with `table_to_markdown` / `tableToMarkdown`. Use this when downstream code
+  needs exact cell access.
   (`bounding_box` is omitted when no position data is available.)
 
 Both are populated at once when `--layout` is on. The `tables` array is
@@ -111,7 +112,7 @@ From Python, structured tables live on the document in the result envelope
 (`result.results[0].tables`):
 
 ```python
-from xberg import ExtractInput, extract, ExtractionConfig, LayoutDetectionConfig
+from xberg import ExtractInput, extract, ExtractionConfig, LayoutDetectionConfig, table_to_markdown
 
 config = ExtractionConfig(
     layout=LayoutDetectionConfig(table_model="tatr"),
@@ -119,8 +120,8 @@ config = ExtractionConfig(
 )
 result = await extract(ExtractInput(uri="report.pdf"), config)
 for table in result.results[0].tables:
-    print(table.markdown)        # rendered markdown
-    print(table.cells[0][0])     # cell access
+    print(table_to_markdown(table))  # rendered markdown
+    print(table.cells[0][0])         # cell access
 ```
 
 Node.js mirrors this (`extract`, `output.results[0].tables`, camelCase fields).

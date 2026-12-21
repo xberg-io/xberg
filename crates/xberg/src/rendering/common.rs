@@ -160,6 +160,15 @@ pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAn
     sorted
 }
 
+/// Kinds that add no inline markup of their own. Like the comrak bridge, an annotation
+/// nested inside one is dropped unless it is math.
+pub(crate) fn is_transparent_annotation(kind: &AnnotationKind) -> bool {
+    matches!(
+        kind,
+        AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. }
+    ) && kind.math_display().is_none()
+}
+
 pub(crate) fn render_nested_annotated_text(
     text: &str,
     annotations: &[TextAnnotation],
@@ -200,8 +209,17 @@ fn render_nested_annotations(
         if let Some(rendered) = atomic(span, &annotation.kind) {
             output.push_str(&rendered);
         } else {
-            let inner = contained_annotations(text, &sorted[index + 1..], start, end);
-            let rendered = render_nested_annotations(span, &inner, atomic, wrap, plain, depth + 1);
+            let mut inner = contained_annotations(text, &sorted[index + 1..], start, end);
+            let rendered = if is_transparent_annotation(&annotation.kind) {
+                if inner.iter().any(|annotation| valid_math_annotation(span, annotation)) {
+                    inner.retain(|annotation| !is_transparent_annotation(&annotation.kind));
+                    render_nested_annotations(span, &inner, atomic, wrap, plain, depth + 1)
+                } else {
+                    plain(span)
+                }
+            } else {
+                render_nested_annotations(span, &inner, atomic, wrap, plain, depth + 1)
+            };
             output.push_str(&wrap(&rendered, &annotation.kind));
         }
         position = end;
@@ -323,6 +341,7 @@ pub(crate) fn render_annotated_text(
     render_annotated_text_with_plain(text, annotations, emit, |s| s.to_string())
 }
 
+#[cfg(any(feature = "html", test))]
 pub(crate) fn render_annotated_text_with_plain(
     text: &str,
     annotations: &[TextAnnotation],
@@ -376,6 +395,8 @@ pub(crate) struct FootnoteEntry {
     pub(crate) text: String,
     pub(crate) annotations: Vec<TextAnnotation>,
     pub(crate) number: u32,
+    /// Index of the definition element in `doc.elements`, when it has one.
+    pub(crate) element_index: Option<usize>,
 }
 
 /// Pre-scans elements and relationships to build a sequential footnote numbering.
@@ -466,10 +487,12 @@ impl FootnoteCollector {
                             .and_then(|(index, _)| doc.elements.get(*index as usize))
                             .map(|element| element.annotations.clone())
                             .unwrap_or_default();
+                        let element_index = def_by_anchor.get(anchor).map(|(index, _)| *index as usize);
                         definitions.push(FootnoteEntry {
                             text,
                             annotations,
                             number: n,
+                            element_index,
                         });
                         n
                     });
@@ -485,7 +508,7 @@ impl FootnoteCollector {
         // loop above, so an unreferenced definition never reached any renderer and
         // was silently lost. Append the orphans after the referenced ones, in
         // document order, continuing the same numbering. See #68.
-        for elem in &doc.elements {
+        for (element_index, elem) in doc.elements.iter().enumerate() {
             if elem.kind != ElementKind::FootnoteDefinition {
                 continue;
             }
@@ -502,6 +525,7 @@ impl FootnoteCollector {
                 text: elem.text.clone(),
                 annotations: elem.annotations.clone(),
                 number,
+                element_index: Some(element_index),
             });
         }
 
@@ -557,13 +581,57 @@ pub(crate) fn render_table_markdown_into(out: &mut String, cells: &[Vec<String>]
     render_table_markdown_rows(out, cells, true);
 }
 
+/// Byte length of what [`render_table_markdown`] returns, counted without building it: for a caller
+/// that only charges the size against a budget.
+#[cfg(any(feature = "sqlite", test))]
+pub(crate) fn table_markdown_len(cells: &[Vec<String>]) -> usize {
+    let num_cols = cells.iter().map(|row| row.len()).max().unwrap_or(0);
+    if num_cols == 0 {
+        return 0;
+    }
+    // `|` and `\n` frame each row; every column adds ` ` + cell + ` |`. The separator row is `|` + ` --- |` per column.
+    let framing = 2 + 3 * num_cols;
+    let separator = 2 + 6 * num_cols;
+    let rows: usize = cells
+        .iter()
+        .map(|row| framing + row.iter().map(|cell| escaped_cell_len(cell)).sum::<usize>())
+        .sum();
+    rows + separator
+}
+
+/// Byte length of `content` after [`push_escaped_cell`].
+#[cfg(any(feature = "sqlite", test))]
+fn escaped_cell_len(content: &str) -> usize {
+    let bytes = content.as_bytes();
+    if memchr::memchr3(b'|', b'\n', b'\r', bytes).is_none() {
+        return bytes.len();
+    }
+    let mut len = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'|' => len += 2,
+            b'\r' => {
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    index += 1;
+                }
+                len += CELL_LINE_BREAK.len();
+            }
+            b'\n' => len += CELL_LINE_BREAK.len(),
+            _ => len += 1,
+        }
+        index += 1;
+    }
+    len
+}
+
 pub(crate) fn render_cells_markdown(cells: &[Vec<String>], has_header: bool) -> String {
     let mut out = String::new();
     render_table_markdown_rows(&mut out, cells, has_header);
     out
 }
 
-#[cfg(feature = "pdf")]
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) fn render_headerless_table_markdown(cells: &[Vec<String>]) -> String {
     let mut out = String::new();
     render_table_markdown_rows(&mut out, cells, false);

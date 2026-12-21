@@ -38,7 +38,7 @@ async fn test_csv_basic_extraction() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -82,7 +82,7 @@ async fn test_csv_with_headers() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -137,7 +137,7 @@ async fn test_csv_custom_delimiter() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -176,7 +176,7 @@ async fn test_tsv_file() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -217,7 +217,7 @@ async fn test_csv_quoted_fields() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -259,7 +259,7 @@ async fn test_csv_special_characters() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -303,7 +303,7 @@ async fn test_csv_large_file() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -406,7 +406,7 @@ async fn test_csv_headers_only() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -443,7 +443,7 @@ async fn test_csv_blank_lines() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 
@@ -477,7 +477,7 @@ async fn test_csv_numeric_data() {
     assert_eq!(extraction.tables.len(), 1, "CSV should have one table");
     assert!(!extraction.tables[0].cells.is_empty(), "Table should have rows");
     assert!(
-        !extraction.tables[0].markdown.is_empty(),
+        !xberg::table_to_markdown(&extraction.tables[0]).is_empty(),
         "Table should have markdown representation"
     );
 

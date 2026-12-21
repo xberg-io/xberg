@@ -158,6 +158,118 @@ fn jpeg_budget_charges_actual_rgb_rgba_canvas_and_encoded_capacity() {
 }
 
 #[test]
+fn omitting_budget_leaves_an_over_budget_image_unpainted_and_nothing_else() {
+    let oversized = source::document(&source::jpeg(LARGE), LARGE, false);
+    let mut omitting = renderer();
+    omitting.omit_over_budget_images = true;
+    omitting
+        .render_page_with_budget(0, &oversized, tight_budget())
+        .expect("the over-budget image is left out instead of refusing the page");
+    assert_eq!(omitting.omitted_images(), 1);
+    assert!(!omitting.reported_source_budget_exceeded);
+    assert_refused(&mut renderer(), &oversized);
+
+    let mut unqualified = image_budget::ImageBudget::omitting_over_budget(LIMIT);
+    let cmyk = crate::extractors::images::PdfImage::new(
+        32,
+        32,
+        crate::extractors::images::ColorSpace::DeviceCMYK,
+        8,
+        crate::extractors::images::ImageData::Jpeg(source::jpeg(32)),
+    );
+    assert!(unqualified.admit_jpeg(&cmyk, 0).is_err());
+    assert!(!unqualified.omit_refused(), "an unqualified image still fails the page");
+    assert!(unqualified.error().is_some());
+}
+
+#[test]
+fn a_knockout_page_counts_an_omitted_image_once_not_per_scratch_replay() {
+    let jpeg = source::jpeg(LARGE);
+    let document = source::from_objects(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Group << /S /Transparency /K true >> /Resources << /XObject << /Im0 5 0 R >> >> >>".to_vec(),
+        source::stream("", b"q 32 0 0 32 0 0 cm /Im0 Do Q"),
+        source::stream(
+            &format!("/Type /XObject /Subtype /Image /Width {LARGE} /Height {LARGE} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"),
+            &jpeg,
+        ),
+    ]);
+    let mut omitting = renderer();
+    omitting.omit_over_budget_images = true;
+    omitting
+        .render_page_with_budget(0, &document, tight_budget())
+        .expect("the over-budget image is left out instead of refusing the page");
+    assert_eq!(omitting.omitted_images(), 1);
+}
+
+fn over_budget_image(dimension: u32) -> crate::extractors::images::PdfImage {
+    crate::extractors::images::PdfImage::new(
+        dimension,
+        dimension,
+        crate::extractors::images::ColorSpace::DeviceRGB,
+        8,
+        crate::extractors::images::ImageData::Jpeg(source::jpeg(dimension)),
+    )
+}
+
+#[test]
+fn omitting_a_later_image_keeps_the_refusal_retained_from_an_earlier_one() {
+    let (mask, page_image) = (over_budget_image(LARGE), over_budget_image(LARGE + 512));
+    let mut expected = image_budget::ImageBudget::new(TIGHT);
+    assert!(expected.admit_jpeg(&mask, 0).is_err());
+    let mask_refusal = expected.error().expect("the mask refusal").to_string();
+
+    let mut budget = image_budget::ImageBudget::omitting_over_budget(TIGHT);
+    assert!(budget.admit_jpeg(&mask, 0).is_err(), "a mask refusal is not omitted");
+    assert!(budget.admit_jpeg(&page_image, 0).is_err());
+    assert!(budget.omit_refused(), "the later page image is omitted");
+    assert_eq!(budget.omitted(), 1);
+    assert_eq!(
+        budget.error().expect("the mask refusal stays fatal").to_string(),
+        mask_refusal
+    );
+}
+
+#[test]
+fn omitting_the_only_refused_image_withdraws_its_refusal() {
+    let mut budget = image_budget::ImageBudget::omitting_over_budget(TIGHT);
+    assert!(budget.admit_jpeg(&over_budget_image(LARGE), 0).is_err());
+    assert!(budget.omit_refused());
+    assert_eq!(budget.omitted(), 1);
+    assert!(budget.error().is_none());
+}
+
+#[test]
+fn an_over_budget_image_in_a_soft_mask_form_is_never_omitted() {
+    let jpeg = source::jpeg(LARGE);
+    let form = source::stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 32 32] /Group << /S /Transparency /CS /DeviceGray >> \
+         /Resources << /XObject << /Im0 5 0 R >> >>",
+        b"q 32 0 0 32 0 0 cm /Im0 Do Q",
+    );
+    let document = source::from_objects(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /ExtGState << /G0 << /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >> >> >>".to_vec(),
+        source::stream("", b"/G0 gs 0 0 1 rg 0 0 32 32 re f"),
+        source::stream(
+            &format!("/Type /XObject /Subtype /Image /Width {LARGE} /Height {LARGE} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"),
+            &jpeg,
+        ),
+        form,
+    ]);
+    let mut omitting = renderer();
+    omitting.omit_over_budget_images = true;
+    let error = omitting
+        .render_page_with_budget(0, &document, tight_budget())
+        .err()
+        .expect("the mask's image is refused, not left out");
+    assert!(error.to_string().contains("budget"), "{error}");
+    assert_eq!(omitting.omitted_images(), 0);
+}
+
+#[test]
 fn an_unqualified_cmyk_dictionary_does_not_guess_the_encoded_jpeg_channels() {
     use crate::extractors::images::{ColorSpace, ImageData, PdfImage};
     let image = PdfImage::new(32, 32, ColorSpace::DeviceCMYK, 8, ImageData::Jpeg(source::jpeg(32)));

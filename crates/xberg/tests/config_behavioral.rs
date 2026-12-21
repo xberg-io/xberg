@@ -141,7 +141,7 @@ async fn test_chunking_max_chars_limits_chunk_size() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 20,
             ..Default::default()
         }),
@@ -176,7 +176,7 @@ async fn test_chunking_overlap_creates_overlap() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 50,
+            max_size: 50,
             overlap: 15,
             ..Default::default()
         }),
@@ -334,7 +334,7 @@ async fn test_chunking_overlap_maximum() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 60,
+            max_size: 60,
             overlap: 10,
             ..Default::default()
         }),
@@ -366,7 +366,7 @@ async fn test_large_document_with_combined_config() {
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 30,
             ..Default::default()
         }),

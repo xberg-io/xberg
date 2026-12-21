@@ -3,7 +3,7 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
-    max_characters: 1000,
+    max_size: 1000,
     overlap: 200
   )
 )
@@ -15,7 +15,7 @@ require 'xberg'
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
     chunker_type: "markdown",
-    max_characters: 500,
+    max_size: 500,
     overlap: 50,
     sizing_type: "tokenizer",
     sizing_model: "Xenova/gpt-4o"

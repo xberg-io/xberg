@@ -175,8 +175,9 @@ fn layout_warm_config(config: &ExtractionConfig) -> crate::core::config::layout:
 }
 
 /// Thread budgets a request's layout engine can be built with: the full budget (single document or
-/// an all-layout batch) and the per-worker share of a mixed batch. `LayoutEngine::matches_config`
-/// compares the budget, so each variant needs its own warmed session. The layout pool holds both.
+/// an all-layout batch) and the per-worker share of a mixed batch. Without the shared ONNX Runtime
+/// pool `LayoutEngine::matches_config` compares the budget, so each variant needs its own warmed
+/// session; with it the first one serves all.
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
@@ -196,6 +197,23 @@ fn layout_warm_thread_budgets(config: &ExtractionConfig) -> Vec<usize> {
     budgets
 }
 
+/// Thread budgets the layout warm-up builds. Under the shared ONNX Runtime pool one session
+/// serves every budget, so only the first is built.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+fn layout_warm_budgets_to_build(config: &ExtractionConfig) -> Vec<usize> {
+    let mut budgets = layout_warm_thread_budgets(config);
+    if budgets
+        .first()
+        .is_some_and(|budget| crate::ort_discovery::session_threads_key(*budget) == 0)
+    {
+        budgets.truncate(1);
+    }
+    budgets
+}
+
 /// Build the session for one family; the result stays in the process-wide cache that
 /// extraction requests draw from.
 fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
@@ -208,7 +226,7 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
             ))]
             {
                 let layout_config = layout_warm_config(config);
-                for thread_budget in layout_warm_thread_budgets(config) {
+                for thread_budget in layout_warm_budgets_to_build(config) {
                     let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
                         .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
                     crate::layout::return_engine(engine);
@@ -318,6 +336,33 @@ mod tests {
         };
         assert_eq!(layout_warm_thread_budgets(&with_threads(8)), vec![8, 4]);
         assert_eq!(layout_warm_thread_budgets(&with_threads(1)), vec![1]);
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"),
+        any(feature = "onnx-runtime", all(inference_ort, model_download, unix))
+    ))]
+    #[test]
+    fn layout_warm_builds_one_budget_under_the_shared_pool() {
+        let name = "layout_warm_builds_one_budget_under_the_shared_pool";
+        if crate::ort_discovery::test_ort_environment(name).is_none() {
+            return;
+        }
+        use crate::core::config::concurrency::ConcurrencyConfig;
+        let config = ExtractionConfig {
+            concurrency: Some(ConcurrencyConfig {
+                max_threads: Some(8),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(layout_warm_thread_budgets(&config), vec![8, 4]);
+        assert_eq!(
+            layout_warm_budgets_to_build(&config),
+            vec![8],
+            "one shared-pool session serves every thread budget"
+        );
     }
 
     #[test]
