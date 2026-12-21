@@ -114,6 +114,7 @@ pub mod error;
 /// Format-specific document extraction implementations and office metadata types.
 pub mod extraction;
 pub mod extractors;
+mod fork_safety;
 #[cfg(any(
     feature = "classification-onnx",
     feature = "captioning-onnx",
@@ -628,6 +629,9 @@ pub const fn version() -> &'static str {
 /// late-interaction counterparts) bound one cache and stay available. Not bound to other
 /// languages, like them, because the argument is a `NonZeroUsize` option and the call configures
 /// the host process rather than an extraction.
+///
+/// In a forked child, engines inherited from the parent are leaked rather than dropped, so
+/// destroying their ONNX Runtime sessions cannot hang on the parent's dead threads (GH#3849).
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     let _ = max_resident;
@@ -663,8 +667,10 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
 /// number of engines removed.
 ///
 /// A caller that still holds an engine keeps it alive until it drops its
-/// handle. The next call that needs a model loads it again. A build without
-/// any engine feature has nothing to drop and returns 0.
+/// handle. The next call that needs a model loads it again. In a forked child,
+/// inherited engines are leaked instead of dropped so their ONNX Runtime sessions
+/// cannot wait on the parent's dead threads (GH#3849). A build without any engine
+/// feature has nothing to drop and returns 0.
 #[cfg_attr(alef, alef(skip))]
 pub fn clear_engine_caches() -> usize {
     let removed = 0;

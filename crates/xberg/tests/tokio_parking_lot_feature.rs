@@ -1,5 +1,5 @@
-//! No dependency of the library, the CLI or the Python and Node bindings turns on tokio's
-//! `parking_lot` feature (GH#3849).
+//! No dependency of the library, the CLI, the FFI/PHP crates or the Python and Node bindings
+//! turns on tokio's `parking_lot` feature (GH#3849).
 //!
 //! That feature keeps a process-wide queue of waiting threads which survives `fork(2)` still
 //! naming the parent's threads, so a forked child can lose a wakeup and hang. The hang is timing
@@ -16,6 +16,7 @@ fn should_not_enable_tokio_parking_lot_in_forkable_packages() {
         .args(["tree", "--locked", "--edges", "features,no-dev", "--invert", "tokio"])
         .args(["--package", "xberg", "--package", "xberg-cli"])
         .args(["--package", "xberg-py", "--package", "xberg-node"])
+        .args(["--package", "xberg-ffi", "--package", "xberg-php"])
         .args(["--features", "xberg/full"])
         .output()
         .expect("run cargo tree");

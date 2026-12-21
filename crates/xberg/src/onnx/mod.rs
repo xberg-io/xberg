@@ -1362,7 +1362,7 @@ mod tests {
         let guards: Vec<_> = (0..3).map(|_| pool.acquire()).collect();
         let mut addresses: Vec<_> = guards
             .iter()
-            .map(|guard| (&**guard as *const ort::session::Session) as usize)
+            .map(|guard| (&***guard as *const ort::session::Session) as usize)
             .collect();
         addresses.sort_unstable();
         addresses.dedup();

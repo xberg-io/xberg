@@ -34,6 +34,7 @@
 
 use std::collections::HashMap;
 
+use crate::fork_safety::PidSession;
 use ndarray::{Array2, Array3};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -836,7 +837,7 @@ fn owned_outputs(outputs: ort::session::SessionOutputs<'_>) -> Vec<(String, Valu
         .collect()
 }
 
-fn session_io_names(session: &Session) -> (Vec<String>, Vec<String>) {
+fn session_io_names(session: &PidSession) -> (Vec<String>, Vec<String>) {
     let inputs = session.inputs().iter().map(|i| i.name().to_string()).collect();
     let outputs = session.outputs().iter().map(|o| o.name().to_string()).collect();
     (inputs, outputs)

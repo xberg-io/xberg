@@ -17,7 +17,7 @@ use ort::value::{DynValue, PrimitiveTensorElementType, Tensor};
 /// [`acquire`](Self::acquire) hands out a free session, so concurrent callers run in parallel up
 /// to the pool size; with one session it is a plain mutex.
 pub(crate) struct SessionPool {
-    sessions: Vec<parking_lot::Mutex<Session>>,
+    sessions: Vec<parking_lot::Mutex<crate::fork_safety::PidSession>>,
     next: std::sync::atomic::AtomicUsize,
     _weights: Option<PrepackedWeights>,
     _shared_initializers: Vec<Arc<DynValue>>,
@@ -35,10 +35,24 @@ impl SessionPool {
         Self::from_parts(sessions, weights, Vec::new())
     }
 
-    fn from_parts(sessions: Vec<Session>, weights: Option<PrepackedWeights>, shared: Vec<Arc<DynValue>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_pid_sessions(sessions: Vec<crate::fork_safety::PidSession>) -> Self {
         assert!(!sessions.is_empty(), "a session pool needs at least one session");
         Self {
             sessions: sessions.into_iter().map(parking_lot::Mutex::new).collect(),
+            next: std::sync::atomic::AtomicUsize::new(0),
+            _weights: None,
+            _shared_initializers: Vec::new(),
+        }
+    }
+
+    fn from_parts(sessions: Vec<Session>, weights: Option<PrepackedWeights>, shared: Vec<Arc<DynValue>>) -> Self {
+        assert!(!sessions.is_empty(), "a session pool needs at least one session");
+        Self {
+            sessions: sessions
+                .into_iter()
+                .map(|session| parking_lot::Mutex::new(crate::fork_safety::PidSession::new(session)))
+                .collect(),
             next: std::sync::atomic::AtomicUsize::new(0),
             _weights: weights,
             _shared_initializers: shared,
@@ -72,7 +86,7 @@ impl SessionPool {
 
     /// Lock a session no other caller is using; when every one is busy, wait for the next in
     /// rotation so waiters spread over the pool instead of piling on the first.
-    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, Session> {
+    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, crate::fork_safety::PidSession> {
         let start = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.sessions.len();
         (0..self.sessions.len())
             .find_map(|offset| self.sessions[(start + offset) % self.sessions.len()].try_lock())

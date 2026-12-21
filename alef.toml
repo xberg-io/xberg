@@ -1861,6 +1861,12 @@ exclude_functions = [
   "embed_multi_vector_async",
 ]
 
+# Tokio's `full` feature enables `parking_lot`, whose global wait queue survives `fork()` naming
+# the parent's threads and can hang a forked child on Linux (GH#3849). Declare the runtime
+# features the generated PHP bridge uses instead; a per-crate entry replaces alef's default line.
+[crates.php.extra_dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+
 [[crates.php.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
@@ -2340,6 +2346,12 @@ exclude_functions = [
   "unregister_document_extractor",
   "unregister_renderer",
 ]
+
+# Tokio's `full` feature enables `parking_lot`, whose global wait queue survives `fork()` naming
+# the parent's threads and can hang a forked child on Linux (GH#3849). Declare the runtime
+# features the generated C FFI bridge uses instead; a per-crate entry replaces alef's default line.
+[crates.ffi.extra_dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 
 [[crates.ffi.target_dep_overrides]]
 cfg = 'target_os = "android"'

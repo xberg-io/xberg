@@ -1,8 +1,9 @@
 use std::path::Path;
 
-use ort::session::Session;
 use ort::value::Tensor;
 use parking_lot::Mutex;
+
+use crate::fork_safety::PidSession;
 
 use crate::session::{
     TENSOR_ATTENTION_MASK, TENSOR_INPUT_IDS, TENSOR_LOGITS, TENSOR_SPAN_IDX, TENSOR_SPAN_MASK, TENSOR_TEXT_LENGTHS,
@@ -21,7 +22,7 @@ pub struct Gliner {
     params: Parameters,
     splitter: RegexSplitter,
     tokenizer: HFTokenizer,
-    session: Mutex<Session>,
+    session: Mutex<PidSession>,
 }
 
 impl Gliner {
@@ -53,7 +54,7 @@ impl Gliner {
             params,
             splitter: RegexSplitter::new(DEFAULT_SPLITTER_REGEX)?,
             tokenizer,
-            session: Mutex::new(session),
+            session: Mutex::new(PidSession::new(session)),
         })
     }
 
