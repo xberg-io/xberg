@@ -766,3 +766,36 @@ fn pdf_text_style_opaque_renderer_bold_inside_a_colour_run_keeps_its_markup() {
     );
     assert!(extract_as(&coloured, true, "djot").content.contains("*bold*"));
 }
+
+#[test]
+fn pdf_text_style_a_run_ends_on_its_last_letter_so_a_gap_of_spaces_stays_whole() {
+    let bytes = pdf(&[line(
+        72.0,
+        700.0,
+        11.0,
+        &[
+            ("A word  ", "F1", RED),
+            ("  bold", "F2", RED),
+            (" and more text.", "F1", BLUE),
+        ],
+    )]);
+
+    let on = extract(&bytes);
+
+    let nodes = styled_nodes(&on);
+    for (_, found) in &nodes {
+        for (slice, kind, _) in found {
+            assert_eq!(
+                slice.as_str(),
+                slice.trim(),
+                "a {kind} run starts and ends on a letter: {nodes:?}"
+            );
+        }
+    }
+    let off = extract_as(&bytes, false, "markdown");
+    assert_eq!(
+        extract_as(&bytes, true, "markdown").content,
+        off.content,
+        "the text is the same with and without the structure"
+    );
+}

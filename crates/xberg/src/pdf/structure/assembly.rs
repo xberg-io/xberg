@@ -2942,7 +2942,7 @@ fn text_style_annotations(
 /// any are left. The renderers fold a run of white space into one space inside each piece of text
 /// they write, so a style that starts or ends inside such a run would leave two spaces where the
 /// text has one. A run of white space alone reports no colour or font.
-fn trim_to_text(text: &str, annotation: &mut TextAnnotation) -> bool {
+pub(super) fn trim_to_text(text: &str, annotation: &mut TextAnnotation) -> bool {
     let Some(run) = text.get(annotation.start as usize..annotation.end as usize) else {
         return false;
     };
@@ -2956,7 +2956,7 @@ fn trim_to_text(text: &str, annotation: &mut TextAnnotation) -> bool {
 }
 
 /// Whether `kind` is a colour or font annotation read from the style of the text.
-fn is_style_kind(kind: &AnnotationKind) -> bool {
+pub(super) fn is_style_kind(kind: &AnnotationKind) -> bool {
     match kind {
         AnnotationKind::Color { .. } => true,
         AnnotationKind::Custom { name, .. } => name.as_str() == FONT_ANNOTATION,
