@@ -490,8 +490,8 @@ fn cells_to_grid(cells: &[Vec<String>], first_row_is_header: bool) -> TableGrid 
 
 /// Check if a content type should always be root-level (not nested under sections).
 #[cfg(test)]
-fn is_always_root(content: &NodeContent) -> bool {
-    matches!(content, NodeContent::PageBreak)
+fn is_always_root(content: &super::document_structure::NodeContent) -> bool {
+    matches!(content, super::document_structure::NodeContent::PageBreak)
 }
 
 /// Trims leading/trailing whitespace from `text` and shifts `annotations`' byte

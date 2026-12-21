@@ -709,6 +709,14 @@ pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> O
 /// mapping is a pure scale plus a y flip. Scaling from the actual rendered
 /// size keeps it correct when [`choose_safe_dpi`] reduced the render DPI.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg_attr(
+    not(any(
+        feature = "ocr",
+        all(feature = "formula-recognition", feature = "layout-detection"),
+        test
+    )),
+    allow(dead_code, reason = "only the `ocr` page assembly and formula/layout region mapping call it")
+)]
 pub(crate) fn pixel_bbox_to_pdf_points(
     bbox: crate::types::BoundingBox,
     rendered_w: u32,

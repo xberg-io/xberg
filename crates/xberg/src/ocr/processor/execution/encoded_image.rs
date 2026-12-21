@@ -24,10 +24,10 @@ struct Preparation<'a> {
     /// The raw RGB source, when the page never was encoded.
     raw: Option<RgbPixels<'a>>,
     /// Bytes the source is charged for during the whole preparation: the encoded length. A raw
-    /// raster is the page the caller keeps for the batch and the working copy taken from it is
-    /// charged on its own, so it adds nothing here, as the PNG it replaces added only its few
-    /// encoded bytes. Charging the uncompressed page too refused every 300 DPI letter page at
-    /// the default limit and downscaled it. ~keep
+    /// raster is the page the caller keeps live for the batch; that caller charges it once, before
+    /// this read, by lowering `limits` (see `retained_ocr_source_bytes`), and the working copy taken
+    /// from it is charged on its own, so it adds nothing here. Charging the uncompressed page here
+    /// too would count it twice and refused every 300 DPI letter page at the default limit. ~keep
     retained: usize,
     limits: &'a SecurityLimits,
     config: &'a TesseractConfig,

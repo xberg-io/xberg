@@ -32,3 +32,6 @@ unicode_categories = "0.1"
 [dev-dependencies]
 approx = "0.5"
 tempfile = "3"
+
+[lints]
+workspace = true
