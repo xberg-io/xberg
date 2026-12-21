@@ -380,13 +380,15 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
         );
         // The letters of a redrawn row beyond the layer words lie where the layer drew marks alone: they are
-        // those marks read as letters, whatever letters the engine chose. ~keep
+        // those marks read as letters, whatever letters the engine chose. The words of the read hold no
+        // Markdown escape, so a row is known by its text as Markdown too. ~keep
+        let redrawn = |at: usize| band.redrawn.contains(&ocr[at]) || band.redrawn.contains(&text[at]);
         pair_free_rows(
             &mut pairs,
             &mut used,
             RowPairing::Redrawn,
             |_| true,
-            |row, at| leaves(at) && band.redrawn.contains(&ocr[at]) && holds_native_run(&ocr[at], &keys[row]),
+            |row, at| leaves(at) && redrawn(at) && holds_native_run(&ocr[at], &keys[row]),
         );
         pair_free_rows(
             &mut pairs,

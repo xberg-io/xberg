@@ -6,7 +6,7 @@ use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;
 use crate::types::extraction::BoundingBox;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
 use std::sync::{Arc, Mutex};
 
 type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
@@ -600,4 +600,137 @@ fn adds_a_corrected_overlapping_word_without_dropping_the_default_word() {
     assert!(merge(&mut primary, &candidate));
     assert_eq!(primary.content, "moming morning company");
     assert_eq!(words_of(&primary), ["moming", "morning", "company"]);
+}
+
+/// The word boxes that the hOCR parser keeps for `lines`, on a raster of 1000 by 500 pixels.
+fn with_word_lines(mut document: ExtractedDocument, lines: &[LineSpec]) -> ExtractedDocument {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    let additional = &mut document.metadata.additional;
+    additional.insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 1000.into());
+    additional.insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 500.into());
+    document.ocr_internal_document.as_mut().unwrap().ocr_word_lines = lines
+        .iter()
+        .map(|(_, _, words)| words.iter().map(|(text, bounds)| word_box(text, *bounds)).collect())
+        .collect();
+    document
+}
+
+fn word_box(text: &str, [left, top, right, bottom]: [u32; 4]) -> OcrWordBox {
+    OcrWordBox {
+        text: text.into(),
+        bounds: [
+            left as f32 / 1000.0,
+            top as f32 / 500.0,
+            right as f32 / 1000.0,
+            bottom as f32 / 500.0,
+        ],
+    }
+}
+
+fn word_lines_of(document: &ExtractedDocument) -> &[Vec<OcrWordBox>] {
+    &document.ocr_internal_document.as_ref().unwrap().ocr_word_lines
+}
+
+const TWO_ALIKE: [LineSpec; 2] = [
+    (
+        "alpha delta",
+        [10, 10, 300, 40],
+        &[("alpha", [10, 10, 70, 40]), ("delta", [230, 10, 300, 40])],
+    ),
+    (
+        "alpha delta",
+        [10, 110, 300, 140],
+        &[("alpha", [10, 110, 70, 140]), ("delta", [230, 110, 300, 140])],
+    ),
+];
+
+#[test]
+fn a_changed_row_holds_the_boxes_of_the_words_it_prints() {
+    let read: [LineSpec; 1] = [(
+        "FRR Notice",
+        [10, 10, 200, 40],
+        &[("FRR", [10, 10, 80, 40]), ("Notice", [90, 10, 190, 40])],
+    )];
+    let mut primary = with_word_lines(document(&read), &read);
+    let candidate = document(&[(
+        "HHA Notice",
+        [10, 10, 200, 40],
+        &[("HHA", [12, 10, 80, 40]), ("Notice", [90, 10, 190, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "FRR HHA Notice");
+    let row = &word_lines_of(&primary)[0];
+    assert_eq!(word_lines_of(&primary).len(), 1);
+    assert_eq!(
+        row.iter().map(|word| &*word.text).collect::<Vec<_>>(),
+        ["FRR", "HHA", "Notice"]
+    );
+    assert_eq!(row[0], word_box("FRR", [10, 10, 80, 40]));
+    assert_eq!(row[1], word_box("HHA", [12, 10, 80, 40]));
+}
+
+#[test]
+fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
+    let mut primary = with_word_lines(document(&TWO_ALIKE), &TWO_ALIKE);
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let mut words = lines[1].words.clone();
+    words.insert(
+        1,
+        Word {
+            text: "bravo".into(),
+            key: "bravo".into(),
+            ..words[0].clone()
+        },
+    );
+    let change = LineChange {
+        line_index: 1,
+        old_text: "alpha delta".into(),
+        new_text: "alpha bravo delta".into(),
+        bounds: lines[1].bounds,
+        added_words: Vec::new(),
+        words,
+    };
+    apply::apply_changes(&mut primary, &lines, &[None, Some(1)], &[change], &[]);
+    let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
+    assert_eq!(sizes, [2, 3], "{:?}", word_lines_of(&primary));
+}
+
+/// A reader drops a row when every row of its text passes a test, so a row with no boxes would not count.
+#[test]
+fn a_row_only_the_second_read_has_holds_word_boxes_too() {
+    let read = [TWO_ALIKE[0]];
+    let mut primary = with_word_lines(document(&read), &read);
+    let candidate = document(&[
+        TWO_ALIKE[0],
+        (
+            "echo foxtrot",
+            [10, 210, 300, 240],
+            &[("echo", [10, 210, 70, 240]), ("foxtrot", [230, 210, 300, 240])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert!(primary.content.contains("echo foxtrot"));
+    assert_eq!(
+        word_lines_of(&primary)[1],
+        [
+            word_box("echo", [10, 210, 70, 240]),
+            word_box("foxtrot", [230, 210, 300, 240])
+        ]
+    );
+}
+
+#[test]
+fn a_changed_read_of_unknown_size_keeps_no_word_boxes() {
+    let mut primary = primary_document();
+    primary.ocr_internal_document.as_mut().unwrap().ocr_word_lines = vec![vec![word_box("alpha", [10, 10, 70, 40])]];
+    assert!(merge(&mut primary, &candidate_document()));
+    assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
+}
+
+/// A read that keeps no word boxes (it was turned or cut up) gets none from the second read.
+#[test]
+fn a_changed_read_with_no_word_boxes_stays_without() {
+    let mut primary = with_word_lines(primary_document(), &[]);
+    assert!(merge(&mut primary, &candidate_document()));
+    assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
