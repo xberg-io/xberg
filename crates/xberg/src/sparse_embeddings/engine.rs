@@ -9,6 +9,7 @@
 //! so a single engine can serve concurrent callers via `Arc`; the session sits
 //! behind a mutex because `ort::Session::run` takes `&mut self`.
 
+use crate::fork_safety::PidSession;
 use ndarray::{ArrayView, Axis, Dim, IxDynImpl};
 use ort::session::Session;
 use ort::value::Value;
@@ -48,7 +49,7 @@ impl From<ort::Error> for SparseEmbedError {
 #[cfg_attr(alef, alef(skip))]
 pub struct SparseEmbeddingEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    session: Mutex<PidSession>,
     need_token_type_ids: bool,
 }
 
@@ -58,7 +59,7 @@ impl SparseEmbeddingEngine {
         let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            session: Mutex::new(PidSession::new(session)),
             need_token_type_ids,
         }
     }

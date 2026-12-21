@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use ndarray::{Array1, Array2};
-use ort::session::Session;
 use ort::value::Tensor;
 use parking_lot::Mutex;
+
+use crate::fork_safety::PidSession;
 
 use crate::session::build_session;
 use crate::v2::decode::decode_span_scores;
@@ -26,7 +27,7 @@ pub struct Gliner2 {
     params: Parameters,
     splitter: V2Splitter,
     tokenizer: V2Tokenizer,
-    session: Mutex<Session>,
+    session: Mutex<PidSession>,
 }
 
 impl Gliner2 {
@@ -58,7 +59,7 @@ impl Gliner2 {
             params,
             splitter: V2Splitter::new()?,
             tokenizer,
-            session: Mutex::new(session),
+            session: Mutex::new(PidSession::new(session)),
         })
     }
 

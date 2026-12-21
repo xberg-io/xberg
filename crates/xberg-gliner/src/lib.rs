@@ -18,6 +18,8 @@ pub mod decode;
 #[cfg(feature = "ort-backend")]
 mod engine;
 mod error;
+#[cfg(feature = "ort-backend")]
+mod fork_safety;
 mod input;
 #[cfg(feature = "ort-backend")]
 mod preprocess;

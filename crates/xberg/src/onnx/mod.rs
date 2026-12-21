@@ -692,7 +692,7 @@ pub(crate) fn build_session_pool(
 /// to the pool size; with one session it is a plain mutex.
 #[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
 pub(crate) struct SessionPool {
-    sessions: Vec<parking_lot::Mutex<ort::session::Session>>,
+    sessions: Vec<parking_lot::Mutex<crate::fork_safety::PidSession>>,
     next: std::sync::atomic::AtomicUsize,
     _weights: Option<ort::session::builder::PrepackedWeights>,
 }
@@ -711,7 +711,10 @@ impl SessionPool {
     ) -> Self {
         assert!(!sessions.is_empty(), "a session pool needs at least one session");
         Self {
-            sessions: sessions.into_iter().map(parking_lot::Mutex::new).collect(),
+            sessions: sessions
+                .into_iter()
+                .map(|session| parking_lot::Mutex::new(crate::fork_safety::PidSession::new(session)))
+                .collect(),
             next: std::sync::atomic::AtomicUsize::new(0),
             _weights: weights,
         }
@@ -738,7 +741,7 @@ impl SessionPool {
 
     /// Lock a session no other caller is using; when every one is busy, wait for the next in
     /// rotation so waiters spread over the pool instead of piling on the first.
-    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, ort::session::Session> {
+    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, crate::fork_safety::PidSession> {
         let start = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.sessions.len();
         (0..self.sessions.len())
             .find_map(|offset| self.sessions[(start + offset) % self.sessions.len()].try_lock())
@@ -1374,7 +1377,7 @@ mod tests {
         let guards: Vec<_> = (0..3).map(|_| pool.acquire()).collect();
         let mut addresses: Vec<_> = guards
             .iter()
-            .map(|guard| (&**guard as *const ort::session::Session) as usize)
+            .map(|guard| (&***guard as *const ort::session::Session) as usize)
             .collect();
         addresses.sort_unstable();
         addresses.dedup();

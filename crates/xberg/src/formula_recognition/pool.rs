@@ -38,6 +38,7 @@ struct IdleResource<T> {
 }
 
 struct ResourcePool<T> {
+    owner_pid: u32,
     idle: Vec<IdleResource<T>>,
     borrowed: usize,
     capacity: usize,
@@ -45,20 +46,40 @@ struct ResourcePool<T> {
 
 impl<T> ResourcePool<T> {
     const fn new(capacity: usize) -> Self {
+        Self::new_for_pid(0, capacity)
+    }
+
+    const fn new_for_pid(owner_pid: u32, capacity: usize) -> Self {
         Self {
+            owner_pid,
             idle: Vec::new(),
             borrowed: 0,
             capacity,
         }
     }
 
+    /// Reset state inherited from the parent's process. Waiters/borrowed counts from a parent
+    /// thread that does not exist in the child would otherwise wait forever, and inherited idle
+    /// resources must be leaked rather than dropped (GH#3849).
+    fn ensure_pid_for_pid(&mut self, pid: u32) {
+        if self.owner_pid == pid {
+            return;
+        }
+        self.clear_idle_for_pid(pid);
+        self.borrowed = 0;
+        self.owner_pid = pid;
+    }
+
     fn release(&mut self, owner_pid: u32, resource: T) {
+        self.ensure_pid_for_pid(crate::fork_safety::current_pid());
         self.borrowed = self.borrowed.saturating_sub(1);
         if self.idle.len() < self.capacity {
             self.idle.push(IdleResource {
                 owner_pid,
                 value: resource,
             });
+        } else {
+            crate::fork_safety::drop_or_leak_for_pid(crate::fork_safety::current_pid(), owner_pid, resource);
         }
     }
 
@@ -85,24 +106,40 @@ where
     U: Fn(&T) -> bool,
     B: FnOnce() -> Result<T, String>,
 {
-    let mut pooled = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    loop {
-        if let Some(index) = pooled.idle.iter().position(|idle| usable(&idle.value)) {
-            let resource = pooled.idle.swap_remove(index);
-            pooled.borrowed += 1;
-            return Ok((resource.owner_pid, resource.value));
+    let pid = crate::fork_safety::current_pid();
+    {
+        let mut pooled = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            pooled.ensure_pid_for_pid(pid);
+            if let Some(index) = pooled.idle.iter().position(|idle| usable(&idle.value)) {
+                let resource = pooled.idle.swap_remove(index);
+                pooled.borrowed += 1;
+                return Ok((resource.owner_pid, resource.value));
+            }
+            if pooled.borrowed == 0 {
+                // Idle resources nothing accepts, and no decode can hand a usable one
+                // back: replace them instead of waiting for a slot that will not free.
+                pooled.clear_idle();
+            }
+            if pooled.borrowed < pooled.capacity && pooled.idle.is_empty() {
+                // Reserve the slot, then build outside the lock so an inherited lock cannot
+                // strand a forked child while a parent loads a model.
+                pooled.borrowed += 1;
+                break;
+            }
+            pooled = ready.wait(pooled).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        if pooled.borrowed == 0 {
-            // Idle resources nothing accepts, and no decode can hand a usable one
-            // back: replace them instead of waiting for a slot that will not free.
-            pooled.clear_idle();
+    }
+    match build() {
+        Ok(resource) => Ok((pid, resource)),
+        Err(error) => {
+            let mut pooled = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            pooled.ensure_pid_for_pid(pid);
+            pooled.borrowed = pooled.borrowed.saturating_sub(1);
+            drop(pooled);
+            ready.notify_one();
+            Err(error)
         }
-        if pooled.borrowed < pooled.capacity && pooled.idle.is_empty() {
-            let resource = build()?;
-            pooled.borrowed += 1;
-            return Ok((crate::fork_safety::current_pid(), resource));
-        }
-        pooled = ready.wait(pooled).unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -158,8 +195,8 @@ thread_local! {
 /// Borrow the pooled recognizer that matches `accel`, loading (model download
 /// included) or rebuilding it when no idle slot does.
 ///
-/// A rebuild keeps the old pool-wide behaviour of running under the lock, so
-/// concurrent callers still pay one download and one session build.
+/// A rebuild reserves the slot and runs outside the pool lock, so a forked child never waits on
+/// a parent-held build lock and concurrent callers still pay one download and one session build.
 pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<RecognizerLease, String> {
     let (owner_pid, pooled) = acquire_resource(
         &RECOGNIZERS,
@@ -195,7 +232,7 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
-    use super::{ResourcePool, acquire_resource};
+    use super::{IdleResource, ResourcePool, acquire_resource};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -442,5 +479,55 @@ mod tests {
 
         pool.clear_idle_for_pid(child_pid);
         assert_eq!(drops.load(Ordering::SeqCst), 1, "only the same-process resource drops");
+    }
+
+    #[test]
+    fn pid_mismatch_resets_inherited_borrowed_state_and_leaks_idle_resources() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        struct DropProbe(Arc<AtomicUsize>);
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let base = crate::fork_safety::current_pid();
+        let parent_pid = base.wrapping_add(1);
+        let child_pid = base.wrapping_add(2);
+        let mut pool = ResourcePool::new_for_pid(parent_pid, 1);
+        pool.borrowed = 1;
+        pool.idle.push(IdleResource {
+            owner_pid: parent_pid,
+            value: DropProbe(Arc::clone(&drops)),
+        });
+        let before = crate::fork_safety::leaked_drop_count();
+        pool.ensure_pid_for_pid(child_pid);
+        assert_eq!(
+            pool.borrowed, 0,
+            "inherited borrowed reservation must not block the child"
+        );
+        assert!(pool.idle.is_empty());
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+    }
+
+    #[test]
+    fn a_forked_child_does_not_wait_on_an_inherited_borrowed_slot() {
+        let pool = Arc::new((Mutex::new(ResourcePool::new_for_pid(0, 1)), Condvar::new()));
+        {
+            let mut state = pool.0.lock().unwrap_or_else(PoisonError::into_inner);
+            state.owner_pid = crate::fork_safety::current_pid().wrapping_add(1);
+            state.borrowed = 1;
+        }
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_pool = Arc::clone(&pool);
+        std::thread::spawn(move || {
+            let (state, ready) = worker_pool.as_ref();
+            let built = acquire_resource(state, ready, |_: &u32| true, || Ok(7));
+            let _ = done_tx.send(built.map(|(_, value)| value));
+        });
+        let value = done_rx
+            .recv_timeout(TEST_TIMEOUT)
+            .expect("child must not wait on inherited state");
+        assert_eq!(value.expect("build succeeds"), 7);
     }
 }

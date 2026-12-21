@@ -15,6 +15,7 @@
 //! takes `&self` so a single engine can serve concurrent callers via `Arc`; the
 //! session sits behind a mutex because `ort::Session::run` takes `&mut self`.
 
+use crate::fork_safety::PidSession;
 use ndarray::{Array2, ArrayView, ArrayView3, Axis, Dim, IxDynImpl};
 use ort::session::Session;
 use ort::value::Value;
@@ -61,7 +62,7 @@ struct InputRows {
 #[cfg_attr(alef, alef(skip))]
 pub struct LateInteractionEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    session: Mutex<PidSession>,
     need_token_type_ids: bool,
     query_marker_id: Option<u32>,
     doc_marker_id: Option<u32>,
@@ -88,7 +89,7 @@ impl LateInteractionEngine {
         let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            session: Mutex::new(PidSession::new(session)),
             need_token_type_ids,
             query_marker_id,
             doc_marker_id,

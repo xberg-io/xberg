@@ -672,6 +672,49 @@ mod tests {
         );
     }
 
+    #[cfg(all(
+        unix,
+        not(target_arch = "wasm32"),
+        any(
+            feature = "embeddings",
+            feature = "static-embeddings",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction"
+        )
+    ))]
+    #[test]
+    fn a_real_fork_child_clears_and_evicts_inherited_engines_without_hanging() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cache: EngineCache<String, DropProbe> = EngineCache::unbounded();
+        for key in ["parent", "other"] {
+            cache
+                .get_or_try_init(key.to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+                .expect("parent engine");
+        }
+        let code = crate::fork_safety::run_forked(|| {
+            let evicted = cache.evict_where(|key| key == "parent");
+            let cleared = cache.clear();
+            let dropped = drops.load(std::sync::atomic::Ordering::SeqCst);
+            if evicted == 1 && cleared == 1 && dropped == 0 {
+                0
+            } else {
+                1
+            }
+        });
+        assert_eq!(
+            code, 0,
+            "child must leak inherited engines instead of hanging or dropping them"
+        );
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(cache.clear(), 2);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "parent-owned engines still drop normally"
+        );
+    }
+
     #[test]
     fn a_forked_child_replaces_inherited_build_slots() {
         let cache = cache();

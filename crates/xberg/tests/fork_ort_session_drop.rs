@@ -110,3 +110,46 @@ fn a_forked_child_drops_an_inherited_ort_session_without_hanging() {
     assert_eq!(libc::WEXITSTATUS(status), CHILD_OK, "child exit code");
     drop(engine);
 }
+
+#[cfg(feature = "auto-rotate")]
+#[test]
+fn a_forked_child_drops_an_inherited_orientation_detector_without_hanging() {
+    use image::ImageEncoder as _;
+
+    let bytes = tiny_model_bytes(4);
+    let detector = xberg::doc_orientation::DocOrientationDetector::from_bytes(bytes, None);
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&vec![255_u8; 256 * 256 * 3], 256, 256, image::ExtendedColorType::Rgb8)
+        .expect("encode PNG");
+    if let Err(error) = detector.detect_image_bytes(&png)
+        && error.to_string().contains("ONNX Runtime")
+    {
+        eprintln!("SKIP: ONNX Runtime is not available: {error}");
+        return;
+    }
+
+    // SAFETY: the child only drops the detector and leaves through `_exit`; `alarm` bounds a hang.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork failed");
+    if pid == 0 {
+        // SAFETY: arms the watchdog alarm for the child.
+        unsafe { libc::alarm(CHILD_DEADLINE_SECONDS) };
+        let code = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(detector)))
+            .map(|()| CHILD_OK)
+            .unwrap_or(CHILD_PANICKED);
+        // SAFETY: skip the parent test harness's atexit handlers.
+        unsafe { libc::_exit(code) };
+    }
+    let mut status = 0;
+    // SAFETY: `pid` is the child above and `status` is a valid out pointer.
+    let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+    assert_eq!(waited, pid, "waitpid failed");
+    assert!(
+        libc::WIFEXITED(status),
+        "child hung or crashed (signal {})",
+        libc::WTERMSIG(status)
+    );
+    assert_eq!(libc::WEXITSTATUS(status), CHILD_OK, "child exit code");
+    drop(detector);
+}

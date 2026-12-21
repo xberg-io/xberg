@@ -33,6 +33,7 @@
 
 use std::collections::HashMap;
 
+use crate::fork_safety::PidSession;
 use ndarray::{Array2, Array3};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -338,9 +339,9 @@ fn build_session(path: &std::path::Path) -> Result<Session, TranscriptionError> 
 /// Call [`WhisperEngine::transcribe`] to produce a transcript from PCM audio.
 #[cfg_attr(alef, alef(skip))]
 pub struct WhisperEngine {
-    encoder: Mutex<Session>,
-    decoder: Mutex<Session>,
-    decoder_with_past: Mutex<Session>,
+    encoder: Mutex<PidSession>,
+    decoder: Mutex<PidSession>,
+    decoder_with_past: Mutex<PidSession>,
     tokenizer: Tokenizer,
     special_tokens: SpecialTokens,
     mel_frontend: LogMelFrontend,
@@ -396,9 +397,9 @@ impl WhisperEngine {
         .map_err(TranscriptionError::MelSpec)?;
 
         Ok(Self {
-            encoder: Mutex::new(encoder),
-            decoder: Mutex::new(decoder),
-            decoder_with_past: Mutex::new(decoder_with_past),
+            encoder: Mutex::new(PidSession::new(encoder)),
+            decoder: Mutex::new(PidSession::new(decoder)),
+            decoder_with_past: Mutex::new(PidSession::new(decoder_with_past)),
             tokenizer,
             special_tokens,
             mel_frontend,
@@ -819,7 +820,7 @@ fn owned_outputs(outputs: ort::session::SessionOutputs<'_>) -> Vec<(String, Valu
         .collect()
 }
 
-fn session_io_names(session: &Session) -> (Vec<String>, Vec<String>) {
+fn session_io_names(session: &PidSession) -> (Vec<String>, Vec<String>) {
     let inputs = session.inputs().iter().map(|i| i.name().to_string()).collect();
     let outputs = session.outputs().iter().map(|o| o.name().to_string()).collect();
     (inputs, outputs)

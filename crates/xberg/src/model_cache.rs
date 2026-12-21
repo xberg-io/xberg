@@ -33,6 +33,7 @@ struct PooledModel<T> {
 }
 
 struct PoolState<T> {
+    owner_pid: u32,
     available: Vec<PooledModel<T>>,
     checked_out: usize,
 }
@@ -90,6 +91,7 @@ impl<T: Send> ModelCache<T> {
         Self {
             capacity,
             state: Mutex::new(PoolState {
+                owner_pid: 0,
                 available: Vec::new(),
                 checked_out: 0,
             }),
@@ -98,7 +100,18 @@ impl<T: Send> ModelCache<T> {
     }
 
     fn lock_state(&self) -> MutexGuard<'_, PoolState<T>> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock_state_for_pid(fork_safety::current_pid())
+    }
+
+    fn lock_state_for_pid(&self, pid: u32) -> MutexGuard<'_, PoolState<T>> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.owner_pid != pid {
+            state.owner_pid = pid;
+            // A parent fork during construction or a lease leaves checked_out set in the child,
+            // where the parent's lease can never be returned. Reset it so the child can proceed.
+            state.checked_out = 0;
+        }
+        state
     }
 
     /// Checkout a cached model, construct one within the capacity reservation,
@@ -153,7 +166,7 @@ impl<T: Send> ModelCache<T> {
         on_timeout: impl FnOnce(Duration) -> E,
     ) -> Result<ModelLease<'_, T>, E> {
         let started = Instant::now();
-        let mut state = self.lock_state();
+        let mut state = self.lock_state_for_pid(pid);
         loop {
             if let Some(index) = state.available.iter().position(|pooled| matches(&pooled.model)) {
                 let model = state.available.swap_remove(index);
@@ -213,15 +226,13 @@ impl<T: Send> ModelCache<T> {
 
     fn release_reservation(&self) {
         let mut state = self.lock_state();
-        debug_assert!(state.checked_out > 0);
-        state.checked_out -= 1;
+        state.checked_out = state.checked_out.saturating_sub(1);
         self.returned.notify_one();
     }
 
     fn return_model(&self, model: PooledModel<T>) {
         let mut state = self.lock_state();
-        debug_assert!(state.checked_out > 0);
-        state.checked_out -= 1;
+        state.checked_out = state.checked_out.saturating_sub(1);
         state.available.push(model);
         self.returned.notify_one();
     }
@@ -594,6 +605,38 @@ mod tests {
             "only the child-built model is dropped"
         );
         drop(third);
+    }
+
+    #[test]
+    fn pid_mismatch_resets_an_inherited_construction_reservation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let drops = std::sync::Arc::new(AtomicUsize::new(0));
+        let cache: ModelCache<DropProbe> = ModelCache::with_capacity(1);
+        let child_pid = fork_safety::current_pid();
+        let parent_pid = child_pid.wrapping_add(1);
+        let parent = cache
+            .take_or_create_matching_within_for_pid(
+                parent_pid,
+                Duration::from_millis(50),
+                |_| true,
+                || Ok::<_, ()>(DropProbe(drops.clone())),
+                |_| (),
+            )
+            .expect("parent lease");
+        let child = cache
+            .take_or_create_matching_within_for_pid(
+                child_pid,
+                Duration::from_millis(50),
+                |_| true,
+                || Ok::<_, ()>(DropProbe(drops.clone())),
+                |_| (),
+            )
+            .expect("child must not wait on the inherited checked-out slot");
+        drop(child);
+        drop(parent);
+        drop(cache);
+        assert_eq!(drops.load(Ordering::SeqCst), 1, "only the child-owned model dropped");
     }
 
     #[test]

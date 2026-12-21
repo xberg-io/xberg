@@ -233,32 +233,6 @@ struct PaddleModelContext {
     doc_ori_detectors: BoundedInitPool<crate::doc_orientation::DocOrientationDetector>,
 }
 
-impl Drop for PaddleModelContext {
-    fn drop(&mut self) {
-        if self.owner_pid == crate::fork_safety::current_pid() {
-            return;
-        }
-        // Dropping inherited ONNX Runtime sessions in a forked child can wait forever on the
-        // parent's dead threads (GH#3849). Leak the pooled cells and their sessions instead.
-        let engines = {
-            let mut pool = self.engine_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            std::mem::take(&mut *pool)
-        };
-        for (_, cell) in engines {
-            std::mem::forget(cell);
-        }
-        let mut detectors = self
-            .doc_ori_detectors
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for (_, cell) in std::mem::take(&mut detectors.entries) {
-            std::mem::forget(cell);
-        }
-        detectors.recency.clear();
-    }
-}
-
 struct PaddleOcrExecution {
     context: Arc<PaddleModelContext>,
     config: Arc<PaddleOcrConfig>,
@@ -2450,7 +2424,7 @@ impl OcrBackend for PaddleOcrBackend {
             content: text,
             mime_type: Cow::Borrowed("text/plain"),
             metadata,
-            tables,
+            tables: tables.into_iter().map(std::sync::Arc::new).collect(),
             detected_languages: Some(languages),
             ocr_elements: ocr_elements_opt,
             ocr_internal_document: Some(ocr_doc),
@@ -2974,6 +2948,112 @@ mod tests {
             let builder = ort::session::Session::builder(environment).expect("session builder");
             apply_paddle_session_options(builder, &options).unwrap_or_else(|e| panic!("{options:?}: {e}"));
         }
+    }
+
+    struct CountingDetectorSession {
+        drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::inference::InferenceSession for CountingDetectorSession {
+        fn run(
+            &self,
+            _inputs: Vec<(String, crate::inference::InferenceTensor)>,
+        ) -> std::result::Result<Vec<(String, crate::inference::InferenceTensor)>, crate::inference::InferenceError>
+        {
+            Err(crate::inference::InferenceError::Run("counting stub".to_string()))
+        }
+
+        fn input_names(&self) -> &[String] {
+            &[]
+        }
+    }
+
+    impl Drop for CountingDetectorSession {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn paddle_model_context_leaks_inherited_detector_sessions_but_drops_own() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let foreign = crate::fork_safety::current_pid().wrapping_add(1);
+        let before = crate::fork_safety::leaked_drop_count();
+        let inherited = PaddleModelContext::new_for_pid(foreign, PathBuf::from("/inherited-paddle-test"));
+        let detector = crate::doc_orientation::DocOrientationDetector::with_session_for_test(
+            foreign,
+            Box::new(CountingDetectorSession { drops: drops.clone() }),
+        );
+        assert!(
+            inherited
+                .doc_ori_detectors
+                .cell("cpu")
+                .expect("detector cell")
+                .expect("cell slot")
+                .set(detector)
+                .is_ok()
+        );
+        drop(inherited);
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+
+        let own =
+            PaddleModelContext::new_for_pid(crate::fork_safety::current_pid(), PathBuf::from("/owned-paddle-test"));
+        let detector = crate::doc_orientation::DocOrientationDetector::with_session_for_test(
+            crate::fork_safety::current_pid(),
+            Box::new(CountingDetectorSession { drops: drops.clone() }),
+        );
+        assert!(
+            own.doc_ori_detectors
+                .cell("cpu")
+                .expect("detector cell")
+                .expect("cell slot")
+                .set(detector)
+                .is_ok()
+        );
+        drop(own);
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[test]
+    fn a_real_fork_child_drops_an_inherited_paddle_context_without_destroying_its_session() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut context = Some(PaddleModelContext::new_for_pid(
+            crate::fork_safety::current_pid(),
+            PathBuf::from("/fork-paddle-test"),
+        ));
+        let detector = crate::doc_orientation::DocOrientationDetector::with_session_for_test(
+            crate::fork_safety::current_pid(),
+            Box::new(CountingDetectorSession { drops: drops.clone() }),
+        );
+        assert!(
+            context
+                .as_ref()
+                .expect("context")
+                .doc_ori_detectors
+                .cell("cpu")
+                .expect("detector cell")
+                .expect("cell slot")
+                .set(detector)
+                .is_ok()
+        );
+        let code = crate::fork_safety::run_forked(|| {
+            drop(context.take());
+            if drops.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                0
+            } else {
+                1
+            }
+        });
+        assert_eq!(code, 0, "child must leak the inherited detector session");
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(context);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "parent-owned context still drops its session"
+        );
     }
 
     #[cfg(feature = "paddle-ocr-ort")]
