@@ -1277,7 +1277,8 @@ impl RstExtractor {
                         None,
                         None,
                     );
-                    let _ = idx;
+                    // Markdown and HTML show the link; plain output shows the source line, so the URL stays in the text ~keep
+                    b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, trimmed);
                 }
                 i += 1;
                 continue;
@@ -1379,6 +1380,10 @@ impl RstExtractor {
                     table_lines.push(lines[i]);
                     i += 1;
                 }
+                // The table ends at its closing border; the lines after it are not rows ~keep
+                let end = Self::simple_table_end(&table_lines);
+                i -= table_lines.len() - end;
+                table_lines.truncate(end);
                 let cells = Self::parse_simple_table_cells(&table_lines);
                 if !cells.is_empty() {
                     b.push_table_from_cells(&cells, None, None);
@@ -1667,6 +1672,30 @@ impl RstExtractor {
             return false;
         }
         trimmed.contains('=')
+    }
+
+    /// The number of lines at the start of `block` that belong to a simple table.
+    ///
+    /// `block` starts at the top border and runs to the next blank line. With three or more
+    /// border lines (top, header and closing), the table ends at the last border. With fewer,
+    /// the closing border cannot be told from the header border, so the lines after the last
+    /// border end the table at their first explicit markup line, which is never a row. A line
+    /// above the last border is a row, whatever it starts with.
+    fn simple_table_end(block: &[&str]) -> usize {
+        let borders: Vec<usize> = (0..block.len())
+            .filter(|&n| Self::is_simple_table_separator(block[n].trim()))
+            .collect();
+        let after_last_border = borders.last().map_or(0, |&last| last + 1);
+        if borders.len() >= 3 {
+            return after_last_border;
+        }
+        block[after_last_border..]
+            .iter()
+            .position(|line| {
+                let t = line.trim();
+                t.starts_with(".. ") || t == ".."
+            })
+            .map_or(block.len(), |n| after_last_border + n)
     }
 
     /// Parse a simple RST table into cell rows.
@@ -2411,5 +2440,192 @@ Second paragraph.
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "rst").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    const TARGET_TABLE: &str = "===========  =============  ======================\n\
+        TeX command  LaTeX package  MathML variant\n\
+        ===========  =============  ======================\n\
+        mathbfit     isomath_       bold-italic\n\
+        ===========  =============  ======================\n";
+    const TARGET_LINES: &str = ".. _isomath: https://www.ctan.org/pkg/isomath\n\
+        .. _mathrsfs: https://www.ctan.org/pkg/mathrsfs\n";
+
+    fn element_text(doc: &crate::types::internal::InternalDocument) -> String {
+        crate::rendering::render_plain(doc)
+    }
+
+    async fn extract_rst(rst: &str) -> crate::types::internal::InternalDocument {
+        RstExtractor::new()
+            .extract_content(rst.as_bytes(), "text/x-rst", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed")
+    }
+
+    /// A hyperlink target line right after the closing border is not a table row.
+    #[tokio::test]
+    async fn should_end_a_simple_table_at_its_closing_border() {
+        let doc = extract_rst(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n")).await;
+
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(
+            doc.tables[0].cells,
+            vec![
+                vec!["TeX command", "LaTeX package", "MathML variant"],
+                vec!["mathbfit", "isomath_", "bold-italic"],
+            ]
+        );
+        let text = element_text(&doc);
+        assert!(text.contains(".. _isomath: https://www.ctan.org/pkg/isomath"), "{text}");
+        assert!(
+            text.contains(".. _mathrsfs: https://www.ctan.org/pkg/mathrsfs"),
+            "{text}"
+        );
+    }
+
+    /// The two placements of the target lines give the same paragraphs.
+    #[test]
+    fn should_read_target_lines_the_same_after_a_table_and_after_a_blank_line() {
+        let glued = paragraph_links(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n"));
+        let spaced = paragraph_links(&format!("Intro.\n\n{TARGET_TABLE}\n{TARGET_LINES}\nOutro.\n"));
+
+        assert_eq!(glued, spaced);
+        assert!(
+            glued.contains(&(
+                "isomath".to_string(),
+                vec!["isomath=https://www.ctan.org/pkg/isomath".to_string()]
+            )),
+            "{glued:?}"
+        );
+    }
+
+    /// Plain output shows the source line of a target. Markdown and HTML keep a clean link.
+    /// The two placements of the lines give the same output in every format.
+    #[test]
+    fn should_render_a_target_line_as_a_link_in_markdown_and_html_and_as_source_in_plain() {
+        let glued =
+            RstExtractor::build_internal_document(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n"), false);
+        let spaced = RstExtractor::build_internal_document(
+            &format!("Intro.\n\n{TARGET_TABLE}\n{TARGET_LINES}\nOutro.\n"),
+            false,
+        );
+
+        let markdown = crate::rendering::render_markdown(&glued);
+        assert!(
+            markdown.contains("[isomath](https://www.ctan.org/pkg/isomath)"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("&#95;") && !markdown.contains(".. "), "{markdown}");
+        let html = crate::rendering::render_html(&glued);
+        assert!(
+            html.contains("<a href=\"https://www.ctan.org/pkg/isomath\">isomath</a>"),
+            "{html}"
+        );
+        assert!(!html.contains(".. "), "{html}");
+        let plain = crate::rendering::render_plain(&glued);
+        assert!(
+            plain.contains(".. _isomath: https://www.ctan.org/pkg/isomath"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains(".. _mathrsfs: https://www.ctan.org/pkg/mathrsfs"),
+            "{plain}"
+        );
+
+        assert_eq!(markdown, crate::rendering::render_markdown(&spaced));
+        assert_eq!(html, crate::rendering::render_html(&spaced));
+        assert_eq!(plain, crate::rendering::render_plain(&spaced));
+    }
+
+    /// Spaces after the colon are not part of the link target.
+    #[test]
+    fn should_not_put_spaces_after_the_colon_into_the_link_target() {
+        let doc = RstExtractor::build_internal_document(".. _x:    https://x.example/a\n", false);
+
+        assert_eq!(
+            paragraph_links(".. _x:    https://x.example/a\n"),
+            vec![("x".to_string(), vec!["x=https://x.example/a".to_string()])]
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&doc).trim(),
+            "[x](https://x.example/a)"
+        );
+        assert_eq!(
+            crate::rendering::render_plain(&doc).trim(),
+            ".. _x:    https://x.example/a"
+        );
+    }
+
+    /// A table with no header has two borders. The explicit markup line after it is not a row.
+    #[tokio::test]
+    async fn should_end_a_headerless_simple_table_before_explicit_markup() {
+        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\n.. _x: https://x.example\n").await;
+
+        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
+        assert!(
+            element_text(&doc).contains(".. _x: https://x.example"),
+            "{}",
+            element_text(&doc)
+        );
+    }
+
+    /// A bare `..` line is an empty comment, not a row.
+    #[tokio::test]
+    async fn should_end_a_headerless_simple_table_before_a_bare_comment_marker() {
+        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\n..\n").await;
+
+        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
+    }
+
+    /// Negative control: with no closing border, the lines after the header border stay rows.
+    #[tokio::test]
+    async fn should_keep_rows_of_a_simple_table_that_has_no_closing_border() {
+        let doc = extract_rst("=====  =====\nName   Age\n=====  =====\nAlice  30\nBob    41\n").await;
+
+        assert_eq!(doc.tables[0].cells.len(), 3, "{:?}", doc.tables[0].cells);
+    }
+
+    /// A row of a headerless table may start with `.. `: the markup rule applies after the closing border.
+    #[tokio::test]
+    async fn should_keep_a_row_that_starts_with_explicit_markup_in_a_headerless_table() {
+        let doc = extract_rst("Intro.\n\n=====  =====\n.. ab  cd\n=====  =====\n\nOutro.\n").await;
+        assert_eq!(doc.tables[0].cells, vec![vec![".. ab", "cd"]]);
+
+        let doc = extract_rst("=====  =====\n..     x\nab     cd\n=====  =====\n").await;
+        assert_eq!(doc.tables[0].cells, vec![vec!["..", "x"], vec!["ab", "cd"]]);
+    }
+
+    /// An indented table ends before an indented explicit markup line.
+    #[tokio::test]
+    async fn should_end_an_indented_headerless_table_before_indented_markup() {
+        let doc = extract_rst("  =====  =====\n  ab     cd\n  =====  =====\n  .. _x: https://x.example\n").await;
+
+        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
+    }
+
+    /// Text glued under the closing border is a paragraph.
+    #[tokio::test]
+    async fn should_not_read_text_after_the_closing_border_as_a_row() {
+        let doc =
+            extract_rst("=====  =====\nName   Age\n=====  =====\nAlice  30\n=====  =====\nClosing words here\n").await;
+
+        assert_eq!(doc.tables[0].cells.len(), 2, "{:?}", doc.tables[0].cells);
+        assert!(
+            element_text(&doc).contains("Closing words here"),
+            "{}",
+            element_text(&doc)
+        );
+    }
+
+    /// With two borders the second one may be a header border, so text glued under it stays a row.
+    /// docutils reports such a table as malformed, so it gives no reading to copy. No word is lost;
+    /// they sit in the cells of the last row.
+    #[tokio::test]
+    async fn should_keep_every_word_of_text_glued_under_the_second_border_of_a_two_border_table() {
+        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\nClosing words here\n").await;
+
+        let cells = doc.tables[0].cells.concat().join(" ");
+        for word in ["ab", "cd", "Closing", "words", "here"] {
+            assert!(cells.split_whitespace().any(|w| w == word), "{word} lost: {cells}");
+        }
     }
 }
