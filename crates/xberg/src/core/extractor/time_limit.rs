@@ -28,6 +28,28 @@ pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
     }
 }
 
+/// Build the per-call timed config before an entry point waits for its document slot.
+///
+/// The caller's token gets its own soft-stop state, and the deadline is armed before queueing so
+/// the slot wait counts toward `extraction_timeout_secs` instead of starting after acquisition.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) fn for_entry_point(
+    config: &crate::core::config::ExtractionConfig,
+) -> Option<Box<crate::core::config::ExtractionConfig>> {
+    config.extraction_timeout_secs.map(|secs| {
+        let mut owned = Box::new(config.clone());
+        owned.ensure_cancel_token();
+        // Each timed extraction gets its own soft-stop state, so a caller's token that is
+        // reused for another extraction never starts out stopped.
+        owned.cancel_token = owned
+            .cancel_token
+            .as_ref()
+            .map(crate::cancellation::CancellationToken::scoped);
+        arm(owned.cancel_token.as_ref(), secs);
+        owned
+    })
+}
+
 /// The limit passed. Asks an extraction whose page loop is running on `token` to stop at the
 /// next page boundary and returns the token to await the extraction for [`PARTIAL_RESULT_GRACE`]
 /// more. Any other extraction is cancelled and gets the timeout error at once.

@@ -6,7 +6,10 @@
 use std::borrow::Cow;
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipKind, RelationshipTarget};
+use crate::types::internal::{
+    ElementKind, InternalDocument, InternalElement, LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, RelationshipKind,
+    RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
+};
 
 const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
 
@@ -724,6 +727,81 @@ pub(crate) fn render_table_djot(cells: &[Vec<String>]) -> String {
             .map(|row| row.iter().map(flat).collect())
             .collect::<Vec<_>>(),
     )
+}
+
+/// Whether an XML/SVG attribute value reads as prose rather than markup, geometry, an identifier or a
+/// style value: at least two alphabetic words, no code or punctuation characters, and no more numeric
+/// tokens than words. The rule is format-agnostic: it inspects only the value, never the element or
+/// attribute name, so it can be shared by every structured text renderer.
+pub(crate) fn is_readable_xml_attribute_value(value: &str) -> bool {
+    let mut words = 0usize;
+    let mut numbers = 0usize;
+    for token in value.split_whitespace() {
+        if token.chars().all(char::is_alphabetic) {
+            words += 1;
+        } else if token.chars().all(char::is_numeric) {
+            numbers += 1;
+        } else {
+            return false;
+        }
+    }
+    words >= 2 && numbers <= words
+}
+
+/// The readable prose values among an element's attributes, in attribute-key order with duplicate
+/// values removed. Shared by Markdown, HTML, Djot, JSON and DocTags so they keep the same selection.
+pub(crate) fn readable_xml_attribute_values(attributes: Option<&ahash::AHashMap<String, String>>) -> Vec<String> {
+    let Some(attributes) = attributes else {
+        return Vec::new();
+    };
+    let mut entries: Vec<(&str, &str)> = attributes
+        .iter()
+        .filter(|(key, value)| {
+            let key = key.as_str();
+            !key.starts_with("xmlns")
+                && !is_internal_only_attribute(key)
+                && !matches!(
+                    key,
+                    STYLE_NAME_ATTRIBUTE | LIST_ITEM_SOURCE_LABEL_ATTRIBUTE | SOURCE_HEADING_LEVEL_ATTRIBUTE
+                )
+                && !value.trim().is_empty()
+        })
+        .map(|(key, value)| (key.as_str(), value.trim()))
+        .collect();
+    entries.sort_by_key(|(key, _)| *key);
+    let mut values = Vec::new();
+    for (_, value) in entries {
+        if is_readable_xml_attribute_value(value) {
+            let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !values.contains(&normalized) {
+                values.push(normalized);
+            }
+        }
+    }
+    values
+}
+
+/// The text a structured renderer writes for a heading, including readable XML/SVG attribute values.
+pub(crate) fn heading_text_with_readable_xml_attributes<'a>(
+    source_format: &str,
+    elem: &'a InternalElement,
+) -> Cow<'a, str> {
+    let text = elem.text_with_source_label();
+    if source_format != "xml" {
+        return text;
+    }
+    let values = readable_xml_attribute_values(elem.attributes.as_ref());
+    if values.is_empty() {
+        return text;
+    }
+    let mut combined = text.into_owned();
+    for value in values {
+        if !combined.is_empty() && !combined.ends_with(' ') {
+            combined.push(' ');
+        }
+        combined.push_str(&value);
+    }
+    Cow::Owned(combined)
 }
 
 /// Normalize inline text for consistent output across renderers.

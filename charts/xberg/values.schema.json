@@ -147,8 +147,7 @@
             "enum": ["ReadWriteOnce", "ReadWriteMany", "ReadOnlyMany", "ReadWriteOncePod"]
           }
         },
-        "initChown": { "type": "boolean" },
-        "seedFromImage": { "type": "boolean" }
+        "initChown": { "type": "boolean" }
       }
     },
     "enableServiceLinks": { "type": "boolean" },
