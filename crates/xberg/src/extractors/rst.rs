@@ -1277,7 +1277,7 @@ impl RstExtractor {
                         None,
                         None,
                     );
-                    // Markdown and HTML show the link; plain output shows the source line, so the URL stays in the text ~keep
+                    // Markdown and HTML show the link; plain output shows the source line ~keep
                     b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, trimmed);
                 }
                 i += 1;
