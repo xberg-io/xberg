@@ -930,7 +930,8 @@ fn compute_formatted_content_observed(
     observer: &mut impl surfaces::DerivationObserver,
     plain_from_ir: bool,
     plain: &str,
-) -> Option<String> {
+    page_of_element: Option<&[Option<u32>]>,
+) -> (Option<String>, Option<crate::rendering::PageSegments>) {
     // Taken before any renderer runs, so that no output publishes it. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
@@ -943,47 +944,64 @@ fn compute_formatted_content_observed(
         && doc.metadata.output_format.is_none()
         && doc.pre_rendered_content.is_some()
     {
-        return doc.pre_rendered_content.take();
+        return (doc.pre_rendered_content.take(), None);
     }
-    let formatted_content = match output_format {
-        crate::core::config::OutputFormat::Plain => None,
+    let (formatted_content, formatted_pages) = match output_format {
+        crate::core::config::OutputFormat::Plain => (None, None),
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
-                let text = doc.pre_rendered_content.take()?;
+                let Some(text) = doc.pre_rendered_content.take() else {
+                    return (None, None);
+                };
                 if plain_from_ir {
                     observer.formatted_from_source(true, &text, false);
                 }
-                Some(text)
+                (Some(text), None)
             } else {
-                Some(surfaces::derive_markdown(doc, observer))
+                let (text, pages) = surfaces::derive_markdown(doc, observer, page_of_element);
+                (Some(text), pages)
             }
         }
-        crate::core::config::OutputFormat::Djot => surfaces::derive_djot(doc, observer, plain_from_ir),
+        crate::core::config::OutputFormat::Djot => surfaces::derive_djot(doc, observer, plain_from_ir, page_of_element),
         crate::core::config::OutputFormat::Html => {
-            let (rendered, verified) =
-                if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
-                    (doc.pre_rendered_content.take()?, false)
-                } else {
-                    crate::rendering::render_html_checked(doc, observer.captures_verified_markup().then_some(plain))
+            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
+                let Some(text) = doc.pre_rendered_content.take() else {
+                    return (None, None);
                 };
-            observer.formatted_html(&rendered, verified);
-            Some(rendered)
+                observer.formatted_html(&text, false);
+                (Some(text), None)
+            } else if let Some(page_of_element) = page_of_element {
+                let (rendered, pages) = crate::rendering::render_html_paged(doc, page_of_element);
+                observer.formatted_html(&rendered, false);
+                (Some(rendered), pages)
+            } else {
+                let (rendered, verified) =
+                    crate::rendering::render_html_checked(doc, observer.captures_verified_markup().then_some(plain));
+                observer.formatted_html(&rendered, verified);
+                (Some(rendered), None)
+            }
         }
         crate::core::config::OutputFormat::Json => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
+            let content = if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("json")
+            {
                 doc.pre_rendered_content.take()
             } else {
                 Some(crate::rendering::render_json(doc))
-            }
+            };
+            (content, None)
         }
         crate::core::config::OutputFormat::DocTags => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags") {
-                doc.pre_rendered_content.take()
-            } else {
-                Some(crate::rendering::render_doctags(doc))
-            }
+            let content =
+                if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags") {
+                    doc.pre_rendered_content.take()
+                } else {
+                    Some(crate::rendering::render_doctags(doc))
+                };
+            (content, None)
         }
-        crate::core::config::OutputFormat::Custom(name) => compute_custom_formatted_content(doc, name, observer, plain),
+        crate::core::config::OutputFormat::Custom(name) => {
+            (compute_custom_formatted_content(doc, name, observer, plain), None)
+        }
     };
     // No rendering means `content` is plain, which has the text of every picture. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -995,7 +1013,7 @@ fn compute_formatted_content_observed(
             append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
         }
     }
-    formatted_content
+    (formatted_content, formatted_pages)
 }
 
 fn compute_custom_formatted_content(
@@ -1180,10 +1198,28 @@ fn derive(
     crate::rendering::table_math::publish_cell_annotations(&mut doc);
     align_header_flag_with_retained_grids(&mut doc);
 
+    let page_of_element = if matches!(
+        output_format,
+        crate::core::config::OutputFormat::Markdown
+            | crate::core::config::OutputFormat::Html
+            | crate::core::config::OutputFormat::Djot
+    ) && !observer.captures_pages()
+        && !observer.captures_verified_markup()
+    {
+        pages::page_of_element_map(&doc)
+    } else {
+        None
+    };
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
-    let formatted_content =
-        compute_formatted_content_observed(&mut doc, &output_format, observer, plain_from_ir, &content);
+    let (formatted_content, formatted_pages) = compute_formatted_content_observed(
+        &mut doc,
+        &output_format,
+        observer,
+        plain_from_ir,
+        &content,
+        page_of_element.as_deref(),
+    );
 
     // `content`, the plain rendering, is the output the caller gets exactly when the caller
     // gets this document and `formatted_content` is `None`: plain output, or a custom format
@@ -1195,6 +1231,7 @@ fn derive(
         &output_format,
         content_is_plain,
         spans.as_ref(),
+        formatted_content.as_deref().zip(formatted_pages.as_ref()),
         observer,
     );
     #[cfg(all(feature = "pdf", feature = "ocr"))]

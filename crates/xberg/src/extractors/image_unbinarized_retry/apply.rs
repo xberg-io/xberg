@@ -257,8 +257,7 @@ fn insert_internal_new_lines(doc: &mut InternalDocument, new_lines: &[NewLine]) 
         let position = after.or(before).unwrap_or(doc.elements.len());
         insertions.push((position, new_line.clone()));
     }
-    let mut offset = 0usize;
-    for (position, new_line) in insertions {
+    for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
         let position = (position + offset).min(doc.elements.len());
         let mut element = InternalElement::text(
             ElementKind::OcrText {
@@ -282,7 +281,6 @@ fn insert_internal_new_lines(doc: &mut InternalDocument, new_lines: &[NewLine]) 
             .or_else(|| doc.elements.iter().find_map(|element| element.page));
         let element = element.with_index(position as u32);
         doc.elements.insert(position, element);
-        offset += 1;
     }
 }
 

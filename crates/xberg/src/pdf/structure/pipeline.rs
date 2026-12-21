@@ -5769,32 +5769,46 @@ fn load_auto_table_models(
 
 /// How many pages may run table-model inference at once.
 ///
-/// TATR's model pool retains at most [`crate::layout::TATR_MODEL_POOL_CAPACITY`]
-/// sessions, so more workers would only wait on leases and add resident memory.
-/// The configured thread budget caps the workers, and under the shared ONNX
-/// Runtime pool its size caps them too. When sessions own their own threads,
-/// [`table_page_thread_budget`] divides the budget across the workers.
+/// The model pool retains at most `pool_capacity` sessions, so more workers
+/// would only wait on leases and add resident memory. `Auto` keeps one worker
+/// because each page may hold both SLANeXT variants and the shared classifier
+/// lease. The configured thread budget caps the workers, and under the shared
+/// ONNX Runtime pool its size caps them too. When sessions own their own
+/// threads, [`table_page_thread_budget`] divides the budget across the workers.
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 fn table_page_workers_for(
     page_count: usize,
     session_thread_budget: usize,
     shared_pool_threads: Option<usize>,
+    pool_capacity: usize,
 ) -> usize {
     let budget = session_thread_budget.max(1);
     let budget = shared_pool_threads.map_or(budget, |threads| budget.min(threads.max(1)));
-    page_count
-        .min(crate::layout::TATR_MODEL_POOL_CAPACITY)
-        .min(budget)
-        .max(1)
+    page_count.min(pool_capacity).min(budget).max(1)
 }
 
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
-fn table_page_workers(page_count: usize, session_thread_budget: usize) -> usize {
+fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capacity: usize) -> usize {
     table_page_workers_for(
         page_count,
         session_thread_budget,
         crate::ort_discovery::shared_thread_pool_size(),
+        pool_capacity,
     )
+}
+
+/// Sessions a table-model page pool may retain for `table_model`.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn table_model_pool_capacity(table_model: crate::core::config::layout::TableModel) -> usize {
+    use crate::core::config::layout::TableModel;
+
+    match table_model {
+        TableModel::Tatr => crate::layout::TATR_MODEL_POOL_CAPACITY,
+        TableModel::SlanetWired | TableModel::SlanetWireless | TableModel::SlanetPlus => {
+            crate::layout::SLANET_MODEL_POOL_CAPACITY
+        }
+        TableModel::SlanetAuto | TableModel::Disabled => 1,
+    }
 }
 
 /// Per-session intra-op thread budget for table-model workers.
@@ -6255,8 +6269,12 @@ fn build_document_structure_with_native(
             let has_layout_rasters = layout_images.is_some_and(|images| !images.is_empty())
                 && layout_results.is_some_and(|results| !results.is_empty());
             #[cfg(not(target_arch = "wasm32"))]
-            let table_page_workers = if slanet_variant.is_none() && has_layout_rasters {
-                table_page_workers(table_pages.len(), session_thread_budget)
+            let table_page_workers = if use_model_inference && has_layout_rasters {
+                table_page_workers(
+                    table_pages.len(),
+                    session_thread_budget,
+                    table_model_pool_capacity(table_model),
+                )
             } else {
                 1
             };

@@ -101,7 +101,7 @@ fn horizontal_ink_extent(gray: &image::GrayImage, top: u32, bottom: u32, thresho
             right = right.max(last + 1);
         }
     }
-    (right > left).then(|| (left as u32, right as u32))
+    (right > left).then_some((left as u32, right as u32))
 }
 
 /// Otsu threshold separating dark ink from a light background.

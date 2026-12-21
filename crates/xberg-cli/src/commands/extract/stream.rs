@@ -618,7 +618,7 @@ mod tests {
         .unwrap();
 
         seen.sort();
-        let expected: Vec<_> = (0..BATCH).map(|index| (index, format!("document {index}"))).collect();
+        let expected: Vec<_> = (0..BATCH).map(|index| (index, format!("document {index}\n"))).collect();
         assert_eq!(seen, expected);
         assert_eq!(timings.finish().unwrap().len(), BATCH);
     }

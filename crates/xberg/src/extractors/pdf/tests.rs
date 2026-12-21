@@ -1132,14 +1132,13 @@ fn image_omitted_pages_are_withheld_from_native_layout_readers() {
     };
     let inputs = || {
         (
-            Some(vec![
-                std::sync::Arc::new(image::RgbImage::from_pixel(
-                    200,
-                    300,
-                    image::Rgb([9; 3])
-                ));
-                2
-            ]),
+            Some(
+                std::iter::repeat_with(|| {
+                    std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])))
+                })
+                .take(2)
+                .collect::<Vec<_>>(),
+            ),
             Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
             None,
         )
@@ -6563,12 +6562,9 @@ async fn test_pdf_page_marker_validation() {
             result.err()
         );
 
-        let extraction_result = result.unwrap();
-        let extraction_result = crate::extraction::derive::derive_extraction_result(
-            extraction_result,
-            true,
-            crate::core::config::OutputFormat::Plain,
-        );
+        let extraction_result = crate::core::pipeline::run_pipeline(result.unwrap(), &config)
+            .await
+            .expect("the pipeline renders the page markers");
         let marker_placeholder = "<!-- PAGE ";
         if extraction_result.content.len() > 100 {
             assert!(
@@ -6807,6 +6803,135 @@ async fn should_extract_fully_when_page_count_is_at_max_pages() {
     assert!(
         !doc.elements.is_empty(),
         "extraction at the boundary must still produce content, not an empty truncated result"
+    );
+}
+
+/// Configuration for the `max_pages` reuse tests: capped or uncapped, with optional passwords
+/// and an optional PDF page limit set on the cancellation token.
+#[cfg(feature = "pdf")]
+fn page_limit_reuse_config(
+    max_pages: Option<usize>,
+    passwords: Option<Vec<String>>,
+    limit: Option<usize>,
+) -> ExtractionConfig {
+    use crate::core::config::pdf::PdfConfig;
+
+    let mut token = crate::cancellation::CancellationToken::new();
+    token.pdf_page_limit = limit;
+    ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        cancel_token: Some(token),
+        security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
+            max_pages: Some(max_pages),
+            ..Default::default()
+        }),
+        pdf_options: Some(PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "pdf")]
+fn plain_pdf_output(doc: crate::types::internal::InternalDocument) -> (String, Vec<String>) {
+    let warnings = doc
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.to_string())
+        .collect();
+    let content =
+        crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain)
+            .content;
+    (content, warnings)
+}
+
+/// `max_pages` reuses the document it counted for the main native extraction: one parse, with
+/// the same rendered output and page-limit warning as an uncapped run.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+#[serial_test::serial]
+async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_view() {
+    let extractor = PdfExtractor::new();
+    let mut content = build_two_page_text_pdf();
+    if let Some(position) = content.windows(8).position(|window| window == b"Page one") {
+        content[position + 5] = b'X';
+    }
+    let (baseline_text, baseline_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(None, None, Some(1)),
+            )
+            .await
+            .expect("the uncapped page-limited extraction succeeds"),
+    );
+    crate::pdf::native::reset_native_document_opens(&content);
+    let (capped_text, capped_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(Some(5), None, Some(1)),
+            )
+            .await
+            .expect("the capped page-limited extraction succeeds"),
+    );
+    assert_eq!(
+        crate::pdf::native::native_document_opens(&content),
+        1,
+        "max_pages must count and extract from one native parse"
+    );
+    assert_eq!(capped_text, baseline_text);
+    assert_eq!(capped_warnings, baseline_warnings);
+}
+
+/// `max_pages` keeps the configured passwords and their error for the one preopened document.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+#[serial_test::serial]
+async fn max_pages_shares_the_counted_document_without_changing_the_password_view() {
+    use base64::Engine as _;
+
+    let extractor = PdfExtractor::new();
+    let encrypted = base64::engine::general_purpose::STANDARD
+        .decode(ENCRYPTED_THREE_PAGE_PDF_BASE64)
+        .expect("fixture must be valid base64");
+    let password = Some(vec![ENCRYPTED_THREE_PAGE_PDF_PASSWORD.to_string()]);
+    let (encrypted_baseline, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(None, password.clone(), None),
+            )
+            .await
+            .expect("the uncapped encrypted extraction succeeds"),
+    );
+    let (encrypted_capped, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(Some(3), password, None),
+            )
+            .await
+            .expect("the capped encrypted extraction succeeds"),
+    );
+    assert_eq!(encrypted_capped, encrypted_baseline);
+    let error = extractor
+        .extract_content(
+            &encrypted,
+            "application/pdf",
+            &page_limit_reuse_config(Some(3), None, None),
+        )
+        .await
+        .expect_err("the capped path still requires the password");
+    assert!(
+        error.to_string().contains("encrypted") || error.to_string().contains("password"),
+        "the password error must remain actionable: {error}"
     );
 }
 
@@ -8958,8 +9083,8 @@ async fn test_include_document_structure_alone_triggers_the_structured_path() {
 /// applied to the native path would silently revert this fix without failing the existing
 /// test. This test pins the plain-text side directly: with `include_document_structure` set,
 /// `Plain` output must still come from the structured document, so each table row renders as
-/// its own line (`render_table_plain` is `row.join(" ")` per row), and that output must differ
-/// from the flag left off.
+/// its own line (`render_table_plain` is `row.join(" ")` per row); the flag left off renders the
+/// rows the same way.
 #[tokio::test]
 #[cfg(feature = "pdf")]
 async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_line() {
@@ -8981,7 +9106,7 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         .extract_content(&content, "application/pdf", &flat_config)
         .await
         .expect("native extraction without include_document_structure should succeed");
-    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, true, OutputFormat::Plain);
+    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, false, OutputFormat::Plain);
 
     let structured_config = crate::core::config::ExtractionConfig {
         include_document_structure: true,
@@ -9015,10 +9140,14 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         );
     }
 
-    assert_ne!(
-        flat_result.content, structured_result.content,
-        "include_document_structure must change the rendered Plain content for a document with a native table"
-    );
+    for row in &table.cells {
+        let rendered_row = row.join(" ");
+        assert!(
+            flat_result.content.lines().any(|line| line == rendered_row),
+            "expected table row {rendered_row:?} to render as its own line without the document structure too; got {:?}",
+            flat_result.content
+        );
+    }
 }
 
 /// Regression for #1355: when `force_ocr` renders a page blank (as xberg_native_pdf does
@@ -10778,20 +10907,21 @@ mod native_text_stop_tests {
     }
 
     fn extract_native_bytes(content: Vec<u8>, config: ExtractionConfig) -> NativeBlockingOutput {
-        extract_native_blocking(
-            content.into(),
+        extract_native_blocking(NativeBlockingInput {
+            content: content.into(),
             config,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_images: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_results: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_hints: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_acceleration_override: None,
             #[cfg(feature = "layout-detection")]
-            None,
-        )
+            region_text_layout: None,
+            preopened_native: None,
+        })
         .expect("the native extraction must succeed")
     }
 

@@ -731,7 +731,7 @@ fn parse_iges(content: &[u8], limits: &IgesLimits) -> Result<IgesSummary> {
     let mut collected = Collected::new();
     let body = trim_iges_tail(content);
     let records = Records::new(body);
-    collected.truncated_frame = records.fixed && body.len() % RECORD_BYTES != 0;
+    collected.truncated_frame = records.fixed && !body.len().is_multiple_of(RECORD_BYTES);
     for record in records {
         collected.add_record(record, limits);
     }

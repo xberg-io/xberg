@@ -7,7 +7,7 @@
 mod source_lists;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use comrak::nodes::{
@@ -49,10 +49,34 @@ const MIN_HEADING_LEVEL: u8 = 1;
 /// forwarded verbatim.
 const MAX_HEADING_LEVEL: u8 = 6;
 
+thread_local! {
+    /// `element index + 1` while the AST builder works on one element's nodes, 0 outside.
+    static CURRENT_ELEMENT: Cell<usize> = const { Cell::new(0) };
+    static MERGED_PARAGRAPHS: Cell<bool> = const { Cell::new(false) };
+}
+
+fn set_current_element(index: Option<usize>) {
+    CURRENT_ELEMENT.with(|current| current.set(index.map_or(0, |index| index + 1)));
+}
+
+fn current_element() -> Option<usize> {
+    let current = CURRENT_ELEMENT.with(Cell::get);
+    (current != 0).then(|| current - 1)
+}
+
+/// Whether the last build consolidated paragraphs, which merges several elements into one node.
+pub(super) fn had_merged_paragraphs() -> bool {
+    MERGED_PARAGRAPHS.with(Cell::get)
+}
+
 /// Allocate a comrak AST node in the arena with the given `NodeValue`.
 fn mk<'a>(arena: &'a comrak::Arena<'a>, value: NodeValue) -> &'a AstNode<'a> {
-    let ast = Ast::new(value, LineColumn { line: 0, column: 0 });
-    arena.alloc(AstNode::new(RefCell::new(ast)))
+    let mut ast = Ast::new(value, LineColumn { line: 0, column: 0 });
+    if let Some(index) = current_element() {
+        ast.sourcepos.start.line = index + 1;
+    }
+    let ast = arena.alloc(AstNode::new(RefCell::new(ast)));
+    ast
 }
 
 /// Create an inline `Text` node with normalized whitespace.
@@ -1742,6 +1766,7 @@ fn build_comrak_ast_with_table_mode<'a>(
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let consolidated = consolidate_paragraphs(&doc.elements);
+    MERGED_PARAGRAPHS.with(|merged| merged.set(false));
     let paragraph_items = if table_mode == TableRenderMode::Markdown {
         source_lists::paragraph_items(&doc.elements)
     } else {
@@ -1778,6 +1803,10 @@ fn build_comrak_ast_with_table_mode<'a>(
 
     for consolidated_elem in &consolidated {
         let orig_idx = consolidated_elem.original_index();
+        set_current_element(orig_idx);
+        if orig_idx.is_none() {
+            MERGED_PARAGRAPHS.with(|merged| merged.set(true));
+        }
         let view = consolidated_elem.resolve(&doc.elements);
 
         let (elem_kind, elem_text, elem_annotations, elem_depth, _elem_anchor, elem_attributes, render_image_ocr) =
@@ -2351,8 +2380,10 @@ fn build_comrak_ast_with_table_mode<'a>(
         }
     }
 
+    set_current_element(None);
     let defs = footnotes.definitions();
     for entry in defs {
+        set_current_element(entry.element_index);
         let label = entry.number.to_string();
         let fndef = mk(arena, NodeValue::FootnoteDefinition(footnote_definition(label)));
         let para = mk(arena, NodeValue::Paragraph);
@@ -2361,8 +2392,9 @@ fn build_comrak_ast_with_table_mode<'a>(
         root.append(fndef);
     }
 
-    for elem in &doc.elements {
+    for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::Citation {
+            set_current_element(Some(index));
             let key = elem.anchor.as_deref().unwrap_or("?");
             let fndef = mk(arena, NodeValue::FootnoteDefinition(footnote_definition(key)));
             let para = mk(arena, NodeValue::Paragraph);
@@ -2375,8 +2407,9 @@ fn build_comrak_ast_with_table_mode<'a>(
     // Comment definitions (#300) aren't tracked by `FootnoteCollector`, so surface
     // them the same way `Citation` is above — keyed by anchor — instead of
     // silently dropping the comment body now that it has its own `ElementKind`.
-    for elem in &doc.elements {
+    for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::CommentDefinition {
+            set_current_element(Some(index));
             let key = elem.anchor.as_deref().unwrap_or("?");
             let fndef = mk(arena, NodeValue::FootnoteDefinition(footnote_definition(key)));
             let para = mk(arena, NodeValue::Paragraph);
@@ -2385,6 +2418,7 @@ fn build_comrak_ast_with_table_mode<'a>(
             root.append(fndef);
         }
     }
+    set_current_element(None);
 
     #[cfg(debug_assertions)]
     if let Err(e) = root.validate() {
@@ -2422,6 +2456,155 @@ fn pop_container(stack: &mut Vec<ContainerEntry<'_>>, target: ContainerKind) {
             }
             return;
         }
+    }
+}
+
+/// Insert an invisible marker after the last node of each run of consecutive elements on
+/// one page, in rendered document order. Returns the page of each inserted run marker (in
+/// marker order), or `None` when the document has a shape whose node boundaries cannot map
+/// back to elements without changing output. The caller falls back to per-page rendering.
+pub(super) fn insert_page_markers<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    doc: &InternalDocument,
+    page_of_element: &[Option<u32>],
+) -> Option<Vec<Option<u32>>> {
+    if had_merged_paragraphs()
+        || doc.elements.iter().any(|e| matches!(e.kind, ElementKind::RawBlock))
+        || document_holds_marker_delimiters(doc)
+    {
+        return None;
+    }
+    if doc.elements.len() != page_of_element.len() {
+        return None;
+    }
+    let mut chosen: ahash::AHashMap<usize, &'a AstNode<'a>> = ahash::AHashMap::new();
+    for node in root.descendants() {
+        let line = node.data().sourcepos.start.line;
+        if line == 0 {
+            continue;
+        }
+        let index = line - 1;
+        let Some(element) = doc.elements.get(index) else {
+            continue;
+        };
+        let is_target = match &node.data().value {
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell => true,
+            NodeValue::CodeBlock(_) => matches!(element.kind, ElementKind::Code),
+            NodeValue::Raw(_) => matches!(element.kind, ElementKind::RawBlock),
+            NodeValue::FootnoteReference(_) => matches!(element.kind, ElementKind::FootnoteRef),
+            _ => false,
+        };
+        if is_target {
+            chosen.insert(index, node);
+        }
+    }
+    let mut ordered: Vec<(usize, &'a AstNode<'a>)> = Vec::new();
+    for node in root.descendants() {
+        let line = node.data().sourcepos.start.line;
+        if line == 0 {
+            continue;
+        }
+        let index = line - 1;
+        if chosen.get(&index).is_some_and(|target| std::ptr::eq(node, *target)) {
+            ordered.push((index, node));
+        }
+    }
+    let mut markers: Vec<(usize, &'a AstNode<'a>, Option<u32>)> = Vec::new();
+    for position in 0..ordered.len() {
+        let (index, node) = ordered[position];
+        let page = page_of_element.get(index).copied().flatten();
+        let next_page = ordered
+            .get(position + 1)
+            .map(|&(next, _)| page_of_element.get(next).copied().flatten());
+        let ends_run = position + 1 == ordered.len() || next_page != Some(page);
+        if !ends_run {
+            continue;
+        }
+        if !marker_target_safe(node, doc, index) {
+            return None;
+        }
+        markers.push((index, node, page));
+    }
+    let mut runs = Vec::with_capacity(markers.len());
+    for (run_id, (_index, node, page)) in markers.into_iter().enumerate() {
+        let kind = match &node.data().value {
+            NodeValue::TableCell => 'T',
+            NodeValue::CodeBlock(_) => 'C',
+            _ => 'N',
+        };
+        let token = super::paged::marker_token(kind, run_id);
+        let marker = mk(arena, NodeValue::Raw(token.clone()));
+        match &mut node.data.borrow_mut().value {
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell => node.append(marker),
+            NodeValue::CodeBlock(block) => {
+                let at = if block.literal.ends_with('\n') {
+                    block.literal.len() - 1
+                } else {
+                    block.literal.len()
+                };
+                block.literal.insert_str(at, &token);
+            }
+            NodeValue::Raw(literal) => {
+                let at = literal.len().saturating_sub(2);
+                literal.insert_str(at, &token);
+            }
+            NodeValue::FootnoteReference(_) => node.insert_after(marker),
+            _ => return None,
+        }
+        runs.push(page);
+    }
+    Some(runs)
+}
+
+fn document_holds_marker_delimiters(doc: &InternalDocument) -> bool {
+    let holds = |text: &str| super::paged::holds_marker_delimiters(text);
+    doc.elements
+        .iter()
+        .any(|element| holds(&element.text) || element.anchor.as_deref().is_some_and(holds))
+        || doc
+            .tables
+            .iter()
+            .any(|table| table.cells.iter().flatten().any(|cell| holds(cell)))
+        || doc.images.iter().any(|image| {
+            image.description.as_deref().is_some_and(holds) || image.source_path.as_deref().is_some_and(holds)
+        })
+}
+
+fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) -> bool {
+    match &node.data().value {
+        NodeValue::Paragraph | NodeValue::Heading(_) => {
+            let Some(last) = node.last_child() else {
+                return false;
+            };
+            match &last.data().value {
+                NodeValue::Text(text) => {
+                    let ends_bad = text.is_empty()
+                        || text.chars().last().is_some_and(char::is_whitespace)
+                        || text == "|"
+                        || text.starts_with('|')
+                        || super::paged::holds_marker_delimiters(text);
+                    !ends_bad && !super::paged::holds_marker_delimiters(&doc.elements[index].text)
+                }
+                _ => false,
+            }
+        }
+        NodeValue::TableCell => {
+            let Some(last) = node.last_child() else {
+                return false;
+            };
+            match &last.data().value {
+                NodeValue::Text(text) => {
+                    !text.is_empty()
+                        && !text.chars().last().is_some_and(char::is_whitespace)
+                        && !text.starts_with('|')
+                        && !super::paged::holds_marker_delimiters(text)
+                }
+                _ => false,
+            }
+        }
+        NodeValue::CodeBlock(_) | NodeValue::FootnoteReference(_) => true,
+        _ => false,
     }
 }
 

@@ -395,6 +395,8 @@ pub(crate) struct FootnoteEntry {
     pub(crate) text: String,
     pub(crate) annotations: Vec<TextAnnotation>,
     pub(crate) number: u32,
+    /// Index of the definition element in `doc.elements`, when it has one.
+    pub(crate) element_index: Option<usize>,
 }
 
 /// Pre-scans elements and relationships to build a sequential footnote numbering.
@@ -485,10 +487,12 @@ impl FootnoteCollector {
                             .and_then(|(index, _)| doc.elements.get(*index as usize))
                             .map(|element| element.annotations.clone())
                             .unwrap_or_default();
+                        let element_index = def_by_anchor.get(anchor).map(|(index, _)| *index as usize);
                         definitions.push(FootnoteEntry {
                             text,
                             annotations,
                             number: n,
+                            element_index,
                         });
                         n
                     });
@@ -504,7 +508,7 @@ impl FootnoteCollector {
         // loop above, so an unreferenced definition never reached any renderer and
         // was silently lost. Append the orphans after the referenced ones, in
         // document order, continuing the same numbering. See #68.
-        for elem in &doc.elements {
+        for (element_index, elem) in doc.elements.iter().enumerate() {
             if elem.kind != ElementKind::FootnoteDefinition {
                 continue;
             }
@@ -521,6 +525,7 @@ impl FootnoteCollector {
                 text: elem.text.clone(),
                 annotations: elem.annotations.clone(),
                 number,
+                element_index: Some(element_index),
             });
         }
 

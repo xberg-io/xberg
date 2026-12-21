@@ -119,11 +119,32 @@ pub(crate) fn render_markdown(doc: &InternalDocument) -> String {
     render_markdown_observed(doc, None).0
 }
 
+/// Render Markdown once and split it into per-page byte ranges, for documents whose
+/// elements carry page numbers.
+pub(crate) fn render_markdown_paged(
+    doc: &InternalDocument,
+    page_of_element: &[Option<u32>],
+) -> (String, Option<super::paged::PageSegments>) {
+    let (output, _, pages) = render_markdown_inner(doc, None, Some(page_of_element));
+    (output, pages)
+}
+
 /// A second emission changes only tag nodes created from semantic annotations.
 pub(crate) fn render_markdown_observed(
     doc: &InternalDocument,
-    mut tag_budget: Option<&mut usize>,
+    tag_budget: Option<&mut usize>,
 ) -> (String, Option<Vec<Range<usize>>>) {
+    let (output, ranges, _) = render_markdown_inner(doc, tag_budget, None);
+    (output, ranges)
+}
+
+fn render_markdown_inner(
+    doc: &InternalDocument,
+    tag_budget: Option<&mut usize>,
+    page_of_element: Option<&[Option<u32>]>,
+) -> (String, Option<Vec<Range<usize>>>, Option<super::paged::PageSegments>) {
+    let mut tag_budget = tag_budget;
+    let marked = page_of_element.is_some();
     tracing::debug!(element_count = doc.elements.len(), "markdown rendering starting");
     let arena = Arena::new();
     // Without tag tracking a large table is written in row chunks, each from its own short-lived AST,
@@ -139,18 +160,32 @@ pub(crate) fn render_markdown_observed(
 
     if root.first_child().is_none() {
         tracing::debug!("markdown rendering: empty AST, returning empty string");
-        return (finalize_annotations_appendix(doc.annotations.as_deref()), None);
+        return (finalize_annotations_appendix(doc.annotations.as_deref()), None, None);
     }
+
+    let runs =
+        page_of_element.and_then(|map| crate::rendering::comrak_bridge::insert_page_markers(&arena, root, doc, map));
 
     let options = write_options();
     let raw = write_ast(root, &options);
     let raw_len = raw.len();
-    let output = finish_markdown(raw, doc);
-    let owned = nodes
-        .zip(tag_budget)
-        .and_then(|(nodes, budget)| tag_ownership::verify(root, &options, doc, (&output, raw_len), &nodes, budget));
+    let marked_output = finish_markdown(raw, doc);
+    let (output, pages) = match runs.as_deref() {
+        Some(runs) => {
+            let (clean, segments) = super::paged::strip_markers(&marked_output, runs);
+            (clean, segments)
+        }
+        None => (marked_output, None),
+    };
+    let owned = if marked {
+        None
+    } else {
+        nodes
+            .zip(tag_budget)
+            .and_then(|(nodes, budget)| tag_ownership::verify(root, &options, doc, (&output, raw_len), &nodes, budget))
+    };
     tracing::debug!(output_length = output.len(), "markdown rendering complete");
-    (output, owned)
+    (output, owned, pages)
 }
 
 /// The AST rewrites every Markdown rendering applies before the writer runs.

@@ -15,6 +15,21 @@ use super::common::{
 
 /// Render an `InternalDocument` to Djot markup.
 pub(crate) fn render_djot(doc: &InternalDocument) -> String {
+    render_djot_inner(doc, None).0
+}
+
+/// Render Djot once and split it into per-page byte ranges for page-tagged documents.
+pub(crate) fn render_djot_paged(
+    doc: &InternalDocument,
+    page_of_element: &[Option<u32>],
+) -> (String, Option<super::paged::PageSegments>) {
+    render_djot_inner(doc, Some(page_of_element))
+}
+
+fn render_djot_inner(
+    doc: &InternalDocument,
+    page_of_element: Option<&[Option<u32>]>,
+) -> (String, Option<super::paged::PageSegments>) {
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let mut out = String::with_capacity(doc.elements.len() * 80);
@@ -24,59 +39,86 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     // A list item is written as one line ending in a single newline. A block written right
     // after it would continue the item's paragraph lazily, so it gets a blank line first.
     let mut after_list_item = false;
+    let mut spans: Option<Vec<(usize, Option<u32>)>> = page_of_element.map(|_| Vec::new());
 
     for (i, elem) in doc.elements.iter().enumerate() {
-        if !is_body_element(elem) {
-            continue;
-        }
+        let is_footnote_ref = elem.kind == ElementKind::FootnoteRef;
+        let page = page_of_element.and_then(|map| map.get(i).copied().flatten());
+        (|| {
+            if !is_body_element(elem) {
+                return;
+            }
 
-        if is_container_end(elem) {
-            handle_container_end(&elem.kind, &mut state);
-            if after_list_item && elem.kind == ElementKind::ListEnd && state.list_depth() == 0 {
-                push_with_bq(&mut out, "\n", state.blockquote_depth());
+            if is_container_end(elem) {
+                handle_container_end(&elem.kind, &mut state);
+                if after_list_item && elem.kind == ElementKind::ListEnd && state.list_depth() == 0 {
+                    push_with_bq(&mut out, "\n", state.blockquote_depth());
+                    after_list_item = false;
+                }
+                return;
+            }
+
+            state.pop_to_depth(elem.depth);
+
+            let bq_depth = state.blockquote_depth();
+
+            if after_list_item && starts_a_block(elem.kind) {
+                push_with_bq(&mut out, "\n", bq_depth);
                 after_list_item = false;
             }
-            continue;
-        }
 
-        state.pop_to_depth(elem.depth);
-
-        let bq_depth = state.blockquote_depth();
-
-        if after_list_item && starts_a_block(elem.kind) {
-            push_with_bq(&mut out, "\n", bq_depth);
-            after_list_item = false;
-        }
-
-        match elem.kind {
-            ElementKind::ListItem { ordered } => push_list_item(&mut out, elem, ordered, &mut state, bq_depth),
-            ElementKind::Table { table_index } => push_table(&mut out, doc, elem, table_index, bq_depth),
-            ElementKind::Image { image_index } => {
-                if !push_image(&mut out, doc, elem, image_index, bq_depth) {
-                    continue;
+            match elem.kind {
+                ElementKind::ListItem { ordered } => push_list_item(&mut out, elem, ordered, &mut state, bq_depth),
+                ElementKind::Table { table_index } => push_table(&mut out, doc, elem, table_index, bq_depth),
+                ElementKind::Image { image_index } => {
+                    if !push_image(&mut out, doc, elem, image_index, bq_depth) {
+                        return;
+                    }
                 }
-            }
-            ElementKind::FootnoteRef => {
-                if let Some(n) = footnotes.ref_number(i as u32) {
-                    push_footnote_marker(&mut out, &mut inline_block_end, n, bq_depth);
+                ElementKind::FootnoteRef => {
+                    if let Some(n) = footnotes.ref_number(i as u32) {
+                        push_footnote_marker(&mut out, &mut inline_block_end, n, bq_depth);
+                    }
                 }
+                ElementKind::ListStart { ordered } => {
+                    state.push_container(NestingKind::List { ordered, item_count: 0 }, elem.depth);
+                }
+                ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
+                ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
+                _ => push_block(&mut out, elem, bq_depth),
             }
-            ElementKind::ListStart { ordered } => {
-                state.push_container(NestingKind::List { ordered, item_count: 0 }, elem.depth);
+
+            if matches!(elem.kind, ElementKind::ListItem { .. }) {
+                after_list_item = true;
             }
-            ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
-            ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
-            _ => push_block(&mut out, elem, bq_depth),
-        }
 
-        if matches!(elem.kind, ElementKind::ListItem { .. }) {
-            after_list_item = true;
+            inline_block_end = inline_block_end_after(elem, &out, bq_depth, inline_block_end);
+        })();
+        if let Some(spans) = spans.as_mut() {
+            let end = out.len();
+            if is_footnote_ref && !spans.is_empty() {
+                if let Some(last) = spans.last_mut()
+                    && end > last.0
+                {
+                    last.0 = end;
+                }
+            } else if end > spans.last().map_or(0, |span| span.0) {
+                spans.push((end, page));
+            }
         }
-
-        inline_block_end = inline_block_end_after(elem, &out, bq_depth, inline_block_end);
     }
 
-    push_definitions(&mut out, doc, &footnotes);
+    {
+        let mut record = |index: Option<usize>, end: usize| {
+            if let Some(spans) = spans.as_mut() {
+                let page = index.and_then(|i| page_of_element.and_then(|map| map.get(i).copied().flatten()));
+                if end > spans.last().map_or(0, |span| span.0) {
+                    spans.push((end, page));
+                }
+            }
+        };
+        push_definitions(&mut out, doc, &footnotes, &mut record);
+    }
 
     if let Some(annotations) = doc.annotations.as_deref() {
         let block = render_annotations_djot(annotations);
@@ -88,7 +130,20 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
         }
     }
 
-    finalize_output(out)
+    if let Some(spans) = spans {
+        let trimmed_len = out.trim_end().len();
+        let content = if trimmed_len == 0 {
+            String::new()
+        } else {
+            let mut content = out[..trimmed_len].to_string();
+            content.push('\n');
+            content
+        };
+        let segments = super::paged::segments_from_ends(&spans, trimmed_len);
+        (content, segments)
+    } else {
+        (finalize_output(out), None)
+    }
 }
 
 /// Write an element whose markup depends on nothing but the element itself. Ends of containers,
@@ -321,30 +376,38 @@ fn push_footnote_marker(out: &mut String, inline_block_end: &mut Option<usize>, 
 }
 
 /// Write the footnote, citation and comment definitions after the body.
-fn push_definitions(out: &mut String, doc: &InternalDocument, footnotes: &FootnoteCollector) {
+fn push_definitions(
+    out: &mut String,
+    doc: &InternalDocument,
+    footnotes: &FootnoteCollector,
+    record: &mut dyn FnMut(Option<usize>, usize),
+) {
     let defs = footnotes.definitions();
     if !defs.is_empty() {
         out.push('\n');
         for entry in defs {
             let text = render_djot_annotated(&entry.text, &entry.annotations);
             push_definition(out, &entry.number.to_string(), &text);
+            record(entry.element_index, out.len());
         }
     }
 
-    for elem in &doc.elements {
+    for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::Citation {
             let key = elem.anchor.as_deref().unwrap_or("?");
             push_definition(out, key, &escape_text_lines(&elem.text));
+            record(Some(index), out.len());
         }
     }
 
     // Comment definitions (#300) aren't tracked by `FootnoteCollector`, so surface
     // them the same way `Citation` is above — keyed by anchor rather than assigned
     // a sequential number — instead of silently dropping the comment body.
-    for elem in &doc.elements {
+    for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::CommentDefinition {
             let key = elem.anchor.as_deref().unwrap_or("?");
             push_definition(out, key, &render_djot_annotated(&elem.text, &elem.annotations));
+            record(Some(index), out.len());
         }
     }
 }

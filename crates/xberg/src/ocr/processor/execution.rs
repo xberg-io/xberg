@@ -9624,7 +9624,7 @@ mod tests {
     /// resolution reports 96 instead of the 300 target; the default still upscales.
     #[test]
     fn skip_upscale_keeps_native_raster_and_reports_its_source_dpi() {
-        let rgb_data = vec![255u8; 100 * 100 * RGB_CHANNEL_COUNT as usize];
+        let rgb_data = vec![255u8; 100 * 100 * RGB_CHANNEL_COUNT];
         let skip = crate::types::ImagePreprocessingConfig {
             target_dpi: 300,
             skip_upscale: true,

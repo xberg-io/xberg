@@ -399,6 +399,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    group_canvas_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     smask_form_renders: usize,
     /// Take whole-page group snapshots, the control the narrowed ones are compared against.
     #[cfg(test)]
@@ -2538,16 +2540,38 @@ impl PageRenderer {
                 sidecar.cmyk().len().checked_add(sidecar.spot_state().len())
             });
             let _group_workspace = self.knockout_resources.group(pixmap.data().len(), sidecar_bytes)?;
-            let mut group_pixmap = Pixmap::new(pixmap.width(), pixmap.height())
-                .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
-            // A transparency group's content is clipped to its `/BBox` when it has one that clips. ~keep
-            let group_bounds = if clip_to_bbox {
-                let bbox = form_bbox_rect(dict, doc, combined_transform);
-                form_paint_bounds(pixmap, bbox, combined_transform, None)
+            let full_rect = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+            let invocation_clip = invocation.and_then(|context| context.clip);
+            let clip_matches_raster =
+                invocation_clip.is_none_or(|mask| (mask.width(), mask.height()) == (pixmap.width(), pixmap.height()));
+            let bounds = if !clip_matches_raster {
+                Some(full_rect)
+            } else if clip_to_bbox {
+                let mut scan_budget = page_renderer_ops_xobject::FORM_TRANSFER_SCAN_BUDGET;
+                if page_renderer_ops_xobject::resources_may_blend_non_finite(
+                    doc,
+                    form_resources,
+                    page_renderer_ops_xobject::FORM_TRANSFER_SCAN_DEPTH,
+                    &mut scan_budget,
+                ) {
+                    Some(full_rect)
+                } else {
+                    let bbox = form_bbox_rect(dict, doc, combined_transform);
+                    form_paint_bounds(pixmap, bbox, combined_transform, invocation_clip)
+                }
             } else {
-                PixelRect::of(pixmap)
+                Some(full_rect)
             };
-            let parent_lanes = GroupSidecar::capture(self, group_bounds);
+            let group_rect = self.group_canvas_bounds(pixmap, bounds);
+            let cropped = group_rect != full_rect;
+            let group_transform =
+                combined_transform.post_translate(-(group_rect.left() as f32), -(group_rect.top() as f32));
+            let mut group_pixmap = Pixmap::new(group_rect.width() as u32, group_rect.height() as u32)
+                .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
+            #[cfg(test)]
+            self.group_canvas_bytes
+                .fetch_add(group_pixmap.data().len(), std::sync::atomic::Ordering::Relaxed);
+            let parent_lanes = GroupSidecar::capture(self, Some(group_rect));
             let _mask_backdrop_workspace = if invocation.is_some_and(|context| context.gs.smask.is_some()) {
                 Some(self.knockout_resources.reserve(Some(pixmap.data().len()))?)
             } else {
@@ -2566,23 +2590,39 @@ impl PageRenderer {
             } else {
                 None
             };
-            if is_isolated {
+            let mut stashed_parent_sidecar = None;
+            if cropped {
+                let parent = self.cmyk_sidecar.take();
+                self.cmyk_sidecar = parent.as_ref().map(|parent_sidecar| {
+                    if is_isolated {
+                        CmykSidecar::new(
+                            group_rect.width() as u32,
+                            group_rect.height() as u32,
+                            parent_sidecar.spot_names().to_vec(),
+                        )
+                    } else {
+                        crop_sidecar(parent_sidecar, group_rect)
+                    }
+                });
+                stashed_parent_sidecar = Some(parent);
+            } else if is_isolated {
                 if let Some(parent) = &parent_lanes {
                     parent.clear(self);
                 }
-            } else {
-                group_pixmap.data_mut().copy_from_slice(pixmap.data());
+            }
+            if !is_isolated {
+                copy_parent_region(pixmap, &mut group_pixmap, group_rect);
             }
             // Isolated groups start fully transparent (default Pixmap state) ~keep
 
             let parent_shape = self.knockout_shape.take();
             if parent_shape.is_some() {
-                self.knockout_shape = Some(KnockoutShape::new(pixmap.width(), pixmap.height()));
+                self.knockout_shape = Some(KnockoutShape::new(group_pixmap.width(), group_pixmap.height()));
             }
             // The caller's clip is applied once, when the group is composited; painting under it
             // as well would apply an anti-aliased edge's coverage twice.
             let bbox_clip = clip_to_bbox
-                .then(|| form_bbox_clip(dict, doc, &group_pixmap, combined_transform))
+                .then(|| form_bbox_clip(dict, doc, &group_pixmap, group_transform))
                 .flatten();
             // A group's alpha constant and blend mode apply once, when it is composited
             // (Table 58); inheriting them would apply them a second time inside.
@@ -2606,7 +2646,7 @@ impl PageRenderer {
                 // overlap regions. ~keep
                 self.execute_knockout_group(
                     &mut group_pixmap,
-                    combined_transform,
+                    group_transform,
                     &operators,
                     doc,
                     page_num,
@@ -2619,7 +2659,7 @@ impl PageRenderer {
             } else {
                 self.execute_operators(
                     &mut group_pixmap,
-                    combined_transform,
+                    group_transform,
                     &operators,
                     doc,
                     page_num,
@@ -2629,7 +2669,9 @@ impl PageRenderer {
             let mut group_shape = self.knockout_shape.take();
             self.knockout_shape = parent_shape;
             if result.is_err() {
-                if let Some(parent) = &parent_lanes {
+                if let Some(parent) = stashed_parent_sidecar.take() {
+                    self.cmyk_sidecar = parent;
+                } else if let Some(parent) = &parent_lanes {
                     parent.restore(self);
                 }
                 return result;
@@ -2642,16 +2684,19 @@ impl PageRenderer {
                     parent_lanes.as_ref(),
                     GroupReplay {
                         operators: &operators,
-                        transform: combined_transform,
+                        transform: group_transform,
                         doc,
                         page_num,
                         resources: form_resources,
                         knockout: is_knockout && work_fallback.is_none(),
                         entry: &group_entry,
+                        group_rect,
                     },
                 );
                 if let Err(error) = recovered {
-                    if let Some(parent) = &parent_lanes {
+                    if let Some(parent) = stashed_parent_sidecar.take() {
+                        self.cmyk_sidecar = parent;
+                    } else if let Some(parent) = &parent_lanes {
                         parent.restore(self);
                     }
                     return Err(error);
@@ -2662,10 +2707,29 @@ impl PageRenderer {
             // only the pixels the group's result covers, so the soft mask's backdrop is taken
             // here and holds just those.
             let mask_backdrop = masked_group.then(|| {
-                let bounds = region_snapshot::group_change_bounds(pixmap, &group_pixmap, source_isolated);
+                let bounds =
+                    region_snapshot::group_change_bounds_in(pixmap, &group_pixmap, source_isolated, group_rect);
                 self.rgba_snapshot(pixmap, bounds)
             });
-            if let Some(parent) = &parent_lanes {
+            if cropped {
+                let group_lanes = self.cmyk_sidecar.take();
+                self.cmyk_sidecar = stashed_parent_sidecar.take().unwrap_or(None);
+                if let (Some(parent), Some(group_lanes), Some(destination)) =
+                    (&parent_lanes, &group_lanes, self.cmyk_sidecar.as_mut())
+                {
+                    parent.composite_cropped(
+                        group_compositing::CroppedPlanes {
+                            destination,
+                            parent: pixmap,
+                            group: &group_pixmap,
+                            group_sidecar: group_lanes,
+                            group_rect,
+                        },
+                        invocation,
+                        source_isolated,
+                    );
+                }
+            } else if let Some(parent) = &parent_lanes {
                 parent.composite(self, pixmap, &group_pixmap, invocation, source_isolated);
             }
             let composed = group_compositing::composite_rgb(
@@ -2674,9 +2738,12 @@ impl PageRenderer {
                 invocation,
                 source_isolated,
                 &mut self.knockout_resources,
+                group_rect,
             );
             if let Err(error) = composed {
-                if let Some(parent) = &parent_lanes {
+                if let Some(parent) = stashed_parent_sidecar.take() {
+                    self.cmyk_sidecar = parent;
+                } else if let Some(parent) = &parent_lanes {
                     parent.restore(self);
                 }
                 return Err(error);
@@ -2699,10 +2766,19 @@ impl PageRenderer {
                 }
             }
             if let (Some(group), Some(clip)) = (group_shape.as_mut(), invocation.and_then(|context| context.clip)) {
-                group.clip(clip);
+                if cropped {
+                    let cropped_clip = group_compositing::crop_mask(clip, group_rect);
+                    group.clip(&cropped_clip);
+                } else {
+                    group.clip(clip);
+                }
             }
             if let (Some(parent), Some(group)) = (self.knockout_shape.as_mut(), group_shape.as_ref()) {
-                parent.include_shape(group);
+                if cropped {
+                    parent.include_shape_at(group, (group_rect.left(), group_rect.top()));
+                } else {
+                    parent.include_shape(group);
+                }
             }
         } else {
             self.form_entry = Some(FormEntry {
@@ -6772,6 +6848,43 @@ fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask
 }
 
 /// A form's `/Matrix`, the identity when it has none.
+fn copy_parent_region(parent: &Pixmap, group: &mut Pixmap, rect: PixelRect) {
+    let parent_width = parent.width() as usize;
+    if rect.left() == 0 && rect.top() == 0 && rect.width() == parent_width && rect.height() == parent.height() as usize
+    {
+        group.data_mut().copy_from_slice(parent.data());
+        return;
+    }
+    let row_bytes = rect.width() * 4;
+    for row in 0..rect.height() {
+        let from = ((rect.top() + row) * parent_width + rect.left()) * 4;
+        let to = row * row_bytes;
+        group.data_mut()[to..to + row_bytes].copy_from_slice(&parent.data()[from..from + row_bytes]);
+    }
+}
+
+fn crop_sidecar(parent: &CmykSidecar, rect: PixelRect) -> CmykSidecar {
+    let mut cropped = CmykSidecar::new(rect.width() as u32, rect.height() as u32, parent.spot_names().to_vec());
+    let parent_width = parent.dims().0 as usize;
+    let parent_pixels = parent_width * parent.dims().1 as usize;
+    let local_pixels = rect.width() * rect.height();
+    let row_bytes = rect.width() * 4;
+    for row in 0..rect.height() {
+        let from = ((rect.top() + row) * parent_width + rect.left()) * 4;
+        let to = row * row_bytes;
+        cropped.cmyk_mut()[to..to + row_bytes].copy_from_slice(&parent.cmyk()[from..from + row_bytes]);
+    }
+    for plane in 0..parent.spot_names().len() * 2 {
+        for row in 0..rect.height() {
+            let from = plane * parent_pixels + (rect.top() + row) * parent_width + rect.left();
+            let to = plane * local_pixels + row * rect.width();
+            cropped.spot_state_mut()[to..to + rect.width()]
+                .copy_from_slice(&parent.spot_state()[from..from + rect.width()]);
+        }
+    }
+    cropped
+}
+
 fn form_matrix(dict: &HashMap<String, Object>) -> Transform {
     if let Some(Object::Array(arr)) = dict.get("Matrix") {
         let get_f32 = |i: usize| -> f32 {

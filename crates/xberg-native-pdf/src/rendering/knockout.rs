@@ -95,6 +95,49 @@ impl KnockoutShape {
             self.include_spot(*index, coverage);
         }
     }
+
+    /// Union `source`, whose top-left pixel sits at `origin` in this shape.
+    pub(super) fn include_shape_at(&mut self, source: &Self, origin: (usize, usize)) {
+        if origin == (0, 0) && self.dimensions == source.dimensions {
+            self.include_shape(source);
+            return;
+        }
+        let (width, height) = (self.dimensions.0 as usize, self.dimensions.1 as usize);
+        let (source_width, source_height) = (source.dimensions.0 as usize, source.dimensions.1 as usize);
+        if origin.0 >= width || origin.1 >= height {
+            return;
+        }
+        let columns = source_width.min(width - origin.0);
+        let rows = source_height.min(height - origin.1);
+        include_region(
+            &mut self.coverage,
+            width,
+            origin,
+            &source.coverage,
+            source_width,
+            (columns, rows),
+        );
+        for (index, coverage) in &source.spots {
+            let destination = self.spots.entry(*index).or_insert_with(|| vec![0; width * height]);
+            include_region(destination, width, origin, coverage, source_width, (columns, rows));
+        }
+    }
+}
+
+fn include_region(
+    destination: &mut [u8],
+    destination_width: usize,
+    origin: (usize, usize),
+    source: &[u8],
+    source_width: usize,
+    extent: (usize, usize),
+) {
+    let (columns, rows) = extent;
+    for row in 0..rows {
+        let to = (origin.1 + row) * destination_width + origin.0;
+        let from = row * source_width;
+        union_coverage(&mut destination[to..to + columns], &source[from..from + columns]);
+    }
 }
 
 fn union_coverage(destination: &mut [u8], source: &[u8]) {
@@ -859,6 +902,20 @@ mod tests {
             assert_eq!(backdrop.cmyk.as_ref().expect("process plane").byte_len(), 8 * 6 * 4);
             assert_eq!(backdrop.spots.as_ref().expect("spot planes").byte_len(), 8 * 6 * 2);
         }
+    }
+
+    #[test]
+    fn a_cropped_group_shape_unions_at_its_offset() {
+        let mut parent = KnockoutShape::new(8, 6);
+        let mut source = KnockoutShape::new(3, 2);
+        parent.include(&[255; 48]);
+        source.include(&[128; 6]);
+        parent.include_shape_at(&source, (2, 3));
+        assert!(
+            parent.coverage.iter().all(|&coverage| coverage == 255),
+            "{:?}",
+            parent.coverage
+        );
     }
 
     #[test]

@@ -448,7 +448,7 @@ fn batch_json_should_preserve_successes_and_report_every_extraction_error() {
         1,
         "the successful input must remain in the batch envelope"
     );
-    assert_eq!(results[0]["content"], "successful batch input");
+    assert_eq!(results[0]["content"], "successful batch input\n");
 
     let timings = json["per_file_ms"]
         .as_array()
