@@ -228,7 +228,8 @@ impl Staged {
     /// handle is the file this run created (a symlink swapped in at the path opens its target,
     /// whose identity differs, and is refused).
     fn set_staged_permissions(&self, permissions: std::fs::Permissions) -> std::io::Result<()> {
-        let file = std::fs::File::open(&self.staging)?;
+        // Write-only: the staged file carries the destination's mode, which may deny reading.
+        let file = std::fs::OpenOptions::new().write(true).open(&self.staging)?;
         let identity = file_identity(&file.metadata()?);
         if self.identity.is_none() || identity != self.identity {
             return Err(std::io::Error::other("staging file was replaced"));
@@ -897,6 +898,27 @@ mod binary_output_tests {
         assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
         let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_write_only_image_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o200);
     }
 
     #[cfg(unix)]
