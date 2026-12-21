@@ -2938,12 +2938,21 @@ fn text_style_annotations(
     styles
 }
 
-/// Whether the text under `annotation` has a character that is not white space. A run of white space
-/// alone reports no colour or font: the renderers write it as a space of its own beside the space the
-/// text already has, so it would change the text of the output.
-fn holds_text(text: &str, annotation: &TextAnnotation) -> bool {
-    text.get(annotation.start as usize..annotation.end as usize)
-        .is_some_and(|run| !run.trim().is_empty())
+/// Shrink `annotation` to the characters of its range that are not white space, and return whether
+/// any are left. The renderers fold a run of white space into one space inside each piece of text
+/// they write, so a style that starts or ends inside such a run would leave two spaces where the
+/// text has one. A run of white space alone reports no colour or font.
+fn trim_to_text(text: &str, annotation: &mut TextAnnotation) -> bool {
+    let Some(run) = text.get(annotation.start as usize..annotation.end as usize) else {
+        return false;
+    };
+    let core = run.trim();
+    if core.is_empty() {
+        return false;
+    }
+    annotation.start += (run.len() - run.trim_start().len()) as u32;
+    annotation.end = annotation.start + core.len() as u32;
+    true
 }
 
 /// Whether `kind` is a colour or font annotation read from the style of the text.
@@ -2983,7 +2992,7 @@ fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, text: &str, cuts: impl I
             kind: annotation.kind,
         });
     }
-    cut.retain(|piece| !is_style_kind(&piece.kind) || holds_text(text, piece));
+    cut.retain_mut(|piece| !is_style_kind(&piece.kind) || trim_to_text(text, piece));
     *annotations = cut;
 }
 

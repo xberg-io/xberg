@@ -386,9 +386,10 @@ fn a_style_is_cut_at_the_boundaries_of_the_bold_run_it_would_contain() {
     }
     let mut coloured = vec![false; text.len()];
     for style in styles.iter().filter(|a| is_colour(a)) {
+        let run = &text[style.start as usize..style.end as usize];
         assert!(
-            holds_text(&text, style),
-            "a run of white space reports no colour: {style:?}"
+            run == run.trim() && !run.is_empty(),
+            "a colour run starts and ends on a letter: {style:?} {run:?}"
         );
         coloured[style.start as usize..style.end as usize].fill(true);
     }
@@ -556,4 +557,27 @@ fn a_cut_leaves_no_style_piece_of_white_space() {
         .map(|annotation| (annotation.start, annotation.end))
         .collect();
     assert_eq!(spans, [(0, 2), (3, 5)]);
+}
+
+/// A style that starts or ends inside a run of white space is shrunk to its letters, so a renderer
+/// that folds the white space of each piece of text sees the run whole, as it does with no style.
+#[test]
+fn a_style_ends_on_its_last_letter_and_starts_on_its_first() {
+    let font = || AnnotationKind::Custom {
+        name: FONT_ANNOTATION.to_string(),
+        value: Some("Arial".to_string()),
+    };
+    let mut annotations = vec![TextAnnotation {
+        start: 0,
+        end: 7,
+        kind: font(),
+    }];
+
+    cut_styles_at(&mut annotations, "ab  cd  ", [3]);
+
+    let spans: Vec<_> = annotations
+        .iter()
+        .map(|annotation| (annotation.start, annotation.end))
+        .collect();
+    assert_eq!(spans, [(0, 2), (4, 6)]);
 }
