@@ -144,7 +144,7 @@ async fn a_merged_page_whose_recognition_read_disagrees_keeps_its_first_read() {
 #[tokio::test]
 async fn a_merged_page_whose_upright_table_is_inexact_keeps_its_first_read() {
     let mut broken = table_candidate();
-    broken.tables[0].cells[0][1] = "31,299".into();
+    std::sync::Arc::make_mut(&mut broken.tables[0]).cells[0][1] = "31,299".into();
     let primary = garbled_primary(Some(GARBLE));
     let result = retry(primary.clone(), vec![turned_read(TABLE_TEXT), broken]).await;
     assert!(result.tables.is_empty());
@@ -248,7 +248,7 @@ async fn a_recognition_read_that_agrees_on_exactly_half_of_the_prose_keeps_the_f
 #[tokio::test]
 async fn a_prose_read_that_holds_an_inexact_table_is_not_read_as_text() {
     let mut read = prose();
-    read.tables = vec![crate::types::Table {
+    read.tables = vec![std::sync::Arc::new(crate::types::Table {
         cells: vec![
             vec!["The".into(), "tenant".into()],
             vec!["shall".into(), "pay".into()],
@@ -261,7 +261,7 @@ async fn a_prose_read_that_holds_an_inexact_table_is_not_read_as_text() {
             y1: 150.0,
         }),
         ..Default::default()
-    }];
+    })];
     let primary = inverted_primary();
     let result = retry(primary.clone(), vec![turned_read(&prose_text()), read]).await;
     assert!(result.tables.is_empty());
@@ -492,7 +492,7 @@ async fn a_prose_page_turned_but_not_down_never_reads_the_half_turn() {
 /// The first read of an upside-down table page: its garbled words formed a table of their own.
 fn garbage_table_primary() -> ExtractedDocument {
     let mut primary = inverted_primary();
-    primary.tables = vec![crate::types::Table {
+    primary.tables = vec![std::sync::Arc::new(crate::types::Table {
         cells: vec![vec!["zzq".into(), "xkv".into()], vec!["qzx".into(), "vkz".into()]],
         bounding_box: Some(crate::types::BoundingBox {
             x0: 20.0,
@@ -501,7 +501,7 @@ fn garbage_table_primary() -> ExtractedDocument {
             y1: 160.0,
         }),
         ..Default::default()
-    }];
+    })];
     primary
 }
 
@@ -530,7 +530,7 @@ async fn a_page_proven_down_whose_first_read_formed_a_garbage_table_is_replaced_
 #[tokio::test]
 async fn a_garbage_table_page_whose_upright_table_is_inexact_keeps_its_first_read() {
     let mut broken = table_candidate();
-    broken.tables[0].cells[0][1] = "31,299".into();
+    std::sync::Arc::make_mut(&mut broken.tables[0]).cells[0][1] = "31,299".into();
     let primary = garbage_table_primary();
     let result = retry(primary.clone(), vec![turned_read(TABLE_TEXT), broken]).await;
     assert_eq!(result.tables.len(), 1);

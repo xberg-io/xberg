@@ -87,12 +87,12 @@ fn page(content: &str) -> PageContent {
 fn redacted_document() -> ExtractedDocument {
     let mut document = ExtractedDocument::default();
     document.content = format!("{SUBJECT} works at {EMPLOYER}.");
-    document.tables = vec![Table {
+    document.tables = vec![std::sync::Arc::new(Table {
         cells: vec![vec!["Employee".to_string(), SUBJECT.to_string()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
-    }];
+    })];
     document.chunks = Some(vec![chunk(&format!("Chunk mentions {SUBJECT}."))]);
     document.pages = Some(vec![page(&format!("Page mentions {EMPLOYER}."))]);
     document.form_fields = vec![PdfFormField {
@@ -141,7 +141,7 @@ fn should_redact_ner_person_in_table_cells_and_markdown() {
     assert_eq!(document.tables[0].cells[0][1], MASK);
     assert_eq!(
         xberg::table_to_markdown(&document.tables[0]),
-        "| Employee | [REDACTED] |\n| --- |\n"
+        "| Employee | [REDACTED] |\n| --- | --- |\n"
     );
 }
 

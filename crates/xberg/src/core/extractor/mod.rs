@@ -15,7 +15,7 @@ mod lenient;
 pub(crate) mod time_limit;
 
 #[allow(unused_imports)]
-pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages};
+pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages, extract_shared_bytes_with_layout_pages};
 #[allow(unused_imports)]
 pub(crate) use file::extract_file;
 
@@ -27,6 +27,9 @@ pub(crate) use file::extract_file;
     not(target_arch = "wasm32")
 ))]
 mod tessdata_model_tests;
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod shared_route_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {

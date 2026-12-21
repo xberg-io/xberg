@@ -3,12 +3,32 @@
 use super::document_structure::TextAnnotation;
 use super::extraction::BoundingBox;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+/// Takes the tables out of their `Arc`s: an unshared table moves, a shared one is cloned.
+pub(crate) fn into_owned_tables(tables: Vec<Arc<Table>>) -> Vec<Table> {
+    tables.into_iter().map(Arc::unwrap_or_clone).collect()
+}
+
+#[cfg_attr(
+    not(any(feature = "ocr", all(feature = "ocr-pipeline", not(target_arch = "wasm32")))),
+    allow(dead_code)
+)]
+/// Runs `edit` over the tables as a plain `Vec<Table>` and puts the result back. Only a table
+/// that was shared is cloned; the rest move out of and back into their `Arc`.
+pub(crate) fn edit_tables<R>(tables: &mut Vec<Arc<Table>>, edit: impl FnOnce(&mut Vec<Table>) -> R) -> R {
+    let mut owned = into_owned_tables(std::mem::take(tables));
+    let out = edit(&mut owned);
+    *tables = owned.into_iter().map(Arc::new).collect();
+    out
+}
 
 /// Extracted table structure.
 ///
 /// Represents a table detected and extracted from a document (PDF, image, etc.).
 /// Tables are converted to both structured cell data and Markdown format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)

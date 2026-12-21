@@ -600,7 +600,9 @@ impl PageOcrContext<'_> {
                 // orientation path already rescales its tables but leaves the text frame alone. ~keep
                 #[cfg(auto_rotate)]
                 let processed = if normalize_recovered_table { render } else { processed };
-                detached_table_pair = detached_table_pair::normalize(&mut ocr_result.tables, processed, render);
+                detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
+                    detached_table_pair::normalize(tables, processed, render)
+                });
                 tables_in_render |= detached_table_pair;
             }
         }
@@ -722,7 +724,7 @@ impl PageOcrContext<'_> {
             not(target_arch = "wasm32")
         ))]
         let tables_in_render = tables_in_render || detached_paragraph_scale.is_some();
-        let mut backend_tables = std::mem::take(&mut ocr_result.tables);
+        let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut ocr_result.tables));
         for table in &mut backend_tables {
             table.page_number = document_page_number;
         }
@@ -852,7 +854,7 @@ impl PageOcrContext<'_> {
                 draw_failed: false,
             }
         } else {
-            page_needs_xobject_fallback(&ocr_result.content, encoded_batch[offset].1.as_slice(), security_limits)
+            page_source_needs_xobject_fallback(&ocr_result.content, &encoded_batch[offset].1, security_limits)
         };
         if xobject_trigger.needs_fallback {
             // The layout-detection route hands in pre-rendered `images`, which leaves
@@ -1052,7 +1054,7 @@ impl PageOcrContext<'_> {
                     document,
                     index: document_page_idx,
                     layer,
-                    raster: Arc::clone(&encoded_batch[offset].1),
+                    raster: encoded_batch[offset].1.clone(),
                     dimensions: (encoded_batch[offset].2, encoded_batch[offset].3),
                     metadata: &ocr_result.metadata,
                 }),
@@ -1130,17 +1132,30 @@ impl PageOcrContext<'_> {
                         security_limits,
                     )?
                 } else {
-                    let png_data = &encoded_batch[offset].1;
                     let default_security_limits = crate::extractors::security::SecurityLimits::default();
                     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                    crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(
-                        png_data,
-                        security_limits,
-                    )
-                    .map_err(|e| crate::XbergError::Parsing {
-                        message: format!("Failed to decode PNG for TATR: {}", e),
-                        source: None,
-                    })?
+                    match &encoded_batch[offset].1 {
+                        // The pixels are already held: reading them neither encodes nor caches a PNG.
+                        super::rendering::PageSource::Raster(page) => {
+                            image::RgbImage::from_raw(page.width(), page.height(), page.rgb().to_vec()).ok_or_else(
+                                || crate::XbergError::Parsing {
+                                    message: "Page raster dimensions do not match its pixels for TATR".to_string(),
+                                    source: None,
+                                },
+                            )?
+                        }
+                        source @ super::rendering::PageSource::Png(_) => {
+                            let png_data = source.png()?;
+                            crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(
+                                &png_data,
+                                security_limits,
+                            )
+                            .map_err(|e| crate::XbergError::Parsing {
+                                message: format!("Failed to decode PNG for TATR: {}", e),
+                                source: None,
+                            })?
+                        }
+                    }
                 };
                 let mut model = tatr_model.take().expect("checked tatr_model.is_some() above");
                 // #1812: TATR inference is synchronous ONNX Runtime CPU work with no await
@@ -1415,7 +1430,7 @@ impl PageOcrContext<'_> {
 
             if capture_rasters {
                 let (_, png_arc, w, h) = &encoded_batch[offset];
-                let png_bytes = bytes::Bytes::copy_from_slice(png_arc.as_ref());
+                let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png_for_output_async().await?);
                 captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
             }
             let dict_invalid_word_ratio = ocr_result
@@ -1749,7 +1764,7 @@ impl PageOcrContext<'_> {
         let _ = page_idx;
         if capture_rasters {
             let (_, png_arc, w, h) = &encoded_batch[offset];
-            let png_bytes = bytes::Bytes::copy_from_slice(png_arc.as_ref());
+            let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png_for_output_async().await?);
             captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
         }
         let dict_invalid_word_ratio = ocr_result

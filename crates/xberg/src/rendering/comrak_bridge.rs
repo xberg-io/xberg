@@ -75,8 +75,7 @@ fn mk<'a>(arena: &'a comrak::Arena<'a>, value: NodeValue) -> &'a AstNode<'a> {
     if let Some(index) = current_element() {
         ast.sourcepos.start.line = index + 1;
     }
-    let ast = arena.alloc(AstNode::new(RefCell::new(ast)));
-    ast
+    arena.alloc(AstNode::new(RefCell::new(ast)))
 }
 
 /// Create an inline `Text` node with normalized whitespace.
@@ -1312,6 +1311,128 @@ enum TableRenderMode {
     Html,
 }
 
+/// Tables with fewer cells than this are always built as nodes.
+const STREAM_TABLE_MIN_CELLS: usize = 4096;
+/// Cells per chunk of a streamed table: bounds the nodes alive at once to a few megabytes.
+const STREAM_TABLE_CHUNK_CELLS: usize = 8192;
+
+/// Writes a large table's GFM Markdown in row chunks, each built, rewritten and written from its own
+/// arena, so the document holds the table's text once and not a node per cell: a comrak node costs
+/// ~230 bytes, ~450 for a cell, which made a rendered spreadsheet the largest allocation of the extraction.
+///
+/// The text is what the writer gives for the whole table: a later chunk is written under an empty
+/// header row whose two lines are cut, and rows write independently of each other. Returns `None`,
+/// leaving the table to the node path, where a cell's neighbours matter to its text: an annotated
+/// table, one with rows the chunk-local passes would treat differently (an arXiv stamp, backticks
+/// with escaping off) or fewer cells than [`STREAM_TABLE_MIN_CELLS`].
+fn streamed_table_markdown(
+    doc: &InternalDocument,
+    cells: &[Vec<String>],
+    has_header: bool,
+    attributes: Option<&ahash::AHashMap<String, String>>,
+) -> Option<String> {
+    let num_cols = cells.iter().map(|row| row.len()).max()?;
+    if num_cols == 0 || cells.len().checked_mul(num_cols)? < STREAM_TABLE_MIN_CELLS {
+        return None;
+    }
+    if attributes.is_some_and(|attributes| {
+        attributes.contains_key(super::table_math::TABLE_CELL_MATH_ATTRIBUTE)
+            || attributes.contains_key(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
+    }) {
+        return None;
+    }
+    // `strip_arxiv_watermark_noise` counts the text it has searched from the document's start, and
+    // the backtick pass counts per block, so both read a chunk differently from the whole table.
+    let cell_blocks_chunking = |cell: &String| {
+        (!doc.include_watermarks && mentions_arxiv(cell)) || (!doc.escape_markdown && cell.contains('`'))
+    };
+    if cells.iter().any(|row| row.iter().any(cell_blocks_chunking)) {
+        return None;
+    }
+
+    let rows_per_chunk = (STREAM_TABLE_CHUNK_CELLS / num_cols).max(1);
+    // Every cell is written at least as long as it is, with its ` | ` separator.
+    let text_len: usize = cells.iter().flatten().map(|cell| cell.len() + 3).sum();
+    let mut written = String::with_capacity(text_len + text_len / 16);
+    for (chunk_index, rows) in cells.chunks(rows_per_chunk).enumerate() {
+        let arena = comrak::Arena::new();
+        let first = chunk_index == 0;
+        let table_node = if first {
+            build_table(
+                &arena,
+                rows,
+                has_header,
+                attributes,
+                TableRenderMode::Markdown,
+                Some(num_cols),
+            )?
+        } else {
+            let mut under_header: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
+            under_header.push(Vec::new());
+            under_header.extend(rows.iter().cloned());
+            build_table(
+                &arena,
+                &under_header,
+                true,
+                attributes,
+                TableRenderMode::Markdown,
+                Some(num_cols),
+            )?
+        };
+        let root = mk(&arena, NodeValue::Document);
+        root.append(table_node);
+        trim_inline_ends(root);
+        let chunk = super::markdown::write_fragment(doc, &arena, root);
+        if first {
+            written.push_str(&chunk);
+        } else {
+            // The header row and its delimiter row are one line each: a cell holds no line break.
+            let mut lines = chunk.splitn(3, '\n');
+            lines.next()?;
+            lines.next()?;
+            written.push_str(lines.next()?);
+        }
+    }
+    written.truncate(written.trim_end_matches('\n').len());
+    Some(written)
+}
+
+/// Whether any text the AST builder emits, a table cell included, could hold an arXiv stamp: element
+/// text and attribute values (titles, entries, labels), table cells, anchors, and each
+/// image's description and OCR text.
+fn document_mentions_arxiv(doc: &InternalDocument) -> bool {
+    let mentions = mentions_arxiv;
+    doc.elements.iter().any(|element| {
+        mentions(&element.text)
+            || element
+                .attributes
+                .as_ref()
+                .is_some_and(|attributes| attributes.values().any(|value| mentions(value)))
+    }) || doc.tables.iter().any(|table| {
+        table.cells.iter().flatten().any(|cell| mentions(cell)) || table.table_id.as_deref().is_some_and(mentions)
+    }) || doc.images.iter().any(|image| {
+        image.description.as_deref().is_some_and(mentions)
+            || image.ocr_result.as_ref().is_some_and(|ocr| mentions(&ocr.content))
+    })
+}
+
+/// Whether `text` reads as holding "arxiv" once `normalize_text` has dropped the control characters
+/// that `mk_text` and `append_text` drop (`ar\u{1}Xiv` is written as `arXiv`).
+fn mentions_arxiv(text: &str) -> bool {
+    if text.chars().any(|ch| ch < '\u{20}' && !matches!(ch, '\t' | '\n')) {
+        contains_ignore_ascii_case(&normalize_text(text), "arxiv")
+    } else {
+        contains_ignore_ascii_case(text, "arxiv")
+    }
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 /// Build a comrak `Table` subtree from a 2-D cell grid.
 ///
 /// Returns `None` when the grid has no columns at all (every row is empty).
@@ -1327,8 +1448,9 @@ fn build_table<'a>(
     has_header: bool,
     attributes: Option<&ahash::AHashMap<String, String>>,
     mode: TableRenderMode,
+    columns: Option<usize>,
 ) -> Option<&'a AstNode<'a>> {
-    let num_cols = cells.iter().map(|r| r.len()).max().unwrap_or(0);
+    let num_cols = columns.unwrap_or_else(|| cells.iter().map(|r| r.len()).max().unwrap_or(0));
     if num_cols == 0 {
         return None;
     }
@@ -1641,14 +1763,22 @@ enum ContainerKind {
 /// body content.  Footnotes are appended after body elements.  Non-body
 /// elements (headers, footers) are excluded.
 pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown);
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown, false);
+    trim_inline_ends(root);
+    root
+}
+
+/// [`build_comrak_ast`] for output that is only written: a large top-level table is not built as
+/// nodes but written in row chunks (see [`streamed_table_markdown`]) and held as one raw node.
+pub(crate) fn build_comrak_ast_streaming<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown, true);
     trim_inline_ends(root);
     root
 }
 
 /// Build HTML tables without the header rows required by GFM syntax.
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html);
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html, false);
     trim_inline_ends(root);
     root
 }
@@ -1657,8 +1787,16 @@ fn build_comrak_ast_with_table_mode<'a>(
     doc: &InternalDocument,
     arena: &'a comrak::Arena<'a>,
     table_mode: TableRenderMode,
+    stream_tables: bool,
 ) -> &'a AstNode<'a> {
     let root = mk(arena, NodeValue::Document);
+    // The watermark pass spends one document-wide byte budget on text nodes, and a streamed table
+    // has none, so it would leave budget for a stamp the node path never reaches. Where any text
+    // could be a stamp, tables are built as nodes and spend it as before.
+    let stream_tables = stream_tables && (doc.include_watermarks || !document_mentions_arxiv(doc));
+    // The paragraph holding the last streamed table: a footnote reference after it opens its own
+    // paragraph, as it does after a table node, instead of joining the final table row.
+    let mut streamed_table_paragraph: Option<&'a AstNode<'a>> = None;
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let consolidated = consolidate_paragraphs(&doc.elements);
@@ -1960,7 +2098,18 @@ fn build_comrak_ast_with_table_mode<'a>(
                         Some(header) => header,
                         None => table.has_header_row() || (table_mode == TableRenderMode::Markdown && table.has_header),
                     };
-                    match build_table(arena, &table.cells, has_header, elem_attributes, table_mode) {
+                    if stream_tables
+                        && table_mode == TableRenderMode::Markdown
+                        && matches!(parent.data.borrow().value, NodeValue::Document)
+                        && let Some(written) = streamed_table_markdown(doc, &table.cells, has_header, elem_attributes)
+                    {
+                        let para = mk(arena, NodeValue::Paragraph);
+                        para.append(mk(arena, NodeValue::Raw(written)));
+                        parent.append(para);
+                        streamed_table_paragraph = Some(para);
+                        continue;
+                    }
+                    match build_table(arena, &table.cells, has_header, elem_attributes, table_mode, None) {
                         Some(table_node) => {
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);
@@ -2039,7 +2188,9 @@ fn build_comrak_ast_with_table_mode<'a>(
                     // A reference follows the block that cites it, so it joins that block when
                     // the block holds inline text.
                     let inline_parent = if let Some(last) = parent.last_child() {
-                        if matches!(last.data.borrow().value, NodeValue::Paragraph | NodeValue::Heading(_)) {
+                        if matches!(last.data.borrow().value, NodeValue::Paragraph | NodeValue::Heading(_))
+                            && !streamed_table_paragraph.is_some_and(|table| std::ptr::eq(table, last))
+                        {
                             last
                         } else {
                             let p = mk(arena, NodeValue::Paragraph);
@@ -2417,6 +2568,9 @@ pub(super) fn insert_page_markers<'a>(
         let kind = match &node.data().value {
             NodeValue::TableCell => 'T',
             NodeValue::CodeBlock(_) => 'C',
+            // A streamed table ends in its last row's `|`; like a table cell's marker, its token
+            // owns the row's line end so the page range equals the node path's.
+            NodeValue::Paragraph if is_streamed_table_paragraph(node) => 'S',
             _ => 'N',
         };
         let token = super::paged::marker_token(kind, run_id);
@@ -2457,6 +2611,14 @@ fn document_holds_marker_delimiters(doc: &InternalDocument) -> bool {
         })
 }
 
+/// A paragraph holding only the written rows of a streamed table.
+fn is_streamed_table_paragraph(node: &AstNode<'_>) -> bool {
+    let (Some(first), Some(last)) = (node.first_child(), node.last_child()) else {
+        return false;
+    };
+    std::ptr::eq(first, last) && matches!(&first.data().value, NodeValue::Raw(rows) if rows.starts_with('|'))
+}
+
 fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) -> bool {
     match &node.data().value {
         NodeValue::Paragraph | NodeValue::Heading(_) => {
@@ -2471,6 +2633,14 @@ fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) 
                         || text.starts_with('|')
                         || super::paged::holds_marker_delimiters(text);
                     !ends_bad && !super::paged::holds_marker_delimiters(&doc.elements[index].text)
+                }
+                // A streamed table is one Paragraph holding its written rows as a single Raw node; the
+                // token follows the last row, which is where a table's final row ends.
+                NodeValue::Raw(rows) => {
+                    is_streamed_table_paragraph(node)
+                        && !rows.is_empty()
+                        && !rows.chars().last().is_some_and(char::is_whitespace)
+                        && !super::paged::holds_marker_delimiters(rows)
                 }
                 _ => false,
             }

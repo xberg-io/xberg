@@ -901,3 +901,29 @@ fn should_read_a_legacy_per_capability_hook_through_the_default_capabilities() {
         }
     );
 }
+
+#[test]
+fn raster_dimensions_whose_byte_count_overflows_are_a_validation_error_not_a_panic() {
+    for (width, height) in [(u32::MAX, u32::MAX), (u32::MAX, 2), (1 << 31, 1 << 31)] {
+        let error = OcrRaster::from_rgb8(Vec::new(), width, height).expect_err("overflowing dimensions");
+        assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
+    }
+    assert_eq!(OcrRaster::from_rgb8(vec![0; 3], 1, 1).expect("1x1").rgb().len(), 3);
+    assert!(OcrRaster::from_rgb8(vec![0; 3], 1, 2).is_err());
+}
+
+#[test]
+fn a_supplied_png_must_declare_the_raster_dimensions() {
+    let header = |width: u32, height: u32| {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        Arc::new(png)
+    };
+    let raster = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, header(2, 3)).expect("matching header");
+    assert!(raster.is_encoded());
+    for png in [header(3, 2), Arc::new(Vec::new()), Arc::new(b"not a png at all, just text".to_vec())] {
+        let error = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, png).expect_err("wrong or missing header");
+        assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
+    }
+}

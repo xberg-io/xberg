@@ -185,16 +185,13 @@ pub use extractor::{
     DocumentExtractor, InternalDocumentExtractor, clear_document_extractors, list_document_extractors,
     register_document_extractor, unregister_document_extractor,
 };
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::shared_image_bytes;
 pub use ocr::{
-    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling,
-    clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for, list_ocr_backends,
-    ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend, replace_ocr_backend,
-    unregister_ocr_backend,
+    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, OcrRaster,
+    PageOrientationHandling, clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for,
+    list_ocr_backends, ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend,
+    replace_ocr_backend, unregister_ocr_backend,
 };
 pub use processor::{
     PostProcessor, ProcessingStage, clear_post_processors, list_post_processors, register_post_processor,

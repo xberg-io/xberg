@@ -39,11 +39,11 @@ impl OcrBackend for TableRead {
         assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
         let mut read = ExtractedDocument::default();
         read.content = format!("{PROSE}\n\n{TABLE}\nEvery accepted word must survive.");
-        read.tables = vec![Table {
+        read.tables = vec![std::sync::Arc::new(Table {
             cells: vec![vec!["Region".into(), "Total".into()], vec!["North".into(), "10".into()]],
             page_number: 1,
             ..Default::default()
-        }];
+        })];
         Ok(read)
     }
 

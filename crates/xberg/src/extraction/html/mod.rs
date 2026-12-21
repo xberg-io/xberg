@@ -43,14 +43,12 @@ mod types;
 pub use converter::convert_html_to_markdown;
 #[cfg(feature = "office")]
 pub(crate) use converter::convert_html_to_markdown_text;
-#[cfg(feature = "office")]
-pub(crate) use converter::convert_html_to_markdown_with_metadata;
 #[cfg(test)]
 pub(crate) use converter::convert_html_to_markdown_with_tables;
 #[cfg(feature = "email")]
 pub(crate) use converter::convert_html_to_text;
 #[cfg(feature = "office")]
-pub(crate) use converter::extract_html_inline_images;
+pub(crate) use converter::convert_html_to_text_checking_images;
 #[cfg(feature = "url-ingestion")]
 pub(crate) use converter::extract_html_metadata_only;
 pub(crate) use converter::push_conversion_warnings;

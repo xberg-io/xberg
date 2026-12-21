@@ -1024,6 +1024,44 @@ impl ExtractionConfig {
         config
     }
 
+    /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
+    /// carries the pages, a redaction pass counts its findings on them before they are dropped,
+    /// or a custom (user-registered) post-processor may inspect `pages[].tables` before unrequested
+    /// pages are dropped. The built-in post-processors are always registered and never read page
+    /// tables, so only processors registered through the public API count: gating on the whole
+    /// registry would keep every table copy for every run. Otherwise an extractor keeps one copy
+    /// of each table, in the document.
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    pub(crate) fn needs_page_tables(&self) -> bool {
+        self.page_tables_needed(crate::plugins::registry::get_post_processor_registry().read().has_custom())
+    }
+
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn page_tables_needed(&self, custom_post_processor: bool) -> bool {
+        self.normalized()
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.extract_pages)
+            || self.redaction_runs()
+            || custom_post_processor
+    }
+
+    #[cfg(all(
+        feature = "redaction",
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
+    fn redaction_runs(&self) -> bool {
+        self.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
+    }
+
+    #[cfg(all(
+        not(feature = "redaction"),
+        any(feature = "excel", feature = "excel-wasm", feature = "office")
+    ))]
+    fn redaction_runs(&self) -> bool {
+        false
+    }
+
     /// Normalize configuration for implicit requirements.
     ///
     /// Currently handles:
@@ -1436,6 +1474,14 @@ mod tests {
             .pages
             .as_ref()
             .is_some_and(|pages| pages.extract_pages)
+    }
+
+    #[test]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn page_tables_are_kept_for_a_custom_post_processor_only() {
+        let config = ExtractionConfig::default();
+        assert!(!config.page_tables_needed(false), "built-ins only: one copy of each table");
+        assert!(config.page_tables_needed(true), "a custom post-processor sees pages[].tables");
     }
 
     #[test]

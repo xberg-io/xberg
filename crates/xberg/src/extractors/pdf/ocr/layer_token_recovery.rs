@@ -640,6 +640,7 @@ fn correct(read: &mut ExtractedDocument, from: &str, to: &str) -> bool {
         replace_token(&mut element.text, from, to);
     }
     for table in &mut read.tables {
+        let table = std::sync::Arc::make_mut(table);
         for cell in table
             .cells
             .iter_mut()

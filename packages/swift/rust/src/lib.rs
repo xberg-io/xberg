@@ -13595,7 +13595,7 @@ impl ExtractInput {
         let mut __target: xberg::ExtractInput = ::std::default::Default::default();
         __target.kind = __alef_extract_input_kind_from_swift_string(&kind.to_string())
             .expect("valid ExtractInputKind bridge value");
-        __target.bytes = bytes.into();
+        __target.bytes = bytes.map(Into::into);
         if let Some(value) = uri {
             __target.uri = Some(value);
         }
@@ -13652,7 +13652,7 @@ impl ExtractedDocument {
             .map(|w| ExtractionMethod::from(w).to_string())
     }
     pub fn tables(&self) -> Vec<Table> {
-        self.0.tables.iter().map(|elem| Table(elem.clone())).collect()
+        self.0.tables.iter().map(|elem| Table((**elem).clone())).collect()
     }
     pub fn counts(&self) -> DocumentCounts {
         DocumentCounts(self.0.counts.clone())

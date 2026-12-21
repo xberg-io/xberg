@@ -278,10 +278,10 @@ mod tests {
                     provider: ExecutionProviderType::Cpu,
                     device_id: 2,
                 }),
-                tessdata_bytes: Some(std::collections::HashMap::from([(
-                    "eng".to_string(),
-                    bytes::Bytes::from_static(&[1u8, 2, 3]),
-                )])),
+                tessdata_bytes: Some(
+                    std::collections::HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1u8, 2, 3]))])
+                        .into(),
+                ),
                 ..Default::default()
             }),
             postprocessor: Some(postprocessor),

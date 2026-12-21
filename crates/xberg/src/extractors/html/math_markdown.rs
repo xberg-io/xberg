@@ -35,6 +35,7 @@ pub(crate) fn convert_html_to_markdown_with_latex_math(
     html: &str,
     config: &ExtractionConfig,
     options: Option<&ConversionOptions>,
+    check_images: bool,
 ) -> Result<Option<LatexMarkdown>> {
     if config.output_format != OutputFormat::Markdown {
         return Ok(None);
@@ -60,7 +61,8 @@ pub(crate) fn convert_html_to_markdown_with_latex_math(
         return Ok(None);
     }
 
-    let (markdown, warnings) = crate::extraction::html::convert_html_to_markdown_text(&masked, options.cloned())?;
+    let (markdown, warnings) =
+        crate::extraction::html::convert_html_to_markdown_text(&masked, options.cloned(), check_images)?;
     // Strip before the equations go in: run over them, the strip can unescape a tag in the TeX.
     let markdown = MATHML_COMMENT_RE.replace_all(&markdown, "");
     let markdown = write_equations(&markdown, &placeholder_pattern(&prefix), &equations);
@@ -345,9 +347,10 @@ mod tests {
             output_format: OutputFormat::Markdown,
             ..Default::default()
         };
-        let LatexMarkdown { markdown, formulas, .. } = convert_html_to_markdown_with_latex_math(html, &config, None)
-            .expect("conversion failed")
-            .expect("equations converted");
+        let LatexMarkdown { markdown, formulas, .. } =
+            convert_html_to_markdown_with_latex_math(html, &config, None, false)
+                .expect("conversion failed")
+                .expect("equations converted");
         assert!(markdown.contains(r"$\<img src=x onerror=y>$"), "got: {markdown}");
         assert!(markdown.contains(r"$$\<script>alert(1)\</script>$$"), "got: {markdown}");
         assert!(markdown.contains(r"$a\<b$"), "got: {markdown}");
@@ -374,7 +377,7 @@ mod tests {
             output_format: OutputFormat::Markdown,
             ..Default::default()
         };
-        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None)
+        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None, false)
             .expect("conversion failed")
             .expect("equations converted")
             .markdown;
@@ -398,7 +401,7 @@ mod tests {
             output_format: OutputFormat::Markdown,
             ..Default::default()
         };
-        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None)
+        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None, false)
             .expect("conversion failed")
             .expect("equations converted")
             .markdown;
@@ -423,7 +426,7 @@ mod tests {
             output_format: OutputFormat::Markdown,
             ..Default::default()
         };
-        convert_html_to_markdown_with_latex_math(html, &config, None)
+        convert_html_to_markdown_with_latex_math(html, &config, None, false)
             .expect("conversion failed")
             .expect("equations converted")
     }
@@ -584,7 +587,7 @@ mod tests {
             output_format: OutputFormat::Markdown,
             ..Default::default()
         };
-        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None)
+        let markdown = convert_html_to_markdown_with_latex_math(html, &config, None, false)
             .expect("conversion failed")
             .expect("equations converted")
             .markdown;

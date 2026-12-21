@@ -2392,7 +2392,7 @@ impl OcrBackend for PaddleOcrBackend {
             content: text,
             mime_type: Cow::Borrowed("text/plain"),
             metadata,
-            tables,
+            tables: tables.into_iter().map(std::sync::Arc::new).collect(),
             detected_languages: Some(languages),
             ocr_elements: ocr_elements_opt,
             ocr_internal_document: Some(ocr_doc),

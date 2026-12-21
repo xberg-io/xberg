@@ -54,7 +54,10 @@ fn render_plain_into(
     doc: &InternalDocument,
     spans: Option<&mut Vec<Option<(usize, usize)>>>,
 ) -> (String, Option<usize>, usize) {
-    let mut out = String::with_capacity(doc.elements.len() * 80);
+    // Sized from the text the elements hold, so one large element (a table's text) is written into
+    // the buffer once and not through doublings that leave a quarter of it unused.
+    let element_text: usize = doc.elements.iter().map(|element| element.text.len() + 1).sum();
+    let mut out = String::with_capacity((doc.elements.len() * 80).max(element_text + element_text / 16));
     let footnotes = FootnoteCollector::new(doc);
     render_body_plain(doc, &footnotes, &mut out, spans);
     let body_end = out.len();

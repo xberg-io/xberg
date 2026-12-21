@@ -1573,7 +1573,7 @@ fn is_implicit_whole_image_psm(
 ))]
 pub(crate) async fn retry_split_sparse_lines(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    image_bytes: impl Into<ocr_page::OcrPage>,
     (original, effective): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
     cancel_token: Option<&crate::cancellation::CancellationToken>,
     primary: crate::types::ExtractedDocument,
@@ -2266,7 +2266,11 @@ fn apply_identifier_recovery_transaction(
         .backend_metadata
         .insert("recovered_from".to_string(), serde_json::json!(source));
 
-    if update_recovery_tables(&mut updated.tables, source_core, evidence_core).is_err() {
+    if crate::types::tables::edit_tables(&mut updated.tables, |tables| {
+        update_recovery_tables(tables, source_core, evidence_core)
+    })
+    .is_err()
+    {
         return false;
     }
     if let Some(internal) = updated.ocr_internal_document.as_mut() {
@@ -2435,7 +2439,7 @@ fn build_rtl_recovery_crops_blocking(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 async fn build_rtl_recovery_crops(
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    image_bytes: bytes::Bytes,
     suspects: Vec<(usize, String, crate::types::OcrBoundingGeometry)>,
     processed_width: Option<u32>,
     processed_height: Option<u32>,
@@ -2447,7 +2451,7 @@ async fn build_rtl_recovery_crops(
         tokio::task::spawn_blocking(move || {
             context.run(|| {
                 build_rtl_recovery_crops_blocking(
-                    image_bytes.as_slice(),
+                    &image_bytes[..],
                     suspects,
                     processed_width,
                     processed_height,
@@ -2461,7 +2465,7 @@ async fn build_rtl_recovery_crops(
     #[cfg(not(feature = "tokio-runtime"))]
     {
         build_rtl_recovery_crops_blocking(
-            image_bytes.as_slice(),
+            &image_bytes[..],
             suspects,
             processed_width,
             processed_height,
@@ -2491,7 +2495,7 @@ fn rtl_identifier_recovery_config(fallback_config: &crate::core::config::OcrConf
 ))]
 async fn recover_selected_rtl_identifiers(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    image_bytes: bytes::Bytes,
     selected: &mut crate::types::ExtractedDocument,
     fallback_config: &crate::core::config::OcrConfig,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
@@ -2550,7 +2554,7 @@ async fn recover_selected_rtl_identifiers(
 ))]
 async fn recover_selected_rtl_identifiers_fail_open(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    image_bytes: bytes::Bytes,
     selected: &mut crate::types::ExtractedDocument,
     fallback_config: &crate::core::config::OcrConfig,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
@@ -2751,7 +2755,7 @@ fn should_retry_sparse_rtl_ocr(
 ))]
 async fn select_rtl_retry_result(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    image_bytes: bytes::Bytes,
     configs: (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
     primary: crate::types::ExtractedDocument,
     fallback: crate::types::ExtractedDocument,
@@ -2809,10 +2813,22 @@ mod image_unbinarized_retry;
 ))]
 #[path = "image_value_column_retry.rs"]
 mod image_value_column_retry;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "ocr_page.rs"]
+mod ocr_page;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
 };
+#[cfg(all(
+    feature = "pdf",
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) use ocr_page::OcrPage;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "image_photo_title.rs"]
 mod image_photo_title;
@@ -2889,7 +2905,7 @@ fn allows_standalone_sparse_rows(
         && !ocr.numeric_repair
 }
 
-#[cfg(any(feature = "pdf", test))]
+#[cfg(test)]
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
@@ -2902,9 +2918,36 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
     retry_policy: SparseRetryPolicy,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::Result<crate::types::ExtractedDocument> {
-    process_whole_image_ocr(
+    process_whole_page_ocr_with_sparse_retry(
         backend,
         image_bytes,
+        original_config,
+        effective_config,
+        retry_policy,
+        cancel_token,
+    )
+    .await
+}
+
+/// [`process_whole_image_ocr_with_sparse_retry`] for a page that may be an uncompressed raster: the
+/// primary read and every retry read its pixels directly, and a PNG is encoded only if a backend
+/// or a retry that needs the encoded form actually runs.
+#[cfg(all(
+    any(test, feature = "pdf"),
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
+    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    page: impl Into<ocr_page::OcrPage>,
+    original_config: &crate::core::config::OcrConfig,
+    effective_config: &crate::core::config::OcrConfig,
+    retry_policy: SparseRetryPolicy,
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
+) -> crate::Result<crate::types::ExtractedDocument> {
+    process_whole_image_ocr(
+        backend,
+        page.into(),
         (original_config, effective_config),
         retry_policy,
         cancel_token,
@@ -2914,13 +2957,62 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
     .await
 }
 
+/// The first read of a page: through the standalone Tesseract policy when one applies, else as it is.
+/// Kept out of the caller's frame, which already holds every retry's state.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
+async fn read_primary_page(
+    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    page: &ocr_page::OcrPage,
+    standalone: &StandaloneTesseract<'_>,
+    (original_config, effective_config): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
+) -> crate::Result<crate::types::ExtractedDocument> {
+    Ok({
+        let wants_standalone_bytes = standalone.table_rows.is_some() || {
+            #[cfg(feature = "pdf")]
+            {
+                standalone.sparse_rows && standalone.sparse_retry.is_some()
+            }
+            #[cfg(not(feature = "pdf"))]
+            {
+                false
+            }
+        };
+        // A page that cannot be encoded takes the ordinary read, as an unchanged original would. ~keep
+        let standalone_bytes = if wants_standalone_bytes {
+            Box::pin(page.encoded_async())
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "standalone read skipped: the page could not be encoded"))
+                .ok()
+        } else {
+            None
+        };
+        match (standalone.table_rows, standalone_bytes) {
+            (Some(tesseract), Some(encoded)) => {
+                Box::pin(tesseract.process_standalone_table_image(encoded, effective_config)).await?
+            }
+            #[cfg(feature = "pdf")]
+            (None, Some(encoded)) if standalone.sparse_rows && standalone.sparse_retry.is_some() => {
+                let tesseract = standalone.sparse_retry.expect("checked above");
+                Box::pin(tesseract.process_standalone_sparse_image(
+                    encoded,
+                    effective_config,
+                    is_implicit_horizontal_tesseract(original_config),
+                ))
+                .await?
+            }
+            _ => page.read(backend.as_ref(), effective_config).await?,
+        }
+    })
+}
+
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 async fn process_whole_image_ocr(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    image_bytes: std::sync::Arc<Vec<u8>>,
+    page: ocr_page::OcrPage,
     configs: (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
     retry_policy: SparseRetryPolicy,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
@@ -2939,51 +3031,39 @@ async fn process_whole_image_ocr(
     } else {
         std::borrow::Cow::Borrowed(effective_config)
     };
-    let primary_bytes = crate::plugins::shared_image_bytes(&image_bytes);
+    // The standalone policies read a Tesseract-specific encoded image; every other read takes the page as it is.
     #[cfg(feature = "ocr")]
-    let primary = match standalone.table_rows {
-        Some(tesseract) => {
-            Box::pin(tesseract.process_standalone_table_image(primary_bytes, effective_config.as_ref())).await?
-        }
-        #[cfg(feature = "pdf")]
-        None if standalone.sparse_rows
-            && let Some(tesseract) = standalone.sparse_retry =>
-        {
-            Box::pin(tesseract.process_standalone_sparse_image(
-                primary_bytes,
-                effective_config.as_ref(),
-                is_implicit_horizontal_tesseract(original_config),
-            ))
-            .await?
-        }
-        None => {
-            backend
-                .process_image_owned(primary_bytes, effective_config.as_ref())
-                .await?
-        }
-    };
+    let primary = Box::pin(read_primary_page(
+        backend,
+        &page,
+        &standalone,
+        (original_config, effective_config.as_ref()),
+    ))
+    .await?;
     #[cfg(not(feature = "ocr"))]
-    let primary = backend
-        .process_image_owned(primary_bytes, effective_config.as_ref())
-        .await?;
+    let primary = page.read(backend.as_ref(), effective_config.as_ref()).await?;
     let rtl_retry = should_retry_sparse_rtl_ocr(original_config, effective_config.as_ref(), &primary);
+    // The right-to-left comparison reads the encoded page; one that cannot be encoded keeps the primary read. ~keep
+    let rtl_encoded = if rtl_retry {
+        Box::pin(page.encoded_async())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "right-to-left retry skipped: the page could not be encoded"))
+            .ok()
+    } else {
+        None
+    };
+    let rtl_retry = rtl_encoded.is_some();
     if !whole_page_raster && !rtl_retry {
         // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
         let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
-            image_value_column_retry::retry(
-                backend,
-                std::sync::Arc::clone(&image_bytes),
-                effective_config.as_ref(),
-                cancel_token,
-                primary,
-            )
-            .await?
+            image_value_column_retry::retry(backend, page.clone(), effective_config.as_ref(), cancel_token, primary)
+                .await?
         } else {
             primary
         };
         let primary = Box::pin(image_unbinarized_retry::retry(
             backend,
-            crate::plugins::shared_image_bytes(&image_bytes),
+            page.clone(),
             effective_config.as_ref(),
             cancel_token,
             primary,
@@ -2994,17 +3074,17 @@ async fn process_whole_image_ocr(
 
     let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
     if !rtl_retry && !standard_retry {
-        let primary = retry_split_sparse_lines(
+        let primary = Box::pin(retry_split_sparse_lines(
             backend,
-            std::sync::Arc::clone(&image_bytes),
+            page.clone(),
             (original_config, effective_config.as_ref()),
             cancel_token,
             primary,
-        )
+        ))
         .await?;
         let primary = Box::pin(image_unbinarized_retry::retry(
             backend,
-            crate::plugins::shared_image_bytes(&image_bytes),
+            page.clone(),
             effective_config.as_ref(),
             cancel_token,
             primary,
@@ -3021,11 +3101,11 @@ async fn process_whole_image_ocr(
     } else {
         sparse_image_ocr_fallback_config(effective_config.as_ref())
     };
-    let fallback_bytes = crate::plugins::shared_image_bytes(&image_bytes);
     #[cfg(feature = "ocr")]
     let fallback_result = match standalone.sparse_retry.filter(|_| standard_retry) {
         // The retry would only decode the image to be refused, and its failure keeps the primary. ~keep
-        Some(tesseract) if tesseract.unknown_dpi_jpeg_preparation_fails(&fallback_bytes, &fallback_config) => {
+        Some(tesseract) if matches!(&page, ocr_page::OcrPage::Encoded(bytes) if tesseract.unknown_dpi_jpeg_preparation_fails(bytes, &fallback_config)) =>
+        {
             crate::core::extractor::cacheability::check_ocr_cancelled()?;
             if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
                 return Err(crate::XbergError::Cancelled);
@@ -3033,7 +3113,7 @@ async fn process_whole_image_ocr(
             tracing::debug!("sparse whole-image OCR fallback skipped: its JPEG cannot be prepared within the limits");
             let primary = Box::pin(image_unbinarized_retry::retry(
                 backend,
-                crate::plugins::shared_image_bytes(&image_bytes),
+                page.clone(),
                 effective_config.as_ref(),
                 cancel_token,
                 primary,
@@ -3041,13 +3121,23 @@ async fn process_whole_image_ocr(
             .await?;
             return Ok(apply_rtl_capture_public_policy(original_config, primary));
         }
-        Some(tesseract) => {
-            Box::pin(tesseract.process_image_with_dpi_policy(fallback_bytes, &fallback_config, true)).await
-        }
-        None => backend.process_image_owned(fallback_bytes, &fallback_config).await,
+        Some(tesseract) => match &page {
+            ocr_page::OcrPage::Encoded(bytes) => {
+                Box::pin(tesseract.process_image_with_dpi_policy(bytes.clone(), &fallback_config, true)).await
+            }
+            ocr_page::OcrPage::Raster(raster) => {
+                Box::pin(tesseract.process_raster_with_dpi_policy(
+                    std::sync::Arc::clone(raster),
+                    &fallback_config,
+                    true,
+                ))
+                .await
+            }
+        },
+        None => Box::pin(page.read(backend.as_ref(), &fallback_config)).await,
     };
     #[cfg(not(feature = "ocr"))]
-    let fallback_result = backend.process_image_owned(fallback_bytes, &fallback_config).await;
+    let fallback_result = Box::pin(page.read(backend.as_ref(), &fallback_config)).await;
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
         return Err(crate::XbergError::Cancelled);
     }
@@ -3058,7 +3148,7 @@ async fn process_whole_image_ocr(
             tracing::warn!(%error, "sparse whole-image OCR fallback failed");
             let primary = Box::pin(image_unbinarized_retry::retry(
                 backend,
-                crate::plugins::shared_image_bytes(&image_bytes),
+                page.clone(),
                 effective_config.as_ref(),
                 cancel_token,
                 primary,
@@ -3067,19 +3157,19 @@ async fn process_whole_image_ocr(
             return Ok(apply_rtl_capture_public_policy(original_config, primary));
         }
     };
-    if rtl_retry {
-        let selected = select_rtl_retry_result(
+    if let Some(rtl_encoded) = rtl_encoded {
+        let selected = Box::pin(select_rtl_retry_result(
             backend,
-            std::sync::Arc::clone(&image_bytes),
+            rtl_encoded,
             (original_config, &fallback_config),
             primary,
             fallback,
             cancel_token,
-        )
+        ))
         .await?;
         let selected = Box::pin(image_unbinarized_retry::retry(
             backend,
-            crate::plugins::shared_image_bytes(&image_bytes),
+            page.clone(),
             effective_config.as_ref(),
             cancel_token,
             selected,
@@ -3090,7 +3180,7 @@ async fn process_whole_image_ocr(
     if !should_select_sparse_fallback(&primary, &fallback) {
         let primary = Box::pin(image_unbinarized_retry::retry(
             backend,
-            crate::plugins::shared_image_bytes(&image_bytes),
+            page.clone(),
             effective_config.as_ref(),
             cancel_token,
             primary,
@@ -3102,7 +3192,7 @@ async fn process_whole_image_ocr(
     merge_primary_warnings_into_selected(&primary, &mut selected);
     let selected = Box::pin(image_unbinarized_retry::retry(
         backend,
-        crate::plugins::shared_image_bytes(&image_bytes),
+        page.clone(),
         effective_config.as_ref(),
         cancel_token,
         selected,
@@ -3127,15 +3217,16 @@ async fn process_whole_image_ocr(
 /// aborting the extraction.
 #[cfg(feature = "ocr-pipeline")]
 struct NormalizedOcrImage {
-    /// `None` when the original bytes are used as-is.
-    bytes: Option<Vec<u8>>,
+    /// The resized raster, `None` when the original bytes are used as-is. Its PNG form is only
+    /// produced if a backend or retry needs it.
+    raster: Option<std::sync::Arc<crate::plugins::OcrRaster>>,
     metadata: Option<crate::types::ImagePreprocessingMetadata>,
 }
 
 #[cfg(feature = "ocr-pipeline")]
 fn unchanged_ocr_image() -> NormalizedOcrImage {
     NormalizedOcrImage {
-        bytes: None,
+        raster: None,
         metadata: None,
     }
 }
@@ -3224,7 +3315,7 @@ fn normalize_image_bytes_for_ocr(
     };
     if result.dimensions == (width as usize, height as usize) {
         return Ok(NormalizedOcrImage {
-            bytes: None,
+            raster: None,
             metadata: Some(result.metadata),
         });
     }
@@ -3253,20 +3344,20 @@ fn normalize_image_bytes_for_ocr(
         encode_live_bytes,
         security_limits,
     )?;
-    let bytes = match encode_rgb_as_png(&result.rgb_data, new_width, new_height) {
-        Ok(bytes) => bytes,
+    let raster = match crate::plugins::OcrRaster::from_rgb8(result.rgb_data, new_width, new_height) {
+        Ok(raster) => std::sync::Arc::new(raster),
         Err(error) => {
-            tracing::warn!(%error, "failed to encode normalized OCR image; using original image");
+            tracing::warn!(%error, "failed to wrap normalized OCR image; using original image");
             return Ok(unchanged_ocr_image());
         }
     };
     Ok(NormalizedOcrImage {
-        bytes: Some(bytes),
+        raster: Some(raster),
         metadata: Some(result.metadata),
     })
 }
 
-#[cfg(feature = "ocr-pipeline")]
+#[cfg(all(feature = "ocr-pipeline", test))]
 fn encode_rgb_as_png(rgb_data: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     use image::ImageEncoder;
 
@@ -3938,29 +4029,48 @@ impl ImageExtractor {
         };
         #[cfg(feature = "ocr-pipeline")]
         let (normalized_bytes, preprocessing_metadata) = match normalized_ocr_bytes {
-            Some(normalized) => (normalized.bytes, normalized.metadata),
+            Some(normalized) => (normalized.raster, normalized.metadata),
             None => (None, None),
         };
         #[cfg(target_arch = "wasm32")]
         #[cfg(feature = "ocr-pipeline")]
-        let ocr_input: &[u8] = normalized_bytes.as_deref().unwrap_or(content);
+        let wasm_png = normalized_bytes
+            .as_ref()
+            .map(|raster| raster.encoded_png())
+            .transpose()?;
+        #[cfg(target_arch = "wasm32")]
+        #[cfg(feature = "ocr-pipeline")]
+        let ocr_input: &[u8] = wasm_png.as_ref().map_or(content, |png| png.as_slice());
         #[cfg(target_arch = "wasm32")]
         #[cfg(not(feature = "ocr-pipeline"))]
         let ocr_input: &[u8] = content;
 
+        // A resized page stays an uncompressed raster: backends read its pixels directly and a PNG is
+        // only encoded if a retry or a plugin backend needs one.
         #[cfg(all(not(target_arch = "wasm32"), feature = "ocr-pipeline"))]
-        let ocr_bytes = normalized_bytes.map_or_else(|| std::sync::Arc::clone(shared_content), std::sync::Arc::new);
+        let ocr_page = normalized_bytes.as_ref().map_or_else(
+            || ocr_page::OcrPage::from(std::sync::Arc::clone(shared_content)),
+            |raster| ocr_page::OcrPage::Raster(std::sync::Arc::clone(raster)),
+        );
         #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
-        let ocr_bytes = std::sync::Arc::clone(shared_content);
+        let ocr_page = ocr_page::OcrPage::from(std::sync::Arc::clone(shared_content));
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        let title_source = standalone_tesseract
+        let title_source = match standalone_tesseract
             .as_deref()
             .filter(|_| image_photo_title::eligible(config, ocr_config, mime_type))
-            .map(|tesseract| (tesseract, std::sync::Arc::clone(&ocr_bytes)));
+        {
+            // A title is optional: a page that cannot be encoded simply gets none. ~keep
+            Some(tesseract) => match &ocr_page {
+                ocr_page::OcrPage::Raster(raster) => Box::pin(raster.encoded_png_async()).await.ok(),
+                ocr_page::OcrPage::Encoded(_) => Some(std::sync::Arc::clone(shared_content)),
+            }
+            .map(|png| (tesseract, png)),
+            None => None,
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = process_whole_image_ocr(
             &backend,
-            std::sync::Arc::clone(&ocr_bytes),
+            ocr_page.clone(),
             (ocr_config, &ocr_config_with_format),
             SparseRetryPolicy {
                 whole_page_raster: true,
@@ -3985,9 +4095,9 @@ impl ImageExtractor {
         let ocr_result = image_color_threshold::retry(
             standalone_tesseract.as_deref(),
             #[cfg(all(paddle_ocr, feature = "pdf"))]
-            std::sync::Arc::clone(&ocr_bytes),
+            ocr_page.clone(),
             #[cfg(not(all(paddle_ocr, feature = "pdf")))]
-            ocr_bytes,
+            ocr_page,
             mime_type,
             (ocr_config, &ocr_config_with_format),
             config.cancel_token.as_ref(),
@@ -3997,7 +4107,7 @@ impl ImageExtractor {
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (ocr_result, paddle_read) = image_paddle_fallback::retry(
             fallback_paddle,
-            ocr_bytes,
+            ocr_page,
             (ocr_config, &ocr_config_with_format),
             config.cancel_token.as_ref(),
             ocr_result,
@@ -4064,11 +4174,11 @@ impl ImageExtractor {
         // Only the GH#1789 repair below mutates these two, and it is gated on `ocr` + `pdf`,
         // so binding them `mut` under `ocr` alone is a dead `mut` on the ocr-without-pdf leg. ~keep
         #[cfg(all(feature = "ocr", feature = "pdf"))]
-        let mut ocr_tables = ocr_result.tables;
+        let mut ocr_tables = crate::types::tables::into_owned_tables(ocr_result.tables);
         #[cfg(all(feature = "ocr", feature = "pdf"))]
         let mut ocr_internal_document = ocr_result.ocr_internal_document;
         #[cfg(all(feature = "ocr", not(feature = "pdf")))]
-        let ocr_tables = ocr_result.tables;
+        let ocr_tables = crate::types::tables::into_owned_tables(ocr_result.tables);
         #[cfg(not(all(feature = "ocr", feature = "pdf")))]
         let ocr_internal_document = ocr_result.ocr_internal_document;
 
@@ -5622,7 +5732,7 @@ mod tests {
             &crate::core::config::OcrConfig::default(),
         )
         .expect("an undecodable image falls back to the original bytes");
-        assert!(normalized.bytes.is_none());
+        assert!(normalized.raster.is_none());
         assert!(normalized.metadata.is_none());
     }
 
@@ -5660,8 +5770,11 @@ mod tests {
 
         let ran_on = offload_probe::thread_for(png.len()).expect("the large image was offloaded");
         assert_ne!(ran_on, caller);
-        assert!(expected.bytes.is_some());
-        assert_eq!(offloaded.bytes, expected.bytes);
+        assert!(expected.raster.is_some());
+        assert_eq!(
+            offloaded.raster.as_ref().map(|raster| raster.rgb()),
+            expected.raster.as_ref().map(|raster| raster.rgb())
+        );
         assert_eq!(
             serde_json::to_value(&offloaded.metadata).unwrap(),
             serde_json::to_value(&expected.metadata).unwrap()
@@ -5711,12 +5824,14 @@ mod tests {
         )
         .expect("normal image should remain within the default decode budget");
 
-        let normalized_bytes = normalized
-            .bytes
-            .as_deref()
+        let raster = normalized
+            .raster
+            .as_ref()
             .expect("the oversized image should not pass through unchanged");
-        assert_ne!(normalized_bytes, png.as_slice());
-        let decoded = image::load_from_memory(normalized_bytes).expect("decode the normalized image");
+        assert!(!raster.is_encoded(), "the resized page must not be PNG-encoded eagerly");
+        let normalized_bytes = raster.encoded_png().expect("encode the raster on demand");
+        assert_ne!(normalized_bytes.as_slice(), png.as_slice());
+        let decoded = image::load_from_memory(&normalized_bytes).expect("decode the normalized image");
         assert_eq!(
             (decoded.width(), decoded.height()),
             (300, 150),
@@ -5832,8 +5947,8 @@ mod tests {
             let normalized =
                 normalize_image_bytes_for_ocr(&png, &images_config, &limits, &skip).expect("skip read succeeds");
             assert!(
-                normalized.bytes.is_none(),
-                "skip_upscale must not re-encode an unresampled raster"
+                normalized.raster.is_none(),
+                "skip_upscale must not resample the image"
             );
             let metadata = normalized.metadata.expect("metadata records the skip");
             assert!(metadata.skipped_resize);
@@ -5843,7 +5958,7 @@ mod tests {
             let default = crate::core::config::OcrConfig::default();
             let upscaled =
                 normalize_image_bytes_for_ocr(&png, &images_config, &limits, &default).expect("default read succeeds");
-            assert!(upscaled.bytes.is_some(), "default preprocessing still upscales");
+            assert!(upscaled.raster.is_some(), "default preprocessing still upscales");
             assert!(!upscaled.metadata.expect("upscale metadata").skipped_resize);
         }
 
@@ -5971,7 +6086,7 @@ mod tests {
             .expect("normalization must succeed");
 
             assert!(
-                normalized.bytes.is_none(),
+                normalized.raster.is_none(),
                 "an unchanged image must reuse the input bytes instead of re-encoding a PNG"
             );
             let metadata = normalized.metadata.expect("preprocessing metadata is recorded");
@@ -7198,11 +7313,11 @@ mod tests {
                     level: crate::types::OcrElementLevel::Word,
                     ..Default::default()
                 }]),
-                tables: vec![crate::types::Table {
+                tables: vec![std::sync::Arc::new(crate::types::Table {
                     cells: vec![vec!["(2-17),".to_string()]],
                     columns: Some(vec!["(2-17),".to_string()]),
                     ..Default::default()
-                }],
+                })],
                 ..Default::default()
             };
             selected.ocr_internal_document = Some(crate::types::internal::InternalDocument {
@@ -7211,7 +7326,7 @@ mod tests {
                     "code (2-17),",
                     0,
                 )],
-                tables: selected.tables.clone(),
+                tables: crate::types::tables::into_owned_tables(selected.tables.clone()),
                 ..Default::default()
             });
             let evidence = crate::types::OcrElement {
@@ -7644,7 +7759,7 @@ mod tests {
 
             recover_selected_rtl_identifiers_fail_open(
                 &backend,
-                std::sync::Arc::new(image.clone()),
+                bytes::Bytes::from(image.clone()),
                 &mut selected,
                 &crate::core::config::OcrConfig::default(),
                 None,
@@ -7659,7 +7774,7 @@ mod tests {
             assert!(matches!(
                 recover_selected_rtl_identifiers_fail_open(
                     &backend,
-                    std::sync::Arc::new(image.clone()),
+                    bytes::Bytes::from(image.clone()),
                     &mut selected,
                     &crate::core::config::OcrConfig::default(),
                     Some(&cancelled),
@@ -7709,7 +7824,7 @@ mod tests {
             assert!(matches!(
                 recover_selected_rtl_identifiers_fail_open(
                     &backend,
-                    std::sync::Arc::new(image),
+                    bytes::Bytes::from(image),
                     &mut selected,
                     &crate::core::config::OcrConfig::default(),
                     Some(&cancellation),
@@ -7786,7 +7901,7 @@ mod tests {
 
             let outcome = recover_selected_rtl_identifiers_fail_open(
                 &backend,
-                std::sync::Arc::new(encoded.into_inner()),
+                bytes::Bytes::from(encoded.into_inner()),
                 &mut selected,
                 &crate::core::config::OcrConfig::default(),
                 Some(&cancellation),
@@ -10980,7 +11095,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", feature = "pdf"))]
+    #[cfg(all(feature = "ocr", feature = "pdf", paddle_ocr))]
     #[test]
     fn decimal_comma_repair_reaches_every_standalone_image_ocr_surface() {
         use crate::types::OcrBoundingGeometry;

@@ -1164,7 +1164,8 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
     let captured = backend.captured_bytes.lock().unwrap();
     assert_eq!(captured.len(), 1, "backend should have been called exactly once");
     assert_eq!(
-        captured[0], *expected_bytes,
+        captured[0],
+        *expected_bytes.png().unwrap(),
         "a SelfCorrecting backend's raster must stay byte-for-byte identical to the raw \
              MediaBox raster this route has always sent it; this pins that a future orientation \
              fix cannot silently start rotating it"
