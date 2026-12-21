@@ -57,6 +57,7 @@ fn text_put_in_reading_order_keeps_each_style_run_over_the_letters_it_colours() 
         "BT /F1 12 Tf 1 0 0 1 72 700 Tm [(ab)] TJ 1 0 0 rg [(cd)] TJ ET",
         "BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg [(cd)] TJ ET",
         "BT /F1 12 Tf 1 0 0 1 72 700 Tm [(ab)] TJ 1 0 0 rg (cd) Tj ET",
+        "BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg (cd) Tj ET",
     ] {
         let mut extractor = TextExtractor::new();
         extractor.add_font("F1".to_string(), super::pen_continuation::letters_font('\u{05D0}'));
@@ -64,6 +65,12 @@ fn text_put_in_reading_order_keeps_each_style_run_over_the_letters_it_colours() 
         let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
         for span in &spans {
             reordered += usize::from(span.text != logical);
+            // One buffer holds both `Tj` shows, so the colour change is noted in it, and the
+            // text is reversed whole: the noted runs no longer fit and the span reports none.
+            if stream.contains("(ab) Tj 1 0 0 rg (cd) Tj") {
+                assert_ne!(span.text, logical, "the premise: this stream is put in reading order");
+                assert!(span.style.is_none(), "reordered text reports no style run: {spans:?}");
+            }
             let Some(style) = &span.style else { continue };
             for (range, run) in style.runs() {
                 let letters: Vec<char> = span.text.chars().skip(range.start).take(range.len()).collect();
@@ -76,6 +83,37 @@ fn text_put_in_reading_order_keeps_each_style_run_over_the_letters_it_colours() 
         }
     }
     assert!(reordered > 0, "the premise: some stream was put in reading order");
+}
+
+/// A run that ends in a two-letter glyph stays open for the next `TJ`, so the span can hold colour changes
+/// noted by `Tj` and be put in reading order when it ends. It reports no style run, or runs over the
+/// letters drawn in their colour.
+#[test]
+fn a_span_carried_into_a_tj_array_keeps_each_style_run_over_the_letters_it_colours_or_reports_none() {
+    let stream = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg (c) Tj 0 g (z) Tj [(d)] TJ ET";
+    let mut extractor = TextExtractor::new();
+    extractor.add_font(
+        "F1".to_string(),
+        super::pen_continuation::letters_font_with_a_two_letter_glyph('\u{05D0}'),
+    );
+    extractor.read_styles = true;
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    let logical = "\u{05D0}\u{05D1}\u{05D2}\u{05D0}\u{05D1}\u{05D3}";
+    assert!(
+        spans.iter().any(|span| span.text != logical),
+        "the premise: the span is put in reading order: {spans:?}"
+    );
+    for span in &spans {
+        let Some(style) = &span.style else { continue };
+        for (range, run) in style.runs() {
+            let letters: Vec<char> = span.text.chars().skip(range.start).take(range.len()).collect();
+            let red = run.color.is_some();
+            assert!(
+                letters.iter().all(|letter| (*letter == '\u{05D2}') == red),
+                "the run {range:?} lies over {letters:?}, not the letters drawn in its colour: {spans:?}"
+            );
+        }
+    }
 }
 
 #[test]
