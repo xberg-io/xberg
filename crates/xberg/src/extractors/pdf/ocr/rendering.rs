@@ -29,7 +29,10 @@ impl PageSource {
     /// Native builds read it only on the `ocr` routes; `wasm32` hands every page to its backend encoded.
     #[cfg_attr(
         not(any(feature = "ocr", target_arch = "wasm32", test)),
-        allow(dead_code, reason = "only the `ocr` routes and the wasm32 read need the encoded form")
+        allow(
+            dead_code,
+            reason = "only the `ocr` routes and the wasm32 read need the encoded form"
+        )
     )]
     pub(super) fn png(&self) -> crate::Result<std::sync::Arc<Vec<u8>>> {
         match self {
@@ -606,7 +609,7 @@ pub(super) struct XObjectFallbackTrigger {
     pub(super) draw_failed: bool,
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, feature = "ocr", feature = "pdf"))]
 pub(super) fn page_needs_xobject_fallback(
     ocr_text: &str,
     page_png: &[u8],

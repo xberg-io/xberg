@@ -13028,7 +13028,7 @@ Returns an error if the metadata is invalid or includes an inline byte payload.
 **Signature:**
 
 ```rust
-pub fn from_json_with_bytes(bytes: Vec<u8>, metadata_json: String) -> Result<ExtractInput, XbergError>
+pub fn from_json_with_bytes(bytes: impl Into<bytes::Bytes>, metadata_json: String) -> Result<ExtractInput, XbergError>
 ```
 
 **Example:**
@@ -13132,7 +13132,7 @@ Document extracted by the core extraction pipeline.
 | `mime_type` | `String` | — | MIME type of the source document (e.g. `"application/pdf"`). |
 | `metadata` | `Metadata` | — | Document-level metadata (author, title, dates, format-specific fields). |
 | `extraction_method` | `Option<ExtractionMethod>` | `Default::default()` | Extraction strategy used to produce the returned text. Populated when the extractor can reliably distinguish native text extraction, OCR-only extraction, or mixed native/OCR output. |
-| `tables` | `Vec<Table>` | `vec![]` | Tables extracted from the document, each with structured cell data. |
+| `tables` | `Vec<Arc<Table>>` | `vec![]` | Tables extracted from the document, each with structured cell data. |
 | `counts` | `DocumentCounts` | — | Cheap structural counts (pages, tables, images). Always populated by the extraction pipeline, even when the `pages` / `images` collections are `None`. See `DocumentCounts`. |
 | `detected_languages` | `Option<Vec<String>>` | `vec![]` | ISO 639-1 language codes detected in the document content. |
 | `detected_language_confidences` | `Option<Vec<LanguageConfidence>>` | `vec![]` | Structured per-language detection results: confidence, document share, script, and reliability, alongside the ISO-code-only `detected_languages` (#261). One entry per language in `detected_languages`, in the same order. `None` under the same conditions as `detected_languages`: detection disabled, empty input text, or no language met the configured `min_confidence`. |

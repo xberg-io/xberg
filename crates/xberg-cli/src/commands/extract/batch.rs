@@ -197,11 +197,16 @@ struct Staged {
 
 impl Staged {
     /// Whether `staging` is still the file this run created, not one another run put in its place.
+    /// Fails closed: without a recorded identity, or when the file's identity cannot be read, the
+    /// file is not treated as ours, so it is neither moved into place nor deleted.
     fn is_ours(&self) -> bool {
+        self.is_ours_by(file_identity)
+    }
+
+    fn is_ours_by(&self, identify: impl Fn(&std::fs::Metadata) -> Option<(u64, u64)>) -> bool {
         match (self.identity, std::fs::symlink_metadata(&self.staging)) {
-            (Some(created), Ok(now)) => file_identity(&now) == Some(created),
-            (None, Ok(_)) => true,
-            (_, Err(_)) => false,
+            (Some(created), Ok(now)) => identify(&now) == Some(created),
+            _ => false,
         }
     }
 
@@ -218,9 +223,12 @@ fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
     Some((metadata.dev(), metadata.ino()))
 }
 
+/// Without inode numbers the file's creation time identifies it. Where the platform cannot report
+/// one the identity is unavailable and ownership checks fail closed (the staging file is left alone).
 #[cfg(not(unix))]
-fn file_identity(_: &std::fs::Metadata) -> Option<(u64, u64)> {
-    None
+fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    let created = metadata.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((u64::try_from(created.as_nanos()).ok()?, 0))
 }
 
 /// Create a new, short, uniquely named file in `dir`, failing if the name is taken. The name does
@@ -271,10 +279,33 @@ impl ContentFiles {
         }
         for image in images.iter().filter(|image| !image.data.is_empty()) {
             let destination = output_dir.join(format!("image_{}.{}", image.image_index, image.format));
+            // A rename would replace a symlink itself rather than write through it, as a direct
+            // write does, so a symlinked destination is refused instead of silently swapped out.
+            if std::fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                anyhow::bail!(
+                    "Refusing to replace image file '{}': it is a symbolic link",
+                    destination.display()
+                );
+            }
             let (staged, mut file) = create_staging(output_dir, &destination)?;
             // Registered only now that the exclusive create succeeded, so cleanup never removes a
             // file this run did not create; a failed write below still removes what it made.
             self.staged_images.push(staged);
+            // The staged file is created with the umask's mode; renaming it over an existing image
+            // would loosen that image's permissions, so it takes the destination's instead.
+            match std::fs::metadata(&destination) {
+                Ok(existing) => file.set_permissions(existing.permissions()).with_context(|| {
+                    format!(
+                        "Failed to preserve permissions of image file '{}'",
+                        destination.display()
+                    )
+                })?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Failed to inspect image file '{}'", destination.display()));
+                }
+            }
             file.write_all(&image.data)
                 .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
         }
@@ -410,7 +441,10 @@ impl ContentFiles {
 /// replacing a file another writer created in the meantime.
 fn move_without_overwrite(staging: &Path, destination: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(staging, destination) {
-        Ok(()) => std::fs::remove_file(staging),
+        Ok(()) => std::fs::remove_file(staging).inspect_err(|_| {
+            // The destination is a link to the file the caller is about to roll back; leave neither.
+            let _ = std::fs::remove_file(destination);
+        }),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
         Err(_) => rename_no_replace(staging, destination),
     }
@@ -437,10 +471,19 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         )
     };
     if status == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+        return Ok(());
     }
+    let error = std::io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EPERM)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "the filesystem supports neither hard links nor a non-replacing rename ({error}); \
+                 write the output to a filesystem that supports hard links"
+            ),
+        ));
+    }
+    Err(error)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -650,6 +693,28 @@ mod binary_output_tests {
     }
 
     #[test]
+    fn ownership_fails_closed_when_identity_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        assert!(staged.is_ours_by(file_identity) == staged.identity.is_some());
+        // The identity of the live file cannot be read: not ours, though the file exists.
+        assert!(!staged.is_ours_by(|_| None));
+        // No identity was recorded at creation: not ours either.
+        let unrecorded = Staged {
+            staging: staged.staging.clone(),
+            destination,
+            identity: None,
+        };
+        assert!(unrecorded.staging.exists());
+        assert!(!unrecorded.is_ours());
+        unrecorded.remove();
+        assert!(unrecorded.staging.exists(), "an unverifiable file is never deleted");
+    }
+
+    // Replacing the file needs a verifiable identity of the replacement; inode numbers are Unix-only.
+    #[cfg(unix)]
+    #[test]
     fn a_foreign_file_at_a_staging_name_is_never_removed() {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("a.md");
@@ -701,6 +766,52 @@ mod binary_output_tests {
         files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
         files.commit().unwrap();
         assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_image_destination_is_refused_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.bin");
+        std::fs::write(&target, "keep").unwrap();
+        let link = dir.path().join("image_0.png");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        let error = files
+            .write_images(std::slice::from_ref(&image), dir.path())
+            .unwrap_err();
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        drop(files);
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_image_keeps_its_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

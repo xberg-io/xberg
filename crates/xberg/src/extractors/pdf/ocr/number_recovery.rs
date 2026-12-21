@@ -324,9 +324,9 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
         super::rendering::PageSource::Raster(page) => page.rgb().len(),
         super::rendering::PageSource::Png(_) => 0,
     };
-    // A page whose retained RGB alone exceeds the allowance cannot be proven within it, so it is
-    // declined before the encode that would only be thrown away.
-    if held_rgb > allowance {
+    // A page whose retained pixels and PNG cannot both fit the allowance cannot be proven within it,
+    // so it is declined before the encode that would only be thrown away.
+    if !png_fits(&raster, allowance) {
         run.budget.retain_failed_work();
         return Ok(None);
     }
@@ -369,6 +369,24 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
         Err(error) => {
             run.budget.retain_failed_work();
             Err(error)
+        }
+    }
+}
+
+/// Whether the page's retained bytes fit `allowance` once its PNG exists, decided without encoding it:
+/// a stored or already encoded PNG is measured exactly, and an unencoded raster is charged its pixels
+/// plus a conservative bound on the PNG (the raw size, filter bytes and block overhead).
+fn png_fits(source: &super::rendering::PageSource, allowance: usize) -> bool {
+    match source {
+        super::rendering::PageSource::Png(_) => true,
+        super::rendering::PageSource::Raster(page) => {
+            let held = page.rgb().len();
+            let png = if page.is_encoded() {
+                page.encoded_len()
+            } else {
+                held.saturating_add(held / 64).saturating_add(1024)
+            };
+            held.saturating_add(png) <= allowance
         }
     }
 }

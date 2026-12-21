@@ -272,6 +272,25 @@ fn should_charge_the_held_rgb_of_a_raster_page_to_the_recovery_budget() {
     assert!(!matches!(refused, crate::XbergError::Ocr { .. }), "{refused:?}");
 }
 
+/// A raster whose pixels fit the allowance but leave no room for its PNG is refused before the PNG is
+/// encoded, so the refused page is never encoded or cached.
+#[test]
+fn should_refuse_an_unencoded_raster_without_encoding_it_when_the_png_cannot_fit() {
+    let page = Arc::new(crate::plugins::OcrRaster::from_rgb8(vec![7; 64 * 64 * 3], 64, 64).unwrap());
+    let source = PageSourceTest::Raster(Arc::clone(&page));
+    let pixels = page.rgb().len();
+    assert!(
+        !crate::extractors::pdf::ocr::number_recovery::png_fits(&source, pixels),
+        "pixels alone fill the allowance"
+    );
+    assert!(!page.is_encoded(), "the refusal must not encode the page");
+    assert!(
+        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, pixels * 3),
+        "an ample allowance admits it"
+    );
+    assert!(!page.is_encoded(), "the check itself never encodes");
+}
+
 #[test]
 fn should_allow_async_heartbeat_while_native_source_preparation_waits() {
     let (_root, config) = invalid_auxiliary_models();

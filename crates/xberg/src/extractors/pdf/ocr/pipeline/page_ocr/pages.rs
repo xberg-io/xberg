@@ -1132,17 +1132,30 @@ impl PageOcrContext<'_> {
                         security_limits,
                     )?
                 } else {
-                    let png_data = encoded_batch[offset].1.png()?;
                     let default_security_limits = crate::extractors::security::SecurityLimits::default();
                     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                    crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(
-                        &png_data,
-                        security_limits,
-                    )
-                    .map_err(|e| crate::XbergError::Parsing {
-                        message: format!("Failed to decode PNG for TATR: {}", e),
-                        source: None,
-                    })?
+                    match &encoded_batch[offset].1 {
+                        // The pixels are already held: reading them neither encodes nor caches a PNG.
+                        super::rendering::PageSource::Raster(page) => {
+                            image::RgbImage::from_raw(page.width(), page.height(), page.rgb().to_vec()).ok_or_else(
+                                || crate::XbergError::Parsing {
+                                    message: "Page raster dimensions do not match its pixels for TATR".to_string(),
+                                    source: None,
+                                },
+                            )?
+                        }
+                        source @ super::rendering::PageSource::Png(_) => {
+                            let png_data = source.png()?;
+                            crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(
+                                &png_data,
+                                security_limits,
+                            )
+                            .map_err(|e| crate::XbergError::Parsing {
+                                message: format!("Failed to decode PNG for TATR: {}", e),
+                                source: None,
+                            })?
+                        }
+                    }
                 };
                 let mut model = tatr_model.take().expect("checked tatr_model.is_some() above");
                 // #1812: TATR inference is synchronous ONNX Runtime CPU work with no await

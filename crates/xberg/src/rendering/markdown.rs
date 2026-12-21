@@ -914,6 +914,84 @@ mod tests {
     }
 
     #[test]
+    fn should_spend_the_watermark_budget_on_a_table_an_image_ocr_stamp_follows() {
+        use crate::types::{ExtractedDocument, ExtractedImage};
+
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_table(
+            crate::types::Table {
+                cells: vec![vec!["xx".to_string()]; 4096],
+                has_header: false,
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        let mut doc = builder.build();
+        doc.ocr_text_only = true;
+        doc.images.push(ExtractedImage {
+            ocr_result: Some(Box::new(ExtractedDocument {
+                content: "Body text. arXiv:2401.12345v2 [cs.CL] 9 Jan 2024".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        doc.push_element(crate::types::internal::InternalElement::text(
+            crate::types::internal::ElementKind::Image { image_index: 0 },
+            "",
+            0,
+        ));
+        let whole = render_with_streaming(&doc, false);
+        let chunked = render_with_streaming(&doc, true);
+        assert!(
+            whole.contains("arXiv:2401.12345v2"),
+            "the table spends the budget first"
+        );
+        assert!(whole == chunked, "{chunked:?}");
+    }
+
+    /// A streamed table is one Raw run in a paragraph; page markers must still be placed, so a
+    /// document with a large table keeps its single-pass page segmentation.
+    #[test]
+    fn should_segment_pages_around_a_streamed_table_as_around_table_nodes() {
+        let cells: Vec<Vec<String>> = (0..2500)
+            .map(|row| (0..7).map(|col| format!("r{row}c{col}")).collect())
+            .collect();
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_paragraph("Before the table.", vec![], Some(1), None);
+        builder.push_table(
+            crate::types::Table {
+                cells,
+                has_header: true,
+                ..Default::default()
+            },
+            Some(1),
+            None,
+        );
+        builder.push_paragraph("After the table.", vec![], Some(1), None);
+        builder.push_paragraph("Second page.", vec![], Some(2), None);
+        let doc = builder.build();
+        let pages: Vec<Option<u32>> = doc.elements.iter().map(|element| element.page).collect();
+        assert!(!has_table_nodes(&doc, true), "the table must be streamed");
+
+        let (streamed, streamed_pages) = render_markdown_paged(&doc, &pages);
+        let streamed_pages = streamed_pages.expect("a streamed table must not disable page segmentation");
+
+        let arena = Arena::new();
+        let root = build_comrak_ast(&doc, &arena);
+        prepare_ast(root, &arena, &doc, &mut None, None);
+        let runs = crate::rendering::comrak_bridge::insert_page_markers(&arena, root, &doc, &pages)
+            .expect("table nodes accept page markers");
+        let marked = finish_markdown(write_ast(root, &write_options()), &doc);
+        let (whole, whole_pages) = crate::rendering::paged::strip_markers(&marked, &runs);
+        let whole_pages = whole_pages.expect("table nodes segment");
+
+        assert!(streamed == whole, "streamed output must equal the node output");
+        assert_eq!(streamed_pages.ranges, whole_pages.ranges);
+        assert_eq!(streamed_pages.ranges.len(), 2);
+    }
+
+    #[test]
     fn should_keep_small_and_annotated_tables_on_the_node_path() {
         let cells = hostile_cells(7, 20, 4, false);
         assert!(

@@ -1399,16 +1399,23 @@ fn streamed_table_markdown(
     Some(written)
 }
 
-/// Whether any text of the document, a table cell included, could hold an arXiv stamp.
+/// Whether any text the AST builder emits, a table cell included, could hold an arXiv stamp: element
+/// text and attribute values (titles, entries, labels), table cells, anchors, and each
+/// image's description and OCR text.
 fn document_mentions_arxiv(doc: &InternalDocument) -> bool {
-    doc.elements
-        .iter()
-        .any(|element| contains_ignore_ascii_case(&element.text, "arxiv"))
-        || doc
-            .tables
-            .iter()
-            .flat_map(|table| table.cells.iter().flatten())
-            .any(|cell| contains_ignore_ascii_case(cell, "arxiv"))
+    let mentions = |text: &str| contains_ignore_ascii_case(text, "arxiv");
+    doc.elements.iter().any(|element| {
+        mentions(&element.text)
+            || element
+                .attributes
+                .as_ref()
+                .is_some_and(|attributes| attributes.values().any(|value| mentions(value)))
+    }) || doc.tables.iter().any(|table| {
+        table.cells.iter().flatten().any(|cell| mentions(cell)) || table.table_id.as_deref().is_some_and(mentions)
+    }) || doc.images.iter().any(|image| {
+        image.description.as_deref().is_some_and(mentions)
+            || image.ocr_result.as_ref().is_some_and(|ocr| mentions(&ocr.content))
+    })
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -2607,6 +2614,14 @@ fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) 
                         || text.starts_with('|')
                         || super::paged::holds_marker_delimiters(text);
                     !ends_bad && !super::paged::holds_marker_delimiters(&doc.elements[index].text)
+                }
+                // A streamed table is one Paragraph holding its written rows as a single Raw node; the
+                // token follows the last row, which is where a table's final row ends.
+                NodeValue::Raw(rows) => {
+                    node.first_child().is_some_and(|first| std::ptr::eq(first, last))
+                        && !rows.is_empty()
+                        && !rows.chars().last().is_some_and(char::is_whitespace)
+                        && !super::paged::holds_marker_delimiters(rows)
                 }
                 _ => false,
             }

@@ -465,6 +465,24 @@ class BuildInputTest(unittest.TestCase):
         assert {font.family for font in self.inputs.fonts} == {"DejaVu Sans", "Droid Sans Fallback", "Noto Emoji"}
 
 
+class TreeLineTest(unittest.TestCase):
+    def parse(self, line: str) -> dict[str, str | None]:
+        match = generate_notices.TREE_LINE.match(line)
+        assert match, line
+        return match.groupdict()
+
+    def test_registry_and_path_lines_parse(self) -> None:
+        assert self.parse("serde v1.0.0")["path"] is None
+        assert self.parse("xberg-model2vec v2.0.0 (/work/xberg/vendored/m2v)")["path"] == "/work/xberg/vendored/m2v"
+
+    def test_a_path_containing_parentheses_parses(self) -> None:
+        parsed = self.parse("xberg-model2vec v2.0.0 (/work/repo (copy)/vendored/m2v)")
+        assert parsed["path"] == "/work/repo (copy)/vendored/m2v"
+        assert parsed["version"] == "2.0.0"
+        repeated = self.parse("xberg-model2vec v2.0.0 (/work/a)b/vendored/m2v) (*)")
+        assert repeated["path"] == "/work/a)b/vendored/m2v"
+
+
 class PackageNoticeGuardTest(unittest.TestCase):
     def test_a_hand_maintained_bundle_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
