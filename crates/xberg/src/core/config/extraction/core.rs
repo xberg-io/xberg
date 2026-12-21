@@ -1025,8 +1025,9 @@ impl ExtractionConfig {
     }
 
     /// Whether the pipeline reads the tables an extractor attaches to its pages: the result
-    /// carries the pages, a redaction pass counts its findings on them before they are dropped, or
-    /// a registered post-processor runs on the document while it still holds them.
+    /// carries the pages or a redaction pass counts its findings on them before they are dropped.
+    /// Post-processors see `pages[].tables` only when pages are requested: the built-in processors
+    /// are always registered, so gating on the registry would keep every table copy for every run.
     /// An extractor that is not asked for them keeps one copy of each table, in the document.
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
@@ -1035,7 +1036,6 @@ impl ExtractionConfig {
             .as_ref()
             .is_some_and(|pages| pages.extract_pages)
             || self.redaction_runs()
-            || !crate::plugins::registry::get_post_processor_registry().read().list().is_empty()
     }
 
     #[cfg(all(
