@@ -1172,7 +1172,9 @@ where
         let future = task(item);
         #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
         let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-        tasks.spawn(cacheability::inherit_batch_item(future));
+        tasks.spawn(cacheability::inherit_batch_item(crate::core::extractor::inherit_slot(
+            future,
+        )));
     }
 
     let mut completed = Vec::with_capacity(tasks.len() + pending.len());
@@ -1186,7 +1188,9 @@ where
             let future = task(next);
             #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
             let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-            tasks.spawn(cacheability::inherit_batch_item(future));
+            tasks.spawn(cacheability::inherit_batch_item(crate::core::extractor::inherit_slot(
+                future,
+            )));
         }
     }
     Ok(completed)
