@@ -53,11 +53,14 @@ pub(crate) fn recover(data: &[u8]) -> Option<DiagramGraph> {
         resources_dir: None,
         ..usvg::Options::default()
     };
+    // `font` exists only when another crate turns on usvg's `text` feature.
+    #[allow(clippy::needless_update)]
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _, _| None),
             resolve_string: Box::new(|_, _, _| None),
         },
+        ..Default::default()
     };
     let tree = usvg::Tree::from_data(data, &options, &resolvers).ok()?;
     let canvas = (tree.size().width(), tree.size().height());

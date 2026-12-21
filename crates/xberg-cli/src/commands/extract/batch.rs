@@ -736,8 +736,10 @@ mod binary_output_tests {
         let dir = tempfile::tempdir().unwrap();
         let name = format!("{}.txt", "a".repeat(240));
         let uris = vec![name.clone()];
-        let mut config = ExtractionConfig::default();
-        config.output_format = xberg::OutputFormat::Plain;
+        let config = ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..Default::default()
+        };
         let results = vec![indexed(document("x"), 0)];
         let mut files = ContentFiles::new(true);
         files.write(&uris, &results, &config, dir.path()).unwrap();
