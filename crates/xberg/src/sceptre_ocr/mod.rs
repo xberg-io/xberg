@@ -61,22 +61,37 @@ const EXECUTION_CAPACITY: usize = 1;
 type ReaderCell = Arc<ReaderSlot>;
 
 struct ReaderSlot {
+    owner_pid: u32,
     reader: OnceCell<Reader>,
     _overflow_permit: Option<OwnedSemaphorePermit>,
 }
 
 impl ReaderSlot {
     fn cached() -> Self {
-        Self {
-            reader: OnceCell::new(),
-            _overflow_permit: None,
-        }
+        Self::new(crate::fork_safety::current_pid(), None)
     }
 
     fn overflow(permit: OwnedSemaphorePermit) -> Self {
+        Self::new(crate::fork_safety::current_pid(), Some(permit))
+    }
+
+    fn new(owner_pid: u32, permit: Option<OwnedSemaphorePermit>) -> Self {
         Self {
+            owner_pid,
             reader: OnceCell::new(),
-            _overflow_permit: Some(permit),
+            _overflow_permit: permit,
+        }
+    }
+}
+
+impl Drop for ReaderSlot {
+    fn drop(&mut self) {
+        if self.owner_pid != crate::fork_safety::current_pid()
+            && let Some(reader) = self.reader.take()
+        {
+            // A Sceptre reader owns ONNX Runtime sessions; destroying an inherited one in a forked
+            // child can wait on the parent's dead threads (GH#3849).
+            std::mem::forget(reader);
         }
     }
 }

@@ -205,11 +205,17 @@ static LIVE_MODEL_CONTEXTS: Mutex<Vec<std::sync::Weak<PaddleModelContext>>> = Mu
 /// engine keeps it alive until it drops it.
 #[cfg(feature = "paddle-ocr-ort")]
 pub(crate) fn clear_paddle_engine_caches() -> usize {
+    let pid = crate::fork_safety::current_pid();
     let mut live = LIVE_MODEL_CONTEXTS.lock().unwrap_or_else(|e| e.into_inner());
     live.retain(|weak| weak.strong_count() > 0);
     live.iter()
         .filter_map(std::sync::Weak::upgrade)
         .map(|context| {
+            // An inherited context still owns the parent's ORT sessions; dropping them in a forked
+            // child can hang. The child abandons it on its next request, so leave it intact here.
+            if context.owner_pid != pid {
+                return 0;
+            }
             let mut pool = context.engine_pool.lock().unwrap_or_else(|e| e.into_inner());
             let removed = pool.len();
             pool.clear();
@@ -219,11 +225,38 @@ pub(crate) fn clear_paddle_engine_caches() -> usize {
 }
 
 struct PaddleModelContext {
+    owner_pid: u32,
     cache_dir: PathBuf,
     model_manager: ModelManager,
     shared_paths: InitPool<SharedEngineModels>,
     engine_pool: InitPool<Arc<PaddleOcrEngine>>,
     doc_ori_detectors: BoundedInitPool<crate::doc_orientation::DocOrientationDetector>,
+}
+
+impl Drop for PaddleModelContext {
+    fn drop(&mut self) {
+        if self.owner_pid == crate::fork_safety::current_pid() {
+            return;
+        }
+        // Dropping inherited ONNX Runtime sessions in a forked child can wait forever on the
+        // parent's dead threads (GH#3849). Leak the pooled cells and their sessions instead.
+        let engines = {
+            let mut pool = self.engine_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *pool)
+        };
+        for (_, cell) in engines {
+            std::mem::forget(cell);
+        }
+        let mut detectors = self
+            .doc_ori_detectors
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (_, cell) in std::mem::take(&mut detectors.entries) {
+            std::mem::forget(cell);
+        }
+        detectors.recency.clear();
+    }
 }
 
 struct PaddleOcrExecution {
@@ -236,7 +269,12 @@ struct PaddleOcrExecution {
 
 impl PaddleModelContext {
     fn new(cache_dir: PathBuf) -> Self {
+        Self::new_for_pid(crate::fork_safety::current_pid(), cache_dir)
+    }
+
+    fn new_for_pid(owner_pid: u32, cache_dir: PathBuf) -> Self {
         Self {
+            owner_pid,
             model_manager: ModelManager::new(cache_dir.clone()),
             cache_dir,
             shared_paths: Mutex::new(AHashMap::new()),
@@ -247,19 +285,39 @@ impl PaddleModelContext {
 }
 
 struct PaddleModelContextCache {
+    owner_pid: u32,
     entries: AHashMap<PathBuf, Arc<PaddleModelContext>>,
     recency: VecDeque<PathBuf>,
 }
 
 impl PaddleModelContextCache {
     fn new() -> Self {
+        Self::new_for_pid(crate::fork_safety::current_pid())
+    }
+
+    fn new_for_pid(owner_pid: u32) -> Self {
         Self {
+            owner_pid,
             entries: AHashMap::with_capacity(MODEL_CONTEXT_CAPACITY),
             recency: VecDeque::with_capacity(MODEL_CONTEXT_CAPACITY),
         }
     }
 
     fn context(&mut self, cache_dir: &Path) -> Option<Arc<PaddleModelContext>> {
+        self.context_for_pid(crate::fork_safety::current_pid(), cache_dir)
+    }
+
+    fn context_for_pid(&mut self, pid: u32, cache_dir: &Path) -> Option<Arc<PaddleModelContext>> {
+        if self.owner_pid != pid {
+            // Contexts inherited from the parent hold its ORT sessions. Leak their Arcs rather than
+            // dropping them in the child, and start the child with an empty context cache.
+            let inherited = std::mem::take(&mut self.entries);
+            for (_, context) in inherited {
+                crate::fork_safety::drop_or_leak_for_pid(pid, context.owner_pid, context);
+            }
+            self.recency.clear();
+            self.owner_pid = pid;
+        }
         if let Some(context) = self.entries.get(cache_dir).cloned() {
             self.recency.retain(|path| path != cache_dir);
             self.recency.push_back(cache_dir.to_path_buf());
@@ -278,7 +336,7 @@ impl PaddleModelContextCache {
         }
 
         let cache_dir = cache_dir.to_path_buf();
-        let context = Arc::new(PaddleModelContext::new(cache_dir.clone()));
+        let context = Arc::new(PaddleModelContext::new_for_pid(pid, cache_dir.clone()));
         #[cfg(feature = "paddle-ocr-ort")]
         {
             // Drop the references of evicted contexts before appending, so the registry is
@@ -3372,6 +3430,29 @@ mod tests {
         );
         assert!(Arc::ptr_eq(&first, &first_again));
         assert!(!Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn model_context_cache_abandons_and_leaks_inherited_contexts_in_a_forked_child() {
+        let mut cache = PaddleModelContextCache::new_for_pid(100);
+        let parent = cache
+            .context_for_pid(100, std::path::Path::new("/parent/cache"))
+            .expect("parent context");
+        assert_eq!(parent.owner_pid, 100);
+        let parent_weak = Arc::downgrade(&parent);
+        drop(parent);
+
+        let child = cache
+            .context_for_pid(200, std::path::Path::new("/parent/cache"))
+            .expect("child context");
+        assert_eq!(child.owner_pid, 200);
+        assert_eq!(cache.owner_pid, 200);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(
+            parent_weak.upgrade().map(|context| context.owner_pid),
+            Some(100),
+            "the inherited context's Arc is leaked, not dropped"
+        );
     }
 
     #[test]

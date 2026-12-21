@@ -32,8 +32,13 @@ const RECOGNIZER_SLOTS: usize = 1;
 /// of the pool for the decode keeps the process-wide mutex off the inference
 /// call. Callers wait while every slot is borrowed instead of building a second
 /// recognizer, so the slot count — not the arrival rate — bounds memory.
+struct IdleResource<T> {
+    owner_pid: u32,
+    value: T,
+}
+
 struct ResourcePool<T> {
-    idle: Vec<T>,
+    idle: Vec<IdleResource<T>>,
     borrowed: usize,
     capacity: usize,
 }
@@ -47,10 +52,23 @@ impl<T> ResourcePool<T> {
         }
     }
 
-    fn release(&mut self, resource: T) {
+    fn release(&mut self, owner_pid: u32, resource: T) {
         self.borrowed = self.borrowed.saturating_sub(1);
         if self.idle.len() < self.capacity {
-            self.idle.push(resource);
+            self.idle.push(IdleResource {
+                owner_pid,
+                value: resource,
+            });
+        }
+    }
+
+    fn clear_idle(&mut self) {
+        self.clear_idle_for_pid(crate::fork_safety::current_pid());
+    }
+
+    fn clear_idle_for_pid(&mut self, pid: u32) {
+        for idle in self.idle.drain(..) {
+            crate::fork_safety::drop_or_leak_for_pid(pid, idle.owner_pid, idle.value);
         }
     }
 }
@@ -62,27 +80,27 @@ fn acquire_resource<T, U, B>(
     ready: &std::sync::Condvar,
     usable: U,
     build: B,
-) -> Result<T, String>
+) -> Result<(u32, T), String>
 where
     U: Fn(&T) -> bool,
     B: FnOnce() -> Result<T, String>,
 {
     let mut pooled = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     loop {
-        if let Some(index) = pooled.idle.iter().position(&usable) {
+        if let Some(index) = pooled.idle.iter().position(|idle| usable(&idle.value)) {
             let resource = pooled.idle.swap_remove(index);
             pooled.borrowed += 1;
-            return Ok(resource);
+            return Ok((resource.owner_pid, resource.value));
         }
         if pooled.borrowed == 0 {
             // Idle resources nothing accepts, and no decode can hand a usable one
             // back: replace them instead of waiting for a slot that will not free.
-            pooled.idle.clear();
+            pooled.clear_idle();
         }
         if pooled.borrowed < pooled.capacity && pooled.idle.is_empty() {
             let resource = build()?;
             pooled.borrowed += 1;
-            return Ok(resource);
+            return Ok((crate::fork_safety::current_pid(), resource));
         }
         pooled = ready.wait(pooled).unwrap_or_else(std::sync::PoisonError::into_inner);
     }
@@ -96,6 +114,7 @@ where
 pub(super) struct RecognizerLease {
     recognizer: Option<FormulaRecognizer>,
     acceleration: Option<AccelerationConfig>,
+    owner_pid: u32,
 }
 
 impl RecognizerLease {
@@ -112,10 +131,13 @@ impl Drop for RecognizerLease {
             return;
         };
         let mut pool = RECOGNIZERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        pool.release(PooledRecognizer {
-            recognizer,
-            acceleration: self.acceleration.take(),
-        });
+        pool.release(
+            self.owner_pid,
+            PooledRecognizer {
+                recognizer,
+                acceleration: self.acceleration.take(),
+            },
+        );
         RECOGNIZER_READY.notify_one();
     }
 }
@@ -139,7 +161,7 @@ thread_local! {
 /// A rebuild keeps the old pool-wide behaviour of running under the lock, so
 /// concurrent callers still pay one download and one session build.
 pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<RecognizerLease, String> {
-    let pooled = acquire_resource(
+    let (owner_pid, pooled) = acquire_resource(
         &RECOGNIZERS,
         &RECOGNIZER_READY,
         |pooled| pooled.acceleration.as_ref() == accel,
@@ -167,6 +189,7 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
     Ok(RecognizerLease {
         recognizer: Some(pooled.recognizer),
         acceleration: pooled.acceleration,
+        owner_pid,
     })
 }
 
@@ -209,7 +232,7 @@ mod tests {
             }
 
             fn clear_idle() {
-                RECOGNIZERS.lock().unwrap_or_else(PoisonError::into_inner).idle.clear();
+                RECOGNIZERS.lock().unwrap_or_else(PoisonError::into_inner).clear_idle();
             }
         }
 
@@ -275,12 +298,15 @@ mod tests {
         B: FnOnce() -> Result<T, String>,
     {
         let (state, ready) = pool.as_ref();
-        acquire_resource(state, ready, usable, build)
+        acquire_resource(state, ready, usable, build).map(|(_, resource)| resource)
     }
 
     fn release<T>(pool: &Arc<(Mutex<ResourcePool<T>>, Condvar)>, resource: T) {
         let (state, ready) = pool.as_ref();
-        state.lock().unwrap_or_else(PoisonError::into_inner).release(resource);
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(crate::fork_safety::current_pid(), resource);
         ready.notify_one();
     }
 
@@ -356,7 +382,10 @@ mod tests {
 
         assert!(pool.0.try_lock().is_ok(), "a decode must not hold the pool lock");
         release(&pool, held);
-        assert_eq!(pool.0.lock().unwrap_or_else(PoisonError::into_inner).idle, vec![3]);
+        let state = pool.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(state.idle.len(), 1);
+        assert_eq!(state.idle[0].value, 3);
+        assert_eq!(state.idle[0].owner_pid, crate::fork_safety::current_pid());
     }
 
     #[test]
@@ -391,5 +420,27 @@ mod tests {
             1,
             "the replaced resource is not double-counted"
         );
+    }
+
+    #[test]
+    fn clearing_idle_in_a_forked_child_leaks_inherited_resources() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        struct DropProbe(Arc<AtomicUsize>);
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let base = crate::fork_safety::current_pid();
+        let parent_pid = base.wrapping_add(1);
+        let child_pid = base.wrapping_add(2);
+        let mut pool = ResourcePool::new(2);
+        pool.borrowed = 2;
+        pool.release(parent_pid, DropProbe(Arc::clone(&drops)));
+        pool.release(child_pid, DropProbe(Arc::clone(&drops)));
+
+        pool.clear_idle_for_pid(child_pid);
+        assert_eq!(drops.load(Ordering::SeqCst), 1, "only the same-process resource drops");
     }
 }

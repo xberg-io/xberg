@@ -74,11 +74,23 @@ enum ModelSource {
 /// constructed from bytes supplied by the caller (see [`Self::from_bytes`]).
 #[cfg_attr(alef, alef(skip))]
 pub struct DocOrientationDetector {
+    owner_pid: u32,
     session: once_cell::sync::OnceCell<Box<dyn InferenceSession>>,
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     initialization: parking_lot::Mutex<()>,
     source: ModelSource,
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+}
+
+impl Drop for DocOrientationDetector {
+    fn drop(&mut self) {
+        if self.owner_pid != crate::fork_safety::current_pid()
+            && let Some(session) = self.session.take()
+        {
+            // An inherited ONNX Runtime session must not be destroyed in a forked child (GH#3849).
+            std::mem::forget(session);
+        }
+    }
 }
 
 /// Process-global document-orientation classifier (ONNX PP-LCNet), shared by
@@ -103,6 +115,7 @@ impl DocOrientationDetector {
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> Self {
         Self {
+            owner_pid: crate::fork_safety::current_pid(),
             session: once_cell::sync::OnceCell::new(),
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             initialization: parking_lot::Mutex::new(()),
@@ -122,6 +135,7 @@ impl DocOrientationDetector {
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> Self {
         Self {
+            owner_pid: crate::fork_safety::current_pid(),
             session: once_cell::sync::OnceCell::new(),
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             initialization: parking_lot::Mutex::new(()),

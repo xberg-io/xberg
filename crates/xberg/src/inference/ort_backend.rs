@@ -97,7 +97,8 @@ impl OrtBackend {
 
         let input_names = session.inputs().iter().map(|i| i.name().to_string()).collect();
         Ok(Box::new(OrtSession {
-            session: Mutex::new(session),
+            owner_pid: crate::fork_safety::current_pid(),
+            session: Mutex::new(Some(session)),
             input_names,
             #[cfg(all(test, feature = "layout-detection"))]
             profiling_enabled: super::recording::profile_prefix().is_some(),
@@ -196,7 +197,8 @@ impl InferenceBackend for OrtBackend {
 
 /// An ONNX Runtime session behind the neutral [`InferenceSession`] trait.
 pub struct OrtSession {
-    session: Mutex<Session>,
+    owner_pid: u32,
+    session: Mutex<Option<Session>>,
     #[cfg(all(test, feature = "layout-detection"))]
     profiling_enabled: bool,
     input_names: Vec<String>,
@@ -211,6 +213,7 @@ impl InferenceSession for OrtSession {
 
         let outputs: Vec<(String, DynValue)> = {
             let mut session = self.session.lock();
+            let session = session.as_mut().expect("OrtSession holds its session until drop");
             let outputs = session
                 .run(ort_inputs)
                 .map_err(|e| InferenceError::Run(e.to_string()))?;
@@ -284,12 +287,22 @@ fn value_to_tensor(value: &Value) -> Result<InferenceTensor, InferenceError> {
     Ok(tensor)
 }
 
-#[cfg(all(test, feature = "layout-detection"))]
 impl Drop for OrtSession {
     fn drop(&mut self) {
+        if self.owner_pid != crate::fork_safety::current_pid() {
+            // Destroying an inherited ONNX Runtime session in a forked child can wait forever on
+            // the parent's dead threads (GH#3849). Leak the session instead.
+            if let Some(session) = self.session.get_mut().take() {
+                std::mem::forget(session);
+            }
+            return;
+        }
+        #[cfg(all(test, feature = "layout-detection"))]
         if self.profiling_enabled {
             self.session
                 .get_mut()
+                .as_mut()
+                .expect("OrtSession holds its session until drop")
                 .end_profiling()
                 .expect("finalized production parity profile");
         }
