@@ -409,3 +409,73 @@ fn a_bold_and_coloured_paragraph_keeps_its_bold_markup_in_markdown_and_djot() {
     );
     assert!(djot.contains("*strong*"), "Djot lost the bold run: {djot:?}");
 }
+
+/// A colour or font run that starts or ends inside a formula must not stop the formula from being set
+/// as math: the paragraph renders as it does with no style, and each style piece lies inside the
+/// math annotation or beside it.
+#[test]
+fn a_style_that_crosses_a_formula_leaves_the_formula_math() {
+    let text = "then x = 0 is true.";
+    let red = AnnotationKind::Color {
+        value: "#ff0000".to_string(),
+    };
+    let font = AnnotationKind::Custom {
+        name: FONT_ANNOTATION.to_string(),
+        value: Some("Times".to_string()),
+    };
+    let render = |annotations: Vec<TextAnnotation>| {
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.set_inline_math(true);
+        push_text_with_inline_math(&mut builder, text, annotations, None, None);
+        let document = builder.build();
+        (
+            crate::rendering::render_markdown(&document),
+            crate::rendering::render_djot(&document),
+            document,
+        )
+    };
+    let plain = render(Vec::new());
+    assert!(
+        plain.0.contains("$x = 0$"),
+        "the premise: the formula is math: {}",
+        plain.0
+    );
+
+    // The red run crosses the start of the formula (5..10), the font run crosses its end.
+    let styled = render(vec![
+        TextAnnotation {
+            start: 2,
+            end: 8,
+            kind: red,
+        },
+        TextAnnotation {
+            start: 7,
+            end: 15,
+            kind: font,
+        },
+    ]);
+    assert_eq!(styled.0, plain.0, "Markdown");
+    assert_eq!(styled.1, plain.1, "Djot");
+
+    let element = &styled.2.elements[0];
+    let math = element
+        .annotations
+        .iter()
+        .find(|annotation| annotation.kind.math_display().is_some())
+        .expect("the formula keeps its math annotation");
+    let styles: Vec<_> = element
+        .annotations
+        .iter()
+        .filter(|annotation| is_style_kind(&annotation.kind))
+        .collect();
+    assert!(styles.len() >= 4, "each run is cut at the formula: {styles:?}");
+    assert!(
+        styles.iter().all(|style| style.start < style.end),
+        "no piece is empty: {styles:?}"
+    );
+    for style in styles {
+        let inside = style.start >= math.start && style.end <= math.end;
+        let beside = style.end <= math.start || style.start >= math.end;
+        assert!(inside || beside, "{style:?} partly overlaps {math:?}");
+    }
+}

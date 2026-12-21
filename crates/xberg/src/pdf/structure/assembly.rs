@@ -2154,6 +2154,12 @@ fn push_text_with_inline_math(
     if spans.is_empty() {
         return builder.push_paragraph(text, annotations, page, bbox);
     }
+    // A colour or font run that starts or ends inside a formula would partly overlap the math
+    // annotation, and the renderers then set the formula as plain text.
+    cut_styles_at(
+        &mut annotations,
+        spans.iter().flat_map(|&(start, end)| [start as u32, end as u32]),
+    );
     let mut marked = String::with_capacity(text.len() + 2 * spans.len());
     let mut start_map = vec![0usize; text.len() + 1];
     let mut end_map = vec![0usize; text.len() + 1];
@@ -2906,27 +2912,49 @@ fn text_style_annotations(
     if walk.text != text {
         return Vec::new();
     }
-    let mut cuts: Vec<u32> = markup.iter().flat_map(|run| [run.start, run.end]).collect();
+    let mut styles = walk.styles;
+    cut_styles_at(&mut styles, markup.iter().flat_map(|run| [run.start, run.end]));
+    styles
+}
+
+/// Whether `kind` is a colour or font annotation read from the style of the text.
+fn is_style_kind(kind: &AnnotationKind) -> bool {
+    match kind {
+        AnnotationKind::Color { .. } => true,
+        AnnotationKind::Custom { name, .. } => name.as_str() == FONT_ANNOTATION,
+        _ => false,
+    }
+}
+
+/// Cut each colour and font annotation of `annotations` at every offset of `cuts` that lies strictly
+/// inside it. Other annotations stay as they are. A run that starts or ends inside a style is then
+/// nested in it or beside it, and a renderer that nests annotations by range keeps both.
+fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, cuts: impl IntoIterator<Item = u32>) {
+    let mut cuts: Vec<u32> = cuts.into_iter().collect();
     cuts.sort_unstable();
     cuts.dedup();
-    let mut pieces = Vec::with_capacity(walk.styles.len());
-    for style in walk.styles {
-        let mut start = style.start;
-        for &cut in cuts.iter().filter(|&&cut| cut > style.start && cut < style.end) {
-            pieces.push(TextAnnotation {
-                start,
-                end: cut,
-                kind: style.kind.clone(),
-            });
-            start = cut;
+    let mut cut = Vec::with_capacity(annotations.len());
+    for annotation in annotations.drain(..) {
+        if !is_style_kind(&annotation.kind) {
+            cut.push(annotation);
+            continue;
         }
-        pieces.push(TextAnnotation {
+        let mut start = annotation.start;
+        for &at in cuts.iter().filter(|&&at| at > annotation.start && at < annotation.end) {
+            cut.push(TextAnnotation {
+                start,
+                end: at,
+                kind: annotation.kind.clone(),
+            });
+            start = at;
+        }
+        cut.push(TextAnnotation {
             start,
-            end: style.end,
-            kind: style.kind,
+            end: annotation.end,
+            kind: annotation.kind,
         });
     }
-    pieces
+    *annotations = cut;
 }
 
 fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
