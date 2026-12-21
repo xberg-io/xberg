@@ -45,6 +45,19 @@ pub struct OcrRaster {
     png: std::sync::OnceLock<Arc<Vec<u8>>>,
 }
 
+/// Width and height from a PNG's signature and leading IHDR chunk, without decoding.
+fn png_header_dimensions(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    let header = png.get(..24)?;
+    if &header[..8] != SIGNATURE || &header[12..16] != b"IHDR" {
+        return None;
+    }
+    Some((
+        u32::from_be_bytes(header[16..20].try_into().ok()?),
+        u32::from_be_bytes(header[20..24].try_into().ok()?),
+    ))
+}
+
 impl OcrRaster {
     /// Wrap tightly packed RGB8 pixels (`width * height * 3` bytes).
     ///
@@ -70,7 +83,21 @@ impl OcrRaster {
     }
 
     /// Wrap an RGB8 raster whose PNG form already exists, so no backend ever encodes it again.
+    ///
+    /// The PNG is trusted to encode exactly these pixels; only its IHDR width and height are
+    /// checked (a constant-time header read, no decode). A caller that passes a PNG of different
+    /// pixels would have backends read the PNG while the pipeline reads the raster.
+    ///
+    /// # Errors
+    ///
+    /// `XbergError::Validation` when the pixel buffer does not match the dimensions, or the PNG
+    /// header is missing or declares other dimensions.
     pub fn from_rgb8_with_png(rgb: Vec<u8>, width: u32, height: u32, png: Arc<Vec<u8>>) -> Result<Self> {
+        if png_header_dimensions(&png) != Some((width, height)) {
+            return Err(crate::XbergError::validation(format!(
+                "PNG form of an RGB8 raster does not declare {width}x{height} pixels"
+            )));
+        }
         let raster = Self::from_rgb8(rgb, width, height)?;
         let _ = raster.png.set(png);
         Ok(raster)
