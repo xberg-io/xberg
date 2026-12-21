@@ -456,11 +456,9 @@ fn the_page_keeps_the_glyph_row_beside_its_ocr_copy() {
     }
 }
 
-/// The bound is for the debug test profile: the check takes 0.5 to 1 second here, and the check that
-/// compares each row with every OCR word takes about 9 seconds. ~keep
-#[test]
-fn a_page_of_thousands_of_rows_is_checked_in_under_two_seconds() {
-    let rows = 3_000;
+/// A page of `rows` rows of ten words each, every row with its copy in the OCR text in reverse
+/// order. Returns the rows that the check writes and how long it took. ~keep
+fn time_reversed_page(rows: usize) -> (String, std::time::Duration) {
     let layer: Vec<String> = (0..rows)
         .map(|row| {
             (0..10)
@@ -473,11 +471,28 @@ fn a_page_of_thousands_of_rows_is_checked_in_under_two_seconds() {
     let layer_rows: Vec<&str> = layer.iter().map(String::as_str).collect();
     let started = std::time::Instant::now();
     let kept = written(&layer_rows, &layer.join("\n"), &ocr.join("\n"), &[]);
-    let took = started.elapsed();
-    assert_eq!(kept, "", "every row has its copy");
+    (kept, started.elapsed())
+}
+
+/// The check takes time in proportion to the page. A page four times as large takes about four times
+/// as long; a check that compares each row with every OCR word takes sixteen times as long. Both
+/// sizes run in one process, so the machine speed cancels. The bound is ten times, and each size
+/// keeps its fastest of two runs, so one slow moment of a shared runner does not decide. ~keep
+#[test]
+fn a_page_of_thousands_of_rows_is_checked_in_time_that_grows_with_the_page() {
+    let (small_rows, large_rows) = (750, 3_000);
+    let mut fastest = [std::time::Duration::MAX; 2];
+    for _ in 0..2 {
+        for (at, rows) in [small_rows, large_rows].into_iter().enumerate() {
+            let (kept, took) = time_reversed_page(rows);
+            assert_eq!(kept, "", "every row of {rows} has its copy");
+            fastest[at] = fastest[at].min(took);
+        }
+    }
+    let [small, large] = fastest;
     assert!(
-        took < std::time::Duration::from_millis(2_000),
-        "3,000 rows over 30,000 words took {took:?}"
+        large < small.max(std::time::Duration::from_millis(5)) * 10,
+        "{large_rows} rows took {large:?} and {small_rows} rows took {small:?}: more than ten times as long"
     );
 }
 
@@ -637,5 +652,41 @@ fn n11_a_line_with_no_word_between_the_lines_of_a_case_only_copy_stays() {
             [Some(0), Some(2)],
             "the bullet line is no word of the run, {row}"
         );
+    }
+}
+
+#[test]
+fn n12_a_gap_token_that_mixes_a_leader_character_and_a_sign_never_takes_a_foreign_word() {
+    for d in domains() {
+        let mixed_row = format!("{} .× {}", d.left, d.right);
+        let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
+        check(&d, "N12", &[&mixed_row], None, &ocr, &[&mixed_row]);
+    }
+}
+
+#[test]
+fn n13_the_first_of_two_case_only_runs_is_spent_and_no_line_is_filled() {
+    for [a, b, c, _] in SHARED {
+        let w = WORDS;
+        let row = format!("{} {}", w[a], w[b]);
+        let run = format!("{} {}", capital(w[a]), capital(w[b]));
+        let ocr = format!("{run} {}\n{run}", w[c]);
+        let page = without_covered_words(&first(&[&row], &row), &ocr, &ahash::AHashSet::new());
+        assert_eq!(page.lines, row, "the row is written, {row}");
+        let filled: Vec<Option<usize>> = page.misread_ocr_rows.iter().map(|misread| misread.line).collect();
+        assert!(
+            filled.is_empty(),
+            "the first run has another word in its line, so the later whole line is not filled, {row}: {filled:?}"
+        );
+    }
+}
+
+#[test]
+fn n14_a_word_that_a_later_restored_row_holds_is_no_foreign_word_at_a_leader() {
+    for d in domains() {
+        let leader = d.leader_row();
+        let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
+        let source = format!("{leader}\n{}", d.foreign);
+        check(&d, "N14", &[&leader, d.foreign], Some(&source), &ocr, &[&leader]);
     }
 }
