@@ -185,6 +185,8 @@ type CommitHook = std::cell::RefCell<Option<Box<dyn Fn()>>>;
 thread_local! {
     /// Runs at the start of every commit on this thread, so a test can stage a race deterministically.
     pub(super) static BEFORE_COMMIT: CommitHook = const { std::cell::RefCell::new(None) };
+    /// Runs after the staging ownership check, before images are published.
+    pub(super) static AFTER_OWNERSHIP_CHECK: CommitHook = const { std::cell::RefCell::new(None) };
 }
 
 /// A staged file: the short unique temporary name this run created exclusively, the destination
@@ -425,6 +427,12 @@ impl ContentFiles {
         }
         let staged = std::mem::take(&mut self.staged);
         let images = std::mem::take(&mut self.staged_images);
+        #[cfg(test)]
+        AFTER_OWNERSHIP_CHECK.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
         for (position, item) in staged.iter().enumerate() {
             if let Err(error) = move_without_overwrite(&item.staging, &item.destination) {
                 for item in staged[position..].iter().chain(&images) {
@@ -887,6 +895,46 @@ mod binary_output_tests {
         assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
         let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_file_swapped_for_a_symlink_never_redirects_the_permission_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let private = outside.path().join("private.txt");
+        std::fs::write(&private, "secret").unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        let staging_dir = dir.path().to_path_buf();
+        let target = private.clone();
+        AFTER_OWNERSHIP_CHECK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let staging = std::fs::read_dir(&staging_dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.extension().is_some_and(|ext| ext == "part"))
+                    .unwrap();
+                std::fs::remove_file(&staging).unwrap();
+                std::os::unix::fs::symlink(&target, &staging).unwrap();
+            }));
+        });
+        let committed = files.commit();
+        AFTER_OWNERSHIP_CHECK.with(|hook| *hook.borrow_mut() = None);
+        let _ = committed;
+        let mode = std::fs::metadata(&private).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the swapped-in symlink's target must keep its permissions");
     }
 
     #[test]
