@@ -5946,10 +5946,7 @@ mod tests {
 
             let normalized =
                 normalize_image_bytes_for_ocr(&png, &images_config, &limits, &skip).expect("skip read succeeds");
-            assert!(
-                normalized.raster.is_none(),
-                "skip_upscale must not resample the image"
-            );
+            assert!(normalized.raster.is_none(), "skip_upscale must not resample the image");
             let metadata = normalized.metadata.expect("metadata records the skip");
             assert!(metadata.skipped_resize);
             assert_eq!(metadata.final_dpi, 96);

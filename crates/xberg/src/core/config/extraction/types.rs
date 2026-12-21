@@ -588,6 +588,25 @@ impl UrlExtractionConfig {
     }
 }
 
+/// Per-page embedded PDF image policy for pages with a usable native text layer.
+///
+/// Applies only to embedded image extraction and output and the OCR of those extracted
+/// images. Page rasters, layout and vision inputs, and pages without a usable native text
+/// layer (scanned or image-only pages) keep their existing behavior.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+#[serde(rename_all = "snake_case")]
+pub enum TextLayerImagePolicy {
+    /// Extract embedded images on every page (default; existing behavior).
+    #[default]
+    Extract,
+    /// Skip embedded image extraction, placeholders and image OCR on text-layer pages.
+    Skip,
+    /// Extract embedded images on text-layer pages downscaled to fit the configured bound.
+    Downscale,
+}
+
 /// Image extraction configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "super::wire::ImageExtractionConfigWire")]
@@ -634,6 +653,28 @@ pub struct ImageExtractionConfig {
     /// `None` (default) means no limit — all images are extracted.
     #[serde(default)]
     pub max_images_per_page: Option<u32>,
+
+    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+    ///
+    /// A page without a usable native text layer (a scanned or image-only page) keeps the
+    /// existing extraction behavior so its images remain available to OCR, regardless of this
+    /// setting. The policy only governs embedded image extraction/output and the OCR of those
+    /// extracted images; page rasters and layout/vision inputs are never skipped.
+    ///
+    /// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub text_layer_image_policy: TextLayerImagePolicy,
+
+    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+    /// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
+    /// is [`TextLayerImagePolicy::Downscale`].
+    ///
+    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+    /// Must be greater than zero.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub text_layer_max_image_dimension: Option<u32>,
 
     /// When `true`, extracted images are classified by kind and grouped
     /// into clusters where they appear to belong to one figure.
@@ -727,6 +768,18 @@ pub struct LanguageDetectionConfig {
     pub detect_multiple: bool,
 }
 
+impl ImageExtractionConfig {
+    /// Bound applied to embedded images on text-layer pages when the policy is `downscale`.
+    ///
+    /// A text-layer-specific bound wins; otherwise the existing `max_image_dimension` bound is
+    /// used, falling back to its documented default of 4096 pixels.
+    pub(crate) fn effective_text_layer_max_image_dimension(&self) -> u32 {
+        self.text_layer_max_image_dimension
+            .or_else(|| self.max_image_dimension.and_then(|value| u32::try_from(value).ok()))
+            .unwrap_or(4096)
+    }
+}
+
 impl Default for ImageExtractionConfig {
     fn default() -> Self {
         Self {
@@ -738,6 +791,8 @@ impl Default for ImageExtractionConfig {
             min_dpi: None,
             max_dpi: None,
             max_images_per_page: None,
+            text_layer_image_policy: TextLayerImagePolicy::Extract,
+            text_layer_max_image_dimension: None,
             classify: false,
             include_page_rasters: false,
             run_ocr_on_images: true,
@@ -912,6 +967,78 @@ mod tests {
         let json = serde_json::to_string(&config).unwrap();
         let back: ImageExtractionConfig = serde_json::from_str(&json).unwrap();
         assert!(back.include_page_rasters);
+    }
+
+    #[test]
+    fn test_text_layer_image_policy_defaults_to_extract() {
+        let config = ImageExtractionConfig::default();
+        assert_eq!(config.text_layer_image_policy, TextLayerImagePolicy::Extract);
+        assert_eq!(config.text_layer_max_image_dimension, None);
+        assert_eq!(
+            config.effective_text_layer_max_image_dimension(),
+            4096,
+            "the default downscale bound falls back to the documented max_image_dimension default"
+        );
+    }
+
+    #[test]
+    fn test_text_layer_image_policy_roundtrips_and_is_snake_case() {
+        for (policy, wire) in [
+            (TextLayerImagePolicy::Extract, "extract"),
+            (TextLayerImagePolicy::Skip, "skip"),
+            (TextLayerImagePolicy::Downscale, "downscale"),
+        ] {
+            let config = ImageExtractionConfig {
+                text_layer_image_policy: policy,
+                text_layer_max_image_dimension: Some(512),
+                ..Default::default()
+            };
+            let json = serde_json::to_value(&config).unwrap();
+            assert_eq!(json.get("text_layer_image_policy").and_then(|v| v.as_str()), Some(wire));
+            assert_eq!(
+                json.get("text_layer_max_image_dimension").and_then(|v| v.as_u64()),
+                Some(512)
+            );
+            let back: ImageExtractionConfig = serde_json::from_value(json).unwrap();
+            assert_eq!(back.text_layer_image_policy, policy);
+            assert_eq!(back.text_layer_max_image_dimension, Some(512));
+        }
+    }
+
+    #[test]
+    fn test_text_layer_image_policy_rejects_unknown_value() {
+        let error = serde_json::from_str::<ImageExtractionConfig>(
+            r#"{"extract_images":true,"text_layer_image_policy":"delete"}"#,
+        )
+        .expect_err("unknown policy values must be rejected");
+        let message = error.to_string();
+        assert!(message.contains("delete"), "{message}");
+        assert!(
+            message.contains("extract") && message.contains("skip") && message.contains("downscale"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn test_text_layer_image_policy_fields_are_optional_for_backwards_compat() {
+        let config: ImageExtractionConfig = serde_json::from_str(r#"{"extract_images":true}"#).unwrap();
+        assert_eq!(config.text_layer_image_policy, TextLayerImagePolicy::Extract);
+        assert_eq!(config.text_layer_max_image_dimension, None);
+    }
+
+    #[test]
+    fn test_text_layer_max_image_dimension_falls_back_to_max_image_dimension() {
+        let config = ImageExtractionConfig {
+            max_image_dimension: Some(2048),
+            ..Default::default()
+        };
+        assert_eq!(config.effective_text_layer_max_image_dimension(), 2048);
+        let explicit = ImageExtractionConfig {
+            max_image_dimension: Some(2048),
+            text_layer_max_image_dimension: Some(512),
+            ..Default::default()
+        };
+        assert_eq!(explicit.effective_text_layer_max_image_dimension(), 512);
     }
 
     #[test]

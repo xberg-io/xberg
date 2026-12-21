@@ -715,7 +715,10 @@ pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> O
         all(feature = "formula-recognition", feature = "layout-detection"),
         test
     )),
-    allow(dead_code, reason = "only the `ocr` page assembly and formula/layout region mapping call it")
+    allow(
+        dead_code,
+        reason = "only the `ocr` page assembly and formula/layout region mapping call it"
+    )
 )]
 pub(crate) fn pixel_bbox_to_pdf_points(
     bbox: crate::types::BoundingBox,

@@ -23,8 +23,8 @@ use super::ocr_switches::OcrSwitches;
 #[cfg(feature = "svg")]
 use super::types::SvgOptions;
 use super::types::{
-    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions,
-    UrlExtractionConfig,
+    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, TextLayerImagePolicy,
+    TokenReductionOptions, UrlExtractionConfig,
 };
 use crate::{Result, XbergError};
 
@@ -48,6 +48,10 @@ pub(super) struct ImageExtractionConfigWire {
     max_dpi: Option<i32>,
     #[serde(default)]
     max_images_per_page: Option<u32>,
+    #[serde(default)]
+    text_layer_image_policy: TextLayerImagePolicy,
+    #[serde(default)]
+    text_layer_max_image_dimension: Option<u32>,
     #[serde(default)]
     classify: bool,
     #[serde(default)]
@@ -80,6 +84,8 @@ impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
             min_dpi: wire.min_dpi,
             max_dpi: wire.max_dpi,
             max_images_per_page: wire.max_images_per_page,
+            text_layer_image_policy: wire.text_layer_image_policy,
+            text_layer_max_image_dimension: wire.text_layer_max_image_dimension,
             classify: wire.classify,
             include_page_rasters: wire.include_page_rasters,
             run_ocr_on_images: wire.run_ocr_on_images,

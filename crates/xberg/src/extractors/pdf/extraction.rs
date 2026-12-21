@@ -449,6 +449,108 @@ fn extract_annotations_with_empty_body_fallback(
 }
 
 #[cfg(feature = "pdf")]
+fn page_has_usable_native_text(text: &str) -> bool {
+    !crate::extraction::blank_detection::is_page_text_blank(text)
+        && !text
+            .chars()
+            .all(|character| character.is_whitespace() || super::unmapped_glyphs::is_lost_glyph(character))
+}
+
+#[cfg(feature = "pdf")]
+fn excluded_by_text_quality_pages(
+    pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
+) -> std::collections::HashSet<u32> {
+    let specific = &pdf_metadata.pdf_specific;
+    [
+        &specific.scanned_pages,
+        &specific.fabricated_text_pages,
+        &specific.implausible_text_pages,
+    ]
+    .into_iter()
+    .flatten()
+    .flatten()
+    .copied()
+    .collect()
+}
+
+/// Build the per-page text-layer image policy actions for this extraction.
+///
+/// Uses the same per-page native text and blank-text signal the PDF pipeline already computes,
+/// and excludes pages its OCR routing signals mark as scans, fabricated mappings or implausible
+/// text layers. Returns an empty map when the policy cannot be scoped to pages, preserving the
+/// default extraction behavior.
+#[cfg(feature = "pdf")]
+fn text_layer_image_actions_for(
+    config: &ExtractionConfig,
+    native_text: &str,
+    page_contents: Option<&[PageContent]>,
+    boundaries: Option<&[PageBoundary]>,
+    page_count: Option<usize>,
+    pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
+) -> crate::pdf::native::images::TextLayerImageActions {
+    use crate::core::config::TextLayerImagePolicy;
+    use crate::pdf::native::images::{TextLayerImageAction, TextLayerImageActions};
+
+    let Some(images) = config.images.as_ref() else {
+        return TextLayerImageActions::new();
+    };
+    let policy = images.text_layer_image_policy;
+    if policy == TextLayerImagePolicy::Extract {
+        return TextLayerImageActions::new();
+    }
+    let Some(page_count) = page_count.filter(|&count| count > 0) else {
+        return TextLayerImageActions::new();
+    };
+    let page_texts = native_page_texts(native_text, page_contents, boundaries, page_count);
+    if page_texts.len() != page_count {
+        return TextLayerImageActions::new();
+    }
+    let excluded = excluded_by_text_quality_pages(pdf_metadata);
+    let action = match policy {
+        TextLayerImagePolicy::Extract => return TextLayerImageActions::new(),
+        TextLayerImagePolicy::Skip => TextLayerImageAction::Skip,
+        TextLayerImagePolicy::Downscale => {
+            TextLayerImageAction::Downscale(images.effective_text_layer_max_image_dimension())
+        }
+    };
+    page_texts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, text)| {
+            let page_number = index as u32 + 1;
+            (!excluded.contains(&page_number) && page_has_usable_native_text(text)).then_some((page_number, action))
+        })
+        .collect()
+}
+
+#[cfg(feature = "pdf")]
+fn text_layer_image_policy_warning(
+    policy: crate::core::config::TextLayerImagePolicy,
+    actions: &crate::pdf::native::images::TextLayerImageActions,
+    max_image_dimension: u32,
+) -> crate::types::ProcessingWarning {
+    let mut pages: Vec<u32> = actions.keys().copied().collect();
+    pages.sort_unstable();
+    let pages = pages.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let detail = match policy {
+        crate::core::config::TextLayerImagePolicy::Skip => {
+            "embedded images, their placeholders and their image OCR are skipped".to_string()
+        }
+        crate::core::config::TextLayerImagePolicy::Downscale => {
+            format!("embedded images are downscaled to fit {max_image_dimension} px")
+        }
+        crate::core::config::TextLayerImagePolicy::Extract => "embedded images are extracted as configured".to_string(),
+    };
+    crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("pdf_images"),
+        message: std::borrow::Cow::Owned(format!(
+            "Applied images.text_layer_image_policy to page(s) {pages} with a usable native text layer: {detail}. \
+             Scanned pages and page rasters are unaffected."
+        )),
+    }
+}
+
+#[cfg(feature = "pdf")]
 fn native_page_texts<'a>(
     native_text: &'a str,
     page_contents: Option<&'a [PageContent]>,
@@ -694,8 +796,13 @@ pub(crate) fn extract_all_from_native_document(
     let outline_search_requested = super::outline_ocr::requested(config);
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let outline_search_requested = false;
+    let text_layer_image_policy_enabled = config
+        .images
+        .as_ref()
+        .is_some_and(|images| images.text_layer_image_policy != crate::core::config::TextLayerImagePolicy::Extract);
     let force_boundary_page_tracking =
-        (annotation_fallback_requested || outline_search_requested) && config.pages.is_none();
+        (annotation_fallback_requested || outline_search_requested || text_layer_image_policy_enabled)
+            && config.pages.is_none();
     let hierarchy_enabled = config
         .pdf_options
         .as_ref()
@@ -1043,14 +1150,37 @@ pub(crate) fn extract_all_from_native_document(
     if cut_short && (images_extraction_enabled || ocr_inline_images) {
         skipped_stages.push("images");
     }
+    let text_layer_image_actions =
+        if !cut_short && (images_extraction_enabled || ocr_inline_images) && text_layer_image_policy_enabled {
+            text_layer_image_actions_for(
+                config,
+                &native_text,
+                page_contents.as_deref(),
+                boundaries.as_deref(),
+                doc.doc.page_count().ok(),
+                &pdf_metadata,
+            )
+        } else {
+            crate::pdf::native::images::TextLayerImageActions::new()
+        };
+    if !text_layer_image_actions.is_empty()
+        && let Some(images) = config.images.as_ref()
+    {
+        extraction_warnings.push(text_layer_image_policy_warning(
+            images.text_layer_image_policy,
+            &text_layer_image_actions,
+            images.effective_text_layer_max_image_dimension(),
+        ));
+    }
     let (images, image_positions) = if !cut_short && (images_extraction_enabled || ocr_inline_images) {
         let max_images = config.images.as_ref().and_then(|i| i.max_images_per_page);
-        let (extracted, image_warnings) = crate::pdf::native::images::extract_images_with_data(
+        let (extracted, image_warnings) = crate::pdf::native::images::extract_images_with_data_and_text_layer_actions(
             doc,
             truncated,
             max_images,
             config.cancel_token.as_ref(),
             &ocr_skip_candidate_pages,
+            &text_layer_image_actions,
         )
         .map_err(|e| crate::error::XbergError::Parsing {
             message: format!("xberg_native_pdf image extraction failed: {e}"),
@@ -1668,6 +1798,16 @@ mod tests {
         );
         assert_eq!(super::native_page_texts(text, None, None, 2), [text]);
         assert_eq!(super::native_page_texts(" \n", None, None, 3), ["", "", ""]);
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn usable_native_text_requires_non_blank_content_beyond_lost_glyphs() {
+        assert!(!super::page_has_usable_native_text(""));
+        assert!(!super::page_has_usable_native_text("  \n "));
+        assert!(!super::page_has_usable_native_text("1"));
+        assert!(!super::page_has_usable_native_text("\u{FFFD}\u{FFFD}\u{FFFD}"));
+        assert!(super::page_has_usable_native_text("native text"));
     }
 
     #[test]
