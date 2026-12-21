@@ -138,6 +138,7 @@ fn test_serve_command_help() {
     assert!(stdout.contains("--host"));
     assert!(stdout.contains("--port"));
     assert!(stdout.contains("--config"));
+    assert!(stdout.contains("--warm"));
 }
 
 #[cfg(not(coverage))]
