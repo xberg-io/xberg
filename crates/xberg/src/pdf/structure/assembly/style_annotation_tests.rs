@@ -384,12 +384,20 @@ fn a_style_is_cut_at_the_boundaries_of_the_bold_run_it_would_contain() {
             "style {style:?} contains or partly overlaps the bold run {bold:?}"
         );
     }
-    let coloured: u32 = styles.iter().filter(|a| is_colour(a)).map(|a| a.end - a.start).sum();
-    assert_eq!(
-        coloured as usize,
-        text.len(),
-        "the cuts keep every character coloured: {styles:?}"
-    );
+    let mut coloured = vec![false; text.len()];
+    for style in styles.iter().filter(|a| is_colour(a)) {
+        assert!(
+            holds_text(&text, style),
+            "a run of white space reports no colour: {style:?}"
+        );
+        coloured[style.start as usize..style.end as usize].fill(true);
+    }
+    for (at, letter) in text.char_indices() {
+        assert!(
+            coloured[at] || letter.is_whitespace(),
+            "the cuts keep every letter coloured: {styles:?}"
+        );
+    }
 }
 
 #[test]
@@ -441,9 +449,17 @@ fn a_style_that_crosses_a_formula_leaves_the_formula_math() {
         plain.0
     );
 
-    // The red run crosses the start of the formula (5..10), the font run crosses its end, and the
-    // red run before the formula ends where it starts.
+    // The red run crosses the start of the formula (5..10), the font run crosses its end, the red
+    // run before the formula ends where it starts, and a font run of one space makes no piece.
     let styled = render(vec![
+        TextAnnotation {
+            start: 4,
+            end: 5,
+            kind: AnnotationKind::Custom {
+                name: FONT_ANNOTATION.to_string(),
+                value: Some("Symbol".to_string()),
+            },
+        },
         TextAnnotation {
             start: 2,
             end: 8,

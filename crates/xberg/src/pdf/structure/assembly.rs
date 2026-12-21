@@ -2197,9 +2197,10 @@ fn push_text_with_inline_math(
     );
     annotations.retain(|annotation| {
         !is_style_kind(&annotation.kind)
-            || !spans
-                .iter()
-                .any(|&(start, end)| annotation.start as usize >= start && annotation.end as usize <= end)
+            || (holds_text(text, annotation)
+                && !spans
+                    .iter()
+                    .any(|&(start, end)| annotation.start as usize >= start && annotation.end as usize <= end))
     });
     for annotation in annotations.iter_mut() {
         annotation.start = start_map[annotation.start as usize] as u32;
@@ -2934,7 +2935,16 @@ fn text_style_annotations(
     }
     let mut styles = walk.styles;
     cut_styles_at(&mut styles, markup.iter().flat_map(|run| [run.start, run.end]));
+    styles.retain(|style| holds_text(text, style));
     styles
+}
+
+/// Whether the text under `annotation` has a character that is not white space. A run of white space
+/// alone reports no colour or font: the renderers write it as a space of its own beside the space the
+/// text already has, so it would change the text of the output.
+fn holds_text(text: &str, annotation: &TextAnnotation) -> bool {
+    text.get(annotation.start as usize..annotation.end as usize)
+        .is_some_and(|run| !run.trim().is_empty())
 }
 
 /// Whether `kind` is a colour or font annotation read from the style of the text.

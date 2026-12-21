@@ -11,7 +11,7 @@ const RED: Option<[u8; 3]> = Some([255, 0, 0]);
 const BLUE: Option<[u8; 3]> = Some([0, 0, 255]);
 
 fn fill(color: Option<[u8; 3]>) -> TextStyle {
-    let [r, g, b] = color.map_or([0, 0, 0], |rgb| rgb);
+    let [r, g, b] = color.unwrap_or([0, 0, 0]);
     TextStyle::of_fill(
         Color::new(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0),
         color.is_none(),
