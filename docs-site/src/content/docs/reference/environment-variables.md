@@ -992,7 +992,7 @@ Non-CPU providers require an ONNX Runtime build that includes the provider (see 
 
 **Type**: `integer`
 **Default**: `1`
-**Valid Values**: `1` to `16` (values outside the range are clamped)
+**Valid Values**: `1` to `16` (values below 1, negative ones included, are raised to 1; values above 16 are clamped to 16)
 
 Number of ONNX Runtime sessions each pooled model (dense embedding, reranker, sparse embedding, late interaction or Whisper transcription) is served by. Concurrent requests for one model run in parallel across its sessions instead of queueing on one. The sessions of a model share one `PrepackedWeights` container and the model initializers they can share (raw or external tensor data of the supported numeric types), so those weights exist once; each session still holds its own model graph and any remaining initializers, so resident memory grows with the count. The default of `1` is the historical single session per model.
 

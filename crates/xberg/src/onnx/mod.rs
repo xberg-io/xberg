@@ -760,9 +760,55 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    use tracing_subscriber::layer::SubscriberExt as _;
 
     fn embed_err(msg: String) -> crate::XbergError {
         crate::XbergError::embedding(msg)
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    #[derive(Clone, Default)]
+    struct WarningLog(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarningLog {
+        fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+            if *event.metadata().level() != tracing::Level::WARN {
+                return;
+            }
+            struct Message(String);
+            impl tracing::field::Visit for Message {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    if field.name() == "message" {
+                        self.0 = value.to_string();
+                    }
+                }
+            }
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().unwrap().push(message.0);
+        }
     }
 
     #[test]
@@ -1274,7 +1320,7 @@ mod tests {
     ))]
     impl Drop for RestoreSessions {
         fn drop(&mut self) {
-            crate::set_ort_sessions_per_model(self.0);
+            crate::set_ort_sessions_per_model(i32::try_from(self.0).unwrap_or(1));
         }
     }
 
@@ -1366,6 +1412,81 @@ mod tests {
         assert_eq!(single.shared_initializer_count(), 0, "one session shares nothing");
         assert!(crate::ort_pool::applied_shared_initializer_ptrs().is_empty());
         assert_eq!(run_batch(&mut single.acquire(), 3, 8), 3.0);
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    #[test]
+    #[serial_test::serial]
+    fn shared_initializer_failure_falls_back_without_losing_weights_or_inference() {
+        let name = "shared_initializer_failure_falls_back_without_losing_weights_or_inference";
+        if crate::ort_discovery::test_ort_environment(name).is_none() {
+            return;
+        }
+        let _restore = RestoreSessions(crate::ort_sessions_per_model());
+        crate::set_ort_sessions_per_model(2);
+        let directory = tempfile::tempdir().unwrap();
+        let model_path = directory.path().join("tiny-initializer.onnx");
+        std::fs::write(
+            &model_path,
+            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+        )
+        .unwrap();
+
+        PREPACKED_WEIGHTS_APPLIED.with(|applied| applied.borrow_mut().clear());
+        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        let options = OrtSessionOptions::default();
+        let warnings = WarningLog::default();
+        let subscriber = tracing_subscriber::registry().with(warnings.clone());
+        let pool = tracing::subscriber::with_default(subscriber, || {
+            crate::ort_pool::build_pool(&model_path, |weights, shared| {
+                if !shared.is_empty() {
+                    return Err(embed_err("injected shared initializer failure".to_string()));
+                }
+                build_session_with_weights(&options, Some(&cpu_accel()), embed_err, weights, shared, |builder| {
+                    builder.commit_from_file(&model_path)
+                })
+            })
+        })
+        .expect("the fallback without shared initializers must build the pool");
+
+        let messages = warnings.0.lock().unwrap().clone();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message.contains("sharing ONNX initializers"))
+                .count(),
+            1,
+            "the fallback must warn exactly once, got {messages:?}"
+        );
+        assert_eq!(pool.len(), 2);
+        assert_eq!(
+            pool.shared_initializer_count(),
+            0,
+            "the fallback pool must not advertise shared initializers"
+        );
+        assert!(pool.prepacked_weights().is_some(), "prepacked weights stay shared");
+        assert!(
+            crate::ort_pool::applied_shared_initializer_ptrs().is_empty(),
+            "no shared initializer may be applied on the fallback path"
+        );
+        let applied = PREPACKED_WEIGHTS_APPLIED.with(|applied| applied.borrow().clone());
+        assert_eq!(applied.len(), 2);
+        assert_eq!(applied[0], applied[1]);
+        assert_eq!(
+            pool.prepacked_weights()
+                .map(|weights| ort::AsPointer::ptr(weights) as usize),
+            Some(applied[0])
+        );
+
+        let mut first = pool.acquire();
+        let mut second = pool.acquire();
+        assert_eq!(run_batch(&mut first, 3, 8), 3.0, "fallback inference must succeed");
+        assert_eq!(run_batch(&mut second, 17, 8), 3.0, "both fallback sessions must infer");
     }
 
     #[test]

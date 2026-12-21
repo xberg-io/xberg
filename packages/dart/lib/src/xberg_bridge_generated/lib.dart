@@ -383,7 +383,8 @@ Future<void> setOrtSessionOptions({required OrtSessionOptions options}) =>
 /// initializers this build can read (raw or external tensor data of the supported numeric types),
 /// so those weight buffers exist once; each session still holds its own model graph and any
 /// unsupported initializers, so resident memory grows with the count. The default is 1, which is
-/// the historical single session per model. Values are clamped to `1..=16`.
+/// the historical single session per model. Values are clamped to `1..=16`: values below 1,
+/// negative ones included, are raised to 1.
 ///
 /// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
 /// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,

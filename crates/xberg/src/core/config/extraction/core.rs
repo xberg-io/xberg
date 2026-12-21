@@ -1033,11 +1033,7 @@ impl ExtractionConfig {
     /// of each table, in the document.
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
-        self.page_tables_needed(
-            crate::plugins::registry::get_post_processor_registry()
-                .read()
-                .has_custom(),
-        )
+        self.page_tables_needed(crate::plugins::registry::get_post_processor_registry().read().has_custom())
     }
 
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
@@ -1484,14 +1480,8 @@ mod tests {
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     fn page_tables_are_kept_for_a_custom_post_processor_only() {
         let config = ExtractionConfig::default();
-        assert!(
-            !config.page_tables_needed(false),
-            "built-ins only: one copy of each table"
-        );
-        assert!(
-            config.page_tables_needed(true),
-            "a custom post-processor sees pages[].tables"
-        );
+        assert!(!config.page_tables_needed(false), "built-ins only: one copy of each table");
+        assert!(config.page_tables_needed(true), "a custom post-processor sees pages[].tables");
     }
 
     #[test]

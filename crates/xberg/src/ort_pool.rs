@@ -162,10 +162,10 @@ pub(crate) fn applied_shared_initializer_ptrs() -> Vec<usize> {
 /// never fails a model load. Unsupported initializer element types, malformed tensors and external
 /// data paths outside the model's directory are skipped.
 fn load_shared_initializers(model_path: &Path) -> Vec<(String, Arc<DynValue>)> {
-    let Ok(bytes) = std::fs::read(model_path) else {
+    let Ok(bytes) = crate::core::io::open_file_bytes(model_path) else {
         return Vec::new();
     };
-    let Some(graph) = model_graph(&bytes) else {
+    let Some(graph) = model_graph(bytes.as_ref()) else {
         return Vec::new();
     };
     let model_dir = model_path.parent().unwrap_or_else(|| Path::new("."));
@@ -318,10 +318,18 @@ fn parse_initializer(raw: &[u8], model_dir: &Path) -> Option<(String, DynValue)>
         return None;
     }
     let data_type = tensor.data_type?;
+    if !supports_initializer_dtype(data_type) {
+        return None;
+    }
     let (shape, elements) = checked_shape(&tensor.dims)?;
     let data = tensor_bytes(&tensor, model_dir)?;
     let value = build_tensor(data_type, shape, elements, data.as_slice())?;
     Some((name, value))
+}
+
+/// Numeric ONNX tensor types this module can rebuild as shared initializers.
+fn supports_initializer_dtype(data_type: i64) -> bool {
+    matches!(data_type, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 10 | 11 | 12 | 13 | 16)
 }
 
 fn parse_tensor_fields(raw: &[u8]) -> Option<RawTensor<'_>> {
@@ -394,14 +402,18 @@ fn checked_shape(dims: &[i64]) -> Option<(Vec<usize>, usize)> {
 
 enum TensorBytes<'a> {
     Borrowed(&'a [u8]),
-    Owned(Vec<u8>),
+    External {
+        bytes: crate::core::io::FileBytes,
+        start: usize,
+        len: usize,
+    },
 }
 
 impl TensorBytes<'_> {
     fn as_slice(&self) -> &[u8] {
         match self {
             Self::Borrowed(bytes) => bytes,
-            Self::Owned(bytes) => bytes,
+            Self::External { bytes, start, len } => &bytes[*start..*start + *len],
         }
     }
 }
@@ -410,18 +422,20 @@ fn tensor_bytes<'a>(tensor: &RawTensor<'a>, model_dir: &Path) -> Option<TensorBy
     let use_external = tensor.data_location == DATA_LOCATION_EXTERNAL
         || (tensor.raw_data.is_none() && tensor.external.location.is_some());
     if use_external {
-        return read_external(&tensor.external, model_dir).map(TensorBytes::Owned);
+        let (bytes, start, len) = read_external(&tensor.external, model_dir)?;
+        return Some(TensorBytes::External { bytes, start, len });
     }
     tensor.raw_data.map(TensorBytes::Borrowed)
 }
 
-fn read_external(external: &ExternalTensor<'_>, model_dir: &Path) -> Option<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
-
+fn read_external(
+    external: &ExternalTensor<'_>,
+    model_dir: &Path,
+) -> Option<(crate::core::io::FileBytes, usize, usize)> {
     let location = external.location?;
     let path = external_path(model_dir, location)?;
-    let mut file = std::fs::File::open(path).ok()?;
-    let file_len = file.metadata().ok()?.len();
+    let bytes = crate::core::io::open_file_bytes(&path).ok()?;
+    let file_len = u64::try_from(bytes.len()).ok()?;
     let offset = external.offset.map_or(Some(0), |value| value.parse::<u64>().ok())?;
     let length = match external.length {
         Some(value) => value.parse::<u64>().ok()?,
@@ -431,11 +445,9 @@ fn read_external(external: &ExternalTensor<'_>, model_dir: &Path) -> Option<Vec<
     if end > file_len {
         return None;
     }
-    let length_usize = usize::try_from(length).ok()?;
-    file.seek(SeekFrom::Start(offset)).ok()?;
-    let mut bytes = Vec::new();
-    (&mut file).take(length).read_to_end(&mut bytes).ok()?;
-    (bytes.len() == length_usize).then_some(bytes)
+    let start = usize::try_from(offset).ok()?;
+    let len = usize::try_from(length).ok()?;
+    (start.checked_add(len)? <= bytes.len()).then_some((bytes, start, len))
 }
 
 /// Resolve `location` relative to the model directory, accepting only plain relative path

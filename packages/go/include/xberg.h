@@ -1896,20 +1896,17 @@ typedef struct XBERGOcrTableBoundingBox XBERGOcrTableBoundingBox;
  */
 typedef struct XBERGOrientationResult XBERGOrientationResult;
 /**
- * Process-wide ONNX Runtime session options shared by every ORT-backed feature.
+ * Process-wide memory and threading options applied to the ONNX Runtime sessions of
+ * embeddings, reranking, sparse embeddings, late-interaction engines and PaddleOCR.
  *
- * `memory_pattern` and `cpu_arena` apply to sessions xberg builds itself: embeddings,
- * reranking, sparse embeddings, late-interaction, local classification/captioning and
- * PaddleOCR. The pure-Rust tract PaddleOCR backend ignores them, and a build with neither
- * `onnx-runtime` nor `paddle-ocr-ort` exposes these options without having a session to apply
- * them to.
+ * The pure-Rust tract PaddleOCR backend ignores these options, and a build with neither
+ * `onnx-runtime` nor `paddle-ocr-ort` exposes them without having a session to apply them to.
  *
- * `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the
- * process shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR,
- * Whisper, GLiNER and local classification/captioning. The pool is created with the first model
- * load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
- * table-classifier caches drop the per-session thread budget from their keys while the shared
- * pool is active, so a changed budget reuses the resident session instead of rebuilding it.
+ * PaddleOCR applies `memory_pattern` and `cpu_arena` only; its intra-op thread count
+ * is not changed by `max_threads`.
+ *
+ * Other ORT users (layout detection, SLANet, TATR, the inference backend, Whisper,
+ * GLiNER) build their own sessions and are not affected.
  *
  * The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
  * CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -11828,6 +11825,15 @@ XBERGAlefHandle xberg_extract_input_from_json(const char *json);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_extract_input_to_json(XBERGAlefHandle handle);
+
+/**
+ * Consume a factory result and return its metadata JSON and optional raw byte buffer.
+ * # Safety
+ * All output slots must be writable and disjoint. The caller owns the handle slot and
+ * must free a returned string and byte buffer with the corresponding library functions.
+ */
+char *xberg_extract_input_alef_take_factory_bytes(XBERGAlefHandle *handle, uint8_t **out_bytes,
+                                                  uintptr_t *out_len);
 
 /**
  * Free a `ExtractInput` handle.
@@ -35469,7 +35475,8 @@ void xberg_set_ort_session_options(XBERGAlefHandle options);
  * initializers this build can read (raw or external tensor data of the supported numeric types),
  * so those weight buffers exist once; each session still holds its own model graph and any
  * unsupported initializers, so resident memory grows with the count. The default is 1, which is
- * the historical single session per model. Values are clamped to `1..=16`.
+ * the historical single session per model. Values are clamped to `1..=16`: values below 1,
+ * negative ones included, are raised to 1.
  *
  * Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
  * rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
@@ -35478,7 +35485,7 @@ void xberg_set_ort_session_options(XBERGAlefHandle options);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
-void xberg_set_ort_sessions_per_model(uintptr_t sessions);
+void xberg_set_ort_sessions_per_model(int32_t sessions);
 
 /**
  * Render a table as a GitHub-flavoured Markdown pipe table.

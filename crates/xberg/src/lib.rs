@@ -659,7 +659,8 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
 }
 
 /// Drop every resident model engine: dense, static, sparse and late-interaction
-/// embeddings, rerankers and PaddleOCR engines. Returns the number of engines removed.
+/// embeddings, rerankers, Whisper transcription engines and PaddleOCR engines. Returns the
+/// number of engines removed.
 ///
 /// A caller that still holds an engine keeps it alive until it drops its
 /// handle. The next call that needs a model loads it again. A build without
@@ -675,6 +676,8 @@ pub fn clear_engine_caches() -> usize {
     let removed = removed + sparse_embeddings::clear_engine_cache();
     #[cfg(feature = "late-interaction")]
     let removed = removed + late_interaction::clear_engine_cache();
+    #[cfg(feature = "transcription")]
+    let removed = removed + extractors::transcription::clear_engine_cache();
     #[cfg(feature = "paddle-ocr-ort")]
     let removed = removed + paddle_ocr::clear_paddle_engine_caches();
     removed

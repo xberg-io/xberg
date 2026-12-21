@@ -9,7 +9,7 @@ fn whisper_engine_is_send_and_sync() {
 struct RestoreSessions(usize);
 impl Drop for RestoreSessions {
     fn drop(&mut self) {
-        crate::set_ort_sessions_per_model(self.0);
+        crate::set_ort_sessions_per_model(i32::try_from(self.0).unwrap_or(1));
     }
 }
 

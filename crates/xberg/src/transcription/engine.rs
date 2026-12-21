@@ -981,4 +981,48 @@ fn clone_value_f32(value: &Value) -> Result<Value, TranscriptionError> {
 }
 
 #[cfg(test)]
+impl WhisperEngine {
+    /// Load a tiny real Whisper engine for cache-clear tests, or `None` when ORT is unavailable.
+    pub(crate) fn test_engine_for_cache() -> Option<Self> {
+        crate::ort_discovery::test_ort_environment("whisper_cache_clear_test")?;
+        let directory = tempfile::tempdir().ok()?;
+        let model_path = directory.path().join("tiny-initializer.onnx");
+        std::fs::write(
+            &model_path,
+            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+        )
+        .ok()?;
+        let tokenizer_path = directory.path().join("tokenizer.json");
+        let vocabulary: ahash::AHashMap<String, u32> = [
+            "<|startoftranscript|>",
+            "<|endoftext|>",
+            "<|transcribe|>",
+            "<|notimestamps|>",
+            "<|0.00|>",
+            "<|en|>",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, token)| (token.to_string(), index as u32))
+        .collect();
+        let tokenizer_model = tokenizers::models::wordlevel::WordLevel::builder()
+            .vocab(vocabulary)
+            .unk_token("<|notimestamps|>".to_string())
+            .build()
+            .ok()?;
+        let tokenizer = Tokenizer::new(tokenizer_model);
+        tokenizer.save(&tokenizer_path, false).ok()?;
+        let paths = crate::transcription::model::WhisperModelPaths {
+            encoder: model_path.clone(),
+            decoder: model_path.clone(),
+            decoder_with_past: model_path,
+            tokenizer: tokenizer_path,
+            config: directory.path().join("config.json"),
+            n_mels: 80,
+        };
+        Self::load(&paths).ok()
+    }
+}
+
+#[cfg(test)]
 mod tests;

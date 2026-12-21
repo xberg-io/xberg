@@ -147,7 +147,8 @@ fn child(count: usize) {
     let model = Path::new(&model);
     let ort = crate::ort_discovery::test_ort_environment("pooled_session_throughput_rss");
     assert!(ort.is_some(), "ONNX Runtime is not available for the pool benchmark");
-    crate::set_ort_sessions_per_model(count);
+    crate::set_ort_sessions_per_model(i32::try_from(count).unwrap_or(i32::MAX));
+    let clamped = crate::ort_sessions_per_model();
     let accel = crate::core::config::acceleration::AccelerationConfig {
         provider: crate::core::config::acceleration::ExecutionProviderType::Cpu,
         device_id: 0,
@@ -156,6 +157,7 @@ fn child(count: usize) {
     let started = Instant::now();
     let pool = super::build_session_pool(model, Some(&accel), error).expect("pool must build");
     let load_ms = started.elapsed().as_secs_f64() * 1e3;
+    let pool_len = pool.len();
     let shared_initializers = pool.shared_initializer_count();
     let prepacked = pool.prepacked_weights().is_some();
     let specs = {
@@ -188,7 +190,7 @@ fn child(count: usize) {
     let requests = workers * runs;
     let requests_per_second = requests as f64 / (run_ms / 1e3);
     println!(
-        "RESULT\t{count}\t{workers}\t{runs}\t{shared_initializers}\t{prepacked}\t{rss_load}\t{rss_after}\t{load_ms:.0}\t{run_ms:.0}\t{requests_per_second:.1}"
+        "RESULT\t{count}\t{clamped}\t{pool_len}\t{workers}\t{runs}\t{shared_initializers}\t{prepacked}\t{rss_load}\t{rss_after}\t{load_ms:.0}\t{run_ms:.0}\t{requests_per_second:.1}"
     );
 }
 
@@ -220,7 +222,7 @@ fn pooled_session_throughput_rss() {
         dynamic_dim()
     );
     println!(
-        "sessions\tworkers\truns\tshared_initializers\tprepacked\trss_load_kb\trss_after_run_kb\tload_ms\trun_ms\trequests_per_sec"
+        "requested_sessions\tclamped_sessions\tpool_sessions\tworkers\truns\tshared_initializers\tprepacked\trss_load_kb\trss_after_run_kb\tload_ms\trun_ms\trequests_per_sec"
     );
     for count in counts {
         let output = Command::new(std::env::current_exe().expect("test binary"))

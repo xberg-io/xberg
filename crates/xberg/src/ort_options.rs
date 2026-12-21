@@ -123,7 +123,8 @@ fn clamp_sessions_per_model(n: usize) -> usize {
 /// initializers this build can read (raw or external tensor data of the supported numeric types),
 /// so those weight buffers exist once; each session still holds its own model graph and any
 /// unsupported initializers, so resident memory grows with the count. The default is 1, which is
-/// the historical single session per model. Values are clamped to `1..=16`.
+/// the historical single session per model. Values are clamped to `1..=16`: values below 1,
+/// negative ones included, are raised to 1.
 ///
 /// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
 /// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
@@ -131,9 +132,13 @@ fn clamp_sessions_per_model(n: usize) -> usize {
 /// variable for the rest of the process. Available from every language binding.
 // ~keep Kept out of `OrtSessionOptions`: the DTO is mirrored field-for-field by every generated
 // language binding, while the session count is a scalar setter like the engine cache limits.
-pub fn set_ort_sessions_per_model(sessions: usize) {
+// Signed rather than `usize`: every language binding hands over a signed integer, and the core
+// must see a negative value to raise it to 1 instead of letting the cast wrap to `usize::MAX` at
+// the binding boundary (the same reason `OrtSessionOptions::max_threads` is `i32`).
+pub fn set_ort_sessions_per_model(sessions: i32) {
+    let clamped = usize::try_from(sessions).map(clamp_sessions_per_model).unwrap_or(1);
     let previous = ort_sessions_per_model();
-    SESSIONS_PER_MODEL.store(clamp_sessions_per_model(sessions), std::sync::atomic::Ordering::Release);
+    SESSIONS_PER_MODEL.store(clamped, std::sync::atomic::Ordering::Release);
     if ort_sessions_per_model() != previous {
         #[cfg(feature = "onnx-runtime")]
         crate::clear_onnx_engine_caches();
@@ -225,6 +230,26 @@ mod tests {
         assert_eq!(clamp_sessions_per_model(0), 1);
         assert_eq!(clamp_sessions_per_model(3), 3);
         assert_eq!(clamp_sessions_per_model(10_000), MAX_SESSIONS_PER_MODEL);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn negative_sessions_per_model_is_raised_to_one() {
+        let _restore = RestoreSessions(SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire));
+        let _unset = RestoreEnv::set(SESSIONS_PER_MODEL_ENV, None);
+        SESSIONS_PER_MODEL.store(0, std::sync::atomic::Ordering::Release);
+
+        set_ort_sessions_per_model(-4);
+        assert_eq!(ort_sessions_per_model(), 1);
+
+        set_ort_sessions_per_model(i32::MIN);
+        assert_eq!(ort_sessions_per_model(), 1);
+
+        set_ort_sessions_per_model(0);
+        assert_eq!(ort_sessions_per_model(), 1);
+
+        set_ort_sessions_per_model(10_000);
+        assert_eq!(ort_sessions_per_model(), MAX_SESSIONS_PER_MODEL);
     }
 
     #[test]
