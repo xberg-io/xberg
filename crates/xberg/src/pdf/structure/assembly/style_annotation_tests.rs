@@ -520,11 +520,40 @@ fn a_cut_at_the_edge_of_a_style_makes_no_empty_piece() {
         },
     ];
 
-    cut_styles_at(&mut annotations, [2, 8, 4, 12]);
+    cut_styles_at(&mut annotations, "abcdefghijkl", [2, 8, 4, 12]);
 
     let spans: Vec<_> = annotations
         .iter()
         .map(|annotation| (annotation.start, annotation.end))
         .collect();
     assert_eq!(spans, [(2, 4), (4, 8), (0, 9)]);
+}
+
+/// A piece of a cut style that holds only white space reports no style, and a style that was a run of
+/// white space before the cut does not either.
+#[test]
+fn a_cut_leaves_no_style_piece_of_white_space() {
+    let red = || AnnotationKind::Color {
+        value: "#ff0000".to_string(),
+    };
+    let mut annotations = vec![
+        TextAnnotation {
+            start: 0,
+            end: 5,
+            kind: red(),
+        },
+        TextAnnotation {
+            start: 5,
+            end: 6,
+            kind: red(),
+        },
+    ];
+
+    cut_styles_at(&mut annotations, "aa bb ", [2, 3]);
+
+    let spans: Vec<_> = annotations
+        .iter()
+        .map(|annotation| (annotation.start, annotation.end))
+        .collect();
+    assert_eq!(spans, [(0, 2), (3, 5)]);
 }

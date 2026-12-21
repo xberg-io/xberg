@@ -2193,14 +2193,14 @@ fn push_text_with_inline_math(
     // formula path drops every annotation over a formula.
     cut_styles_at(
         &mut annotations,
+        text,
         spans.iter().flat_map(|&(start, end)| [start as u32, end as u32]),
     );
     annotations.retain(|annotation| {
         !is_style_kind(&annotation.kind)
-            || (holds_text(text, annotation)
-                && !spans
-                    .iter()
-                    .any(|&(start, end)| annotation.start as usize >= start && annotation.end as usize <= end))
+            || !spans
+                .iter()
+                .any(|&(start, end)| annotation.start as usize >= start && annotation.end as usize <= end)
     });
     for annotation in annotations.iter_mut() {
         annotation.start = start_map[annotation.start as usize] as u32;
@@ -2934,8 +2934,7 @@ fn text_style_annotations(
         return Vec::new();
     }
     let mut styles = walk.styles;
-    cut_styles_at(&mut styles, markup.iter().flat_map(|run| [run.start, run.end]));
-    styles.retain(|style| holds_text(text, style));
+    cut_styles_at(&mut styles, text, markup.iter().flat_map(|run| [run.start, run.end]));
     styles
 }
 
@@ -2959,7 +2958,7 @@ fn is_style_kind(kind: &AnnotationKind) -> bool {
 /// Cut each colour and font annotation of `annotations` at every offset of `cuts` that lies strictly
 /// inside it. Other annotations stay as they are. A run that starts or ends inside a style is then
 /// nested in it or beside it, and a renderer that nests annotations by range keeps both.
-fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, cuts: impl IntoIterator<Item = u32>) {
+fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, text: &str, cuts: impl IntoIterator<Item = u32>) {
     let mut cuts: Vec<u32> = cuts.into_iter().collect();
     cuts.sort_unstable();
     cuts.dedup();
@@ -2984,6 +2983,7 @@ fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, cuts: impl IntoIterator<
             kind: annotation.kind,
         });
     }
+    cut.retain(|piece| !is_style_kind(&piece.kind) || holds_text(text, piece));
     *annotations = cut;
 }
 
