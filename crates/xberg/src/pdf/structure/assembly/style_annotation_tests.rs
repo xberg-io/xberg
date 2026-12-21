@@ -483,3 +483,32 @@ fn a_style_that_crosses_a_formula_leaves_the_formula_math() {
         assert!(beside, "{style:?} overlaps {math:?}");
     }
 }
+
+/// A cut at the edge of a style leaves the style whole: no piece is empty, and a cut outside it or an
+/// annotation that is not a style changes nothing.
+#[test]
+fn a_cut_at_the_edge_of_a_style_makes_no_empty_piece() {
+    let red = AnnotationKind::Color {
+        value: "#ff0000".to_string(),
+    };
+    let mut annotations = vec![
+        TextAnnotation {
+            start: 2,
+            end: 8,
+            kind: red,
+        },
+        TextAnnotation {
+            start: 0,
+            end: 9,
+            kind: AnnotationKind::Bold,
+        },
+    ];
+
+    cut_styles_at(&mut annotations, [2, 8, 4, 12]);
+
+    let spans: Vec<_> = annotations
+        .iter()
+        .map(|annotation| (annotation.start, annotation.end))
+        .collect();
+    assert_eq!(spans, [(2, 4), (4, 8), (0, 9)]);
+}
