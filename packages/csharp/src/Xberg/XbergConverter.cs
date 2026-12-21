@@ -1490,7 +1490,8 @@ public static class XbergConverter
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
     /// - `token_reduction`: `mode` is one of the recognized reduction levels.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
-    ///   supported range.
+    ///   supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
+    ///   are greater than zero.
     /// - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
     /// - `csv`: `delimiter`, when set, is exactly one ASCII character.
     /// - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a

@@ -5465,6 +5465,30 @@ pub struct JsImageExtractionConfig {
     /// format is SVG.  Only available when the `svg` feature is active.
     #[serde(skip)]
     pub svg: Option<JsSvgOptions>,
+    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+    ///
+    /// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+    /// page) keeps the existing extraction behavior so its images remain available to OCR,
+    /// regardless of this setting. The policy only governs embedded image extraction/output and
+    /// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+    ///
+    /// Added after the existing fields so the Rust struct and generated record/struct layouts
+    /// append it. Generated positional constructors that group non-optional fields first may place
+    /// it before optional fields; pass optional arguments by keyword in those languages.
+    /// Defaults to `TextLayerImagePolicy.Extract` — existing behavior is unchanged.
+    #[napi(
+        js_name = "textLayerImagePolicy",
+        ts_type = "TextLayerImagePolicy | 'extract' | 'skip' | 'downscale'"
+    )]
+    pub text_layer_image_policy: Option<JsTextLayerImagePolicy>,
+    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+    /// usable native text layer when `text_layer_image_policy`
+    /// is `TextLayerImagePolicy.Downscale`.
+    ///
+    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+    /// Must be greater than zero.
+    #[napi(js_name = "textLayerMaxImageDimension")]
+    pub text_layer_max_image_dimension: Option<u32>,
 }
 
 #[napi(js_name = "imageExtractionConfigDefault")]
@@ -14811,6 +14835,29 @@ pub enum JsTextDirection {
 impl Default for JsTextDirection {
     fn default() -> Self {
         Self::LeftToRight
+    }
+}
+
+/// Per-page embedded PDF image policy for pages with a usable native text layer.
+///
+/// Applies only to embedded image extraction and output and the OCR of those extracted
+/// images. Page rasters, layout and vision inputs, and pages without a usable native text
+/// layer (scanned or image-only pages) keep their existing behavior.
+#[napi(string_enum = "snake_case", js_name = "TextLayerImagePolicy")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub enum JsTextLayerImagePolicy {
+    /// Extract embedded images on every page (default; existing behavior).
+    Extract,
+    /// Skip embedded image extraction, placeholders and image OCR on text-layer pages.
+    Skip,
+    /// Extract embedded images on text-layer pages downscaled to fit the configured bound.
+    Downscale,
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for JsTextLayerImagePolicy {
+    fn default() -> Self {
+        Self::Extract
     }
 }
 
@@ -30222,6 +30269,10 @@ impl From<JsImageExtractionConfig> for xberg::ImageExtractionConfig {
                 __result.svg = __v.into();
             }
         }
+        if let Some(__v) = val.text_layer_image_policy {
+            __result.text_layer_image_policy = __v.into();
+        }
+        __result.text_layer_max_image_dimension = val.text_layer_max_image_dimension;
         __result
     }
 }
@@ -30246,6 +30297,8 @@ impl From<xberg::ImageExtractionConfig> for JsImageExtractionConfig {
             output_format: Some(val.output_format.into()),
             #[cfg(feature = "svg")]
             svg: Some(val.svg.into()),
+            text_layer_image_policy: Some(val.text_layer_image_policy.into()),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
         }
     }
 }
@@ -38566,6 +38619,26 @@ impl From<xberg::TextDirection> for JsTextDirection {
             xberg::TextDirection::LeftToRight => Self::LeftToRight,
             xberg::TextDirection::RightToLeft => Self::RightToLeft,
             xberg::TextDirection::Auto => Self::Auto,
+        }
+    }
+}
+
+impl From<JsTextLayerImagePolicy> for xberg::TextLayerImagePolicy {
+    fn from(val: JsTextLayerImagePolicy) -> Self {
+        match val {
+            JsTextLayerImagePolicy::Extract => Self::Extract,
+            JsTextLayerImagePolicy::Skip => Self::Skip,
+            JsTextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl From<xberg::TextLayerImagePolicy> for JsTextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
         }
     }
 }

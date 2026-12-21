@@ -17117,6 +17117,32 @@ pub struct ImageExtractionConfig {
     /// format is SVG.  Only available when the `svg` feature is active.
     #[serde(default)]
     pub svg: SvgOptions,
+    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+    ///
+    /// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+    /// page) keeps the existing extraction behavior so its images remain available to OCR,
+    /// regardless of this setting. The policy only governs embedded image extraction/output and
+    /// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+    ///
+    /// Added after the existing fields so the Rust struct and generated record/struct layouts
+    /// append it. Generated positional constructors that group non-optional fields first may place
+    /// it before optional fields; pass optional arguments by keyword in those languages.
+    /// Defaults to `TextLayerImagePolicy.Extract` — existing behavior is unchanged.
+    #[php(prop, name = "textLayerImagePolicy")]
+    #[serde(default = "crate::serde_defaults::image_extraction_config_text_layer_image_policy")]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(alias = "textLayerImagePolicy")]
+    pub text_layer_image_policy: String,
+    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+    /// usable native text layer when `text_layer_image_policy`
+    /// is `TextLayerImagePolicy.Downscale`.
+    ///
+    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+    /// Must be greater than zero.
+    #[php(prop, name = "textLayerMaxImageDimension")]
+    #[serde(alias = "textLayerMaxImageDimension")]
+    #[serde(default)]
+    pub text_layer_max_image_dimension: Option<u32>,
     #[serde(skip)]
     pub(crate) __alef_output_format_view: ::std::cell::RefCell<::std::option::Option<::ext_php_rs::types::Zval>>,
     #[serde(skip)]
@@ -17147,6 +17173,8 @@ impl ::core::clone::Clone for ImageExtractionConfig {
             append_ocr_text: self.append_ocr_text.clone(),
             output_format: self.output_format.clone(),
             svg: self.svg.clone(),
+            text_layer_image_policy: self.text_layer_image_policy.clone(),
+            text_layer_max_image_dimension: self.text_layer_max_image_dimension.clone(),
             __alef_output_format_view: ::core::default::Default::default(),
             __alef_svg_view: ::core::default::Default::default(),
         }
@@ -17170,12 +17198,14 @@ impl ImageExtractionConfig {
         ocrTextOnly: bool,
         appendOcrText: bool,
         outputFormat: Option<&ImageOutputFormat>,
+        textLayerImagePolicy: Option<String>,
         targetDpi: Option<i32>,
         maxImageDimension: Option<i32>,
         autoAdjustDpi: Option<bool>,
         minDpi: Option<i32>,
         maxDpi: Option<i32>,
         maxImagesPerPage: Option<u32>,
+        textLayerMaxImageDimension: Option<u32>,
     ) -> Self {
         Self {
             extract_images: extractImages,
@@ -17193,6 +17223,9 @@ impl ImageExtractionConfig {
             append_ocr_text: appendOcrText,
             output_format: outputFormat.cloned().unwrap_or_default(),
             svg: Default::default(),
+            text_layer_image_policy: textLayerImagePolicy
+                .unwrap_or_else(crate::serde_defaults::image_extraction_config_text_layer_image_policy),
+            text_layer_max_image_dimension: textLayerMaxImageDimension,
             __alef_output_format_view: ::core::default::Default::default(),
             __alef_svg_view: ::core::default::Default::default(),
         }
@@ -17276,6 +17309,14 @@ impl ImageExtractionConfig {
     #[php(name = "getSvg")]
     pub fn read_svg(&self) -> ::ext_php_rs::types::Zval {
         self.get_svg()
+    }
+
+    pub fn get_text_layer_image_policy(&self) -> String {
+        self.text_layer_image_policy.clone()
+    }
+
+    pub fn get_text_layer_max_image_dimension(&self) -> Option<u32> {
+        self.text_layer_max_image_dimension.clone()
     }
 
     #[allow(clippy::should_implement_trait)]
@@ -39687,6 +39728,17 @@ impl TextDirection {
 }
 
 #[php_class]
+#[php(name = "Xberg\\TextLayerImagePolicy")]
+pub struct TextLayerImagePolicy {}
+
+#[php_impl]
+impl TextLayerImagePolicy {
+    pub const EXTRACT: &str = "extract";
+    pub const SKIP: &str = "skip";
+    pub const DOWNSCALE: &str = "downscale";
+}
+
+#[php_class]
 #[php(name = "Xberg\\TierStrategy")]
 pub struct TierStrategy {}
 
@@ -44992,14 +45044,26 @@ impl From<ImageExtractionConfig> for xberg::ImageExtractionConfig {
             ocr_text_only: val.ocr_text_only,
             append_ocr_text: val.append_ocr_text,
             output_format: val.output_format.into(),
-            #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: match val.text_layer_image_policy.as_str() {
+                "extract" => xberg::TextLayerImagePolicy::Extract,
+                "skip" => xberg::TextLayerImagePolicy::Skip,
+                "downscale" => xberg::TextLayerImagePolicy::Downscale,
+                other => {
+                    ext_php_rs::exception::PhpException::from_message(format!(
+        "invalid value {other:?} for field 'text_layer_image_policy' of TextLayerImagePolicy: expected one of [extract, skip, downscale]"
+    ))
+    .throw();
+                    Default::default()
+                }
+            },
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             ..Default::default()
         }
     }
 }
 
-#[allow(clippy::useless_conversion)]
+#[allow(clippy::redundant_closure, clippy::useless_conversion)]
 impl From<xberg::ImageExtractionConfig> for ImageExtractionConfig {
     fn from(val: xberg::ImageExtractionConfig) -> Self {
         Self {
@@ -45019,6 +45083,11 @@ impl From<xberg::ImageExtractionConfig> for ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: serde_json::to_value(val.text_layer_image_policy)
+                .ok()
+                .and_then(|s| s.as_str().map(String::from))
+                .unwrap_or_default(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             __alef_output_format_view: ::core::default::Default::default(),
             __alef_svg_view: ::core::default::Default::default(),
         }
@@ -53031,6 +53100,9 @@ mod serde_defaults {
     pub fn image_extraction_config_append_ocr_text() -> bool {
         true
     }
+    pub fn image_extraction_config_text_layer_image_policy() -> String {
+        "extract".to_string()
+    }
     pub fn image_preprocessing_config_target_dpi() -> i32 {
         300
     }
@@ -54017,6 +54089,7 @@ pub extern "C" fn get_module() -> *mut ::ext_php_rs::zend::ModuleEntry {
             .class::<TableOverlapPreference>()
             .class::<TessdataModel>()
             .class::<TextDirection>()
+            .class::<TextLayerImagePolicy>()
             .class::<TierStrategy>()
             .class::<UriKind>()
             .class::<UrlEscapeStyle>()

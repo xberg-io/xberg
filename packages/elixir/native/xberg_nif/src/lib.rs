@@ -8956,6 +8956,8 @@ pub struct ImageExtractionConfig {
     pub append_ocr_text: bool,
     pub output_format: ImageOutputFormat,
     pub svg: SvgOptions,
+    pub text_layer_image_policy: TextLayerImagePolicy,
+    pub text_layer_max_image_dimension: Option<u32>,
 }
 
 impl ImageExtractionConfig {
@@ -9055,6 +9057,24 @@ impl ImageExtractionConfig {
                     .decode()
                     .map_err(|_| rustler::Error::Term(Box::new(format!("svg: expected {}", stringify!(SvgOptions)))))?,
             },
+            text_layer_image_policy: match opts.get("text_layer_image_policy") {
+                None => alef_core_defaults.text_layer_image_policy,
+                Some(t) => t.decode().map_err(|_| {
+                    rustler::Error::Term(Box::new(format!(
+                        "text_layer_image_policy: expected {}",
+                        stringify!(TextLayerImagePolicy)
+                    )))
+                })?,
+            },
+            text_layer_max_image_dimension: match opts.get("text_layer_max_image_dimension") {
+                None => alef_core_defaults.text_layer_max_image_dimension,
+                Some(t) => t.decode().map_err(|_| {
+                    rustler::Error::Term(Box::new(format!(
+                        "text_layer_max_image_dimension: expected {}",
+                        stringify!(u32)
+                    )))
+                })?,
+            },
         })
     }
     pub fn from_term(term: rustler::Term<'_>) -> Result<Self, String> {
@@ -9147,6 +9167,18 @@ impl ImageExtractionConfig {
             svg: match alef_term_map_field(term, "svg")? {
                 Some(value) => SvgOptions::from_term(value)?,
                 None => alef_core_defaults.svg,
+            },
+            text_layer_image_policy: match alef_term_map_field(term, "text_layer_image_policy")? {
+                Some(value) => value
+                    .decode::<TextLayerImagePolicy>()
+                    .map_err(|_| "text_layer_image_policy: expected TextLayerImagePolicy".to_string())?,
+                None => alef_core_defaults.text_layer_image_policy,
+            },
+            text_layer_max_image_dimension: match alef_term_map_field(term, "text_layer_max_image_dimension")? {
+                Some(value) => value
+                    .decode::<Option<u32>>()
+                    .map_err(|_| "text_layer_max_image_dimension: expected Option<u32>".to_string())?,
+                None => alef_core_defaults.text_layer_max_image_dimension,
             },
         })
     }
@@ -20402,6 +20434,20 @@ impl Default for TextDirection {
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, rustler::NifUnitEnum)]
+pub enum TextLayerImagePolicy {
+    Extract,
+    Skip,
+    Downscale,
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for TextLayerImagePolicy {
+    fn default() -> Self {
+        Self::Extract
+    }
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, rustler::NifUnitEnum)]
 pub enum TierStrategy {
     Auto,
     Tier2,
@@ -26626,7 +26672,8 @@ pub fn extractionconfig_effective_tessdata_model(obj: ExtractionConfig) -> Tessd
 ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
 /// - `token_reduction`: `mode` is one of the recognized reduction levels.
 /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
-///   supported range.
+///   supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
+///   are greater than zero.
 /// - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
 /// - `csv`: `delimiter`, when set, is exactly one ASCII character.
 /// - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a
@@ -30488,6 +30535,8 @@ impl From<ImageExtractionConfig> for xberg::ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             ..Default::default()
         }
     }
@@ -30513,6 +30562,8 @@ impl From<xberg::ImageExtractionConfig> for ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
         }
     }
 }
@@ -37040,6 +37091,26 @@ impl From<xberg::TextDirection> for TextDirection {
             xberg::TextDirection::LeftToRight => Self::LeftToRight,
             xberg::TextDirection::RightToLeft => Self::RightToLeft,
             xberg::TextDirection::Auto => Self::Auto,
+        }
+    }
+}
+
+impl From<TextLayerImagePolicy> for xberg::TextLayerImagePolicy {
+    fn from(val: TextLayerImagePolicy) -> Self {
+        match val {
+            TextLayerImagePolicy::Extract => Self::Extract,
+            TextLayerImagePolicy::Skip => Self::Skip,
+            TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl From<xberg::TextLayerImagePolicy> for TextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
         }
     }
 }

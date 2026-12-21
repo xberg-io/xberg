@@ -2401,6 +2401,8 @@ mod ffi {
             append_ocr_text: bool,
             output_format: ImageOutputFormat,
             svg: SvgOptions,
+            text_layer_image_policy: TextLayerImagePolicy,
+            text_layer_max_image_dimension: Option<u32>,
         ) -> ImageExtractionConfig;
         #[swift_bridge(swift_name = "extractImages")]
         fn extract_images(&self) -> bool;
@@ -2430,6 +2432,10 @@ mod ffi {
         #[swift_bridge(swift_name = "outputFormat")]
         fn output_format(&self) -> String;
         fn svg(&self) -> SvgOptions;
+        #[swift_bridge(swift_name = "textLayerImagePolicy")]
+        fn text_layer_image_policy(&self) -> String;
+        #[swift_bridge(swift_name = "textLayerMaxImageDimension")]
+        fn text_layer_max_image_dimension(&self) -> Option<u32>;
     }
 
     extern "Rust" {
@@ -5676,6 +5682,11 @@ mod ffi {
     }
 
     extern "Rust" {
+        type TextLayerImagePolicy;
+        fn to_string(&self) -> String;
+    }
+
+    extern "Rust" {
         type TierStrategy;
         fn to_string(&self) -> String;
     }
@@ -6798,6 +6809,8 @@ mod ffi {
         fn tessdata_model_from_json(json: String) -> Result<TessdataModel, AlefBridgeError>;
         #[swift_bridge(swift_name = "textDirectionFromJson")]
         fn text_direction_from_json(json: String) -> Result<TextDirection, AlefBridgeError>;
+        #[swift_bridge(swift_name = "textLayerImagePolicyFromJson")]
+        fn text_layer_image_policy_from_json(json: String) -> Result<TextLayerImagePolicy, AlefBridgeError>;
         #[swift_bridge(swift_name = "tierStrategyFromJson")]
         fn tier_strategy_from_json(json: String) -> Result<TierStrategy, AlefBridgeError>;
         #[swift_bridge(swift_name = "uriKindFromJson")]
@@ -7105,6 +7118,7 @@ mod ffi {
         fn __alef_phantom_vec_table_chunking_mode() -> Vec<TableChunkingMode>;
         fn __alef_phantom_vec_tessdata_model() -> Vec<TessdataModel>;
         fn __alef_phantom_vec_text_direction() -> Vec<TextDirection>;
+        fn __alef_phantom_vec_text_layer_image_policy() -> Vec<TextLayerImagePolicy>;
         fn __alef_phantom_vec_tier_strategy() -> Vec<TierStrategy>;
         fn __alef_phantom_vec_uri_kind() -> Vec<UriKind>;
         fn __alef_phantom_vec_url_escape_style() -> Vec<UrlEscapeStyle>;
@@ -10499,6 +10513,10 @@ pub fn __alef_phantom_vec_tessdata_model() -> Vec<TessdataModel> {
 }
 #[doc(hidden)]
 pub fn __alef_phantom_vec_text_direction() -> Vec<TextDirection> {
+    Vec::new()
+}
+#[doc(hidden)]
+pub fn __alef_phantom_vec_text_layer_image_policy() -> Vec<TextLayerImagePolicy> {
     Vec::new()
 }
 #[doc(hidden)]
@@ -15314,6 +15332,8 @@ impl ImageExtractionConfig {
         append_ocr_text: bool,
         output_format: ImageOutputFormat,
         svg: SvgOptions,
+        text_layer_image_policy: TextLayerImagePolicy,
+        text_layer_max_image_dimension: Option<u32>,
     ) -> ImageExtractionConfig {
         let mut __target: xberg::ImageExtractionConfig = ::std::default::Default::default();
         __target.extract_images = extract_images;
@@ -15332,6 +15352,10 @@ impl ImageExtractionConfig {
         __target.output_format = __alef_image_output_format_from_swift_string(&output_format.to_string())
             .expect("valid ImageOutputFormat bridge value");
         __target.svg = svg.0;
+        __target.text_layer_image_policy =
+            __alef_text_layer_image_policy_from_swift_string(&text_layer_image_policy.to_string())
+                .expect("valid TextLayerImagePolicy bridge value");
+        __target.text_layer_max_image_dimension = text_layer_max_image_dimension;
         ImageExtractionConfig(__target)
     }
     pub fn extract_images(&self) -> bool {
@@ -15378,6 +15402,12 @@ impl ImageExtractionConfig {
     }
     pub fn svg(&self) -> SvgOptions {
         SvgOptions(self.0.svg.clone())
+    }
+    pub fn text_layer_image_policy(&self) -> String {
+        TextLayerImagePolicy::from(self.0.text_layer_image_policy.clone()).to_string()
+    }
+    pub fn text_layer_max_image_dimension(&self) -> Option<u32> {
+        self.0.text_layer_max_image_dimension
     }
 }
 
@@ -24486,6 +24516,41 @@ fn __alef_text_direction_from_swift_string(value: &str) -> Result<xberg::TextDir
     }
 }
 
+pub enum TextLayerImagePolicy {
+    Extract,
+    Skip,
+    Downscale,
+}
+
+impl From<xberg::TextLayerImagePolicy> for TextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl TextLayerImagePolicy {
+    pub fn to_string(&self) -> String {
+        match self {
+            Self::Extract => "extract".to_string(),
+            Self::Skip => "skip".to_string(),
+            Self::Downscale => "downscale".to_string(),
+        }
+    }
+}
+#[allow(dead_code)]
+fn __alef_text_layer_image_policy_from_swift_string(value: &str) -> Result<xberg::TextLayerImagePolicy, String> {
+    match value {
+        "extract" => Ok(xberg::TextLayerImagePolicy::Extract),
+        "skip" => Ok(xberg::TextLayerImagePolicy::Skip),
+        "downscale" => Ok(xberg::TextLayerImagePolicy::Downscale),
+        _ => Err(format!("unknown TextLayerImagePolicy variant: {:?}", value)),
+    }
+}
+
 pub enum TierStrategy {
     Auto,
     Tier2,
@@ -28021,6 +28086,11 @@ pub fn tessdata_model_from_json(json: String) -> Result<TessdataModel, AlefBridg
 pub fn text_direction_from_json(json: String) -> Result<TextDirection, AlefBridgeError> {
     serde_json::from_str::<xberg::TextDirection>(&json)
         .map(TextDirection::from)
+        .map_err(alef_bridge_error)
+}
+pub fn text_layer_image_policy_from_json(json: String) -> Result<TextLayerImagePolicy, AlefBridgeError> {
+    serde_json::from_str::<xberg::TextLayerImagePolicy>(&json)
+        .map(TextLayerImagePolicy::from)
         .map_err(alef_bridge_error)
 }
 pub fn tier_strategy_from_json(json: String) -> Result<TierStrategy, AlefBridgeError> {

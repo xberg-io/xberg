@@ -5248,6 +5248,18 @@ const (
 	TextDirectionAuto TextDirection = "auto"
 )
 
+// TextLayerImagePolicy is an enumeration type.
+type TextLayerImagePolicy string
+
+const (
+	// TextLayerImagePolicyExtract TextLayerImagePolicyExtract extract embedded images on every page (default; existing behavior).
+	TextLayerImagePolicyExtract TextLayerImagePolicy = "extract"
+	// TextLayerImagePolicySkip TextLayerImagePolicySkip skip embedded image extraction, placeholders and image OCR on text-layer pages.
+	TextLayerImagePolicySkip TextLayerImagePolicy = "skip"
+	// TextLayerImagePolicyDownscale TextLayerImagePolicyDownscale extract embedded images on text-layer pages downscaled to fit the configured bound.
+	TextLayerImagePolicyDownscale TextLayerImagePolicy = "downscale"
+)
+
 // TierStrategy is an enumeration type.
 type TierStrategy string
 
@@ -10401,25 +10413,46 @@ type ImageExtractionConfig struct {
 	// Controls sanitization and rasterization DPI when the source or output
 	// format is SVG.  Only available when the `svg` feature is active.
 	Svg *SvgOptions `json:"svg,omitempty"`
+	// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+	//
+	// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+	// page) keeps the existing extraction behavior so its images remain available to OCR,
+	// regardless of this setting. The policy only governs embedded image extraction/output and
+	// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+	//
+	// Added after the existing fields so the Rust struct and generated record/struct layouts
+	// append it. Generated positional constructors that group non-optional fields first may place
+	// it before optional fields; pass optional arguments by keyword in those languages.
+	// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
+	TextLayerImagePolicy *TextLayerImagePolicy `json:"text_layer_image_policy,omitempty"`
+	// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+	// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
+	// is [`TextLayerImagePolicy::Downscale`].
+	//
+	// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+	// Must be greater than zero.
+	TextLayerMaxImageDimension *uint32 `json:"text_layer_max_image_dimension,omitempty"`
 }
 
 func (s *ImageExtractionConfig) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		ExtractImages      *bool           `json:"extract_images,omitempty"`
-		TargetDpi          *int32          `json:"target_dpi,omitempty"`
-		MaxImageDimension  *int32          `json:"max_image_dimension,omitempty"`
-		InjectPlaceholders *bool           `json:"inject_placeholders,omitempty"`
-		AutoAdjustDpi      *bool           `json:"auto_adjust_dpi,omitempty"`
-		MinDpi             *int32          `json:"min_dpi,omitempty"`
-		MaxDpi             *int32          `json:"max_dpi,omitempty"`
-		MaxImagesPerPage   *uint32         `json:"max_images_per_page,omitempty"`
-		Classify           bool            `json:"classify"`
-		IncludePageRasters bool            `json:"include_page_rasters"`
-		RunOcrOnImages     *bool           `json:"run_ocr_on_images,omitempty"`
-		OcrTextOnly        bool            `json:"ocr_text_only"`
-		AppendOcrText      *bool           `json:"append_ocr_text,omitempty"`
-		OutputFormat       json.RawMessage `json:"output_format,omitempty"`
-		Svg                *SvgOptions     `json:"svg,omitempty"`
+		ExtractImages              *bool                 `json:"extract_images,omitempty"`
+		TargetDpi                  *int32                `json:"target_dpi,omitempty"`
+		MaxImageDimension          *int32                `json:"max_image_dimension,omitempty"`
+		InjectPlaceholders         *bool                 `json:"inject_placeholders,omitempty"`
+		AutoAdjustDpi              *bool                 `json:"auto_adjust_dpi,omitempty"`
+		MinDpi                     *int32                `json:"min_dpi,omitempty"`
+		MaxDpi                     *int32                `json:"max_dpi,omitempty"`
+		MaxImagesPerPage           *uint32               `json:"max_images_per_page,omitempty"`
+		Classify                   bool                  `json:"classify"`
+		IncludePageRasters         bool                  `json:"include_page_rasters"`
+		RunOcrOnImages             *bool                 `json:"run_ocr_on_images,omitempty"`
+		OcrTextOnly                bool                  `json:"ocr_text_only"`
+		AppendOcrText              *bool                 `json:"append_ocr_text,omitempty"`
+		OutputFormat               json.RawMessage       `json:"output_format,omitempty"`
+		Svg                        *SvgOptions           `json:"svg,omitempty"`
+		TextLayerImagePolicy       *TextLayerImagePolicy `json:"text_layer_image_policy,omitempty"`
+		TextLayerMaxImageDimension *uint32               `json:"text_layer_max_image_dimension,omitempty"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -10438,6 +10471,8 @@ func (s *ImageExtractionConfig) UnmarshalJSON(data []byte) error {
 	s.OcrTextOnly = raw.OcrTextOnly
 	s.AppendOcrText = raw.AppendOcrText
 	s.Svg = raw.Svg
+	s.TextLayerImagePolicy = raw.TextLayerImagePolicy
+	s.TextLayerMaxImageDimension = raw.TextLayerMaxImageDimension
 	if len(raw.OutputFormat) > 0 && string(raw.OutputFormat) != "null" {
 		v, err := UnmarshalImageOutputFormat(raw.OutputFormat)
 		if err != nil {
@@ -18511,7 +18546,8 @@ func (r *ExtractionConfig) EffectiveTessdataModel() (*TessdataModel, error) {
 // `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
 // - `token_reduction`: `mode` is one of the recognized reduction levels.
 // - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
-// supported range.
+// supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
+// are greater than zero.
 // - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
 // - `csv`: `delimiter`, when set, is exactly one ASCII character.
 // - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a

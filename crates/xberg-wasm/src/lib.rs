@@ -15581,7 +15581,8 @@ impl WasmExtractionConfig {
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
     /// - `token_reduction`: `mode` is one of the recognized reduction levels.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
-    ///   supported range.
+    ///   supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
+    ///   are greater than zero.
     /// - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
     /// - `csv`: `delimiter`, when set, is exactly one ASCII character.
     /// - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a
@@ -19672,6 +19673,8 @@ pub struct WasmAlefImageExtractionConfigData {
     append_ocr_text: bool,
     output_format: JsValue,
     svg: WasmSvgOptions,
+    text_layer_image_policy: WasmTextLayerImagePolicy,
+    text_layer_max_image_dimension: Option<u32>,
 }
 
 /// Image extraction configuration.
@@ -19727,12 +19730,14 @@ impl WasmImageExtractionConfig {
         appendOcrText: Option<bool>,
         outputFormat: Option<JsValue>,
         svg: Option<WasmSvgOptions>,
+        textLayerImagePolicy: Option<WasmTextLayerImagePolicy>,
         targetDpi: Option<i32>,
         maxImageDimension: Option<i32>,
         autoAdjustDpi: Option<bool>,
         minDpi: Option<i32>,
         maxDpi: Option<i32>,
         maxImagesPerPage: Option<u32>,
+        textLayerMaxImageDimension: Option<u32>,
     ) -> WasmImageExtractionConfig {
         let defaults = ::std::rc::Rc::try_unwrap(WasmImageExtractionConfig::default().__alef_inner)
             .unwrap_or_else(|defaults| (*defaults).clone());
@@ -19758,6 +19763,12 @@ impl WasmImageExtractionConfig {
                     .unwrap_or(wasm_bindgen::JsValue::NULL)
                 }),
                 svg: svg.unwrap_or_default(),
+                text_layer_image_policy: textLayerImagePolicy.unwrap_or_else(|| {
+                    <xberg::ImageExtractionConfig as ::core::default::Default>::default()
+                        .text_layer_image_policy
+                        .into()
+                }),
+                text_layer_max_image_dimension: textLayerMaxImageDimension.or(defaults.text_layer_max_image_dimension),
             }),
         }
     }
@@ -19923,6 +19934,26 @@ impl WasmImageExtractionConfig {
     #[wasm_bindgen(setter)]
     pub fn set_svg(&mut self, value: &WasmSvgOptions) {
         self.svg = value.clone();
+    }
+
+    #[wasm_bindgen(getter, js_name = "textLayerImagePolicy")]
+    pub fn text_layer_image_policy(&self) -> String {
+        self.text_layer_image_policy.to_api_str().to_owned()
+    }
+
+    #[wasm_bindgen(setter, js_name = "textLayerImagePolicy")]
+    pub fn set_text_layer_image_policy(&mut self, value: WasmTextLayerImagePolicy) {
+        self.text_layer_image_policy = value;
+    }
+
+    #[wasm_bindgen(getter, js_name = "textLayerMaxImageDimension")]
+    pub fn text_layer_max_image_dimension(&self) -> Option<u32> {
+        self.text_layer_max_image_dimension
+    }
+
+    #[wasm_bindgen(setter, js_name = "textLayerMaxImageDimension")]
+    pub fn set_text_layer_max_image_dimension(&mut self, value: Option<u32>) {
+        self.text_layer_max_image_dimension = value;
     }
 
     #[allow(clippy::should_implement_trait)]
@@ -48250,6 +48281,48 @@ impl WasmTextDirection {
     }
 }
 
+/// Per-page embedded PDF image policy for pages with a usable native text layer.
+///
+/// Applies only to embedded image extraction and output and the OCR of those extracted
+/// images. Page rasters, layout and vision inputs, and pages without a usable native text
+/// layer (scanned or image-only pages) keep their existing behavior.
+
+#[wasm_bindgen]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WasmTextLayerImagePolicy {
+    Extract = 0,
+    Skip = 1,
+    Downscale = 2,
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for WasmTextLayerImagePolicy {
+    fn default() -> Self {
+        Self::Extract
+    }
+}
+
+impl WasmTextLayerImagePolicy {
+    /// Returns the serde wire string for this variant (e.g. `"stop"`, `"tool_calls"`).
+    pub fn to_api_str(self) -> &'static str {
+        match self {
+            Self::Extract => "extract",
+            Self::Skip => "skip",
+            Self::Downscale => "downscale",
+        }
+    }
+
+    /// Parses a serde wire string and returns the corresponding variant, or None if unrecognized.
+    pub fn from_api_str(s: &str) -> Option<Self> {
+        match s {
+            "extract" => Some(Self::Extract),
+            "skip" => Some(Self::Skip),
+            "downscale" => Some(Self::Downscale),
+            _ => None,
+        }
+    }
+}
+
 /// Controls which conversion tier is used.
 
 #[wasm_bindgen]
@@ -59668,6 +59741,8 @@ impl From<WasmAlefImageExtractionConfigData> for xberg::ImageExtractionConfig {
             output_format: serde_wasm_bindgen::from_value(val.output_format.clone())
                 .unwrap_or_else(|error| wasm_bindgen::throw_val(wasm_bindgen::JsValue::from_str(&error.to_string()))),
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             ..Default::default()
         }
     }
@@ -59703,6 +59778,8 @@ impl From<xberg::ImageExtractionConfig> for WasmAlefImageExtractionConfigData {
             append_ocr_text: val.append_ocr_text,
             output_format: serde_wasm_bindgen::to_value(&val.output_format).unwrap_or(JsValue::NULL),
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
         }
     }
 }
@@ -69729,6 +69806,26 @@ impl From<xberg::TextDirection> for WasmTextDirection {
             xberg::TextDirection::LeftToRight => Self::LeftToRight,
             xberg::TextDirection::RightToLeft => Self::RightToLeft,
             xberg::TextDirection::Auto => Self::Auto,
+        }
+    }
+}
+
+impl From<WasmTextLayerImagePolicy> for xberg::TextLayerImagePolicy {
+    fn from(val: WasmTextLayerImagePolicy) -> Self {
+        match val {
+            WasmTextLayerImagePolicy::Extract => Self::Extract,
+            WasmTextLayerImagePolicy::Skip => Self::Skip,
+            WasmTextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl From<xberg::TextLayerImagePolicy> for WasmTextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
         }
     }
 }

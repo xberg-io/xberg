@@ -21045,10 +21045,14 @@ pub struct ImageExtractionConfig {
     output_format: ImageOutputFormat,
     #[cfg(feature = "svg")]
     svg: SvgOptions,
+    text_layer_image_policy: TextLayerImagePolicy,
+    text_layer_max_image_dimension: Option<u32>,
     #[serde(skip)]
     __alef_cached_output_format: AlefCachedValue,
     #[serde(skip)]
     __alef_cached_svg: AlefCachedValue,
+    #[serde(skip)]
+    __alef_cached_text_layer_image_policy: AlefCachedValue,
 }
 
 unsafe impl IntoValueFromNative for ImageExtractionConfig {}
@@ -21057,6 +21061,7 @@ impl magnus::typed_data::DataTypeFunctions for ImageExtractionConfig {
     fn mark(&self, marker: &magnus::gc::Marker) {
         self.__alef_cached_output_format.mark(marker);
         self.__alef_cached_svg.mark(marker);
+        self.__alef_cached_text_layer_image_policy.mark(marker);
     }
 }
 
@@ -21281,8 +21286,38 @@ impl ImageExtractionConfig {
                 })?,
                 None => Default::default(),
             },
+            text_layer_image_policy: match kwargs.get(ruby.to_symbol("text_layer_image_policy")) {
+                Some(v) => TextLayerImagePolicy::try_convert(v).map_err(|e| {
+                    magnus::Error::new(
+                        unsafe { magnus::Ruby::get_unchecked() }.exception_type_error(),
+                        format!("invalid value for `text_layer_image_policy`: {}", e),
+                    )
+                })?,
+                None => TextLayerImagePolicy::Extract,
+            },
+            text_layer_max_image_dimension: match kwargs
+                .get(ruby.to_symbol("text_layer_max_image_dimension"))
+                .filter(|v| !v.is_nil())
+            {
+                Some(v) => Some({
+                    if magnus::Integer::from_value(v).is_none() {
+                        return Err(magnus::Error::new(
+                            unsafe { magnus::Ruby::get_unchecked() }.exception_type_error(),
+                            "invalid value for `text_layer_max_image_dimension`: expected an Integer".to_string(),
+                        ));
+                    }
+                    u32::try_convert(v).map_err(|e| {
+                        magnus::Error::new(
+                            unsafe { magnus::Ruby::get_unchecked() }.exception_type_error(),
+                            format!("invalid value for `text_layer_max_image_dimension`: {}", e),
+                        )
+                    })?
+                }),
+                None => None,
+            },
             __alef_cached_output_format: Default::default(),
             __alef_cached_svg: Default::default(),
+            __alef_cached_text_layer_image_policy: Default::default(),
         })
     }
 
@@ -21347,6 +21382,15 @@ impl ImageExtractionConfig {
     fn svg(&self) -> magnus::Value {
         self.__alef_cached_svg
             .fetch_or_store(|ruby| magnus::IntoValue::into_value_with(self.svg.clone(), ruby))
+    }
+
+    fn text_layer_image_policy(&self) -> magnus::Value {
+        self.__alef_cached_text_layer_image_policy
+            .fetch_or_store(|ruby| magnus::IntoValue::into_value_with(self.text_layer_image_policy.clone(), ruby))
+    }
+
+    fn text_layer_max_image_dimension(&self) -> Option<u32> {
+        self.text_layer_max_image_dimension
     }
 }
 
@@ -53140,6 +53184,59 @@ unsafe impl TryConvertOwned for TextDirection {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum TextLayerImagePolicy {
+    Extract,
+    Skip,
+    Downscale,
+}
+
+impl Default for TextLayerImagePolicy {
+    fn default() -> Self {
+        Self::Extract
+    }
+}
+
+impl magnus::IntoValue for TextLayerImagePolicy {
+    fn into_value_with(self, handle: &Ruby) -> magnus::Value {
+        let sym = match self {
+            TextLayerImagePolicy::Extract => "extract",
+            TextLayerImagePolicy::Skip => "skip",
+            TextLayerImagePolicy::Downscale => "downscale",
+        };
+        handle.to_symbol(sym).into_value_with(handle)
+    }
+}
+
+impl magnus::TryConvert for TextLayerImagePolicy {
+    fn try_convert(val: magnus::Value) -> Result<Self, magnus::Error> {
+        // IntoValue emits Symbols, including when this enum is a Hash key.
+        // Accept that exact representation as well as String inputs; do not
+        // coerce arbitrary objects through to_s.
+        let s: String = if let Some(symbol) = magnus::Symbol::from_value(val) {
+            symbol.name()?.into_owned()
+        } else {
+            magnus::TryConvert::try_convert(val)?
+        };
+        // Accept the real serde wire value, the legacy always-snake_case symbol Magnus used to
+        // emit unconditionally, and the verbatim PascalCase Rust variant name, so fixtures and
+        // existing consumer code written in any of those styles keep working.
+        match s.as_str() {
+            "extract" | "Extract" => Ok(TextLayerImagePolicy::Extract),
+            "skip" | "Skip" => Ok(TextLayerImagePolicy::Skip),
+            "downscale" | "Downscale" => Ok(TextLayerImagePolicy::Downscale),
+            other => Err(magnus::Error::new(
+                unsafe { Ruby::get_unchecked() }.exception_arg_error(),
+                format!("invalid TextLayerImagePolicy value: {other}"),
+            )),
+        }
+    }
+}
+
+unsafe impl IntoValueFromNative for TextLayerImagePolicy {}
+unsafe impl TryConvertOwned for TextLayerImagePolicy {}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TierStrategy {
     Auto,
     Tier2,
@@ -63369,6 +63466,8 @@ impl From<ImageExtractionConfig> for xberg::ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             ..Default::default()
         }
     }
@@ -63394,8 +63493,11 @@ impl From<xberg::ImageExtractionConfig> for ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             __alef_cached_output_format: Default::default(),
             __alef_cached_svg: Default::default(),
+            __alef_cached_text_layer_image_policy: Default::default(),
         }
     }
 }
@@ -70385,6 +70487,26 @@ impl From<xberg::TextDirection> for TextDirection {
     }
 }
 
+impl From<TextLayerImagePolicy> for xberg::TextLayerImagePolicy {
+    fn from(val: TextLayerImagePolicy) -> Self {
+        match val {
+            TextLayerImagePolicy::Extract => Self::Extract,
+            TextLayerImagePolicy::Skip => Self::Skip,
+            TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl From<xberg::TextLayerImagePolicy> for TextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
 impl From<TierStrategy> for html_to_markdown_rs::TierStrategy {
     fn from(val: TierStrategy) -> Self {
         match val {
@@ -73348,6 +73470,16 @@ fn ruby_init(ruby: &Ruby) -> Result<(), Error> {
 
     #[cfg(feature = "svg")]
     class.define_method("svg", method!(ImageExtractionConfig::svg, 0))?;
+
+    class.define_method(
+        "text_layer_image_policy",
+        method!(ImageExtractionConfig::text_layer_image_policy, 0),
+    )?;
+
+    class.define_method(
+        "text_layer_max_image_dimension",
+        method!(ImageExtractionConfig::text_layer_max_image_dimension, 0),
+    )?;
 
     let class = module.define_class("ImageMetadata", ruby.class_object())?;
 

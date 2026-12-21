@@ -323,6 +323,8 @@ fn test_extraction_config_needs_image_processing() {
         output_format: xberg::core::config::extraction::ImageOutputFormat::Native,
         #[cfg(feature = "svg")]
         svg: xberg::core::config::extraction::SvgOptions::default(),
+        text_layer_image_policy: xberg::core::config::TextLayerImagePolicy::Extract,
+        text_layer_max_image_dimension: None,
     });
     assert!(
         config.needs_image_processing(),

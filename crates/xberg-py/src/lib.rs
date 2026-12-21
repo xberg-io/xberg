@@ -16921,6 +16921,28 @@ pub struct ImageExtractionConfig {
     /// format is SVG.  Only available when the `svg` feature is active.
     #[serde(default)]
     pub svg: SvgOptions,
+    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+    ///
+    /// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+    /// page) keeps the existing extraction behavior so its images remain available to OCR,
+    /// regardless of this setting. The policy only governs embedded image extraction/output and
+    /// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+    ///
+    /// Added after the existing fields so the Rust struct and generated record/struct layouts
+    /// append it. Generated positional constructors that group non-optional fields first may place
+    /// it before optional fields; pass optional arguments by keyword in those languages.
+    /// Defaults to `TextLayerImagePolicy.Extract` — existing behavior is unchanged.
+    #[serde(default)]
+    pub text_layer_image_policy: TextLayerImagePolicy,
+    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+    /// usable native text layer when `text_layer_image_policy`
+    /// is `TextLayerImagePolicy.Downscale`.
+    ///
+    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+    /// Must be greater than zero.
+    #[pyo3(get)]
+    #[serde(default)]
+    pub text_layer_max_image_dimension: Option<u32>,
 }
 
 impl Default for ImageExtractionConfig {
@@ -16933,7 +16955,7 @@ impl Default for ImageExtractionConfig {
 impl ImageExtractionConfig {
     #[allow(clippy::too_many_arguments)]
     #[must_use]
-    #[pyo3(signature = (extract_images=Self::default().extract_images, inject_placeholders=Self::default().inject_placeholders, classify=Self::default().classify, include_page_rasters=Self::default().include_page_rasters, run_ocr_on_images=Self::default().run_ocr_on_images, ocr_text_only=Self::default().ocr_text_only, append_ocr_text=Self::default().append_ocr_text, output_format=None, svg=None, target_dpi=None, max_image_dimension=None, auto_adjust_dpi=None, min_dpi=None, max_dpi=None, max_images_per_page=None))]
+    #[pyo3(signature = (extract_images=Self::default().extract_images, inject_placeholders=Self::default().inject_placeholders, classify=Self::default().classify, include_page_rasters=Self::default().include_page_rasters, run_ocr_on_images=Self::default().run_ocr_on_images, ocr_text_only=Self::default().ocr_text_only, append_ocr_text=Self::default().append_ocr_text, output_format=None, svg=None, text_layer_image_policy=Self::default().text_layer_image_policy, target_dpi=None, max_image_dimension=None, auto_adjust_dpi=None, min_dpi=None, max_dpi=None, max_images_per_page=None, text_layer_max_image_dimension=None))]
     #[new]
     pub fn new(
         extract_images: bool,
@@ -16945,12 +16967,14 @@ impl ImageExtractionConfig {
         append_ocr_text: bool,
         output_format: Option<ImageOutputFormat>,
         svg: Option<SvgOptions>,
+        text_layer_image_policy: TextLayerImagePolicy,
         target_dpi: Option<i32>,
         max_image_dimension: Option<i32>,
         auto_adjust_dpi: Option<bool>,
         min_dpi: Option<i32>,
         max_dpi: Option<i32>,
         max_images_per_page: Option<u32>,
+        text_layer_max_image_dimension: Option<u32>,
     ) -> Self {
         Self {
             extract_images,
@@ -16968,6 +16992,8 @@ impl ImageExtractionConfig {
             append_ocr_text,
             output_format: output_format.unwrap_or_else(|| Self::default().output_format),
             svg: svg.unwrap_or_else(|| Self::default().svg),
+            text_layer_image_policy,
+            text_layer_max_image_dimension,
         }
     }
 
@@ -17013,6 +17039,23 @@ impl ImageExtractionConfig {
         }
         let __alef_value = pyo3::IntoPyObjectExt::into_py_any(slf.borrow().svg.clone(), py)?;
         __alef_dict.set_item("__alef_cached_svg", &__alef_value)?;
+        Ok(__alef_value)
+    }
+
+    #[getter("text_layer_image_policy")]
+    fn __alef_get_text_layer_image_policy(
+        slf: &pyo3::Bound<'_, Self>,
+        py: pyo3::Python<'_>,
+    ) -> pyo3::PyResult<pyo3::Py<pyo3::PyAny>> {
+        // The value is immutable after construction (`#[pyclass(frozen)]`), so the converted
+        // Python object is built at most once per instance and handed out again afterwards.
+        // Without caching, every read re-cloned the whole field (see #1044). ~keep
+        let __alef_dict = slf.as_any().getattr("__dict__")?.cast_into::<pyo3::types::PyDict>()?;
+        if let Some(__alef_cached) = __alef_dict.get_item("__alef_cached_text_layer_image_policy")? {
+            return Ok(__alef_cached.unbind());
+        }
+        let __alef_value = pyo3::IntoPyObjectExt::into_py_any(slf.borrow().text_layer_image_policy.clone(), py)?;
+        __alef_dict.set_item("__alef_cached_text_layer_image_policy", &__alef_value)?;
         Ok(__alef_value)
     }
 }
@@ -47629,6 +47672,70 @@ impl TextDirection {
 #[derive(Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[pyclass(eq, eq_int, from_py_object)]
+pub enum TextLayerImagePolicy {
+    #[pyo3(name = "EXTRACT")]
+    #[default]
+    Extract = 0,
+    #[pyo3(name = "SKIP")]
+    Skip = 1,
+    #[pyo3(name = "DOWNSCALE")]
+    Downscale = 2,
+}
+#[pymethods]
+impl TextLayerImagePolicy {
+    // eq_int compares the discriminant, so Python hashing must use the same integer.
+    fn __hash__(&self) -> isize {
+        self.clone() as isize
+    }
+
+    #[new]
+    fn __new__(value: pyo3::Bound<'_, pyo3::PyAny>) -> pyo3::PyResult<Self> {
+        use pyo3::prelude::*;
+        // Try to extract as string first
+        if let Ok(s) = value.extract::<&str>() {
+            let s_lower = s.to_lowercase();
+            match s_lower.as_str() {
+                "extract" => return Ok(Self::Extract),
+                "skip" => return Ok(Self::Skip),
+                "downscale" => return Ok(Self::Downscale),
+                _ => {}
+            }
+        }
+        // Try to extract as integer (by discriminant value)
+        if let Ok(n) = value.extract::<i32>() {
+            match n {
+                0 => return Ok(Self::Extract),
+                1 => return Ok(Self::Skip),
+                2 => return Ok(Self::Downscale),
+                _ => {}
+            }
+        }
+        let type_name = stringify!(TextLayerImagePolicy);
+        Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "invalid value for {}: {:#?}. Expected variant name (str) or discriminant (int)",
+            type_name, value
+        )))
+    }
+
+    fn __str__(&self) -> PyResult<String> {
+        serde_json::to_value(self)
+            .map(|value| match value {
+                serde_json::Value::String(value) => value,
+                other => other.to_string(),
+            })
+            .map_err(|e| {
+                pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to serialize TextLayerImagePolicy: {e}"))
+            })
+    }
+
+    fn __repr__(&self) -> PyResult<String> {
+        self.__str__()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[pyclass(eq, eq_int, from_py_object)]
 pub enum TierStrategy {
     #[pyo3(name = "AUTO")]
     #[default]
@@ -57000,6 +57107,8 @@ impl From<ImageExtractionConfig> for xberg::ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
             ..Default::default()
         }
     }
@@ -57025,6 +57134,8 @@ impl From<xberg::ImageExtractionConfig> for ImageExtractionConfig {
             output_format: val.output_format.into(),
             #[cfg(feature = "svg")]
             svg: val.svg.into(),
+            text_layer_image_policy: val.text_layer_image_policy.into(),
+            text_layer_max_image_dimension: val.text_layer_max_image_dimension,
         }
     }
 }
@@ -62914,6 +63025,26 @@ impl From<xberg::TextDirection> for TextDirection {
     }
 }
 
+impl From<TextLayerImagePolicy> for xberg::TextLayerImagePolicy {
+    fn from(val: TextLayerImagePolicy) -> Self {
+        match val {
+            TextLayerImagePolicy::Extract => Self::Extract,
+            TextLayerImagePolicy::Skip => Self::Skip,
+            TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
+impl From<xberg::TextLayerImagePolicy> for TextLayerImagePolicy {
+    fn from(val: xberg::TextLayerImagePolicy) -> Self {
+        match val {
+            xberg::TextLayerImagePolicy::Extract => Self::Extract,
+            xberg::TextLayerImagePolicy::Skip => Self::Skip,
+            xberg::TextLayerImagePolicy::Downscale => Self::Downscale,
+        }
+    }
+}
+
 impl From<TierStrategy> for html_to_markdown_rs::TierStrategy {
     fn from(val: TierStrategy) -> Self {
         match val {
@@ -63473,6 +63604,7 @@ pub fn _xberg(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<TableOverlapPreference>()?;
     m.add_class::<TessdataModel>()?;
     m.add_class::<TextDirection>()?;
+    m.add_class::<TextLayerImagePolicy>()?;
     m.add_class::<TierStrategy>()?;
     m.add_class::<UriKind>()?;
     m.add_class::<UrlEscapeStyle>()?;

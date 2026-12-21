@@ -416,7 +416,7 @@ pub use core::config::{
     RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RenderAdmissionDecision, RenderAdmissionHook,
     RenderAdmissionRequest, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
     StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataBytes, TessdataModel,
-    TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
+    TextLayerImagePolicy, TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,

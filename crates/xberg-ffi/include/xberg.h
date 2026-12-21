@@ -2935,6 +2935,14 @@ typedef struct XBERGTextDirection XBERGTextDirection;
  */
 typedef struct XBERGTextExtractionResult XBERGTextExtractionResult;
 /**
+ * Per-page embedded PDF image policy for pages with a usable native text layer.
+ *
+ * Applies only to embedded image extraction and output and the OCR of those extracted
+ * images. Page rasters, layout and vision inputs, and pages without a usable native text
+ * layer (scanned or image-only pages) keep their existing behavior.
+ */
+typedef struct XBERGTextLayerImagePolicy XBERGTextLayerImagePolicy;
+/**
  * Text/Markdown metadata.
  *
  * Extracted from plain text and Markdown files. Includes word counts and,
@@ -13808,7 +13816,7 @@ XBERGAlefHandle xberg_extraction_config_effective_tessdata_model(XBERGAlefHandle
  *   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
  * - `token_reduction`: `mode` is one of the recognized reduction levels.
  * - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
- *   supported range.
+ *   supported range, and `text_layer_max_image_dimension`, when set, is greater than zero.
  * - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
  * - `csv`: `delimiter`, when set, is exactly one ASCII character.
  * - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a
@@ -16525,6 +16533,35 @@ uint32_t xberg_image_extraction_config_max_images_per_page(XBERGAlefHandle handl
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_image_extraction_config_has_max_images_per_page(XBERGAlefHandle handle);
+
+/**
+ * Get the `text_layer_image_policy` field from a `ImageExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_text_layer_image_policy_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_image_extraction_config_text_layer_image_policy(XBERGAlefHandle handle);
+
+/**
+ * Get the `text_layer_max_image_dimension` field from a `ImageExtractionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uint32_t xberg_image_extraction_config_text_layer_max_image_dimension(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `text_layer_max_image_dimension` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_text_layer_max_image_dimension` cannot distinguish a `None` field
+ * from a legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for
+ * a numeric return, so both collapse to the same sentinel. Call this function first: `1` means the
+ * field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_text_layer_max_image_dimension(XBERGAlefHandle handle);
 
 /**
  * Get the `classify` field from a `ImageExtractionConfig`.
@@ -32018,6 +32055,20 @@ int32_t xberg_text_direction_from_i32(int32_t value);
 int32_t xberg_text_direction_from_str(const char *name);
 
 /**
+ * Convert an integer to a `TextLayerImagePolicy` variant. Returns -1 on invalid input.
+ * # Safety
+ * Caller must ensure all pointer arguments are valid or null.
+ * Returned pointers must be freed with the appropriate free function.
+ */
+int32_t xberg_text_layer_image_policy_from_i32(int32_t value);
+
+/**
+ * Convert a `TextLayerImagePolicy` serde wire value (C string) to its integer discriminant. Returns
+ * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
+ */
+int32_t xberg_text_layer_image_policy_from_str(const char *name);
+
+/**
  * Convert an integer to a `TierStrategy` variant. Returns -1 on invalid input.
  * # Safety
  * Caller must ensure all pointer arguments are valid or null.
@@ -34352,6 +34403,31 @@ char *xberg_text_direction_to_json(XBERGAlefHandle handle);
  * The returned string must be freed with `xberg_free_string`.
  */
 char *xberg_text_direction_to_string(XBERGAlefHandle handle);
+
+/**
+ * Free a `TextLayerImagePolicy` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_text_layer_image_policy_free(XBERGAlefHandle handle);
+
+/**
+ * Serialize a `TextLayerImagePolicy` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_text_layer_image_policy_to_json(XBERGAlefHandle handle);
+
+/**
+ * Render a `TextLayerImagePolicy` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_text_layer_image_policy_to_string(XBERGAlefHandle handle);
 
 /**
  * Free a `TierStrategy` handle.
