@@ -143,7 +143,7 @@ pub fn convert_html_to_markdown(
 ///
 /// A tuple of (markdown/djot content, optional metadata, conversion warnings), or an error if
 /// conversion fails
-#[cfg(any(feature = "office", test))]
+#[cfg(test)]
 pub(crate) fn convert_html_to_markdown_with_metadata(
     html: &str,
     options: Option<ConversionOptions>,
@@ -153,12 +153,16 @@ pub(crate) fn convert_html_to_markdown_with_metadata(
 }
 
 /// Convert HTML to Markdown text alone, without the document structure or inline images.
+///
+/// `check_images` has the converter validate inline images while it walks the page, which reports
+/// the ones it cannot decode in the warnings; the decoded images are dropped with the pass.
 #[cfg(feature = "office")]
 pub(crate) fn convert_html_to_markdown_text(
     html: &str,
     options: Option<ConversionOptions>,
+    check_images: bool,
 ) -> Result<(String, Vec<ConversionWarning>)> {
-    let (content, _, warnings) = convert_html_to_text(html, options, None)?;
+    let (content, _, warnings) = convert_html_to_text_impl(html, options, None, check_images)?;
     Ok((content, warnings))
 }
 
@@ -171,17 +175,37 @@ pub(crate) fn convert_html_to_text(
     options: Option<ConversionOptions>,
     output_format: Option<XbergOutputFormat>,
 ) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
+    convert_html_to_text_impl(html, options, output_format, false)
+}
+
+/// [`convert_html_to_text`] that also validates inline images in the same pass: the warnings name the
+/// images that could not be decoded, and the text is the same (the images are not read again).
+#[cfg(feature = "office")]
+pub(crate) fn convert_html_to_text_checking_images(
+    html: &str,
+    options: Option<ConversionOptions>,
+    output_format: Option<XbergOutputFormat>,
+) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
+    convert_html_to_text_impl(html, options, output_format, true)
+}
+
+fn convert_html_to_text_impl(
+    html: &str,
+    options: Option<ConversionOptions>,
+    output_format: Option<XbergOutputFormat>,
+    check_images: bool,
+) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
     check_wasm_size_limit(html)?;
 
     let mut opts = resolve_conversion_options(options, output_format.unwrap_or(XbergOutputFormat::Markdown));
     opts.include_document_structure = false;
-    opts.extract_images = false;
+    opts.extract_images = check_images;
+    opts.capture_svg = opts.capture_svg || check_images;
     opts.tier_strategy = html_to_markdown_rs::TierStrategy::Tier2;
 
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
-        let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || text_pass(&html_owned, opts));
+        return run_on_dedicated_stack(move || text_pass(html, opts));
     }
 
     text_pass(html, opts)
@@ -265,8 +289,7 @@ pub(crate) fn convert_html_structured(
 
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
-        let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || convert_single_pass(&html_owned, opts, parts.tables));
+        return run_on_dedicated_stack(move || convert_single_pass(html, opts, parts.tables));
     }
 
     convert_single_pass(html, opts, parts.tables)
@@ -342,43 +365,6 @@ fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionR
         .collect()
 }
 
-/// Extract inline images (data URIs and SVGs) from HTML.
-///
-/// Uses a single `convert()` call with `extract_images = true` to collect
-/// inline images embedded in the HTML document. Uses plain text output format
-/// for minimal conversion overhead since only images are needed.
-/// Returns an empty vector when no images are found, plus the conversion's warnings.
-#[cfg(feature = "office")]
-pub(crate) fn extract_html_inline_images(
-    html: &str,
-    options: Option<ConversionOptions>,
-) -> Result<(Vec<InlineImage>, Vec<ConversionWarning>)> {
-    check_wasm_size_limit(html)?;
-
-    let mut opts = options.unwrap_or_default();
-    opts.extract_images = true;
-    // html-to-markdown-rs defaults `capture_svg` to false, so inline `<svg>` elements
-    // are silently dropped even with `extract_images = true` (data-URI `<img>` sources
-    // still work — that path is unaffected because it is not gated on this flag).
-    opts.capture_svg = true;
-    opts.output_format = LibOutputFormat::Plain;
-    opts.extract_metadata = false;
-
-    #[cfg(not(target_arch = "wasm32"))]
-    if html_requires_large_stack(html.len()) {
-        let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || {
-            let result = convert_html(&html_owned, Some(opts))
-                .map_err(|e| XbergError::parsing(format!("HTML image extraction failed: {}", e)))?;
-            Ok((result.images, result.warnings))
-        });
-    }
-
-    let result = convert_html(html, Some(opts))
-        .map_err(|e| XbergError::parsing(format!("HTML image extraction failed: {}", e)))?;
-    Ok((result.images, result.warnings))
-}
-
 /// Extract only the `<head>` / `<meta>` metadata from an HTML document.
 ///
 /// ~keep The crawl and scrape paths hand `extract_bytes` crawlberg's pre-rendered markdown
@@ -392,10 +378,7 @@ pub(crate) fn extract_html_metadata_only(html: &str) -> Option<HtmlMetadata> {
 
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
-        let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || Ok(metadata_pass(&html_owned)))
-            .ok()
-            .flatten();
+        return run_on_dedicated_stack(move || Ok(metadata_pass(html))).ok().flatten();
     }
 
     metadata_pass(html)
@@ -416,6 +399,42 @@ fn metadata_pass(html: &str) -> Option<HtmlMetadata> {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn should_report_an_undecodable_inline_image_in_the_text_pass() {
+        let html =
+            r#"<html><body><p>Before</p><img src="data:image/png;base64,AAAA" alt="x"/><p>After</p></body></html>"#;
+        let (plain_text, _, plain_warnings) = convert_html_to_text(html, None, None).unwrap();
+        let (checked_text, _, checked_warnings) = convert_html_to_text_checking_images(html, None, None).unwrap();
+        assert_eq!(
+            checked_text, plain_text,
+            "validating the images leaves the text as it was"
+        );
+        assert!(
+            plain_warnings
+                .iter()
+                .all(|warning| warning.kind != html_to_markdown_rs::WarningKind::ImageExtractionFailed)
+        );
+        assert!(
+            checked_warnings
+                .iter()
+                .any(|warning| warning.kind == html_to_markdown_rs::WarningKind::ImageExtractionFailed),
+            "the image warning comes from the pass that converts the page: {checked_warnings:?}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn should_convert_a_large_page_without_copying_it_for_the_stack_thread() {
+        let html = format!("<html><body><p>{}</p></body></html>", "word ".repeat(200_000));
+        assert!(html.len() >= super::super::stack_management::LARGE_HTML_STACK_THRESHOLD_BYTES);
+        let address = html.as_ptr() as usize;
+        let seen = super::super::stack_management::run_on_dedicated_stack(|| Ok(html.as_ptr() as usize)).unwrap();
+        assert_eq!(seen, address, "the job borrows the page it was given");
+        let (text, _, _) = convert_html_to_text(&html, None, None).unwrap();
+        assert!(text.contains("word word"));
+    }
     use super::*;
 
     #[test]

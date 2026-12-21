@@ -270,7 +270,11 @@ fn test_stroke_width_vertical_rules_table_detected_via_pipeline() {
         result.tables.len(),
         1,
         "pipeline must detect exactly the stroke-width-ruled table (no heuristic duplicates); got: {:?}",
-        result.tables.iter().map(xberg::table_to_markdown).collect::<Vec<_>>()
+        result
+            .tables
+            .iter()
+            .map(|table| xberg::table_to_markdown(table))
+            .collect::<Vec<_>>()
     );
     let table = &result.tables[0];
     assert!(

@@ -1096,7 +1096,7 @@ pub(crate) async fn version_handler() -> Json<VersionResponse> {
 pub(crate) async fn detect_handler(
     MultipartApi(mut multipart): MultipartApi,
 ) -> Result<Json<DetectResponse>, ApiError> {
-    let mut file_data: Option<(Vec<u8>, Option<String>)> = None;
+    let mut file_data: Option<(Bytes, Option<String>)> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -1111,7 +1111,7 @@ pub(crate) async fn detect_handler(
                 .bytes()
                 .await
                 .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
-            file_data = Some((data.to_vec(), file_name));
+            file_data = Some((data, file_name));
             break;
         }
     }

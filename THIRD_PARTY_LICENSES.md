@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 876 Rust crates
+It covers 15 non-Rust components and 859 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -187,7 +187,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-876 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
+859 crates from 12 shipped dependency graphs, 507 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -2359,7 +2359,7 @@ Applies to: powerfmt 0.2.1
 
 ### T-074e6e32c86a
 
-Source: `Apache-2.0.txt`. Applies to 42 entries.
+Source: `Apache-2.0.txt`. Applies to 41 entries.
 
 ```text
 Apache License
@@ -2437,7 +2437,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: `abseil`, `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.2, jni 0.22.4, lofty 0.26.0, mail-parser 1.0.6, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.12, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.2, xet-core-structures 1.8.2, xet-data 1.8.2, xet-runtime 1.8.2, zune-inflate 0.2.54
+Applies to: `abseil`, `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.2, jni 0.22.4, lofty 0.26.0, mail-parser 1.0.6, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.12, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.2, xet-core-structures 1.8.2, xet-data 1.8.2, xet-runtime 1.8.2
 
 ### T-077d138387dd
 
@@ -3445,7 +3445,7 @@ Applies to: compact_str 0.10.0, compact_str 0.9.1
 
 ### T-0d542e0c8804
 
-Source: `LICENSE-APACHE`. Applies to 15 entries.
+Source: `LICENSE-APACHE`. Applies to 14 entries.
 
 ```text
 
@@ -3627,7 +3627,7 @@ Source: `LICENSE-APACHE`. Applies to 15 entries.
    END OF TERMS AND CONDITIONS
 ```
 
-Applies to: derive_utils 0.16.0, fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, sync_wrapper 1.0.3, time 0.3.55, time-core 0.1.9
+Applies to: derive_utils 0.16.0, fdeflate 0.3.7, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, sync_wrapper 1.0.3, time 0.3.55, time-core 0.1.9
 
 ### T-0dd882e53de1
 
@@ -5588,7 +5588,7 @@ Applies to: cbindgen 0.29.4
 
 ### T-1fd6747d2c8e
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
@@ -5620,7 +5620,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: ndarray 0.16.1, ndarray 0.17.2
+Applies to: ndarray 0.17.2
 
 ### T-1fe9dea718fb
 
@@ -5898,7 +5898,7 @@ Applies to: rand 0.10.5, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.9.5
 
 ### T-20c097d0de27
 
-Source: `LICENSE`. Applies to 2 entries.
+Source: `LICENSE`. Applies to 1 entry.
 
 ```text
 MIT License
@@ -5924,7 +5924,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: tiff 0.11.3, tiff 0.9.1
+Applies to: tiff 0.11.3
 
 ### T-20c7855c364d
 
@@ -6293,36 +6293,6 @@ SOFTWARE.
 
 Applies to: deranged 0.5.9
 
-### T-2346961b4509
-
-Source: `LICENSE-MIT`. Applies to 1 entry.
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2016 Philipp Oppermann
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-Applies to: bit_field 0.10.4
-
 ### T-237ec726e952
 
 Source: `LICENSE`. Applies to 1 entry.
@@ -6431,7 +6401,7 @@ Applies to: fearless_simd 1.3.0, kurbo 0.13.1, polycool 0.4.0
 
 ### T-23f18e03dc49
 
-Source: `LICENSE-MIT`. Applies to 72 entries.
+Source: `LICENSE-MIT`. Applies to 71 entries.
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -6459,7 +6429,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, mel_spec 0.6.0, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.1, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
+Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.1, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
 
 ### T-248378d0a338
 
@@ -10187,7 +10157,7 @@ Applies to: harfrust 0.16.2
 
 ### T-3bc70e239e91
 
-Source: `LICENSE`. Applies to 4 entries.
+Source: `LICENSE`. Applies to 3 entries.
 
 ```text
 The MIT License
@@ -10213,7 +10183,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.21.0
+Applies to: fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.21.0
 
 ### T-3c6921f3dfec
 
@@ -10240,22 +10210,6 @@ misrepresented as being the original software.
 ```
 
 Applies to: wide 1.7.1
-
-### T-3c92a19e5417
-
-Source: `LICENSE-MIT`. Applies to 1 entry.
-
-```text
-Copyright 2019 Caleb Zulawski
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-Applies to: multiversion 0.8.1
 
 ### T-3d180008e369
 
@@ -10942,40 +10896,6 @@ SOFTWARE.
 ```
 
 Applies to: rgb 0.8.53
-
-### T-45adbcb6d50e
-
-Source: `LICENSE-MIT`. Applies to 1 entry.
-
-```text
-Copyright (c) 2022 Ivan Smirnov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-Applies to: qoi 0.4.1
 
 ### T-45f522cacecb
 
@@ -11907,48 +11827,6 @@ SOFTWARE.
 ```
 
 Applies to: ecow 0.2.6, half 2.7.1, ident_case 1.0.1, subsetter 0.2.6, unicode-math-class 0.1.0, unscanny 0.1.0, whoami 2.1.3
-
-### T-50cca25ab13f
-
-Source: `LICENSE.md`. Applies to 1 entry.
-
-```text
-# Licenses
-
-This Rust implementation of the OpenEXR image format
-and the exrs crate are not affiliated with the 
-[OpenEXR project](https://www.openexr.com/) or the 
-[ACADEMY SOFTWARE FOUNDATION](https://www.aswf.io/).
-
-
-## The OpenEXR Image Format: [BSD-3-Clause](https://github.com/AcademySoftwareFoundation/openexr/blob/master/LICENSE.md)
-Copyright (c) Contributors to the OpenEXR Project. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-## The `exrs` Project, and independent Rust implementation of the official OpenEXR Image Format: Also [BSD-3-Clause](https://github.com/AcademySoftwareFoundation/openexr/blob/master/LICENSE.md)
-Copyright (c) Contributors to the exrs Project. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-Applies to: exr 1.74.3
 
 ### T-512a9e571c08
 
@@ -14359,7 +14237,7 @@ Applies to: cbc 0.2.1, ctr 0.10.1
 
 ### T-6485b8ed310d
 
-Source: `LICENSE-MIT`. Applies to 18 entries.
+Source: `LICENSE-MIT`. Applies to 17 entries.
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -14389,7 +14267,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: bitflags 1.3.2, bitflags 2.13.2, getopts 0.2.24, glob 0.3.4, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, serde_plain 1.0.2, threadpool 1.8.1
+Applies to: bitflags 2.13.2, getopts 0.2.24, glob 0.3.4, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, serde_plain 1.0.2, threadpool 1.8.1
 
 ### T-65f94e99ddaf
 
@@ -14951,7 +14829,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: model2vec-rs 0.6.0
+Applies to: xberg-model2vec 2.0.0
 
 ### T-6919f1acec82
 
@@ -15410,22 +15288,6 @@ DEALINGS IN THE SOFTWARE.
 ```
 
 Applies to: salsa20 0.11.0
-
-### T-6cfe51b21bd3
-
-Source: `LICENSE-MIT`. Applies to 1 entry.
-
-```text
-Copyright 2022 Caleb Zulawski
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-Applies to: target-features 0.1.6
 
 ### T-6d3a9431e65e
 
@@ -17438,7 +17300,7 @@ Applies to: either 1.19.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0,
 
 ### T-769f80b5bcb4
 
-Source: `LICENSE-APACHE`. Applies to 5 entries.
+Source: `LICENSE-APACHE`. Applies to 4 entries.
 
 ```text
                               Apache License
@@ -17644,11 +17506,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: core_detect 1.0.0, gif 0.13.3, gif 0.14.2, weezl 0.1.12, weezl 0.2.1
+Applies to: core_detect 1.0.0, gif 0.14.2, weezl 0.1.12, weezl 0.2.1
 
 ### T-77257f3d2181
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 The MIT License (MIT)
@@ -17674,7 +17536,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: gif 0.13.3, gif 0.14.2
+Applies to: gif 0.14.2
 
 ### T-77674336af8d
 
@@ -18497,7 +18359,7 @@ Applies to: astral-html 0.0.4
 
 ### T-8173d5c29b4f
 
-Source: `LICENSE-APACHE`. Applies to 7 entries.
+Source: `LICENSE-APACHE`. Applies to 6 entries.
 
 ```text
                               Apache License
@@ -18703,7 +18565,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: bit-set 0.11.1, bit-set 0.8.0, bit-vec 0.10.2, bit-vec 0.8.0, downcast-rs 2.0.2, minimal-lexical 0.2.1, qoi 0.4.1
+Applies to: bit-set 0.11.1, bit-set 0.8.0, bit-vec 0.10.2, bit-vec 0.8.0, downcast-rs 2.0.2, minimal-lexical 0.2.1
 
 ### T-81c54baa1c7b
 
@@ -23404,7 +23266,7 @@ Applies to: bytecount 0.6.9
 
 ### T-a60eea817514
 
-Source: `LICENSE-APACHE`. Applies to 175 entries.
+Source: `LICENSE-APACHE`. Applies to 172 entries.
 
 ```text
                               Apache License
@@ -23610,7 +23472,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.15.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.16.1, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.17.16, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
+Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.15.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
 
 ### T-a65f5d0a945d
 
@@ -25207,7 +25069,7 @@ Applies to: fd-lock 4.0.4
 
 ### T-b05785f9f18e
 
-Source: `MIT.txt`. Applies to 54 entries.
+Source: `MIT.txt`. Applies to 53 entries.
 
 ```text
 MIT License
@@ -25230,7 +25092,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.1.0, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.66.1, jsonschema-regex 0.66.1, jsonschema-value 0.66.1, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.6, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, zune-inflate 0.2.54
+Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.1.0, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.66.1, jsonschema-regex 0.66.1, jsonschema-value 0.66.1, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.6, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
 ### T-b1181a40b2a7
 
@@ -26181,7 +26043,7 @@ Applies to: ring 0.17.14
 
 ### T-b40930bbcf80
 
-Source: `LICENSE-APACHE`. Applies to 5 entries.
+Source: `LICENSE.Apache2`. Applies to 4 entries.
 
 ```text
                                  Apache License
@@ -26387,7 +26249,7 @@ Source: `LICENSE-APACHE`. Applies to 5 entries.
    limitations under the License.
 ```
 
-Applies to: bit_field 0.10.4, bytecount 0.6.9, cookie_store 0.22.1, unicode-general-category 1.1.0, winapi 0.3.9
+Applies to: bytecount 0.6.9, cookie_store 0.22.1, unicode-general-category 1.1.0, winapi 0.3.9
 
 ### T-b40bb09c7b3b
 
@@ -27331,7 +27193,7 @@ Applies to: zstd-sys 2.2.0+zstd.1.6.0
 
 ### T-bfb1112d49db
 
-Source: `Zlib.txt`. Applies to 6 entries.
+Source: `Zlib.txt`. Applies to 5 entries.
 
 ```text
 zlib License
@@ -27347,7 +27209,7 @@ Permission is granted to anyone to use this software for any purpose, including 
      3. This notice may not be removed or altered from any source distribution.
 ```
 
-Applies to: objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, zune-inflate 0.2.54
+Applies to: objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2
 
 ### T-c0c56f26d9c0
 
@@ -28170,7 +28032,7 @@ Applies to: reqwest-middleware 0.5.2
 
 ### T-c71d239df917
 
-Source: `LICENSE`. Applies to 16 entries.
+Source: `LICENSE`. Applies to 14 entries.
 
 ```text
                                  Apache License
@@ -28376,7 +28238,7 @@ Source: `LICENSE`. Applies to 16 entries.
    limitations under the License.
 ```
 
-Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.5.3, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.21.4, tokenizers 0.23.2, ureq 3.6.0, zune-core 0.5.4, zune-jpeg 0.5.15
+Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.23.2, ureq 3.6.0, zune-core 0.5.4, zune-jpeg 0.5.15
 
 ### T-c76f740d1521
 
@@ -28792,7 +28654,7 @@ Applies to: vecmath 1.0.0
 
 ### T-c77a4cf9da72
 
-Source: `LICENSE-MIT`. Applies to 4 entries.
+Source: `LICENSE-MIT`. Applies to 3 entries.
 
 ```text
 MIT License
@@ -28822,7 +28684,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.5
+Applies to: fdeflate 0.3.7, image 0.25.10, image-webp 0.2.5
 
 ### T-c816a0749cdc
 
@@ -30144,7 +30006,7 @@ Applies to: multer 3.1.0
 
 ### T-cfc7749b96f6
 
-Source: `LICENSE`. Applies to 30 entries.
+Source: `LICENSE`. Applies to 28 entries.
 
 ```text
 
@@ -30351,7 +30213,7 @@ Source: `LICENSE`. Applies to 30 entries.
    limitations under the License.
 ```
 
-Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.7.0, heifer-av1-dec 1.7.0, heifer-hevc-dec 1.7.0, heifer-hevc-enc 1.7.0, heifer-isobmff 1.7.0, kurbo 0.13.1, more-asserts 0.3.1, multiversion 0.8.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, ureq-proto 0.7.2, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
+Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.7.0, heifer-av1-dec 1.7.0, heifer-hevc-dec 1.7.0, heifer-hevc-enc 1.7.0, heifer-isobmff 1.7.0, kurbo 0.13.1, more-asserts 0.3.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, tinyvec 1.13.3, ureq-proto 0.7.2, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
 
 ### T-cfdb7491dfa8
 
@@ -33004,41 +32866,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Applies to: safe_arch 1.2.0
 
-### T-e5d7cead4e81
-
-Source: `LICENSE-BSD-3-Clause`. Applies to 1 entry.
-
-```text
-Copyright (c) 2022 Contributors to the lebe Project. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice,
-this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-this list of conditions and the following disclaimer in the documentation
-and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its contributors
-may be used to endorse or promote products derived from this software without
-specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
-LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
-USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-Applies to: lebe 0.5.3
-
 ### T-e6a8ae2d7960
 
 Source: `LICENSE`. Applies to 1 entry.
@@ -33211,7 +33038,7 @@ Applies to: static_assertions 1.1.0
 
 ### T-eaf40297c75d
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 Copyright (c) 2015 nwin
@@ -33241,7 +33068,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: png 0.17.16, png 0.18.1
+Applies to: png 0.18.1
 
 ### T-eafbfa606bc0
 

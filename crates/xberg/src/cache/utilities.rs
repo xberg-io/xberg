@@ -64,6 +64,22 @@ pub(crate) fn blake3_hash_bytes(data: &[u8]) -> String {
     blake3_hash_to_hex(data)
 }
 
+/// Domain tag of [`blake3_hash_rgb8`]: keeps a raw-pixel key out of the encoded-bytes key space.
+#[cfg(feature = "ocr")]
+const RGB8_HASH_DOMAIN: &[u8] = b"xberg.ocr.rgb8.v1\0";
+
+/// Hash an uncompressed RGB8 raster for the OCR cache: a distinct domain tag, the dimensions and
+/// the pixels, so equal pixels of different shape (or an encoded file with the same bytes) never share a key.
+#[cfg(feature = "ocr")]
+pub(crate) fn blake3_hash_rgb8(pixels: &[u8], width: u32, height: u32) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(RGB8_HASH_DOMAIN);
+    hasher.update(&width.to_le_bytes());
+    hasher.update(&height.to_le_bytes());
+    hasher.update(pixels);
+    hex::encode(&hasher.finalize().as_bytes()[..CACHE_KEY_HASH_WIDTH / 2])
+}
+
 /// Hash a file's content with blake3 using streaming 64 KiB reads.
 ///
 /// Returns a 32-char hex string (128 bits of blake3 output).
@@ -226,5 +242,33 @@ pub(crate) mod unreadable_for_tests {
     pub(super) fn contains(path: &Path) -> bool {
         let unreadable = UNREADABLE.lock().unwrap_or_else(PoisonError::into_inner);
         !unreadable.is_empty() && unreadable.contains(&canonical(path))
+    }
+}
+
+#[cfg(all(test, feature = "ocr"))]
+mod rgb8_hash_tests {
+    use super::{blake3_hash_bytes, blake3_hash_rgb8};
+
+    #[test]
+    fn rgb8_hash_is_stable() {
+        // Pinned: a change here silently invalidates every raw-page OCR cache entry.
+        let pixels: Vec<u8> = (0..4 * 2 * 3).map(|byte| byte as u8).collect();
+        assert_eq!(blake3_hash_rgb8(&pixels, 4, 2), blake3_hash_rgb8(&pixels, 4, 2));
+        assert_eq!(blake3_hash_rgb8(&pixels, 4, 2), "292f1f16aab4acc66ee8d67a05b840a1");
+    }
+
+    #[test]
+    fn rgb8_hash_separates_shape_content_and_encoded_key_space() {
+        let pixels: Vec<u8> = (0..4 * 2 * 3).map(|byte| byte as u8).collect();
+        let base = blake3_hash_rgb8(&pixels, 4, 2);
+        assert_ne!(base, blake3_hash_rgb8(&pixels, 2, 4), "same pixels, transposed shape");
+        let mut changed = pixels.clone();
+        changed[5] ^= 1;
+        assert_ne!(base, blake3_hash_rgb8(&changed, 4, 2), "one pixel differs");
+        assert_ne!(
+            base,
+            blake3_hash_bytes(&pixels),
+            "raw key space is distinct from encoded bytes"
+        );
     }
 }

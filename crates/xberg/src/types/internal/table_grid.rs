@@ -140,18 +140,18 @@ fn synchronize_headers(document: &mut InternalDocument, updates: Vec<HeaderUpdat
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) fn transform_retained_grid_bboxes(
     document: &mut InternalDocument,
-    external_tables: &[Table],
+    external_tables: &[impl std::borrow::Borrow<Table>],
     mut transform: impl FnMut(&mut BoundingBox),
 ) {
     for element in &mut document.elements {
         let ElementKind::Table { table_index } = element.kind else {
             continue;
         };
-        let Some(table) = document
-            .tables
-            .get(table_index as usize)
-            .or_else(|| external_tables.get(table_index as usize))
-        else {
+        let Some(table) = document.tables.get(table_index as usize).or_else(|| {
+            external_tables
+                .get(table_index as usize)
+                .map(std::borrow::Borrow::borrow)
+        }) else {
             continue;
         };
         let Some(mut grid) = retained_grid(table, element.attributes.as_ref()) else {

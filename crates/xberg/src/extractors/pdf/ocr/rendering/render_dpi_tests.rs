@@ -228,18 +228,34 @@ fn render_full_pdf_ocr_batch_caps_a_legal_scan_under_default_limits() {
     assert_eq!((*width, *height), (2295, 3780), "Legal at the native 270 DPI cap");
 }
 
-fn rotated_pdf_for_render_warning() -> xberg_native_pdf::PdfDocument {
-    let bytes = crate::pdf::render::build_minimal_pdf_with_mediabox(200.0, 100.0);
-    let mut pdf = lopdf::Document::load_mem(&bytes).expect("fixture must load");
-    let page_id = pdf.get_pages()[&1];
-    pdf.get_object_mut(page_id)
-        .expect("fixture must contain a page")
-        .as_dict_mut()
-        .expect("fixture page must be a dictionary")
-        .set("Rotate", 90);
-    let mut rotated = Vec::new();
-    pdf.save_to(&mut rotated).expect("fixture must serialize");
-    xberg_native_pdf::PdfDocument::from_bytes(rotated).expect("rotated fixture must open")
+/// Two pages: the first renders (at a reduced DPI under a small limit, which records a warning), the
+/// second is too wide to render at the lowest DPI within that limit.
+fn pdf_with_an_unrenderable_second_page() -> xberg_native_pdf::PdfDocument {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let mut kids = Vec::new();
+    for media_box in [[100, 200], [20000, 8]] {
+        let content = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), media_box[0].into(), media_box[1].into()],
+            "Resources" => dictionary! {},
+            "Contents" => content,
+        });
+        kids.push(Object::from(page));
+    }
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2 }),
+    );
+    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("fixture must serialize");
+    xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture must open")
 }
 
 fn assert_failed_ocr_render_keeps_only_prior_warning(
@@ -252,9 +268,9 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
     use crate::extractors::security::SecurityLimits;
     use crate::pdf::render::{record_render_warning, take_xberg_native_pdf_render_warnings};
 
-    let doc = rotated_pdf_for_render_warning();
-    let rotation = crate::pdf::render::get_page_rotations(&doc, 1);
-    assert_eq!(rotation, vec![90]);
+    let doc = pdf_with_an_unrenderable_second_page();
+    let rotation = crate::pdf::render::get_page_rotations(&doc, 2);
+    assert_eq!(rotation, vec![0, 0]);
     let strict = SecurityLimits {
         max_content_size: 256 * 1024 + 6 * 12,
         ..Default::default()
@@ -263,14 +279,14 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
         "prior-render",
         "earlier page warning",
     ));
-    let error = render(&doc, &rotation, &strict).expect_err("PNG rotation must exceed the limit");
+    let error = render(&doc, &rotation, &strict).expect_err("the second page must exceed the limit");
     assert!(
         error.to_string().contains("security_limits.max_content_size"),
         "{error}"
     );
-    let next =
-        render(&doc, &rotation, &SecurityLimits::default()).expect("the same page must render with the default budget");
-    assert_eq!(next.len(), 1);
+    let next = render(&doc, &rotation, &SecurityLimits::default())
+        .expect("the same pages must render with the default budget");
+    assert_eq!(next.len(), 2);
 
     let warnings = take_xberg_native_pdf_render_warnings();
     assert_eq!(
@@ -291,7 +307,7 @@ fn failed_ocr_render_does_not_leak_dpi_warning_from_rayon_worker() {
         .expect("test pool");
     worker.install(|| {
         assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits| {
-            render_full_pdf_ocr_batch(doc, rotation, 0..1, limits, None)
+            render_full_pdf_ocr_batch(doc, rotation, 0..2, limits, None)
         });
     });
 }
@@ -300,7 +316,7 @@ fn failed_ocr_render_does_not_leak_dpi_warning_from_rayon_worker() {
 fn failed_ocr_render_does_not_leak_dpi_warning_from_sequential_render() {
     assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits| {
         crate::pdf::render::discard_new_render_warnings_on_error(|| {
-            (0..1)
+            (0..2)
                 .map(|page_idx| render_one_full_pdf_ocr_page(doc, rotation, page_idx, limits, None))
                 .collect()
         })

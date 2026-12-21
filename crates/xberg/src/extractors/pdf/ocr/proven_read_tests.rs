@@ -300,10 +300,10 @@ mod collected_reads {
                 ..Default::default()
             };
             if scripted.structured {
-                result.tables = vec![crate::types::Table {
+                result.tables = vec![std::sync::Arc::new(crate::types::Table {
                     cells: vec![vec!["kept".to_owned()]],
                     ..Default::default()
-                }];
+                })];
                 result.formulas = vec![crate::types::Formula {
                     latex: "x".to_owned(),
                     bbox: None,

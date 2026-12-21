@@ -443,10 +443,9 @@ mod tests {
     fn should_use_caller_supplied_bytes_for_a_best_request() {
         let best = OcrConfig {
             tessdata_model: Some(crate::core::config::TessdataModel::Best),
-            tessdata_bytes: Some(std::collections::HashMap::from([(
-                "eng".to_string(),
-                bytes::Bytes::from_static(&[7_u8; 3]),
-            )])),
+            tessdata_bytes: Some(
+                std::collections::HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[7_u8; 3]))]).into(),
+            ),
             ..Default::default()
         };
 
@@ -461,10 +460,9 @@ mod tests {
     #[test]
     fn should_borrow_caller_supplied_bytes_without_copying() {
         let config = OcrConfig {
-            tessdata_bytes: Some(std::collections::HashMap::from([(
-                "eng".to_string(),
-                bytes::Bytes::from_static(&[7_u8; 3]),
-            )])),
+            tessdata_bytes: Some(
+                std::collections::HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[7_u8; 3]))]).into(),
+            ),
             ..Default::default()
         };
 
@@ -490,10 +488,9 @@ mod tests {
             ..Default::default()
         };
 
-        let supplied = best(Some(std::collections::HashMap::from([(
-            "eng".to_string(),
-            bytes::Bytes::from_static(&[7_u8; 3]),
-        )])));
+        let supplied = best(Some(
+            std::collections::HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[7_u8; 3]))]).into(),
+        ));
         assert_eq!(&*backend.resolve_tessdata("eng", &supplied).unwrap(), [7, 7, 7]);
         assert!(matches!(
             backend.resolve_tessdata("eng", &best(None)),

@@ -215,10 +215,10 @@ async fn tiny_garbage_reads_are_still_rejected_when_their_pool_has_enough_words(
 #[tokio::test]
 async fn a_legible_small_read_keeps_its_table_and_formula_when_its_pool_is_noisy() {
     let mut legible = read(PROSE, "legible", true);
-    legible.tables.push(crate::types::Table {
+    legible.tables.push(std::sync::Arc::new(crate::types::Table {
         cells: vec![vec!["Wheat".to_owned(), "Harvest".to_owned()]],
         ..Default::default()
-    });
+    }));
     legible.formulas.push(crate::types::Formula {
         latex: "x+y".to_owned(),
         bbox: None,

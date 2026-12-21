@@ -57,7 +57,8 @@ pub(crate) fn html_requires_large_stack(len: usize) -> bool {
 /// Run a job on a dedicated thread with a large stack.
 ///
 /// This is useful for HTML conversion of large documents that might
-/// overflow the default thread stack on native platforms.
+/// overflow the default thread stack on native platforms. The job may borrow from the caller (the
+/// thread is scoped), so a large document is converted where it is and not copied for the hop.
 ///
 /// # Arguments
 ///
@@ -69,22 +70,24 @@ pub(crate) fn html_requires_large_stack(len: usize) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_on_dedicated_stack<T, F>(job: F) -> Result<T>
 where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send,
+    F: FnOnce() -> Result<T> + Send,
 {
-    let handle = thread::Builder::new()
-        .name("xberg-html-conversion".to_string())
-        .stack_size(HTML_CONVERSION_STACK_SIZE_BYTES)
-        .spawn(job)
-        .map_err(|err| XbergError::Other(format!("Failed to spawn HTML conversion thread: {}", err)))?;
+    thread::scope(|scope| {
+        let handle = thread::Builder::new()
+            .name("xberg-html-conversion".to_string())
+            .stack_size(HTML_CONVERSION_STACK_SIZE_BYTES)
+            .spawn_scoped(scope, job)
+            .map_err(|err| XbergError::Other(format!("Failed to spawn HTML conversion thread: {}", err)))?;
 
-    match handle.join() {
-        Ok(result) => result,
-        Err(panic) => {
-            let reason = extract_panic_reason(&panic);
-            Err(XbergError::Other(format!("HTML conversion panicked: {}", reason)))
+        match handle.join() {
+            Ok(result) => result,
+            Err(panic) => {
+                let reason = extract_panic_reason(&panic);
+                Err(XbergError::Other(format!("HTML conversion panicked: {}", reason)))
+            }
         }
-    }
+    })
 }
 
 /// Extract a human-readable reason from a panic.

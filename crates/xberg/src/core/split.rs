@@ -530,7 +530,7 @@ mod tests {
                 }),
                 ..Default::default()
             },
-            tables: vec![table(1), table(4)],
+            tables: vec![std::sync::Arc::new(table(1)), std::sync::Arc::new(table(4))],
             images: Some(vec![image(2), image(5)]),
             pages: Some((1..=5).map(|n| page(n, &format!("page {n} text"))).collect()),
             ..Default::default()
@@ -854,7 +854,7 @@ mod enrichment_preservation_tests {
                 ..Default::default()
             },
             extraction_method: Some(ExtractionMethod::Native),
-            tables: vec![table(1), table(6)],
+            tables: vec![std::sync::Arc::new(table(1)), std::sync::Arc::new(table(6))],
             counts: DocumentCounts {
                 pages: 6,
                 tables: 2,

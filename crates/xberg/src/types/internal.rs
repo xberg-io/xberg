@@ -349,7 +349,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
                 serde_json::Value::String(extraction_method.as_str().to_string()),
             );
         }
-        doc.tables = result.tables;
+        doc.tables = result.tables.into_iter().map(std::sync::Arc::unwrap_or_clone).collect();
         doc.images = result.images.unwrap_or_default();
         doc.uris = result.uris.unwrap_or_default();
         doc.children = result.children;

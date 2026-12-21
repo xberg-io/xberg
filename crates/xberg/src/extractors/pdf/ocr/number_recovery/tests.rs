@@ -894,7 +894,7 @@ async fn should_defer_missing_model_warnings_until_the_primary_page_is_accepted(
             document: std::sync::Arc::clone(&document),
             index: 0,
             layer: "ប០ប",
-            raster: encoded.clone(),
+            raster: crate::extractors::pdf::ocr::rendering::PageSource::Png(encoded.clone()),
             dimensions: (1275, 1650),
             metadata: &metadata,
         }),

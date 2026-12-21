@@ -50,7 +50,7 @@ impl OcrBackend for ScriptedBackend {
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         let mut document = ExtractedDocument::from(InternalDocument::new("image"));
         document.content = self.content.clone();
-        document.tables = self.tables.clone();
+        document.tables = self.tables.iter().cloned().map(std::sync::Arc::new).collect();
         Ok(document)
     }
     fn capabilities(&self) -> xberg::plugins::OcrCapabilities {

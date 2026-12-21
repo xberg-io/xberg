@@ -75,7 +75,7 @@ impl OcrBackend for FixedBackend {
     async fn process_image(&self, _: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         let mut result = ExtractedDocument::default();
         result.content = self.payload.text();
-        result.tables = self.payload.tables();
+        result.tables = self.payload.tables().into_iter().map(std::sync::Arc::new).collect();
         self.invocations
             .lock()
             .expect("invocation ledger locks")

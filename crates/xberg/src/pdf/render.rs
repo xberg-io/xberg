@@ -709,6 +709,14 @@ pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> O
 /// mapping is a pure scale plus a y flip. Scaling from the actual rendered
 /// size keeps it correct when [`choose_safe_dpi`] reduced the render DPI.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg_attr(
+    not(any(
+        feature = "ocr",
+        all(feature = "formula-recognition", feature = "layout-detection"),
+        test
+    )),
+    allow(dead_code, reason = "only the `ocr` page assembly and formula/layout region mapping call it")
+)]
 pub(crate) fn pixel_bbox_to_pdf_points(
     bbox: crate::types::BoundingBox,
     rendered_w: u32,
@@ -967,7 +975,10 @@ pub(crate) fn normalize_rendered_page_for_ocr(
     rotate_png_page_if_needed(png_data, width, height, ocr_page_correction_degrees(rotation_degrees))
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "layout-detection",
+    all(test, any(feature = "ocr", feature = "ocr-pipeline"))
+))]
 pub(crate) fn normalize_rendered_page_for_ocr_with_security_limits(
     png_data: Vec<u8>,
     width: u32,
@@ -1229,7 +1240,10 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
     render_pdf_ocr_page_with_budget_evidence(doc, page_index, images_config, security_limits, &mut false, None)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "layout-detection",
+    all(test, any(feature = "ocr", feature = "ocr-pipeline"))
+))]
 pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,

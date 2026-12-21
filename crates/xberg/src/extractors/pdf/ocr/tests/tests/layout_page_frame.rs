@@ -54,10 +54,10 @@ async fn check_images_driven_ocr_page_frame() {
                     .collect(),
                     ..Default::default()
                 },
-                tables: vec![Table {
+                tables: vec![std::sync::Arc::new(Table {
                     bounding_box: Some(UPRIGHT_TABLE_PIXELS),
                     ..Default::default()
-                }],
+                })],
                 ..Default::default()
             })
         }
