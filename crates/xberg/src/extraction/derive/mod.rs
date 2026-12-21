@@ -141,21 +141,33 @@ fn share_tables_with_pages(tables: Vec<Table>, pages: Option<&[crate::types::Pag
     if tables.is_empty() || page_tables().next().is_none() {
         return tables.into_iter().map(Arc::new).collect();
     }
-    let mut held: std::collections::HashMap<(u32, usize), Vec<&Arc<Table>>> = std::collections::HashMap::new();
+    // Each distinct allocation is indexed once (by pointer), under a hash of its content, so
+    // neither deduplicating the pages' tables nor finding an equal one scans a bucket.
+    let mut seen: std::collections::HashSet<*const Table> = std::collections::HashSet::new();
+    let mut held: std::collections::HashMap<u64, Vec<&Arc<Table>>> = std::collections::HashMap::new();
     for table in page_tables() {
-        let bucket = held.entry((table.page_number, table.cells.len())).or_default();
-        if !bucket.iter().any(|known| Arc::ptr_eq(known, table)) {
-            bucket.push(table);
+        if seen.insert(Arc::as_ptr(table)) {
+            held.entry(table_key(table)).or_default().push(table);
         }
     }
     tables
         .into_iter()
         .map(|table| {
-            held.get(&(table.page_number, table.cells.len()))
+            held.get(&table_key(&table))
                 .and_then(|bucket| bucket.iter().find(|candidate| candidate.as_ref() == &table))
                 .map_or_else(|| Arc::new(table), |shared| Arc::clone(shared))
         })
         .collect()
+}
+
+/// A cheap content key for [`share_tables_with_pages`]: equal tables share a key, and the full
+/// equality check still decides whether an allocation is reused.
+fn table_key(table: &Table) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    table.page_number.hash(&mut hasher);
+    table.cells.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Cap on how many unresolvable keys a single warning names before it summarises

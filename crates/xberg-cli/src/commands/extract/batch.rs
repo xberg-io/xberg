@@ -210,6 +210,18 @@ impl Staged {
         }
     }
 
+    /// Remove the published `destination`, but only if it is still the exact file this run
+    /// published (same device and inode as the staged file); a successor's file is left alone.
+    fn remove_published(&self) {
+        let still_ours = match (self.identity, std::fs::symlink_metadata(&self.destination)) {
+            (Some(created), Ok(now)) => file_identity(&now) == Some(created),
+            _ => false,
+        };
+        if still_ours {
+            let _ = std::fs::remove_file(&self.destination);
+        }
+    }
+
     fn remove(&self) {
         if self.is_ours() {
             let _ = std::fs::remove_file(&self.staging);
@@ -287,6 +299,16 @@ impl ContentFiles {
                     destination.display()
                 );
             }
+            // The direct writer opened an existing image for writing, enforcing its permissions; a
+            // rename would replace it even when this process cannot write it, so check that first.
+            match std::fs::OpenOptions::new().write(true).open(&destination) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Refusing to replace image file '{}'", destination.display()));
+                }
+            }
             let (staged, mut file) = create_staging(output_dir, &destination)?;
             // Registered only now that the exclusive create succeeded, so cleanup never removes a
             // file this run did not create; a failed write below still removes what it made.
@@ -320,7 +342,7 @@ impl ContentFiles {
         output_dir: &Path,
     ) -> Result<()> {
         let mut destinations = Vec::with_capacity(results.len());
-        let mut claimed = Vec::with_capacity(results.len());
+        let mut claimed = std::collections::HashSet::with_capacity(results.len());
         for result in results {
             let source_index = result
                 .metadata
@@ -341,7 +363,7 @@ impl ContentFiles {
             if destination.exists() {
                 anyhow::bail!("Output file already exists: '{}'", destination.display());
             }
-            claimed.push(destination.clone());
+            claimed.insert(destination.clone());
             destinations.push(destination);
         }
         self.seen.extend(claimed);
@@ -402,7 +424,7 @@ impl ContentFiles {
                     item.remove();
                 }
                 for item in &staged[..position] {
-                    let _ = std::fs::remove_file(&item.destination);
+                    item.remove_published();
                 }
                 return Err(error)
                     .with_context(|| format!("Failed to write output file '{}'", item.destination.display()));
@@ -413,8 +435,10 @@ impl ContentFiles {
                 for item in &images[position..] {
                     item.remove();
                 }
+                // Images renamed before this failure stay replaced (a rename over an existing image
+                // cannot be undone without a backup); only the content files are rolled back.
                 for item in &staged {
-                    let _ = std::fs::remove_file(&item.destination);
+                    item.remove_published();
                 }
                 return Err(error)
                     .with_context(|| format!("Failed to write image file '{}'", item.destination.display()));

@@ -424,6 +424,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn should_convert_a_large_page_without_copying_it_for_the_stack_thread() {
         let html = format!("<html><body><p>{}</p></body></html>", "word ".repeat(200_000));
