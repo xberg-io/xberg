@@ -315,7 +315,9 @@ impl<'doc> TextExtractor<'doc> {
 
                         // Text drawn in another fill colour joins the buffer and starts a style run:
                         // the span stays whole, so reading styles changes no span. ~keep
+                        // A show of no text colours no character, so it starts no run. ~keep
                         if self.read_styles
+                            && !text.is_empty()
                             && let Some(buffer) = self.tj_span_buffer.as_mut()
                         {
                             buffer.note_fill(self.state_stack.current());

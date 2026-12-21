@@ -1,0 +1,45 @@
+//! Where a colour change starts a style run: at a replacement text, and not past the last character. ~keep
+
+use super::super::*;
+use super::extraction_and_rotation::create_test_font;
+
+/// The text of each span and the characters and colour of each of its style runs.
+fn styled_spans(stream: &str) -> Vec<(String, Option<Vec<(std::ops::Range<usize>, Option<[u8; 3]>)>>)> {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), create_test_font());
+    extractor.read_styles = true;
+    extractor
+        .extract_text_spans(stream.as_bytes())
+        .unwrap()
+        .iter()
+        .map(|span| {
+            let runs = span
+                .style
+                .as_ref()
+                .map(|styles| styles.runs().map(|(range, style)| (range, style.color)).collect());
+            (span.text.clone(), runs)
+        })
+        .collect()
+}
+
+#[test]
+fn a_colour_set_before_a_show_of_no_text_leaves_the_runs_of_the_text_before_it() {
+    let spans = styled_spans("BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg () Tj ET");
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    assert_eq!(spans[0].0, "ab");
+    assert_eq!(spans[0].1, Some(vec![(0..2, None)]), "{spans:?}");
+}
+
+#[test]
+fn a_replacement_text_takes_the_colour_set_before_it() {
+    let stream =
+        "BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg /Span <</ActualText (xy)>> BDC (cd) Tj EMC (ef) Tj ET";
+    let spans = styled_spans(stream);
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    assert_eq!(spans[0].0, "abxyef");
+    assert_eq!(
+        spans[0].1,
+        Some(vec![(0..2, None), (2..6, Some([255, 0, 0]))]),
+        "the replacement and the text after it are red: {spans:?}"
+    );
+}

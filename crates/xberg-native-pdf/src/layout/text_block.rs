@@ -309,6 +309,42 @@ impl TextStyles {
         true
     }
 
+    /// The runs of the characters `start..end`, counted from `start`. `None` when the range is empty or
+    /// reaches past the characters the runs cover.
+    pub fn slice(&self, start: usize, end: usize) -> Option<TextStyles> {
+        if start >= end || end > self.len() {
+            return None;
+        }
+        let mut slice: Option<TextStyles> = None;
+        for (range, style) in self.runs() {
+            if range.end <= start || range.start >= end {
+                continue;
+            }
+            let from = range.start.max(start) - start;
+            match slice.as_mut() {
+                Some(runs) => runs.restyle(from, style.clone()),
+                None => slice = Some(TextStyles::new(style.clone(), end - start)),
+            }
+        }
+        slice
+    }
+
+    /// Make room for `count` characters a caller put in the text at character index `at`. They take
+    /// the style of the character before them, or of the first run when they start the text. Returns
+    /// false, and changes nothing, when `at` lies past the characters the runs cover.
+    pub fn grow(&mut self, at: usize, count: usize) -> bool {
+        if at > self.len() {
+            return false;
+        }
+        for (start, _) in &mut self.runs {
+            if *start as usize >= at && *start > 0 {
+                *start += count as u32;
+            }
+        }
+        self.len += count as u32;
+        true
+    }
+
     /// Each run as the range of character indices it covers, and its style.
     pub fn runs(&self) -> impl Iterator<Item = (std::ops::Range<usize>, &TextStyle)> {
         self.runs.iter().enumerate().map(|(index, (start, style))| {

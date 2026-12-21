@@ -2188,14 +2188,34 @@ fn push_text_with_inline_math(
     end_map[text.len()] = marked.len();
     annotations.retain(|annotation| !converted.contains(&(annotation.start, annotation.end)));
     // A colour or font run that starts or ends inside a formula would partly overlap the math
-    // annotation, and the renderers then set the formula as plain text.
+    // annotation, and a run inside it would nest in it: either way the renderers set the formula as
+    // plain text. The runs are cut at the formula and the pieces inside it dropped, as the native
+    // formula path drops every annotation over a formula.
     cut_styles_at(
         &mut annotations,
         spans.iter().flat_map(|&(start, end)| [start as u32, end as u32]),
     );
+    annotations.retain(|annotation| {
+        !is_style_kind(&annotation.kind)
+            || !spans
+                .iter()
+                .any(|&(start, end)| annotation.start as usize >= start && annotation.end as usize <= end)
+    });
     for annotation in annotations.iter_mut() {
         annotation.start = start_map[annotation.start as usize] as u32;
         annotation.end = end_map[annotation.end as usize] as u32;
+    }
+    // The map of the first character of a formula points past its opening `$`, so a run that ended
+    // where the formula starts now ends one character into it. A style run ends before the `$`.
+    for annotation in annotations
+        .iter_mut()
+        .filter(|annotation| is_style_kind(&annotation.kind))
+    {
+        for math in &math_annotations {
+            if annotation.start < math.start && annotation.end > math.start {
+                annotation.end = math.start;
+            }
+        }
     }
     annotations.extend(math_annotations);
     let index = builder.push_paragraph(&marked, annotations, page, bbox);
