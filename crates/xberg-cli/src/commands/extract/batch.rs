@@ -195,9 +195,6 @@ struct Staged {
     staging: PathBuf,
     destination: PathBuf,
     identity: Option<(u64, u64)>,
-    /// The open handle of a staged image, kept so commit can refresh its permissions through the
-    /// file itself rather than a pathname another writer could have swapped for a symlink.
-    handle: Option<std::fs::File>,
 }
 
 impl Staged {
@@ -225,6 +222,18 @@ impl Staged {
         if still_ours {
             let _ = std::fs::remove_file(&self.destination);
         }
+    }
+
+    /// Apply `permissions` to the staged file through an opened handle, after checking that the
+    /// handle is the file this run created (a symlink swapped in at the path opens its target,
+    /// whose identity differs, and is refused).
+    fn set_staged_permissions(&self, permissions: std::fs::Permissions) -> std::io::Result<()> {
+        let file = std::fs::File::open(&self.staging)?;
+        let identity = file_identity(&file.metadata()?);
+        if self.identity.is_none() || identity != self.identity {
+            return Err(std::io::Error::other("staging file was replaced"));
+        }
+        file.set_permissions(permissions)
     }
 
     fn remove(&self) {
@@ -265,7 +274,6 @@ fn create_staging(dir: &Path, destination: &Path) -> Result<(Staged, std::fs::Fi
                     staging,
                     destination: destination.to_path_buf(),
                     identity,
-                    handle: None,
                 };
                 return Ok((staged, file));
             }
@@ -336,9 +344,6 @@ impl ContentFiles {
             }
             file.write_all(&image.data)
                 .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
-            if let Some(staged) = self.staged_images.last_mut() {
-                staged.handle = Some(file);
-            }
         }
         Ok(())
     }
@@ -449,12 +454,10 @@ impl ContentFiles {
             // The destination's mode may have changed since the image was staged; carry its current
             // mode over so the rename does not restore a stale one.
             let published = match std::fs::metadata(&item.destination) {
-                // Through the staged file's own handle: a pathname could have been swapped for a
-                // symlink since the ownership check, redirecting the change to another file.
-                Ok(existing) => match &item.handle {
-                    Some(handle) => handle.set_permissions(existing.permissions()),
-                    None => Err(std::io::Error::other("staged image handle was not kept")),
-                },
+                // Through a freshly opened handle whose identity is verified to be the staged file:
+                // a pathname chmod could follow a symlink swapped in since the ownership check, and
+                // handles are not kept open across the batch (one per image would exhaust fds).
+                Ok(existing) => item.set_staged_permissions(existing.permissions()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error),
             }
@@ -757,7 +760,6 @@ mod binary_output_tests {
             staging: staged.staging.clone(),
             destination,
             identity: None,
-            handle: None,
         };
         assert!(unrecorded.staging.exists());
         assert!(!unrecorded.is_ours());
