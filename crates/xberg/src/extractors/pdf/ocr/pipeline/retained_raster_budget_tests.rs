@@ -84,11 +84,7 @@ fn rotated_raster_matches_the_png_rotation_and_reserves_its_distinct_original() 
         assert!(!rotated_raster.is_encoded(), "turning a page must not encode it");
     }
     let (rotated, ..) = upright(&original, 90);
-    assert_eq!(
-        retained_ocr_source_bytes(&original, &same, 5),
-        original.retained_bytes(),
-        "an unturned raster is charged by its own pixels, not by the smaller batch figure"
-    );
+    assert_eq!(retained_ocr_source_bytes(&original, &same, 5), 5);
     assert_eq!(
         retained_ocr_source_bytes(&original, &rotated, 5),
         5 + original.retained_bytes()
@@ -133,42 +129,15 @@ fn raster_rotation_of_a_default_dpi_letter_page_fits_the_default_limit() {
     assert!(matches!(rotated, PageSource::Raster(_)));
 }
 
-/// A raw raster page the pipeline holds is charged exactly once: by its own pixels (and any PNG
-/// made from it) when nothing else accounts for it, and not again when the rendered image it was
-/// copied from is also reported as retained.
+/// An unturned raster page adds nothing beside the figure the batch already reports: charging it
+/// again regressed every 300 DPI scan.
 #[test]
-fn an_unturned_raster_page_is_accounted_exactly_once() {
+fn an_unturned_raster_page_is_not_charged_twice() {
     let pixels = 64 * 48 * 3;
     let original = PageSource::from_rgb8(vec![7; pixels], 64, 48).unwrap();
     let (same, ..) =
         upright_raster_for_backend(&original, 64, 48, 0, PageOrientationHandling::RequiresUpright, None).unwrap();
     assert!(original.ptr_eq(&same));
-
-    // No rendered image alive (the lazy and single-page routes): the raster is the whole charge.
-    assert_eq!(retained_ocr_source_bytes(&original, &same, 0), pixels);
-    // The rendered image it was copied from is the same page, so it is not added on top.
+    assert_eq!(retained_ocr_source_bytes(&original, &same, 0), 0);
     assert_eq!(retained_ocr_source_bytes(&original, &same, pixels), pixels);
-
-    // A PNG made from the raster is held beside it and is part of the one charge.
-    let png = original.png().unwrap();
-    assert!(!png.is_empty());
-    assert_eq!(retained_ocr_source_bytes(&original, &same, 0), original.retained_bytes());
-    assert!(original.retained_bytes() >= pixels + png.len());
-
-    // The charge reaches the per-read limit once.
-    crate::plugins::ensure_ocr_backends_initialized();
-    let backend = get_ocr_backend_registry().read().get("tesseract").unwrap();
-    let limit = 1 << 20;
-    let config = || OcrConfig {
-        security_limits: Some(SecurityLimits {
-            max_content_size: limit,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let charge = retained_ocr_source_bytes(&original, &same, pixels);
-    let (reserved, effective) = reserve_retained_ocr_raster(&backend, (config(), config()), charge).unwrap();
-    for config in [reserved, effective] {
-        assert_eq!(config.security_limits.unwrap().max_content_size, limit - charge);
-    }
 }

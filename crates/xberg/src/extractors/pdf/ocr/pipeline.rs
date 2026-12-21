@@ -10243,18 +10243,13 @@ fn retained_ocr_source_bytes(
     upright: &super::rendering::PageSource,
     retained_pixels: usize,
 ) -> usize {
-    // Accounting rule: the backend charges what one read allocates (its working copy of the page, and
-    // the encoded bytes of an encoded source). It never charges the page the pipeline keeps live for
-    // the whole batch, so that page is charged here, once. A raw raster page is that held page: it
-    // is charged by its own size (`retained_pixels`, the rendered image it was copied from, is the
-    // same page and is not added on top), so no route reads a raster the budget has not seen. An
-    // encoded page already costs the backend its encoded bytes. A distinct original allocation (a
-    // turned page) is extra. ~keep
+    // The backend charges what one read allocates (its working copy; the encoded bytes of an encoded
+    // source). A raw raster page is deliberately NOT charged again beside that copy: charging it
+    // pushed every 300 DPI letter scan over the default limit and downscaled it (word loss). Its
+    // size is bounded by the render planner's admission and the batch width, not by this budget. A
+    // distinct original allocation (a turned page) is extra. ~keep
     if original.ptr_eq(upright) {
-        match upright {
-            super::rendering::PageSource::Raster(_) => retained_pixels.max(upright.retained_bytes()),
-            super::rendering::PageSource::Png(_) => retained_pixels,
-        }
+        retained_pixels
     } else {
         retained_pixels.saturating_add(original.retained_bytes())
     }

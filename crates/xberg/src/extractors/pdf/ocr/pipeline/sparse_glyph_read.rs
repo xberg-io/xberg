@@ -443,12 +443,11 @@ pub(super) async fn retry(
     {
         options.insert(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION.into(), dpi.into());
     }
-    // The page the pipeline keeps live across the retry is charged once here: an encoded page by its
-    // bytes, a raster by its pixels and any PNG made from them. The backend charges only its own
-    // working copy. ~keep
+    // An encoded page is charged by its bytes. A raster page is not charged beside the backend's
+    // working copy (see `retained_ocr_source_bytes`). ~keep
     let held = match &bytes {
         super::super::rendering::PageSource::Png(png) => png.len(),
-        super::super::rendering::PageSource::Raster(_) => bytes.retained_bytes(),
+        super::super::rendering::PageSource::Raster(_) => 0,
     };
     let (original, effective) =
         crate::extractors::image::reserve_retained_ocr_raster(backend, (original.clone(), effective), held)?;

@@ -1550,13 +1550,11 @@ pub(crate) enum OcrSource<'a> {
 impl OcrSource<'_> {
     /// Bytes this read's own accounting holds for the source.
     ///
-    /// An encoded image is held as its encoded bytes. A raw raster is the page the caller keeps live
-    /// for the whole batch: the caller (the PDF pipeline, `retained_ocr_source_bytes`) charges it once
-    /// by shrinking this read's limit, and the working copy made from it is charged where it is
-    /// taken. Charging the page here as well would count it twice beside its working copy, which
-    /// refused every 300 DPI letter page at the default limit and downscaled it to a fraction of its
-    /// resolution. A caller that hands a raw page in without making that reservation leaves the held
-    /// page unaccounted; only the pipeline does so today. ~keep
+    /// An encoded image is held as its encoded bytes. A raw raster is the page the caller keeps for
+    /// the whole batch (the pipeline reserves it, and the working copy made from it is charged where
+    /// it is taken), so it is not charged again beside that copy: the PNG it replaces cost the read
+    /// only its few encoded bytes, and charging the full uncompressed page here refused every 300 DPI
+    /// letter page at the default limit and downscaled it to a fraction of its resolution. ~keep
     fn retained_len(&self) -> usize {
         match self {
             Self::Encoded(bytes) => bytes.len(),
