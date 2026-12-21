@@ -327,9 +327,14 @@ text_layer_max_image_dimension = 1024 # optional; falls back to max_image_dimens
 - `downscale` extracts embedded images on native-text pages resized to fit the configured bound;
   images already within the bound pass through unchanged.
 
-A page whose native text layer is blank, only lost glyphs, or flagged as a scan, fabricated text
-or implausible text keeps existing extraction behavior so its images remain available to OCR.
-The policy does not skip page rasters, layout detection or vision inputs.
+A page whose native text layer is blank, only lost glyphs, ungraded, garbled, flagged as a scan,
+fabricated text or implausible text, or forced to OCR keeps existing extraction behavior so its
+images remain available to OCR. Missing scan-grading metadata fails closed to `extract`; the policy
+does not skip page rasters, layout detection or vision inputs.
+
+The new fields are appended to the Rust struct and generated record/struct layouts. In generated
+Python, PHP and WebAssembly positional constructors, `text_layer_image_policy` comes before the
+optional DPI arguments, so pass those optional arguments by keyword/named argument.
 
 ### Chunking for RAG
 

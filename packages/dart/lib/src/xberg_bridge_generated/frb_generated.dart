@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -938206963; // alef:dart-schema-salt original=404839341
+  int get rustContentHash => -1068908532; // alef:dart-schema-salt original=404839341
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -22976,15 +22976,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minDpi: dco_decode_opt_box_autoadd_i_64(arr[5]),
       maxDpi: dco_decode_opt_box_autoadd_i_64(arr[6]),
       maxImagesPerPage: dco_decode_opt_box_autoadd_i_64(arr[7]),
-      textLayerImagePolicy: dco_decode_text_layer_image_policy(arr[8]),
-      textLayerMaxImageDimension: dco_decode_opt_box_autoadd_i_64(arr[9]),
-      classify: dco_decode_bool(arr[10]),
-      includePageRasters: dco_decode_bool(arr[11]),
-      runOcrOnImages: dco_decode_bool(arr[12]),
-      ocrTextOnly: dco_decode_bool(arr[13]),
-      appendOcrText: dco_decode_bool(arr[14]),
-      outputFormat: dco_decode_image_output_format(arr[15]),
-      svg: dco_decode_svg_options(arr[16]),
+      classify: dco_decode_bool(arr[8]),
+      includePageRasters: dco_decode_bool(arr[9]),
+      runOcrOnImages: dco_decode_bool(arr[10]),
+      ocrTextOnly: dco_decode_bool(arr[11]),
+      appendOcrText: dco_decode_bool(arr[12]),
+      outputFormat: dco_decode_image_output_format(arr[13]),
+      svg: dco_decode_svg_options(arr[14]),
+      textLayerImagePolicy: dco_decode_text_layer_image_policy(arr[15]),
+      textLayerMaxImageDimension: dco_decode_opt_box_autoadd_i_64(arr[16]),
     );
   }
 
@@ -33286,12 +33286,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_minDpi = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_maxDpi = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_maxImagesPerPage = sse_decode_opt_box_autoadd_i_64(deserializer);
-    var var_textLayerImagePolicy = sse_decode_text_layer_image_policy(
-      deserializer,
-    );
-    var var_textLayerMaxImageDimension = sse_decode_opt_box_autoadd_i_64(
-      deserializer,
-    );
     var var_classify = sse_decode_bool(deserializer);
     var var_includePageRasters = sse_decode_bool(deserializer);
     var var_runOcrOnImages = sse_decode_bool(deserializer);
@@ -33299,6 +33293,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_appendOcrText = sse_decode_bool(deserializer);
     var var_outputFormat = sse_decode_image_output_format(deserializer);
     var var_svg = sse_decode_svg_options(deserializer);
+    var var_textLayerImagePolicy = sse_decode_text_layer_image_policy(
+      deserializer,
+    );
+    var var_textLayerMaxImageDimension = sse_decode_opt_box_autoadd_i_64(
+      deserializer,
+    );
     return ImageExtractionConfig(
       extractImages: var_extractImages,
       targetDpi: var_targetDpi,
@@ -33308,8 +33308,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minDpi: var_minDpi,
       maxDpi: var_maxDpi,
       maxImagesPerPage: var_maxImagesPerPage,
-      textLayerImagePolicy: var_textLayerImagePolicy,
-      textLayerMaxImageDimension: var_textLayerMaxImageDimension,
       classify: var_classify,
       includePageRasters: var_includePageRasters,
       runOcrOnImages: var_runOcrOnImages,
@@ -33317,6 +33315,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       appendOcrText: var_appendOcrText,
       outputFormat: var_outputFormat,
       svg: var_svg,
+      textLayerImagePolicy: var_textLayerImagePolicy,
+      textLayerMaxImageDimension: var_textLayerMaxImageDimension,
     );
   }
 
@@ -45640,11 +45640,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.minDpi, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxDpi, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxImagesPerPage, serializer);
-    sse_encode_text_layer_image_policy(self.textLayerImagePolicy, serializer);
-    sse_encode_opt_box_autoadd_i_64(
-      self.textLayerMaxImageDimension,
-      serializer,
-    );
     sse_encode_bool(self.classify, serializer);
     sse_encode_bool(self.includePageRasters, serializer);
     sse_encode_bool(self.runOcrOnImages, serializer);
@@ -45652,6 +45647,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.appendOcrText, serializer);
     sse_encode_image_output_format(self.outputFormat, serializer);
     sse_encode_svg_options(self.svg, serializer);
+    sse_encode_text_layer_image_policy(self.textLayerImagePolicy, serializer);
+    sse_encode_opt_box_autoadd_i_64(
+      self.textLayerMaxImageDimension,
+      serializer,
+    );
   }
 
   @protected

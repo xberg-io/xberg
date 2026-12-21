@@ -654,28 +654,6 @@ pub struct ImageExtractionConfig {
     #[serde(default)]
     pub max_images_per_page: Option<u32>,
 
-    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
-    ///
-    /// A page without a usable native text layer (a scanned or image-only page) keeps the
-    /// existing extraction behavior so its images remain available to OCR, regardless of this
-    /// setting. The policy only governs embedded image extraction/output and the OCR of those
-    /// extracted images; page rasters and layout/vision inputs are never skipped.
-    ///
-    /// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
-    #[serde(default)]
-    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
-    pub text_layer_image_policy: TextLayerImagePolicy,
-
-    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
-    /// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
-    /// is [`TextLayerImagePolicy::Downscale`].
-    ///
-    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
-    /// Must be greater than zero.
-    #[serde(default)]
-    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
-    pub text_layer_max_image_dimension: Option<u32>,
-
     /// When `true`, extracted images are classified by kind and grouped
     /// into clusters where they appear to belong to one figure.
     /// Defaults to `false` — opt in explicitly to avoid unexpected ML overhead.
@@ -736,6 +714,31 @@ pub struct ImageExtractionConfig {
     #[cfg(feature = "svg")]
     #[serde(default)]
     pub svg: SvgOptions,
+
+    /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+    ///
+    /// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+    /// page) keeps the existing extraction behavior so its images remain available to OCR,
+    /// regardless of this setting. The policy only governs embedded image extraction/output and
+    /// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+    ///
+    /// Added after the existing fields so the Rust struct and generated record/struct layouts
+    /// append it. Generated positional constructors that group non-optional fields first may place
+    /// it before optional fields; pass optional arguments by keyword in those languages.
+    /// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub text_layer_image_policy: TextLayerImagePolicy,
+
+    /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+    /// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
+    /// is [`TextLayerImagePolicy::Downscale`].
+    ///
+    /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+    /// Must be greater than zero.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub text_layer_max_image_dimension: Option<u32>,
 }
 
 /// Token reduction configuration.
@@ -775,7 +778,12 @@ impl ImageExtractionConfig {
     /// used, falling back to its documented default of 4096 pixels.
     pub(crate) fn effective_text_layer_max_image_dimension(&self) -> u32 {
         self.text_layer_max_image_dimension
-            .or_else(|| self.max_image_dimension.and_then(|value| u32::try_from(value).ok()))
+            .filter(|&value| value > 0)
+            .or_else(|| {
+                self.max_image_dimension
+                    .filter(|&value| value > 0)
+                    .and_then(|value| u32::try_from(value).ok())
+            })
             .unwrap_or(4096)
     }
 }
@@ -791,8 +799,6 @@ impl Default for ImageExtractionConfig {
             min_dpi: None,
             max_dpi: None,
             max_images_per_page: None,
-            text_layer_image_policy: TextLayerImagePolicy::Extract,
-            text_layer_max_image_dimension: None,
             classify: false,
             include_page_rasters: false,
             run_ocr_on_images: true,
@@ -801,6 +807,8 @@ impl Default for ImageExtractionConfig {
             output_format: ImageOutputFormat::Native,
             #[cfg(feature = "svg")]
             svg: SvgOptions::default(),
+            text_layer_image_policy: TextLayerImagePolicy::Extract,
+            text_layer_max_image_dimension: None,
         }
     }
 }
@@ -1039,6 +1047,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(explicit.effective_text_layer_max_image_dimension(), 512);
+    }
+
+    #[test]
+    fn test_effective_text_layer_max_image_dimension_ignores_nonpositive_bounds() {
+        let zero_max = ImageExtractionConfig {
+            max_image_dimension: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(zero_max.effective_text_layer_max_image_dimension(), 4096);
+        let negative_max = ImageExtractionConfig {
+            max_image_dimension: Some(-20),
+            ..Default::default()
+        };
+        assert_eq!(negative_max.effective_text_layer_max_image_dimension(), 4096);
+        let zero_text_layer = ImageExtractionConfig {
+            text_layer_max_image_dimension: Some(0),
+            max_image_dimension: Some(2048),
+            ..Default::default()
+        };
+        assert_eq!(zero_text_layer.effective_text_layer_max_image_dimension(), 2048);
     }
 
     #[test]

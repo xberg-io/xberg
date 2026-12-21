@@ -1033,11 +1033,7 @@ impl ExtractionConfig {
     /// of each table, in the document.
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
-        self.page_tables_needed(
-            crate::plugins::registry::get_post_processor_registry()
-                .read()
-                .has_custom(),
-        )
+        self.page_tables_needed(crate::plugins::registry::get_post_processor_registry().read().has_custom())
     }
 
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
@@ -1196,7 +1192,8 @@ impl ExtractionConfig {
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
     /// - `token_reduction`: `mode` is one of the recognized reduction levels.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
-    ///   supported range, and `text_layer_max_image_dimension`, when set, is greater than zero.
+    ///   supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
+    ///   are greater than zero.
     /// - `language_detection`: `min_confidence` is a `[0.0, 1.0]` value.
     /// - `csv`: `delimiter`, when set, is exactly one ASCII character.
     /// - `keywords`: the n-gram range contains positive, ordered bounds and `min_score` is a
@@ -1275,6 +1272,13 @@ impl ExtractionConfig {
                 .flatten()
             {
                 validate_dpi(dpi)?;
+            }
+            if let Some(dimension) = images.max_image_dimension
+                && dimension <= 0
+            {
+                return Err(crate::XbergError::validation(
+                    "images.max_image_dimension must be greater than zero",
+                ));
             }
             if images.text_layer_max_image_dimension == Some(0) {
                 return Err(crate::XbergError::validation(
@@ -1489,14 +1493,8 @@ mod tests {
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     fn page_tables_are_kept_for_a_custom_post_processor_only() {
         let config = ExtractionConfig::default();
-        assert!(
-            !config.page_tables_needed(false),
-            "built-ins only: one copy of each table"
-        );
-        assert!(
-            config.page_tables_needed(true),
-            "a custom post-processor sees pages[].tables"
-        );
+        assert!(!config.page_tables_needed(false), "built-ins only: one copy of each table");
+        assert!(config.page_tables_needed(true), "a custom post-processor sees pages[].tables");
     }
 
     #[test]
@@ -2446,6 +2444,53 @@ mod tests {
             ..Default::default()
         };
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_nonpositive_image_dimension_bounds() {
+        for (images, field) in [
+            (
+                ImageExtractionConfig {
+                    max_image_dimension: Some(0),
+                    ..Default::default()
+                },
+                "max_image_dimension",
+            ),
+            (
+                ImageExtractionConfig {
+                    max_image_dimension: Some(-1),
+                    ..Default::default()
+                },
+                "max_image_dimension",
+            ),
+            (
+                ImageExtractionConfig {
+                    text_layer_max_image_dimension: Some(0),
+                    ..Default::default()
+                },
+                "text_layer_max_image_dimension",
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(images),
+                ..Default::default()
+            };
+            let error = config.validate().expect_err("non-positive dimension must be rejected");
+            assert!(error.to_string().contains(field), "{error}");
+        }
+    }
+
+    #[test]
+    fn validate_accepts_positive_image_dimension_bounds() {
+        let config = ExtractionConfig {
+            images: Some(ImageExtractionConfig {
+                max_image_dimension: Some(4096),
+                text_layer_max_image_dimension: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        config.validate().expect("positive dimension bounds must pass");
     }
 
     #[test]

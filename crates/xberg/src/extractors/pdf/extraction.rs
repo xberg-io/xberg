@@ -456,29 +456,45 @@ fn page_has_usable_native_text(text: &str) -> bool {
             .all(|character| character.is_whitespace() || super::unmapped_glyphs::is_lost_glyph(character))
 }
 
+/// Whether a page's native text layer is usable for applying the embedded-image policy.
+///
+/// Requires explicit scan-grading metadata (fail closed when metadata extraction skipped the
+/// scan pass), excludes scanned/fabricated/implausible and forced-OCR pages, and in OCR-capable
+/// builds requires the same per-page quality and language-plausibility verdicts the OCR gate
+/// uses. A page with too little prose for a verdict is treated conservatively as not usable.
 #[cfg(feature = "pdf")]
-fn excluded_by_text_quality_pages(
-    pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
-) -> std::collections::HashSet<u32> {
-    let specific = &pdf_metadata.pdf_specific;
-    [
-        &specific.scanned_pages,
-        &specific.fabricated_text_pages,
-        &specific.implausible_text_pages,
-    ]
-    .into_iter()
-    .flatten()
-    .flatten()
-    .copied()
-    .collect()
+fn page_has_usable_text_layer(
+    page_number: u32,
+    text: &str,
+    forced_pages: &[u32],
+    scanned_pages: &[u32],
+    fabricated_text_pages: &[u32],
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] implausible_text_pages: &[u32],
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] plausible_pages: &std::collections::HashSet<u32>,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] thresholds: &crate::core::config::OcrQualityThresholds,
+) -> bool {
+    if forced_pages.contains(&page_number)
+        || scanned_pages.contains(&page_number)
+        || fabricated_text_pages.contains(&page_number)
+    {
+        return false;
+    }
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if implausible_text_pages.contains(&page_number)
+        || !plausible_pages.contains(&page_number)
+        || super::ocr::evaluate_native_text_for_ocr(text, Some(1), thresholds).fallback
+    {
+        return false;
+    }
+    page_has_usable_native_text(text)
 }
 
 /// Build the per-page text-layer image policy actions for this extraction.
 ///
-/// Uses the same per-page native text and blank-text signal the PDF pipeline already computes,
-/// and excludes pages its OCR routing signals mark as scans, fabricated mappings or implausible
-/// text layers. Returns an empty map when the policy cannot be scoped to pages, preserving the
-/// default extraction behavior.
+/// Uses the same per-page native text, scan grading, OCR quality gate and language-plausibility
+/// signals the OCR routing uses. Returns an empty map when the policy cannot be scoped to pages
+/// or when grading metadata is unavailable, leaving the existing extraction behavior untouched.
+/// Forced-OCR pages (whole-document or listed pages) are never touched by the policy.
 #[cfg(feature = "pdf")]
 fn text_layer_image_actions_for(
     config: &ExtractionConfig,
@@ -487,6 +503,9 @@ fn text_layer_image_actions_for(
     boundaries: Option<&[PageBoundary]>,
     page_count: Option<usize>,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] plausibility_scan: Option<
+        &crate::extractors::pdf::ocr::PlausibilityScan,
+    >,
 ) -> crate::pdf::native::images::TextLayerImageActions {
     use crate::core::config::TextLayerImagePolicy;
     use crate::pdf::native::images::{TextLayerImageAction, TextLayerImageActions};
@@ -495,7 +514,7 @@ fn text_layer_image_actions_for(
         return TextLayerImageActions::new();
     };
     let policy = images.text_layer_image_policy;
-    if policy == TextLayerImagePolicy::Extract {
+    if policy == TextLayerImagePolicy::Extract || config.ocr_mode.forces_all() {
         return TextLayerImageActions::new();
     }
     let Some(page_count) = page_count.filter(|&count| count > 0) else {
@@ -505,7 +524,33 @@ fn text_layer_image_actions_for(
     if page_texts.len() != page_count {
         return TextLayerImageActions::new();
     }
-    let excluded = excluded_by_text_quality_pages(pdf_metadata);
+    let specific = &pdf_metadata.pdf_specific;
+    let Some(scanned_pages) = specific.scanned_pages.as_deref() else {
+        return TextLayerImageActions::new();
+    };
+    let Some(fabricated_text_pages) = specific.fabricated_text_pages.as_deref() else {
+        return TextLayerImageActions::new();
+    };
+    if specific.scanned_confidence.is_none() {
+        return TextLayerImageActions::new();
+    }
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let thresholds = config.ocr_or_default().effective_thresholds();
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let (implausible_text_pages, plausible_pages) = {
+        let Some(implausible_text_pages) = specific.implausible_text_pages.as_deref() else {
+            return TextLayerImageActions::new();
+        };
+        let Some(plausibility_scan) = plausibility_scan else {
+            return TextLayerImageActions::new();
+        };
+        if !thresholds.enable_plausibility_ocr_routing {
+            return TextLayerImageActions::new();
+        }
+        let plausible_pages: std::collections::HashSet<u32> = plausibility_scan.plausible.iter().copied().collect();
+        (implausible_text_pages, plausible_pages)
+    };
+    let forced_pages = config.ocr_mode.forced_pages().unwrap_or(&[]);
     let action = match policy {
         TextLayerImagePolicy::Extract => return TextLayerImageActions::new(),
         TextLayerImagePolicy::Skip => TextLayerImageAction::Skip,
@@ -518,7 +563,20 @@ fn text_layer_image_actions_for(
         .enumerate()
         .filter_map(|(index, text)| {
             let page_number = index as u32 + 1;
-            (!excluded.contains(&page_number) && page_has_usable_native_text(text)).then_some((page_number, action))
+            page_has_usable_text_layer(
+                page_number,
+                text,
+                forced_pages,
+                scanned_pages,
+                fabricated_text_pages,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                implausible_text_pages,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                &plausible_pages,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                &thresholds,
+            )
+            .then_some((page_number, action))
         })
         .collect()
 }
@@ -529,9 +587,22 @@ fn text_layer_image_policy_warning(
     actions: &crate::pdf::native::images::TextLayerImageActions,
     max_image_dimension: u32,
 ) -> crate::types::ProcessingWarning {
+    const MAX_LISTED_PAGES: usize = 10;
+
     let mut pages: Vec<u32> = actions.keys().copied().collect();
     pages.sort_unstable();
-    let pages = pages.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let total = pages.len();
+    let listed = pages
+        .iter()
+        .take(MAX_LISTED_PAGES)
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let pages = if total > MAX_LISTED_PAGES {
+        format!("{listed}, and {} more ({total} total)", total - MAX_LISTED_PAGES)
+    } else {
+        listed
+    };
     let detail = match policy {
         crate::core::config::TextLayerImagePolicy::Skip => {
             "embedded images, their placeholders and their image OCR are skipped".to_string()
@@ -1150,6 +1221,18 @@ pub(crate) fn extract_all_from_native_document(
     if cut_short && (images_extraction_enabled || ocr_inline_images) {
         skipped_stages.push("images");
     }
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let plausibility_scan = if !cut_short {
+        Some(super::record_implausible_text_pages(
+            config,
+            &mut pdf_metadata,
+            &native_text,
+            boundaries.as_deref(),
+            &mut extraction_warnings,
+        ))
+    } else {
+        None
+    };
     let text_layer_image_actions =
         if !cut_short && (images_extraction_enabled || ocr_inline_images) && text_layer_image_policy_enabled {
             text_layer_image_actions_for(
@@ -1159,6 +1242,8 @@ pub(crate) fn extract_all_from_native_document(
                 boundaries.as_deref(),
                 doc.doc.page_count().ok(),
                 &pdf_metadata,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                plausibility_scan.as_ref(),
             )
         } else {
             crate::pdf::native::images::TextLayerImageActions::new()
@@ -1808,6 +1893,217 @@ mod tests {
         assert!(!super::page_has_usable_native_text("1"));
         assert!(!super::page_has_usable_native_text("\u{FFFD}\u{FFFD}\u{FFFD}"));
         assert!(super::page_has_usable_native_text("native text"));
+    }
+
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    mod text_layer_policy_quality {
+        use super::super::text_layer_image_actions_for;
+        use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrMode, TextLayerImagePolicy};
+        use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
+        use crate::types::PageBoundary;
+
+        const PROSE: &str = "When in the course of human events it becomes necessary for one people \
+            to dissolve the political bands which have connected them with another and to assume among \
+            the powers of the earth the separate and equal station to which the laws of nature and of \
+            natures god entitle them a decent respect to the opinions of mankind requires that they \
+            should declare the causes which impel them to the separation we hold these truths to be \
+            self evident that all men are created equal that they are endowed by their creator with \
+            certain unalienable rights that among these are life liberty and the pursuit of happiness";
+
+        fn rot(text: &str, shift: u8) -> String {
+            text.chars()
+                .map(|c| {
+                    if c.is_ascii_lowercase() {
+                        ((((c as u8 - b'a') + shift) % 26) + b'a') as char
+                    } else if c.is_ascii_uppercase() {
+                        ((((c as u8 - b'A') + shift) % 26) + b'A') as char
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        }
+
+        fn boundaries(pages: &[&str]) -> (String, Vec<PageBoundary>) {
+            let mut text = String::new();
+            let mut bounds = Vec::new();
+            for (index, page) in pages.iter().enumerate() {
+                let start = text.len();
+                text.push_str(page);
+                bounds.push(PageBoundary {
+                    page_number: index as u32 + 1,
+                    byte_start: start,
+                    byte_end: text.len(),
+                });
+            }
+            (text, bounds)
+        }
+
+        fn metadata_with_signals(
+            page_count: u32,
+            scanned: Vec<u32>,
+            fabricated: Vec<u32>,
+            implausible: Vec<u32>,
+        ) -> PdfExtractionMetadata {
+            PdfExtractionMetadata {
+                title: None,
+                subject: None,
+                authors: None,
+                keywords: None,
+                created_at: None,
+                modified_at: None,
+                created_by: None,
+                pdf_specific: PdfMetadata {
+                    page_count: Some(page_count),
+                    scanned_confidence: Some(0.0),
+                    scanned_pages: Some(scanned),
+                    fabricated_text_pages: Some(fabricated),
+                    implausible_text_pages: Some(implausible),
+                    ..Default::default()
+                },
+                page_structure: None,
+            }
+        }
+
+        fn skip_config(ocr_mode: OcrMode) -> ExtractionConfig {
+            ExtractionConfig {
+                ocr_mode,
+                images: Some(ImageExtractionConfig {
+                    extract_images: true,
+                    text_layer_image_policy: TextLayerImagePolicy::Skip,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        }
+
+        fn actions(
+            config: &ExtractionConfig,
+            text: &str,
+            bounds: &[PageBoundary],
+            metadata: &PdfExtractionMetadata,
+        ) -> std::collections::HashMap<u32, crate::pdf::native::images::TextLayerImageAction> {
+            let scan = crate::extractors::pdf::ocr::scan_text_plausibility(
+                text,
+                Some(bounds),
+                metadata.pdf_specific.page_count,
+                &crate::core::config::OcrQualityThresholds::default(),
+            );
+            text_layer_image_actions_for(
+                config,
+                text,
+                None,
+                Some(bounds),
+                Some(bounds.len()),
+                metadata,
+                Some(&scan),
+            )
+        }
+
+        #[test]
+        fn plausible_page_is_actioned_and_default_extract_is_empty() {
+            let (text, bounds) = boundaries(&[PROSE]);
+            let metadata = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            let config = skip_config(OcrMode::Auto);
+            assert_eq!(actions(&config, &text, &bounds, &metadata).len(), 1);
+
+            let default_config = ExtractionConfig {
+                images: Some(ImageExtractionConfig::default()),
+                ..Default::default()
+            };
+            assert!(actions(&default_config, &text, &bounds, &metadata).is_empty());
+        }
+
+        #[test]
+        fn implausible_page_is_excluded() {
+            let text = rot(PROSE, 3);
+            let (text, bounds) = boundaries(&[text.as_str()]);
+            let scan = crate::extractors::pdf::ocr::scan_text_plausibility(
+                &text,
+                Some(&bounds),
+                Some(1),
+                &crate::core::config::OcrQualityThresholds::default(),
+            );
+            assert_eq!(scan.implausible, vec![1], "fixture must be implausible");
+            let metadata = metadata_with_signals(1, Vec::new(), Vec::new(), scan.implausible.clone());
+            let config = skip_config(OcrMode::Auto);
+            assert!(actions(&config, &text, &bounds, &metadata).is_empty());
+        }
+
+        #[test]
+        fn garbled_and_ungraded_pages_are_excluded() {
+            let garbled = "x y z a b c d e f g h i j k l m n o p q r s t u v w x y z a b ".repeat(20);
+            let (text, bounds) = boundaries(&[garbled.as_str()]);
+            let metadata = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            let config = skip_config(OcrMode::Auto);
+            assert!(
+                actions(&config, &text, &bounds, &metadata).is_empty(),
+                "garbled text must not qualify for the policy"
+            );
+
+            let (text, bounds) = boundaries(&["This page is too short to judge."]);
+            assert!(
+                actions(&config, &text, &bounds, &metadata).is_empty(),
+                "ungraded/short pages must fail closed"
+            );
+        }
+
+        #[test]
+        fn forced_ocr_pages_and_modes_are_excluded() {
+            let (text, bounds) = boundaries(&[PROSE, PROSE]);
+            let metadata = metadata_with_signals(2, Vec::new(), Vec::new(), Vec::new());
+
+            let page_forced = skip_config(OcrMode::ForcePages { pages: vec![1] });
+            let selected = actions(&page_forced, &text, &bounds, &metadata);
+            assert!(!selected.contains_key(&1), "forced OCR page must be preserved");
+            assert!(selected.contains_key(&2), "non-forced plausible page is still actioned");
+
+            let all_forced = skip_config(OcrMode::Force);
+            assert!(actions(&all_forced, &text, &bounds, &metadata).is_empty());
+        }
+
+        #[test]
+        fn scanned_fabricated_and_missing_grading_metadata_fail_closed() {
+            let (text, bounds) = boundaries(&[PROSE]);
+            let config = skip_config(OcrMode::Auto);
+
+            for metadata in [
+                metadata_with_signals(1, vec![1], Vec::new(), Vec::new()),
+                metadata_with_signals(1, Vec::new(), vec![1], Vec::new()),
+                metadata_with_signals(1, Vec::new(), Vec::new(), vec![1]),
+            ] {
+                assert!(actions(&config, &text, &bounds, &metadata).is_empty());
+            }
+
+            let mut missing_scan = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            missing_scan.pdf_specific.scanned_confidence = None;
+            assert!(actions(&config, &text, &bounds, &missing_scan).is_empty());
+
+            let mut missing_pages = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            missing_pages.pdf_specific.scanned_pages = None;
+            assert!(actions(&config, &text, &bounds, &missing_pages).is_empty());
+
+            let mut missing_fabricated = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            missing_fabricated.pdf_specific.fabricated_text_pages = None;
+            assert!(actions(&config, &text, &bounds, &missing_fabricated).is_empty());
+
+            let mut missing_implausible = metadata_with_signals(1, Vec::new(), Vec::new(), Vec::new());
+            missing_implausible.pdf_specific.implausible_text_pages = None;
+            assert!(actions(&config, &text, &bounds, &missing_implausible).is_empty());
+        }
+
+        #[test]
+        fn warning_summarizes_long_page_lists() {
+            let mut actions = std::collections::HashMap::new();
+            for page in 1..=12u32 {
+                actions.insert(page, crate::pdf::native::images::TextLayerImageAction::Skip);
+            }
+            let warning = super::super::text_layer_image_policy_warning(TextLayerImagePolicy::Skip, &actions, 4096);
+            let message = warning.message.as_ref();
+            assert!(message.contains("1, 2, 3, 4, 5, 6, 7, 8, 9, 10"), "{message}");
+            assert!(!message.contains("11,"), "list must be bounded: {message}");
+            assert!(message.contains("and 2 more (12 total)"), "{message}");
+        }
     }
 
     #[test]

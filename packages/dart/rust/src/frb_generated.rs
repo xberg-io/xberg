@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -938206963; // alef:dart-schema-salt original=404839341
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1068908532; // alef:dart-schema-salt original=404839341
 
 // Section: executor
 
@@ -15153,8 +15153,6 @@ const _: fn() = || {
         let _: Option<i64> = ImageExtractionConfig.min_dpi;
         let _: Option<i64> = ImageExtractionConfig.max_dpi;
         let _: Option<i64> = ImageExtractionConfig.max_images_per_page;
-        let _: crate::TextLayerImagePolicy = ImageExtractionConfig.text_layer_image_policy;
-        let _: Option<i64> = ImageExtractionConfig.text_layer_max_image_dimension;
         let _: bool = ImageExtractionConfig.classify;
         let _: bool = ImageExtractionConfig.include_page_rasters;
         let _: bool = ImageExtractionConfig.run_ocr_on_images;
@@ -15162,6 +15160,8 @@ const _: fn() = || {
         let _: bool = ImageExtractionConfig.append_ocr_text;
         let _: crate::ImageOutputFormat = ImageExtractionConfig.output_format;
         let _: crate::SvgOptions = ImageExtractionConfig.svg;
+        let _: crate::TextLayerImagePolicy = ImageExtractionConfig.text_layer_image_policy;
+        let _: Option<i64> = ImageExtractionConfig.text_layer_max_image_dimension;
     }
     {
         let ImageMetadata = None::<crate::ImageMetadata>.unwrap();
@@ -21466,8 +21466,6 @@ impl SseDecode for crate::ImageExtractionConfig {
         let mut var_minDpi = <Option<i64>>::sse_decode(deserializer);
         let mut var_maxDpi = <Option<i64>>::sse_decode(deserializer);
         let mut var_maxImagesPerPage = <Option<i64>>::sse_decode(deserializer);
-        let mut var_textLayerImagePolicy = <crate::TextLayerImagePolicy>::sse_decode(deserializer);
-        let mut var_textLayerMaxImageDimension = <Option<i64>>::sse_decode(deserializer);
         let mut var_classify = <bool>::sse_decode(deserializer);
         let mut var_includePageRasters = <bool>::sse_decode(deserializer);
         let mut var_runOcrOnImages = <bool>::sse_decode(deserializer);
@@ -21475,6 +21473,8 @@ impl SseDecode for crate::ImageExtractionConfig {
         let mut var_appendOcrText = <bool>::sse_decode(deserializer);
         let mut var_outputFormat = <crate::ImageOutputFormat>::sse_decode(deserializer);
         let mut var_svg = <crate::SvgOptions>::sse_decode(deserializer);
+        let mut var_textLayerImagePolicy = <crate::TextLayerImagePolicy>::sse_decode(deserializer);
+        let mut var_textLayerMaxImageDimension = <Option<i64>>::sse_decode(deserializer);
         return crate::ImageExtractionConfig {
             extract_images: var_extractImages,
             target_dpi: var_targetDpi,
@@ -21484,8 +21484,6 @@ impl SseDecode for crate::ImageExtractionConfig {
             min_dpi: var_minDpi,
             max_dpi: var_maxDpi,
             max_images_per_page: var_maxImagesPerPage,
-            text_layer_image_policy: var_textLayerImagePolicy,
-            text_layer_max_image_dimension: var_textLayerMaxImageDimension,
             classify: var_classify,
             include_page_rasters: var_includePageRasters,
             run_ocr_on_images: var_runOcrOnImages,
@@ -21493,6 +21491,8 @@ impl SseDecode for crate::ImageExtractionConfig {
             append_ocr_text: var_appendOcrText,
             output_format: var_outputFormat,
             svg: var_svg,
+            text_layer_image_policy: var_textLayerImagePolicy,
+            text_layer_max_image_dimension: var_textLayerMaxImageDimension,
         };
     }
 }
@@ -33491,8 +33491,6 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ImageExtractionConfig> 
             self.0.min_dpi.into_into_dart().into_dart(),
             self.0.max_dpi.into_into_dart().into_dart(),
             self.0.max_images_per_page.into_into_dart().into_dart(),
-            self.0.text_layer_image_policy.into_into_dart().into_dart(),
-            self.0.text_layer_max_image_dimension.into_into_dart().into_dart(),
             self.0.classify.into_into_dart().into_dart(),
             self.0.include_page_rasters.into_into_dart().into_dart(),
             self.0.run_ocr_on_images.into_into_dart().into_dart(),
@@ -33500,6 +33498,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ImageExtractionConfig> 
             self.0.append_ocr_text.into_into_dart().into_dart(),
             self.0.output_format.into_into_dart().into_dart(),
             self.0.svg.into_into_dart().into_dart(),
+            self.0.text_layer_image_policy.into_into_dart().into_dart(),
+            self.0.text_layer_max_image_dimension.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -41274,8 +41274,6 @@ impl SseEncode for crate::ImageExtractionConfig {
         <Option<i64>>::sse_encode(self.min_dpi, serializer);
         <Option<i64>>::sse_encode(self.max_dpi, serializer);
         <Option<i64>>::sse_encode(self.max_images_per_page, serializer);
-        <crate::TextLayerImagePolicy>::sse_encode(self.text_layer_image_policy, serializer);
-        <Option<i64>>::sse_encode(self.text_layer_max_image_dimension, serializer);
         <bool>::sse_encode(self.classify, serializer);
         <bool>::sse_encode(self.include_page_rasters, serializer);
         <bool>::sse_encode(self.run_ocr_on_images, serializer);
@@ -41283,6 +41281,8 @@ impl SseEncode for crate::ImageExtractionConfig {
         <bool>::sse_encode(self.append_ocr_text, serializer);
         <crate::ImageOutputFormat>::sse_encode(self.output_format, serializer);
         <crate::SvgOptions>::sse_encode(self.svg, serializer);
+        <crate::TextLayerImagePolicy>::sse_encode(self.text_layer_image_policy, serializer);
+        <Option<i64>>::sse_encode(self.text_layer_max_image_dimension, serializer);
     }
 }
 

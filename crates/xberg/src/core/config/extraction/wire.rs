@@ -49,10 +49,6 @@ pub(super) struct ImageExtractionConfigWire {
     #[serde(default)]
     max_images_per_page: Option<u32>,
     #[serde(default)]
-    text_layer_image_policy: TextLayerImagePolicy,
-    #[serde(default)]
-    text_layer_max_image_dimension: Option<u32>,
-    #[serde(default)]
     classify: bool,
     #[serde(default)]
     include_page_rasters: bool,
@@ -67,6 +63,10 @@ pub(super) struct ImageExtractionConfigWire {
     #[cfg(feature = "svg")]
     #[serde(default)]
     svg: SvgOptions,
+    #[serde(default)]
+    text_layer_image_policy: TextLayerImagePolicy,
+    #[serde(default)]
+    text_layer_max_image_dimension: Option<u32>,
     #[serde(default, rename = "include_data_base64")]
     _legacy_include_data_base64: Option<bool>,
 }
@@ -84,8 +84,6 @@ impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
             min_dpi: wire.min_dpi,
             max_dpi: wire.max_dpi,
             max_images_per_page: wire.max_images_per_page,
-            text_layer_image_policy: wire.text_layer_image_policy,
-            text_layer_max_image_dimension: wire.text_layer_max_image_dimension,
             classify: wire.classify,
             include_page_rasters: wire.include_page_rasters,
             run_ocr_on_images: wire.run_ocr_on_images,
@@ -94,6 +92,8 @@ impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
             output_format: wire.output_format,
             #[cfg(feature = "svg")]
             svg: wire.svg,
+            text_layer_image_policy: wire.text_layer_image_policy,
+            text_layer_max_image_dimension: wire.text_layer_max_image_dimension,
         })
     }
 }

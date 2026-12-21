@@ -11161,24 +11161,6 @@ class ImageExtractionConfig {
   /// `None` (default) means no limit — all images are extracted.
   final PlatformInt64? maxImagesPerPage;
 
-  /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
-  ///
-  /// A page without a usable native text layer (a scanned or image-only page) keeps the
-  /// existing extraction behavior so its images remain available to OCR, regardless of this
-  /// setting. The policy only governs embedded image extraction/output and the OCR of those
-  /// extracted images; page rasters and layout/vision inputs are never skipped.
-  ///
-  /// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
-  final TextLayerImagePolicy textLayerImagePolicy;
-
-  /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
-  /// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
-  /// is [`TextLayerImagePolicy::Downscale`].
-  ///
-  /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
-  /// Must be greater than zero.
-  final PlatformInt64? textLayerMaxImageDimension;
-
   /// When `true`, extracted images are classified by kind and grouped
   /// into clusters where they appear to belong to one figure.
   /// Defaults to `false` — opt in explicitly to avoid unexpected ML overhead.
@@ -11232,6 +11214,27 @@ class ImageExtractionConfig {
   /// format is SVG.  Only available when the `svg` feature is active.
   final SvgOptions svg;
 
+  /// Per-page policy for embedded PDF images on pages whose native text layer is usable.
+  ///
+  /// A page without a usable native text layer (a scanned, garbled, implausible or forced-OCR
+  /// page) keeps the existing extraction behavior so its images remain available to OCR,
+  /// regardless of this setting. The policy only governs embedded image extraction/output and
+  /// the OCR of those extracted images; page rasters and layout/vision inputs are never skipped.
+  ///
+  /// Added after the existing fields so the Rust struct and generated record/struct layouts
+  /// append it. Generated positional constructors that group non-optional fields first may place
+  /// it before optional fields; pass optional arguments by keyword in those languages.
+  /// Defaults to [`TextLayerImagePolicy::Extract`] — existing behavior is unchanged.
+  final TextLayerImagePolicy textLayerImagePolicy;
+
+  /// Maximum width or height in pixels for embedded PDF images extracted from pages with a
+  /// usable native text layer when [`text_layer_image_policy`](Self::text_layer_image_policy)
+  /// is [`TextLayerImagePolicy::Downscale`].
+  ///
+  /// When `None`, `max_image_dimension` is used when set, otherwise the default 4096 px bound.
+  /// Must be greater than zero.
+  final PlatformInt64? textLayerMaxImageDimension;
+
   const ImageExtractionConfig({
     required this.extractImages,
     this.targetDpi,
@@ -11241,8 +11244,6 @@ class ImageExtractionConfig {
     this.minDpi,
     this.maxDpi,
     this.maxImagesPerPage,
-    required this.textLayerImagePolicy,
-    this.textLayerMaxImageDimension,
     required this.classify,
     required this.includePageRasters,
     required this.runOcrOnImages,
@@ -11250,6 +11251,8 @@ class ImageExtractionConfig {
     required this.appendOcrText,
     required this.outputFormat,
     required this.svg,
+    required this.textLayerImagePolicy,
+    this.textLayerMaxImageDimension,
   });
 
   @override
@@ -11262,15 +11265,15 @@ class ImageExtractionConfig {
       minDpi.hashCode ^
       maxDpi.hashCode ^
       maxImagesPerPage.hashCode ^
-      textLayerImagePolicy.hashCode ^
-      textLayerMaxImageDimension.hashCode ^
       classify.hashCode ^
       includePageRasters.hashCode ^
       runOcrOnImages.hashCode ^
       ocrTextOnly.hashCode ^
       appendOcrText.hashCode ^
       outputFormat.hashCode ^
-      svg.hashCode;
+      svg.hashCode ^
+      textLayerImagePolicy.hashCode ^
+      textLayerMaxImageDimension.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -11285,15 +11288,15 @@ class ImageExtractionConfig {
           minDpi == other.minDpi &&
           maxDpi == other.maxDpi &&
           maxImagesPerPage == other.maxImagesPerPage &&
-          textLayerImagePolicy == other.textLayerImagePolicy &&
-          textLayerMaxImageDimension == other.textLayerMaxImageDimension &&
           classify == other.classify &&
           includePageRasters == other.includePageRasters &&
           runOcrOnImages == other.runOcrOnImages &&
           ocrTextOnly == other.ocrTextOnly &&
           appendOcrText == other.appendOcrText &&
           outputFormat == other.outputFormat &&
-          svg == other.svg;
+          svg == other.svg &&
+          textLayerImagePolicy == other.textLayerImagePolicy &&
+          textLayerMaxImageDimension == other.textLayerMaxImageDimension;
 }
 
 /// Heuristic classification of what an image likely depicts.
