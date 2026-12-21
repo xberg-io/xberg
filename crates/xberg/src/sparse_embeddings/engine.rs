@@ -6,13 +6,11 @@
 //! L2-normalized, then thresholded to keep only the non-zero terms.
 //!
 //! Like [`crate::embeddings::engine::EmbeddingEngine`], `embed()` takes `&self`
-//! so a single engine can serve concurrent callers via `Arc`; the session sits
-//! behind a mutex because `ort::Session::run` takes `&mut self`.
+//! so a single engine can serve concurrent callers via `Arc`; the sessions sit
+//! behind a pool because `ort::Session::run` takes `&mut self`.
 
 use ndarray::{ArrayView, Axis, Dim, IxDynImpl};
-use ort::session::Session;
 use ort::value::Value;
-use parking_lot::Mutex;
 use tokenizers::Tokenizer;
 
 use super::SparseEmbedding;
@@ -48,17 +46,23 @@ impl From<ort::Error> for SparseEmbedError {
 #[cfg_attr(alef, alef(skip))]
 pub struct SparseEmbeddingEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    sessions: crate::onnx::SessionPool,
     need_token_type_ids: bool,
 }
 
 impl SparseEmbeddingEngine {
-    /// Create a new engine from a pre-built session and tokenizer.
-    pub(crate) fn new(tokenizer: Tokenizer, session: Session) -> Self {
-        let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
+    /// Create a new engine from one pre-built session and tokenizer.
+    #[cfg(test)]
+    pub(crate) fn new(tokenizer: Tokenizer, session: ort::session::Session) -> Self {
+        Self::pooled(tokenizer, crate::onnx::SessionPool::new(vec![session]))
+    }
+
+    /// Create an engine served by several sessions of one model.
+    pub(crate) fn pooled(tokenizer: Tokenizer, sessions: crate::onnx::SessionPool) -> Self {
+        let need_token_type_ids = sessions.has_input("token_type_ids");
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            sessions,
             need_token_type_ids,
         }
     }
@@ -129,7 +133,7 @@ impl SparseEmbeddingEngine {
         }
 
         let output_value = {
-            let mut session = self.session.lock();
+            let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(SparseEmbedError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
             let selected = crate::onnx::select_output_name(&names, SPARSE_OUTPUT_PRECEDENCE).map(str::to_owned);
@@ -357,5 +361,36 @@ mod tests {
         assert_eq!(out[1].values.len(), 2);
         assert!((out[1].values[0] - v0 / norm).abs() < 1e-5);
         assert!((out[1].values[1] - v1 / norm).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pooled_engine_uses_a_free_session_while_another_is_busy() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let name = "pooled_engine_uses_a_free_session_while_another_is_busy";
+        let model = constant_outputs_model(&[("logits", &[1, 3, 3], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])]);
+        let Some(first) = session(name, &model) else {
+            return;
+        };
+        let Some(second) = session(name, &model) else {
+            return;
+        };
+        let engine = std::sync::Arc::new(SparseEmbeddingEngine::pooled(
+            word_tokenizer(),
+            crate::onnx::SessionPool::new(vec![first, second]),
+        ));
+        let held = engine.sessions.acquire();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::sync::Arc::clone(&engine);
+        let handle = std::thread::spawn(move || {
+            let result = worker.embed(&["hello"], 8);
+            let _ = sender.send(());
+            result
+        });
+        let finished = receiver.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        drop(held);
+        let result = handle.join().unwrap().expect("embed must succeed");
+        assert!(finished, "a second pooled session must serve the concurrent call");
+        assert_eq!(result[0].indices, [2]);
     }
 }

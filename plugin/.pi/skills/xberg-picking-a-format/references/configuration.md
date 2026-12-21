@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:cb56d488db4be480f6e76c9623e97e63bff759bd91ca909aab1a2f5a54bff75d
-Source-Hash: blake3:4db34620c5abb2cd35138cba0380c02363aaa64720d9c0ebf77bd90b44c5d359
+Content-Hash: blake3:470f5ff90d329c9032ec6732142d2211e5cf77c4f2ef54b76d20efc6bf084a0d
+Source-Hash: blake3:01a8dc41db0068fa190f597ba885bef96e702fe5f335d509bc8c1bfaad3e060f
 Schema-Version: v1
 -->
 
@@ -236,6 +236,8 @@ min_dpi = 72
 max_dpi = 600
 run_ocr_on_images = true
 inject_placeholders = true
+text_layer_image_policy = "extract" # "extract" | "skip" | "downscale"
+text_layer_max_image_dimension = 4096 # optional; falls back to max_image_dimension
 ```
 
 | Option                | Type           | Default    | Description                                              |
@@ -254,6 +256,15 @@ inject_placeholders = true
 | `ocr_text_only`       | boolean        | `false`    | Render image OCR as plain text without the markdown placeholder |
 | `append_ocr_text`     | boolean        | `false`    | Append OCR text after the image placeholder            |
 | `output_format`       | string/table   | `"native"` | Re-encode format: `native`, `png`, `jpeg`, `webp` (tagged by `type`) |
+| `text_layer_image_policy` | string     | `"extract"` | Embedded PDF images on pages with a usable native text layer: `extract` (default), `skip` or `downscale` |
+| `text_layer_max_image_dimension` | int \| null | `null` | Per-policy downscale bound in pixels; falls back to `max_image_dimension`, then `4096`. Must be > 0 |
+
+`text_layer_image_policy` applies only to embedded image extraction/output and the OCR of those
+extracted images; page rasters, layout and vision inputs are never skipped. A page whose native
+text layer is blank, only lost glyphs, ungraded, garbled, fabricated, implausible or forced to OCR
+keeps the existing extraction behavior so its images remain available to OCR. Skipping omits those
+pages' images, placeholders and image OCR without decoding their handles; downscale leaves images
+already within the bound unchanged.
 
 Image bytes in `ExtractedImage.data` are serialized as standard padded Base64 in JSON; input JSON may also use the 1.x integer-array shape.
 

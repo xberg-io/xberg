@@ -13,6 +13,7 @@ use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::value::Tensor as OrtTensor;
 
 use super::{ModelBackend, Tensor};
+use crate::fork_safety::PidSession;
 use crate::ocr_error::OcrError;
 
 static ENVIRONMENT: OnceLock<ort::environment::Environment> = OnceLock::new();
@@ -60,7 +61,7 @@ thread_local! {
 /// so the backend stays `Send + Sync` without the raw-pointer cast the pre-seam code
 /// used to work around this (borrowing `&self` as a mutable session pointer).
 pub(crate) struct OrtBackend {
-    session: Mutex<Session>,
+    session: Mutex<PidSession>,
 }
 
 impl OrtBackend {
@@ -105,7 +106,7 @@ impl OrtBackend {
         }))
         .map_err(|_| OcrError::Ort(ort::Error::new("ORT session initialization panicked")))??;
         Ok(Self {
-            session: Mutex::new(session),
+            session: Mutex::new(PidSession::new(session)),
         })
     }
 
