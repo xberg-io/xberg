@@ -431,7 +431,15 @@ impl ContentFiles {
             }
         }
         for (position, item) in images.iter().enumerate() {
-            if let Err(error) = std::fs::rename(&item.staging, &item.destination) {
+            // The destination's mode may have changed since the image was staged; carry its current
+            // mode over so the rename does not restore a stale one.
+            let published = match std::fs::metadata(&item.destination) {
+                Ok(existing) => std::fs::set_permissions(&item.staging, existing.permissions()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+            .and_then(|()| std::fs::rename(&item.staging, &item.destination));
+            if let Err(error) = published {
                 for item in &images[position..] {
                     item.remove();
                 }
@@ -833,6 +841,36 @@ mod binary_output_tests {
         let mut files = ContentFiles::new(true);
         files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
         files.commit().unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_image_uses_the_permissions_the_destination_has_at_commit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        let restricted = existing.clone();
+        BEFORE_COMMIT.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::set_permissions(&restricted, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }));
+        });
+        let committed = files.commit();
+        BEFORE_COMMIT.with(|hook| *hook.borrow_mut() = None);
+        committed.unwrap();
         assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
         let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);

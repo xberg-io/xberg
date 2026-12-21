@@ -308,9 +308,15 @@ fn should_bound_the_png_of_a_narrow_raster() {
     let page = Arc::new(crate::plugins::OcrRaster::from_rgb8(rgb, 1, height).unwrap());
     let held = page.rgb().len();
     let source = PageSourceTest::Raster(Arc::clone(&page));
+    // `png_fits` admits when `held + estimate <= allowance`, so an allowance one byte short of the real
+    // PNG must be refused: that holds exactly when the estimate is at least the real length.
     assert!(
-        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held + actual),
+        !crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held + actual - 1),
         "the estimate must not undercount a narrow raster's {actual}-byte PNG"
+    );
+    assert!(
+        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held * 3),
+        "a conservative bound must still admit a roomy allowance"
     );
     assert!(!page.is_encoded());
 }
