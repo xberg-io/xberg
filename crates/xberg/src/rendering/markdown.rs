@@ -862,6 +862,58 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_a_footnote_reference_after_a_chunked_table_in_its_own_paragraph() {
+        let cells = hostile_cells(11, 2500, 7, false);
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_table(
+            crate::types::Table {
+                cells: cells.clone(),
+                columns: Some(cells[0].clone()),
+                has_header: true,
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        builder.push_footnote_ref("1", "n1", None);
+        builder.push_footnote_definition("The note.", "n1", None);
+        let doc = builder.build();
+        assert!(!has_table_nodes(&doc, true));
+        let whole = render_with_streaming(&doc, false);
+        let chunked = render_with_streaming(&doc, true);
+        assert!(
+            whole == chunked,
+            "{:?}",
+            whole.lines().zip(chunked.lines()).find(|(a, b)| a != b)
+        );
+        assert!(!chunked.lines().any(|line| line.starts_with('|') && line.contains("[^")));
+    }
+
+    #[test]
+    fn should_spend_the_watermark_budget_on_a_table_a_stamp_follows() {
+        let cells = vec![vec!["xx".to_string()]; 4096];
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_table(
+            crate::types::Table {
+                cells,
+                has_header: false,
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        builder.push_paragraph("Body text. arXiv:2401.12345v2 [cs.CL] 9 Jan 2024", vec![], None, None);
+        let doc = builder.build();
+        let whole = render_with_streaming(&doc, false);
+        let chunked = render_with_streaming(&doc, true);
+        assert!(
+            whole.contains("arXiv:2401.12345v2"),
+            "the table spends the budget first"
+        );
+        assert!(whole == chunked, "{chunked:?}");
+    }
+
+    #[test]
     fn should_keep_small_and_annotated_tables_on_the_node_path() {
         let cells = hostile_cells(7, 20, 4, false);
         assert!(

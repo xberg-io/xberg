@@ -62185,7 +62185,7 @@ impl From<xberg::ExtractedDocument> for ExtractedDocument {
             mime_type: val.mime_type.to_string(),
             metadata: val.metadata.into(),
             extraction_method: val.extraction_method.map(Into::into),
-            tables: val.tables.into_iter().map(|v| (*v).clone().into()).collect(),
+            tables: val.tables.into_iter().map(|v| std::sync::Arc::unwrap_or_clone(v).into()).collect(),
             counts: val.counts.into(),
             detected_languages: val.detected_languages.map(|v| v.into_iter().collect()),
             detected_language_confidences: val
@@ -65115,7 +65115,7 @@ impl From<xberg::PageContent> for PageContent {
         Self {
             page_number: val.page_number,
             content: val.content,
-            tables: val.tables.into_iter().map(|v| (*v).clone().into()).collect(),
+            tables: val.tables.into_iter().map(|v| std::sync::Arc::unwrap_or_clone(v).into()).collect(),
             image_indices: val.image_indices.into_iter().collect(),
             image_preprocessing: val.image_preprocessing.map(Into::into),
             hierarchy: val.hierarchy.map(Into::into),

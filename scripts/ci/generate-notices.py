@@ -96,6 +96,15 @@ def run_cargo(arguments: list[str], root: Path) -> str:
     return result.stdout
 
 
+def is_vendored_path(path: str, root: Path) -> bool:
+    """Whether a path dependency lives under the repository's `vendored/` directory."""
+    try:
+        Path(path).resolve().relative_to((root / "vendored").resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def crate_inventory(root: Path, graphs: list[sources.Graph]) -> list[tuple[str, str]]:
     """Collect the unique (name, version) pairs the shipped graphs resolve."""
     found: set[tuple[str, str]] = set()
@@ -117,9 +126,18 @@ def crate_inventory(root: Path, graphs: list[sources.Graph]) -> list[tuple[str, 
         if graph.features:
             arguments += ["--features", graph.features]
         for line in run_cargo(arguments, root).splitlines():
-            match = re.match(r"^(?P<name>\S+) v(?P<version>\S+?)(?: \(\*\))?$", line.strip())
-            if match:
-                found.add((match.group("name"), match.group("version")))
+            match = re.match(
+                r"^(?P<name>\S+) v(?P<version>\S+?)(?: \((?P<path>/[^)]*|[A-Za-z]:[^)]*)\))?(?: \(\*\))?$",
+                line.strip(),
+            )
+            if not match:
+                continue
+            # A path dependency is the project's own code, except a vendored third-party crate,
+            # which ships its upstream license and so needs its notice like a registry crate. ~keep
+            path = match.group("path")
+            if path is not None and not is_vendored_path(path, root):
+                continue
+            found.add((match.group("name"), match.group("version")))
     return sorted(found)
 
 

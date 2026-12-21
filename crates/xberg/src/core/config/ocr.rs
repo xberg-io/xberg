@@ -1098,6 +1098,7 @@ impl<'de> Deserialize<'de> for OcrStrategy {
 /// Cloning shares the map and the memoised digest. It dereferences to the underlying
 /// `HashMap<String, bytes::Bytes>`; build one with `TessdataBytes::from(map)` or `map.into()`.
 #[derive(Clone, Default)]
+#[cfg_attr(alef, alef(skip))]
 pub struct TessdataBytes(std::sync::Arc<TessdataBytesInner>);
 
 #[derive(Default)]
@@ -1153,6 +1154,7 @@ impl From<std::collections::HashMap<String, bytes::Bytes>> for TessdataBytes {
     }
 }
 
+#[cfg_attr(alef, alef(skip))]
 impl<const N: usize> From<[(String, bytes::Bytes); N]> for TessdataBytes {
     fn from(models: [(String, bytes::Bytes); N]) -> Self {
         std::collections::HashMap::from(models).into()

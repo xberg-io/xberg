@@ -22,6 +22,7 @@ def load_script(name: str) -> object:
     """Import a hyphenated CI script as a module."""
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPT_DIR / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -310,6 +311,14 @@ class NoticeBundleTest(unittest.TestCase):
 
     def test_unknown_template_placeholder_fails(self) -> None:
         assert_raises("has no value", lambda: generate_notices.render_template("{{not_a_value}}", {"other": "x"}))
+
+
+class VendoredPathTest(unittest.TestCase):
+    def test_only_a_path_under_vendored_is_a_third_party_crate(self) -> None:
+        root = Path("/repo")
+        self.assertTrue(generate_notices.is_vendored_path("/repo/vendored/model2vec-rs", root))
+        self.assertFalse(generate_notices.is_vendored_path("/repo/crates/xberg", root))
+        self.assertFalse(generate_notices.is_vendored_path("/repo/vendored-not/x", root))
 
 
 class BuildInputTest(unittest.TestCase):

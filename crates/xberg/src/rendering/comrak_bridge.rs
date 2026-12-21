@@ -1399,6 +1399,18 @@ fn streamed_table_markdown(
     Some(written)
 }
 
+/// Whether any text of the document, a table cell included, could hold an arXiv stamp.
+fn document_mentions_arxiv(doc: &InternalDocument) -> bool {
+    doc.elements
+        .iter()
+        .any(|element| contains_ignore_ascii_case(&element.text, "arxiv"))
+        || doc
+            .tables
+            .iter()
+            .flat_map(|table| table.cells.iter().flatten())
+            .any(|cell| contains_ignore_ascii_case(cell, "arxiv"))
+}
+
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     haystack
         .as_bytes()
@@ -1763,6 +1775,13 @@ fn build_comrak_ast_with_table_mode<'a>(
     stream_tables: bool,
 ) -> &'a AstNode<'a> {
     let root = mk(arena, NodeValue::Document);
+    // The watermark pass spends one document-wide byte budget on text nodes, and a streamed table
+    // has none, so it would leave budget for a stamp the node path never reaches. Where any text
+    // could be a stamp, tables are built as nodes and spend it as before.
+    let stream_tables = stream_tables && (doc.include_watermarks || !document_mentions_arxiv(doc));
+    // The paragraph holding the last streamed table: a footnote reference after it opens its own
+    // paragraph, as it does after a table node, instead of joining the final table row.
+    let mut streamed_table_paragraph: Option<&'a AstNode<'a>> = None;
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let consolidated = consolidate_paragraphs(&doc.elements);
@@ -2072,6 +2091,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                         let para = mk(arena, NodeValue::Paragraph);
                         para.append(mk(arena, NodeValue::Raw(written)));
                         parent.append(para);
+                        streamed_table_paragraph = Some(para);
                         continue;
                     }
                     match build_table(arena, &table.cells, has_header, elem_attributes, table_mode, None) {
@@ -2153,7 +2173,9 @@ fn build_comrak_ast_with_table_mode<'a>(
                     // A reference follows the block that cites it, so it joins that block when
                     // the block holds inline text.
                     let inline_parent = if let Some(last) = parent.last_child() {
-                        if matches!(last.data.borrow().value, NodeValue::Paragraph | NodeValue::Heading(_)) {
+                        if matches!(last.data.borrow().value, NodeValue::Paragraph | NodeValue::Heading(_))
+                            && !streamed_table_paragraph.is_some_and(|table| std::ptr::eq(table, last))
+                        {
                             last
                         } else {
                             let p = mk(arena, NodeValue::Paragraph);

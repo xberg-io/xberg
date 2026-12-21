@@ -13083,7 +13083,7 @@ impl From<xberg::ExtractedDocument> for ExtractedDocument {
             tables: v
                 .tables
                 .into_iter()
-                .map(|a| Table::from((*a).clone()))
+                .map(|a| Table::from(std::sync::Arc::unwrap_or_clone(a)))
                 .collect::<Vec<_>>(),
             counts: DocumentCounts::from(v.counts),
             detected_languages: v
@@ -14264,7 +14264,7 @@ impl From<xberg::PageContent> for PageContent {
             tables: v
                 .tables
                 .into_iter()
-                .map(|a| Table::from((*a).clone()))
+                .map(|a| Table::from(std::sync::Arc::unwrap_or_clone(a)))
                 .collect::<Vec<_>>(),
             image_indices: v.image_indices.into_iter().map(|x| x as _).collect::<Vec<_>>(),
             image_preprocessing: v.image_preprocessing.map(ImagePreprocessingMetadata::from),

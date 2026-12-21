@@ -324,6 +324,12 @@ fn verify_page(work: Verification) -> crate::Result<Option<(Vec<Number>, Rect)>>
         super::rendering::PageSource::Raster(page) => page.rgb().len(),
         super::rendering::PageSource::Png(_) => 0,
     };
+    // A page whose retained RGB alone exceeds the allowance cannot be proven within it, so it is
+    // declined before the encode that would only be thrown away.
+    if held_rgb > allowance {
+        run.budget.retain_failed_work();
+        return Ok(None);
+    }
     // The page is encoded only now, once every earlier gate has let this page's proof run. ~keep
     let raster = raster.png()?;
     let held = raster.capacity().saturating_add(held_rgb);

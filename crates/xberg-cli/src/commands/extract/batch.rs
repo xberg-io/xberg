@@ -171,8 +171,85 @@ fn write_batch_documents(
 pub(super) struct ContentFiles {
     seen: std::collections::HashSet<PathBuf>,
     defer: bool,
-    /// `(temporary name, final destination)` of files written but not yet committed.
-    staged: Vec<(PathBuf, PathBuf)>,
+    /// Content files written but not yet committed.
+    staged: Vec<Staged>,
+    /// Extracted images staged the same way; unlike content they replace what is at their
+    /// destination, as writing them directly always did, but only once the whole batch committed.
+    staged_images: Vec<Staged>,
+}
+
+#[cfg(test)]
+type CommitHook = std::cell::RefCell<Option<Box<dyn Fn()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Runs at the start of every commit on this thread, so a test can stage a race deterministically.
+    pub(super) static BEFORE_COMMIT: CommitHook = const { std::cell::RefCell::new(None) };
+}
+
+/// A staged file: the short unique temporary name this run created exclusively, the destination
+/// it moves to, and the identity of the file created so commit and cleanup only touch their own.
+struct Staged {
+    staging: PathBuf,
+    destination: PathBuf,
+    identity: Option<(u64, u64)>,
+}
+
+impl Staged {
+    /// Whether `staging` is still the file this run created, not one another run put in its place.
+    fn is_ours(&self) -> bool {
+        match (self.identity, std::fs::symlink_metadata(&self.staging)) {
+            (Some(created), Ok(now)) => file_identity(&now) == Some(created),
+            (None, Ok(_)) => true,
+            (_, Err(_)) => false,
+        }
+    }
+
+    fn remove(&self) {
+        if self.is_ours() {
+            let _ = std::fs::remove_file(&self.staging);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
+/// Create a new, short, uniquely named file in `dir`, failing if the name is taken. The name does
+/// not derive from the destination, so a destination at the filesystem's name limit still stages.
+fn create_staging(dir: &Path, destination: &Path) -> Result<(Staged, std::fs::File)> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let staging = dir.join(format!(".xb{}-{sequence:x}-{nanos:x}.part", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&staging) {
+            Ok(file) => {
+                let identity = file.metadata().ok().and_then(|metadata| file_identity(&metadata));
+                let staged = Staged {
+                    staging,
+                    destination: destination.to_path_buf(),
+                    identity,
+                };
+                return Ok((staged, file));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("Failed to create staging file '{}'", staging.display()));
+            }
+        }
+    }
+    anyhow::bail!("Could not find an unused staging file name in '{}'", dir.display())
 }
 
 impl ContentFiles {
@@ -181,7 +258,27 @@ impl ContentFiles {
             seen: std::collections::HashSet::new(),
             defer,
             staged: Vec::new(),
+            staged_images: Vec::new(),
         }
+    }
+
+    /// Write extracted images. A deferred batch stages them, so an image is only put in place
+    /// (replacing what is there) once the whole batch committed; otherwise a later rejection would
+    /// leave images behind or overwrite existing ones.
+    pub(super) fn write_images(&mut self, images: &[xberg::ExtractedImage], output_dir: &Path) -> Result<()> {
+        if !self.defer {
+            return write_extracted_images(images, output_dir);
+        }
+        for image in images.iter().filter(|image| !image.data.is_empty()) {
+            let destination = output_dir.join(format!("image_{}.{}", image.image_index, image.format));
+            let (staged, mut file) = create_staging(output_dir, &destination)?;
+            // Registered only now that the exclusive create succeeded, so cleanup never removes a
+            // file this run did not create; a failed write below still removes what it made.
+            self.staged_images.push(staged);
+            file.write_all(&image.data)
+                .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
+        }
+        Ok(())
     }
 
     pub(super) fn write(
@@ -225,14 +322,14 @@ impl ContentFiles {
                 .as_deref()
                 .filter(|name| *name == super::DOCX_CONTENT_FORMAT || *name == super::PDF_CONTENT_FORMAT);
             if self.defer {
-                let name = destination
-                    .file_name()
-                    .map(|name| name.to_string_lossy())
-                    .unwrap_or_default();
-                let staging = destination.with_file_name(format!(".{name}.xberg-partial"));
-                // Registered first so a failed write still removes what it created.
-                self.staged.push((staging.clone(), destination));
-                super::write_document_file(result, binary_format, &staging)?;
+                let dir = destination.parent().unwrap_or(Path::new("."));
+                let bytes = super::document_bytes(result, binary_format)?;
+                let (staged, mut file) = create_staging(dir, &destination)?;
+                // Registered only after the exclusive create succeeded: a staging file this run did
+                // not create is never ours to remove. A failed write still removes what it made.
+                self.staged.push(staged);
+                file.write_all(&bytes)
+                    .with_context(|| format!("Failed to write output file '{}'", destination.display()))?;
             } else {
                 super::write_document_file(result, binary_format, &destination)?;
             }
@@ -244,19 +341,52 @@ impl ContentFiles {
     /// destination appeared since it was validated, including one created while the files are
     /// being moved: nothing already at a destination is ever replaced.
     pub(super) fn commit(&mut self) -> Result<()> {
-        if let Some((_, destination)) = self.staged.iter().find(|(_, destination)| destination.exists()) {
-            anyhow::bail!("Output file already exists: '{}'", destination.display());
+        #[cfg(test)]
+        BEFORE_COMMIT.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
+        if let Some(staged) = self.staged.iter().find(|staged| staged.destination.exists()) {
+            anyhow::bail!("Output file already exists: '{}'", staged.destination.display());
+        }
+        let foreign = self
+            .staged
+            .iter()
+            .chain(&self.staged_images)
+            .find(|staged| !staged.is_ours())
+            .map(|staged| staged.staging.clone());
+        if let Some(staging) = foreign {
+            self.discard();
+            anyhow::bail!(
+                "Staging file '{}' was removed or replaced while the batch ran",
+                staging.display()
+            );
         }
         let staged = std::mem::take(&mut self.staged);
-        for (position, (staging, destination)) in staged.iter().enumerate() {
-            if let Err(error) = move_without_overwrite(staging, destination) {
-                for (staging, _) in &staged[position..] {
-                    let _ = std::fs::remove_file(staging);
+        let images = std::mem::take(&mut self.staged_images);
+        for (position, item) in staged.iter().enumerate() {
+            if let Err(error) = move_without_overwrite(&item.staging, &item.destination) {
+                for item in staged[position..].iter().chain(&images) {
+                    item.remove();
                 }
-                for (_, done) in &staged[..position] {
-                    let _ = std::fs::remove_file(done);
+                for item in &staged[..position] {
+                    let _ = std::fs::remove_file(&item.destination);
                 }
-                return Err(error).with_context(|| format!("Failed to write output file '{}'", destination.display()));
+                return Err(error)
+                    .with_context(|| format!("Failed to write output file '{}'", item.destination.display()));
+            }
+        }
+        for (position, item) in images.iter().enumerate() {
+            if let Err(error) = std::fs::rename(&item.staging, &item.destination) {
+                for item in &images[position..] {
+                    item.remove();
+                }
+                for item in &staged {
+                    let _ = std::fs::remove_file(&item.destination);
+                }
+                return Err(error)
+                    .with_context(|| format!("Failed to write image file '{}'", item.destination.display()));
             }
         }
         Ok(())
@@ -264,22 +394,61 @@ impl ContentFiles {
 
     /// Remove every file staged but not committed.
     pub(super) fn discard(&mut self) {
-        for (staging, _) in std::mem::take(&mut self.staged) {
-            let _ = std::fs::remove_file(staging);
+        for item in std::mem::take(&mut self.staged)
+            .into_iter()
+            .chain(std::mem::take(&mut self.staged_images))
+        {
+            item.remove();
         }
     }
 }
 
 /// Move `staging` to `destination` without replacing a file already there (`rename` would, on
-/// Unix, silently). A hard link fails atomically when the destination exists; a filesystem without
-/// hard links falls back to a check followed by a rename.
+/// Unix, silently). A hard link fails atomically when the destination exists. Where hard links are
+/// unavailable the fallback must itself be atomic and non-replacing (`renameat2` with
+/// `RENAME_NOREPLACE` on Linux); without such a primitive the move fails rather than risk
+/// replacing a file another writer created in the meantime.
 fn move_without_overwrite(staging: &Path, destination: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(staging, destination) {
         Ok(()) => std::fs::remove_file(staging),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-        Err(_) if destination.exists() => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
-        Err(_) => std::fs::rename(staging, destination),
+        Err(_) => rename_no_replace(staging, destination),
     }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let to_c_string = |path: &Path| {
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
+    let (from, to) = (to_c_string(from)?, to_c_string(to)?);
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let status = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "this platform has no atomic non-replacing rename and the filesystem has no hard links",
+    ))
 }
 
 impl Drop for ContentFiles {
@@ -429,6 +598,109 @@ mod binary_output_tests {
         move_without_overwrite(&staging, &destination).unwrap();
         assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
         assert!(!staging.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_no_replace_rename_refuses_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("s");
+        let destination = dir.path().join("d");
+        std::fs::write(&staging, "new").unwrap();
+        std::fs::write(&destination, "theirs").unwrap();
+
+        let error = rename_no_replace(&staging, &destination).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "theirs");
+        std::fs::remove_file(&destination).unwrap();
+        rename_no_replace(&staging, &destination).unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
+    }
+
+    fn document(content: &str) -> ExtractedDocument {
+        let mut document = ExtractedDocument::default();
+        document.content = content.to_string();
+        document
+    }
+
+    fn indexed(mut document: ExtractedDocument, index: u64) -> ExtractedDocument {
+        document
+            .metadata
+            .additional
+            .insert("source_index".into(), serde_json::json!(index));
+        document
+    }
+
+    #[test]
+    fn a_destination_at_the_name_limit_still_stages_and_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}.txt", "a".repeat(240));
+        let uris = vec![name.clone()];
+        let mut config = ExtractionConfig::default();
+        config.output_format = xberg::OutputFormat::Plain;
+        let results = vec![indexed(document("x"), 0)];
+        let mut files = ContentFiles::new(true);
+        files.write(&uris, &results, &config, dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(format!("{}.txt", "a".repeat(240)))).unwrap(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn a_foreign_file_at_a_staging_name_is_never_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        // Another run replaced our staging file; ours is no longer there to own.
+        std::fs::remove_file(&staged.staging).unwrap();
+        std::fs::write(&staged.staging, "theirs").unwrap();
+        let mut files = ContentFiles::new(true);
+        files.staged.push(staged);
+        let staging = files.staged[0].staging.clone();
+
+        let error = files.commit().unwrap_err();
+
+        assert!(error.to_string().contains("replaced"), "{error}");
+        assert_eq!(std::fs::read_to_string(&staging).unwrap(), "theirs");
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn staging_names_are_unique_and_exclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (first, _a) = create_staging(dir.path(), &destination).unwrap();
+        let (second, _b) = create_staging(dir.path(), &destination).unwrap();
+        assert_ne!(first.staging, second.staging);
+        assert!(first.staging.file_name().unwrap().len() < 64);
+    }
+
+    #[test]
+    fn staged_images_replace_only_after_the_batch_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "old");
+        drop(files);
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "old");
+        let leftovers = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(leftovers, 1, "a rejected batch leaves no staged image");
+
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
     }
 
     #[test]

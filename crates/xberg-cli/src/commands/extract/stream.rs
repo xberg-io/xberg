@@ -211,7 +211,12 @@ pub(super) fn stream_text(
         for result in &item.results {
             document_number += 1;
             if let Some(images) = &result.images {
-                write_extracted_images(images, &dir)?;
+                // With content files the batch commits as a unit, so images are staged with them.
+                if content_output_dir.is_some() {
+                    content_files.write_images(images, &dir)?;
+                } else {
+                    write_extracted_images(images, &dir)?;
+                }
             }
             if content_output_dir.is_none() {
                 println!("{}", style::header(&format!("=== Document {document_number} ===")));
@@ -553,6 +558,13 @@ impl Serialize for LiveEnvelope<'_> {
             None => Vec::new(),
         };
         envelope.serialize_field("per_file_ms", &per_file_ms)?;
+        // Content files are committed before the envelope is closed, so a commit that fails is
+        // reported inside it (`batch_failed`) instead of after a complete-looking envelope.
+        if state.failure.is_none()
+            && let Err(error) = state.content_files.commit()
+        {
+            state.failure = Some(error);
+        }
         // The batch died mid-stream: close the envelope with an entry naming why, so consumers
         // still receive parseable JSON, and let the caller return the real error.
         if let Some(failure) = state.failure.as_ref() {
@@ -821,6 +833,38 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["doc00.md", "doc01.md", "doc02.md"]);
+    }
+
+    #[test]
+    fn a_failed_commit_is_reported_inside_the_envelope() {
+        let dir = tempdir().unwrap();
+        let out = tempdir().unwrap();
+        let (uris, inputs) = text_inputs(dir.path(), 2);
+        let taken = out.path().join("doc00.md");
+        let hook_target = taken.clone();
+        super::super::batch::BEFORE_COMMIT.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(&hook_target, "created meanwhile").unwrap();
+            }));
+        });
+
+        let mut written = Vec::new();
+        let result = write_json_envelope(
+            &mut written,
+            &uris,
+            inputs,
+            &ExtractionConfig::default(),
+            Some(out.path()),
+        );
+        super::super::batch::BEFORE_COMMIT.with(|hook| *hook.borrow_mut() = None);
+
+        assert!(result.is_err());
+        let envelope: serde_json::Value = serde_json::from_slice(&written).unwrap();
+        let errors = envelope["errors"].as_array().expect("failure is inside the envelope");
+        assert_eq!(errors.last().unwrap()["error_type"], "batch_failed");
+        assert_eq!(std::fs::read_to_string(&taken).unwrap(), "created meanwhile");
+        let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "nothing but the foreign file remains: {left:?}");
     }
 
     #[test]

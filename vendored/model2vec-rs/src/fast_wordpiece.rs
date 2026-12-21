@@ -178,7 +178,7 @@ impl FastWordPiece {
     /// Build straight from `tokenizer.json` bytes without constructing a
     /// [`Tokenizer`]. Returns the tokenizer and the median token length, or
     /// `None` for another pipeline, a missing field, an unk token outside the
-    /// vocab, or added tokens that are duplicated or use matching flags not
+    /// vocab, or added tokens that are duplicated, collide on an ID or use matching flags not
     /// implemented here. Only the fields read here are
     /// validated, so JSON the crate would reject elsewhere may still load.
     pub(crate) fn from_json(bytes: &[u8]) -> Option<(FastWordPiece, usize)> {
@@ -203,6 +203,7 @@ impl FastWordPiece {
         let mut next_id = vocab.len() as u32;
         let mut added_tokens: Vec<(String, u32)> = Vec::with_capacity(json.added_tokens.len());
         let mut seen = HashSet::with_capacity(json.added_tokens.len());
+        let mut used_ids = HashSet::with_capacity(json.added_tokens.len());
         for t in json.added_tokens {
             if t.content.is_empty() || t.normalized || t.single_word || t.lstrip || t.rstrip {
                 return None;
@@ -218,6 +219,11 @@ impl FastWordPiece {
                     id
                 }
             };
+            // `tokenizers` keeps one added token per ID, so a collision (a sparse vocab whose
+            // size lands on an ID a vocab-resident added token holds) is left to its own path.
+            if !used_ids.insert(id) {
+                return None;
+            }
             added_tokens.push((t.content, id));
         }
 
@@ -1249,6 +1255,25 @@ mod tests {
         let tok = Tokenizer::from_bytes(bytes.as_bytes()).expect("load tokenizer");
         assert_eq!(tok.token_to_id("<extra>"), Some(2));
         assert_eq!(Some(&ft), FastWordPiece::from_tokenizer(&tok).as_ref());
+    }
+
+    #[test]
+    fn from_json_declines_added_tokens_that_collide_on_an_id() {
+        // `X` keeps its vocab id 2 and `<extra>` is then assigned the next id, the vocab size, 2.
+        let json = serde_json::json!({
+            "version": "1.0",
+            "truncation": null, "padding": null,
+            "added_tokens": [
+                {"id": 2, "content": "X", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+                {"id": 3, "content": "<extra>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+            ],
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "post_processor": null, "decoder": null,
+            "model": {"type": "WordPiece", "unk_token": "[REDACTED]", "continuing_subword_prefix": "##",
+                      "max_input_chars_per_word": 100, "vocab": {"[REDACTED]": 0, "X": 2}}
+        });
+        assert!(FastWordPiece::from_json(json.to_string().as_bytes()).is_none());
     }
 
     #[test]
