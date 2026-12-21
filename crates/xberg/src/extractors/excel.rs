@@ -2092,6 +2092,120 @@ mod tests {
         }
     }
 
+    fn build_multi_sheet_xlsx() -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+        let sheets = [
+            (
+                "Data",
+                r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Qty</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Apple</t></is></c><c r="B2"><v>3</v></c></row>"#,
+            ),
+            ("Empty", ""),
+            (
+                "Q&amp;A_[x]",
+                r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Why</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Because</t></is></c></row>"#,
+            ),
+            (
+                "Blank",
+                r#"<row r="1"><c r="A1" t="inlineStr"><is><t></t></is></c></row>"#,
+            ),
+        ];
+        let mut buffer = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
+            let options = SimpleFileOptions::default();
+            let mut types = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
+            );
+            let mut sheet_list = String::new();
+            let mut rels = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            );
+            for (index, (name, _)) in sheets.iter().enumerate() {
+                let n = index + 1;
+                types.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#));
+                sheet_list.push_str(&format!(r#"<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>"#));
+                rels.push_str(&format!(r#"<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{n}.xml"/>"#));
+            }
+            types.push_str("</Types>");
+            rels.push_str("</Relationships>");
+            zip.start_file("[Content_Types].xml", options).unwrap();
+            zip.write_all(types.as_bytes()).unwrap();
+            zip.start_file("_rels/.rels", options).unwrap();
+            zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#).unwrap();
+            zip.start_file("xl/workbook.xml", options).unwrap();
+            zip.write_all(format!(r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{sheet_list}</sheets></workbook>"#).as_bytes()).unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", options).unwrap();
+            zip.write_all(rels.as_bytes()).unwrap();
+            for (index, (_, rows)) in sheets.iter().enumerate() {
+                zip.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)
+                    .unwrap();
+                zip.write_all(format!(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#).as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buffer
+    }
+
+    /// Dropping the sheet text when nothing reads it must not change what a multi-sheet workbook
+    /// returns: every sheet, the empty and blank ones included, keeps its page text and chunk pages.
+    #[cfg(all(feature = "excel", feature = "chunking"))]
+    #[tokio::test]
+    async fn test_every_sheet_keeps_its_page_text_in_every_markup_output() {
+        use crate::core::config::OutputFormat;
+        let data = build_multi_sheet_xlsx();
+        for format in [
+            OutputFormat::Markdown,
+            OutputFormat::Djot,
+            OutputFormat::Html,
+            OutputFormat::DocTags,
+        ] {
+            for chunked in [false, true] {
+                let config = ExtractionConfig {
+                    use_cache: false,
+                    output_format: format.clone(),
+                    pages: Some(crate::core::config::PageConfig {
+                        extract_pages: true,
+                        ..Default::default()
+                    }),
+                    chunking: chunked.then(|| crate::core::config::ChunkingConfig {
+                        max_size: 40,
+                        overlap: 5,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let input = crate::ExtractInput::from_bytes(data.clone(), XLSX_MIME, None);
+                let output = crate::extract(input, &config).await.unwrap();
+                let document = &output.results[0];
+                let pages = document.pages.as_ref().unwrap();
+                let names: Vec<_> = pages.iter().map(|page| page.sheet_name.as_deref().unwrap()).collect();
+                assert_eq!(names, ["Data", "Empty", "Q&A_[x]", "Blank"], "{format:?}");
+                for page in pages {
+                    assert!(
+                        !page.content.is_empty(),
+                        "{format:?} page {} lost its text",
+                        page.page_number
+                    );
+                }
+                assert!(pages[0].content.contains("Apple"), "{format:?}: {:?}", pages[0].content);
+                assert!(pages[1].content.contains("Empty"), "{format:?}: {:?}", pages[1].content);
+                assert!(
+                    pages[2].content.contains("Because"),
+                    "{format:?}: {:?}",
+                    pages[2].content
+                );
+                if chunked {
+                    let chunks = document.chunks.as_ref().unwrap();
+                    assert!(
+                        chunks.iter().any(|chunk| chunk.metadata.first_page == Some(3)),
+                        "{format:?}: no chunk on the third sheet"
+                    );
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "excel")]
     #[tokio::test]
     async fn test_markdown_output_with_extract_pages_returns_page_content() {

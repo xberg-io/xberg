@@ -2291,6 +2291,13 @@ fn table_is_nfc(table: &crate::types::Table) -> bool {
         .flatten()
         .chain(table.columns.iter().flatten())
         .all(|cell| unicode_normalization::is_nfc(cell))
+        // `nfc_table` also composes link titles, so a table whose text is NFC can still change.
+        && table.cell_annotations.iter().all(|record| {
+            !matches!(
+                &record.annotation.kind,
+                crate::types::AnnotationKind::Link { title: Some(title), .. } if !unicode_normalization::is_nfc(title)
+            )
+        })
 }
 
 /// Compose a table's text: cells and the header `columns` that `has_header_row` compares with

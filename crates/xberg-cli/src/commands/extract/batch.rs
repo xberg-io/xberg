@@ -241,14 +241,15 @@ impl ContentFiles {
     }
 
     /// Move every staged file to its destination. Fails, leaving nothing behind, if a
-    /// destination appeared since it was validated.
+    /// destination appeared since it was validated, including one created while the files are
+    /// being moved: nothing already at a destination is ever replaced.
     pub(super) fn commit(&mut self) -> Result<()> {
         if let Some((_, destination)) = self.staged.iter().find(|(_, destination)| destination.exists()) {
             anyhow::bail!("Output file already exists: '{}'", destination.display());
         }
         let staged = std::mem::take(&mut self.staged);
         for (position, (staging, destination)) in staged.iter().enumerate() {
-            if let Err(error) = std::fs::rename(staging, destination) {
+            if let Err(error) = move_without_overwrite(staging, destination) {
                 for (staging, _) in &staged[position..] {
                     let _ = std::fs::remove_file(staging);
                 }
@@ -266,6 +267,18 @@ impl ContentFiles {
         for (staging, _) in std::mem::take(&mut self.staged) {
             let _ = std::fs::remove_file(staging);
         }
+    }
+}
+
+/// Move `staging` to `destination` without replacing a file already there (`rename` would, on
+/// Unix, silently). A hard link fails atomically when the destination exists; a filesystem without
+/// hard links falls back to a check followed by a rename.
+fn move_without_overwrite(staging: &Path, destination: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(staging, destination) {
+        Ok(()) => std::fs::remove_file(staging),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+        Err(_) if destination.exists() => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
+        Err(_) => std::fs::rename(staging, destination),
     }
 }
 
@@ -331,6 +344,12 @@ fn output_stem(uris: &[String], index: usize) -> Result<std::borrow::Cow<'_, str
 /// `--content-output-dir` file, and a destination that already exists. The extension is predicted
 /// from each input's `output_format` (else the batch's); the writer re-checks the real names, which
 /// also covers documents found by following links.
+///
+/// The check is made for every input, including one that later fails to extract: a stale file at the
+/// predicted name of a failing input, or two inputs sharing a name of which one fails, ends the
+/// batch before any work is done instead of surfacing as a late error (an existing destination of a
+/// successful input aborted the batch after all extraction before). Only an input whose name cannot
+/// be derived at all is skipped here.
 pub(super) fn check_output_destinations(
     uris: &[String],
     inputs: &[ExtractInputWithOptions],
@@ -345,7 +364,11 @@ pub(super) fn check_output_destinations(
             .as_ref()
             .and_then(|file| file.output_format.as_ref())
             .unwrap_or(&config.output_format);
-        let stem = output_stem(uris, index)?;
+        // An input with no usable name cannot be predicted; if it still yields a document the
+        // writer rejects it, and if it fails it stays a per-input error instead of ending the batch.
+        let Ok(stem) = output_stem(uris, index) else {
+            continue;
+        };
         let destination = output_dir.join(format!("{stem}.{}", extension_for_format(output_format_name(format))));
         if !seen.insert(destination.clone()) {
             anyhow::bail!(
@@ -376,6 +399,36 @@ mod binary_output_tests {
         let error = check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
             .expect_err("same stem and format collide");
         assert!(error.to_string().contains("name collision"), "{error}");
+    }
+
+    #[test]
+    fn output_destinations_skip_an_input_with_no_usable_name() {
+        let inputs = vec![
+            ExtractInputWithOptions::new(ExtractInput::default()),
+            ExtractInputWithOptions::new(ExtractInput::default()),
+        ];
+        let uris = vec!["..".to_string(), "a/report.pdf".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
+            .expect("an unnamed input is a per-input matter, not a reason to end the batch");
+    }
+
+    #[test]
+    fn moving_a_staged_file_never_replaces_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join(".a.md.xberg-partial");
+        let destination = dir.path().join("a.md");
+        std::fs::write(&staging, "new").unwrap();
+        std::fs::write(&destination, "created meanwhile").unwrap();
+
+        let error = move_without_overwrite(&staging, &destination).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "created meanwhile");
+        std::fs::remove_file(&destination).unwrap();
+        move_without_overwrite(&staging, &destination).unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
+        assert!(!staging.exists());
     }
 
     #[test]

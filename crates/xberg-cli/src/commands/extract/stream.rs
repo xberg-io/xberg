@@ -238,27 +238,29 @@ pub(super) fn stream_text(
     fail_error_count(error_count)
 }
 
-/// Most items [`InputOrder`] holds back waiting for a lower-indexed input before it gives up on
-/// that input and releases the lowest held item. An input that yields no item at all (no result,
-/// no error) names itself nowhere, so only this bound stops its absence from holding every later
-/// result until the batch ends.
-const MAX_HELD_ITEMS: usize = 64;
-
-/// Releases streamed items in input order, bounded by [`MAX_HELD_ITEMS`] rather than the batch.
+/// Releases streamed items in input order while the batch is live.
 ///
 /// An item is keyed by the lowest input it covers and is released once every lower input is
 /// accounted for, either released already or covered by an earlier item. Coverage is tracked per
 /// input, so an item naming sparse or overlapping indices (`{0, 5}`) marks exactly those inputs
 /// and never skips the uncovered ones between them. Documents and errors of URLs discovered by
 /// following links (indices at or past `input_count`) are split off and released last, after every
-/// original input, as the buffered path orders them. Items naming no input are released with them.
+/// original input, as the buffered path orders them.
+///
+/// Order is exact, so memory is not bounded: a slow early input holds back every later finished
+/// item until it completes (or the batch ends), because the batch path delivers in completion
+/// order and nothing says an input is still outstanding rather than absent. Spilling or giving up
+/// on the input would print later results first. An input that yields no item at all, which the
+/// extraction layer reports as an error item, therefore only matters at `finish`. Items whose
+/// every input was already released are emitted at once; items naming no input (no
+/// `source_index`) cannot be placed and are released after the originals, before discovered URLs.
 struct InputOrder {
     input_count: usize,
     /// Lowest input not yet released or covered.
     next: usize,
     covered: Vec<bool>,
-    /// Keyed by the lowest input index the item covers.
-    held: std::collections::BTreeMap<usize, (Vec<usize>, ExtractionResult)>,
+    /// Keyed by the lowest not-yet-released input the item covers, in arrival order per key.
+    held: std::collections::BTreeMap<usize, Vec<(Vec<usize>, ExtractionResult)>>,
     unkeyed: Vec<ExtractionResult>,
     discovered: Vec<ExtractionResult>,
 }
@@ -333,29 +335,29 @@ impl InputOrder {
         if let Some(discovered) = self.split_discovered(&mut item) {
             self.discovered.push(discovered);
         }
-        let indices = self.covered_inputs(&item);
-        match indices.first() {
-            Some(&start) if !self.covered[start] && !self.held.contains_key(&start) => {
-                self.held.insert(start, (indices, item));
-            }
-            _ => self.unkeyed.push(item),
-        }
+        let mut indices = self.covered_inputs(&item);
+        let had_inputs = !indices.is_empty();
+        indices.retain(|index| !self.covered[*index]);
         let mut ready = Vec::new();
+        match indices.first() {
+            Some(&start) => self.held.entry(start).or_default().push((indices, item)),
+            // Every input it names was already released: nothing left to wait for.
+            None if had_inputs => ready.push(item),
+            None => self.unkeyed.push(item),
+        }
         loop {
             while self.next < self.input_count && self.covered[self.next] {
                 self.next += 1;
             }
-            if let Some((indices, item)) = self.held.remove(&self.next) {
-                self.release(indices, item, &mut ready);
-            } else if self.held.len() > MAX_HELD_ITEMS {
-                // The lowest uncovered input produced nothing: stop waiting for it.
-                let Some((start, (indices, item))) = self.held.pop_first() else {
-                    break;
-                };
-                self.next = self.next.max(start);
-                self.release(indices, item, &mut ready);
-            } else {
-                break;
+            // A held item is due once every input below its key is accounted for; a key that
+            // another item's range already covered (`key < next`) is due as well.
+            match self.held.first_entry() {
+                Some(entry) if *entry.key() <= self.next => {
+                    for (indices, item) in entry.remove() {
+                        self.release(indices, item, &mut ready);
+                    }
+                }
+                _ => break,
             }
         }
         ready
@@ -365,6 +367,7 @@ impl InputOrder {
     fn finish(mut self) -> Vec<ExtractionResult> {
         let mut rest: Vec<_> = std::mem::take(&mut self.held)
             .into_values()
+            .flatten()
             .map(|(_, item)| item)
             .collect();
         rest.append(&mut self.unkeyed);
@@ -924,13 +927,53 @@ mod tests {
     }
 
     #[test]
-    fn an_input_with_no_item_does_not_hold_every_later_result() {
-        let mut order = InputOrder::new(1000);
-        let mut released = 0;
-        for index in 1..500 {
-            released += order.push(doc_item(&[index])).len();
+    fn a_slow_early_input_holds_back_every_later_result_until_it_arrives() {
+        let mut order = InputOrder::new(200);
+        for index in 1..150 {
+            assert!(
+                order.push(doc_item(&[index])).is_empty(),
+                "input {index} jumped the queue"
+            );
         }
-        assert!(order.held.len() <= MAX_HELD_ITEMS, "held {}", order.held.len());
-        assert!(released > 400, "released only {released}");
+        let released = released_indices(&order.push(doc_item(&[0])));
+        assert_eq!(released.len(), 150);
+        assert_eq!(released.concat(), (0..150).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_missing_input_is_released_in_order_at_finish() {
+        let mut order = InputOrder::new(300);
+        for index in 1..120 {
+            assert!(order.push(doc_item(&[index])).is_empty());
+        }
+        assert_eq!(
+            released_indices(&order.finish()).concat(),
+            (1..120).collect::<Vec<u64>>()
+        );
+    }
+
+    #[test]
+    fn an_item_whose_start_is_already_held_keeps_its_place() {
+        let mut order = InputOrder::new(6);
+        assert!(order.push(doc_item(&[3, 4])).is_empty());
+        assert!(order.push(doc_item(&[3])).is_empty());
+        assert!(order.unkeyed.is_empty());
+        let out = released_indices(&order.push(doc_item(&[0, 1, 2])));
+        assert_eq!(out, vec![vec![0, 1, 2], vec![3, 4], vec![3]]);
+    }
+
+    #[test]
+    fn an_item_overlapping_a_released_range_is_placed_by_its_uncovered_inputs() {
+        let mut order = InputOrder::new(6);
+        assert!(order.push(doc_item(&[5])).is_empty());
+        // 2 is released with this item; the held item keyed 5 stays behind 3 and 4.
+        assert_eq!(released_indices(&order.push(doc_item(&[0, 1, 2]))), vec![vec![0, 1, 2]]);
+        assert!(order.push(doc_item(&[2, 4])).is_empty());
+        assert_eq!(
+            released_indices(&order.push(doc_item(&[3]))),
+            vec![vec![3], vec![2, 4], vec![5]]
+        );
+        // Everything it names is already out: emitted at once rather than parked.
+        assert_eq!(released_indices(&order.push(doc_item(&[1]))), vec![vec![1]]);
     }
 }

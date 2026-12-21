@@ -2591,13 +2591,13 @@ mod tests {
         let email = "alice@example.com";
         let mut doc = ExtractedDocument {
             content: format!("Contact {email} for details."),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells: vec![vec!["Name".into(), email.into()]],
                 columns: Some(vec!["Name".into(), email.into()]),
                 page_number: 1,
                 bounding_box: None,
                 ..Default::default()
-            }],
+            })],
             pages: Some(vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("Page mentions {email}."),
@@ -2703,7 +2703,7 @@ mod tests {
         };
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![table.clone()],
+            tables: vec![std::sync::Arc::new(table.clone())],
             pages: Some(vec![crate::types::PageContent {
                 page_number: 1,
                 content: "Zarnak Quorlim".to_string(),
@@ -2758,10 +2758,10 @@ mod tests {
         let cell = "`Jane *Doe*` Zarnak <sup>Quorlim</sup>";
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells: vec![vec![cell.into()]],
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         };
         let entities = vec![
@@ -2781,7 +2781,7 @@ mod tests {
     #[test]
     fn should_drop_the_annotations_of_a_redacted_cell_only() {
         let mut doc = table_doc(vec![vec!["Zarnak Quorlim".into(), "x2".into()]], None);
-        doc.tables[0].cell_annotations = [0, 1]
+        std::sync::Arc::make_mut(&mut doc.tables[0]).cell_annotations = [0, 1]
             .map(|col| crate::types::TableCellAnnotation {
                 row: 0,
                 col,
@@ -2799,11 +2799,11 @@ mod tests {
     fn table_doc(cells: Vec<Vec<String>>, columns: Option<Vec<String>>) -> ExtractedDocument {
         ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells,
                 columns,
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         }
     }

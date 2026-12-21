@@ -815,6 +815,31 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
 }
 
 #[test]
+fn normalize_nfc_composes_a_link_title_in_a_table_whose_text_is_already_nfc() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["site".to_owned()]],
+        cell_annotations: vec![crate::types::TableCellAnnotation {
+            row: 0,
+            col: 0,
+            annotation: crate::types::builder::link(0, 4, "https://example.com", Some("Cafe\u{301}")),
+        }],
+        ..Default::default()
+    };
+    let mut result = ExtractedDocument {
+        content: "site".into(),
+        tables: vec![std::sync::Arc::new(table)],
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    match &result.tables[0].cell_annotations[0].annotation.kind {
+        crate::types::AnnotationKind::Link { title, .. } => assert_eq!(title.as_deref(), Some("Caf\u{e9}")),
+        other => panic!("unexpected annotation {other:?}"),
+    }
+}
+
+#[test]
 fn annotation_starting_inside_a_character_keeps_its_range() {
     assert_eq!(remapped("\u{e9}e\u{301}x", 1, 4), ("\u{e9}\u{e9}x".to_owned(), 1, 4));
 }
