@@ -75,8 +75,7 @@ fn mk<'a>(arena: &'a comrak::Arena<'a>, value: NodeValue) -> &'a AstNode<'a> {
     if let Some(index) = current_element() {
         ast.sourcepos.start.line = index + 1;
     }
-    let ast = arena.alloc(AstNode::new(RefCell::new(ast)));
-    ast
+    arena.alloc(AstNode::new(RefCell::new(ast)))
 }
 
 /// Create an inline `Text` node with normalized whitespace.

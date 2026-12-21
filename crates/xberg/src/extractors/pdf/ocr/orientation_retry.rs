@@ -769,7 +769,11 @@ pub(super) fn scale_recovered_table_to_raster(result: &mut ExtractedDocument, ra
     }
     let scale_x = f64::from(raster.0) / f64::from(width);
     let scale_y = f64::from(raster.1) / f64::from(height);
-    for bbox in result.tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
+    for bbox in result
+        .tables
+        .iter_mut()
+        .filter_map(|table| std::sync::Arc::make_mut(table).bounding_box.as_mut())
+    {
         bbox.x0 *= scale_x;
         bbox.x1 *= scale_x;
         bbox.y0 *= scale_y;
@@ -1254,7 +1258,7 @@ mod tests {
         let result = retry
             .after_recognition(
                 &backend,
-                Arc::new(png_with_one_red_corner()),
+                Arc::new(png_with_one_red_corner()).into(),
                 (&ocr, &ocr),
                 inverted_primary(),
                 None,
@@ -1376,7 +1380,7 @@ mod tests {
         candidate.metadata.additional.insert("mean_text_conf".into(), 67.into());
         assert!(!retry.accepts(&candidate, confidence, 0.5));
         candidate.metadata.additional.insert("mean_text_conf".into(), 94.into());
-        candidate.tables.push(crate::types::Table::default());
+        candidate.tables.push(Arc::new(crate::types::Table::default()));
         assert!(!retry.accepts(&candidate, confidence, 0.5));
     }
 
@@ -1461,7 +1465,7 @@ mod tests {
         assert!(retry.accepts(&markdown_table, confidence, 0.5));
 
         let mut substituted = markdown_table.clone();
-        substituted.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut substituted.tables[0]).cells[0][1] = "31,299".into();
         substituted.content = crate::table_to_markdown(&substituted.tables[0]);
         assert!(
             !retry.accepts(&substituted, confidence, 0.5),
@@ -1483,7 +1487,7 @@ mod tests {
         let confidence = ConfidenceSemantics::Legibility { scale_max: 100.0 };
         let mut candidate = table_candidate();
         let mut sparse_table = candidate.clone();
-        sparse_table.tables[0].cells[1][1].clear();
+        std::sync::Arc::make_mut(&mut sparse_table.tables[0]).cells[1][1].clear();
         sparse_table.content = "Cash 100 31,290 Rent 107 Fuel 114 71,433".into();
         assert!(!retry.accepts(&sparse_table, confidence, 0.5));
 
@@ -1492,7 +1496,11 @@ mod tests {
         assert!(!retry.accepts(&duplicate, confidence, 0.5));
 
         let mut off_page = candidate.clone();
-        off_page.tables[0].bounding_box.as_mut().unwrap().y1 = 201.0;
+        std::sync::Arc::make_mut(&mut off_page.tables[0])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y1 = 201.0;
         assert!(!retry.accepts(&off_page, confidence, 0.5));
 
         let mut three_tables = candidate.clone();

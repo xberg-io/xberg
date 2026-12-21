@@ -334,7 +334,7 @@ mod tests {
 
     fn result_with_tables(tables: Vec<Table>) -> ExtractedDocument {
         ExtractedDocument {
-            tables,
+            tables: tables.into_iter().map(std::sync::Arc::new).collect(),
             ..Default::default()
         }
     }

@@ -286,7 +286,7 @@ mod handoff {
             document.push_element(element);
         }
         let mut response = ocr_response([ABOVE, INSIDE, BELOW].join("\n"), document);
-        response.tables.push(Table {
+        response.tables.push(std::sync::Arc::new(Table {
             bounding_box: Some(BoundingBox {
                 x0: 100.0,
                 y0: 140.0,
@@ -295,7 +295,7 @@ mod handoff {
             }),
             cells: vec![vec!["Balance".to_owned()], vec![INSIDE.to_owned()]],
             ..Default::default()
-        });
+        }));
 
         let (tables, document) = run_layout_ocr(response).await;
         assert_eq!(tables.len(), 1);
