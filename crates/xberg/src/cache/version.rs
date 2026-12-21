@@ -234,8 +234,9 @@
 /// Invalidate cached PDFs whose AcroForm fields were stored without their page (#4349). ~keep
 /// Invalidate cached results whose PDF/OCR result now carries typed per-page coordinate frames and whose OCR table boxes use the PDF page frame (#4265). ~keep
 /// Invalidate cached PDFs whose placed pictures lost small labels when the stated resolution was near the OCR target (#4502). ~keep
+/// Invalidate cached page content whose Markdown, HTML or Djot rendering now slices pages from one document rendering, changing list numbering and footnote definitions on multi-page results (#3880). ~keep
 /// Invalidate cached PDF results with document structure whose text runs lacked the colour and font annotations (#4520, #4521). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 132;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 133;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -467,6 +468,7 @@ mod tests {
         (96, "73e6b98bee12937840ea4aa98eecd7d0ac3112d6c63af05d2c12cade0b64658b"),
         (106, "9053c2447d1dd4803eeeb003ec997c77aca1961f9c7bd3522846d15eccc78d00"),
         (124, "b8fa28e0e2afc5a3df97ac050ca10a243b8e03f8db82cb45c270085e94f61a23"),
+        (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
