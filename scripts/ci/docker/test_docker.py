@@ -657,6 +657,29 @@ def test_paddle_ocr_offline(t: TestRunner) -> None:
         t.fail_test("Offline PaddleOCR", f"Exit code {code}: {out[-300:]}")
 
 
+def test_tessdata_model_store(t: TestRunner) -> None:
+    """The full image ships its warmed Tesseract language data in the read-only model store."""
+    t.start("Tesseract tessdata lives in the read-only model store, readable as the image user")
+    checks = """
+        test "$(id -un)" = xberg
+        store=/usr/share/xberg/models/tessdata/fast
+        test -d "$store"
+        test -r "$store/eng.traineddata"
+        test -s "$store/eng.traineddata"
+        test ! -e /app/.xberg/tessdata
+        test -z "$(find /usr/share/xberg/models/tessdata -type d ! -perm -0555)"
+        test -z "$(find /usr/share/xberg/models/tessdata -type f ! -perm 0644)"
+        test -z "$(find /usr/share/xberg/models/tessdata -type f ! -user root)"
+        """
+    r = t.docker_run(
+        "--name", t.container_name(), "--network", "none", "--entrypoint", "/bin/sh", t.image, "-exc", checks
+    )
+    if r.returncode == 0:
+        t.pass_test()
+    else:
+        t.fail_test("tessdata model store", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
+
+
 def test_doc_extraction(t: TestRunner) -> None:
     t.start("Legacy DOC extraction (native OLE/CFB)")
     name = t.container_name()
@@ -1337,6 +1360,7 @@ def run_core_full_tests(t: TestRunner) -> None:
 
     if t.base_variant == "full":
         test_fraktur_model(t)
+        test_tessdata_model_store(t)
         test_doc_extraction(t)
         test_paddle_ocr_extraction(t)
         test_paddle_ocr_offline(t)

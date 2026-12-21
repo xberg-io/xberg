@@ -142,6 +142,7 @@ impl Engine {
             });
             #[cfg(test)]
             let work = inherit_test_task_locals(work);
+            let work = crate::core::extractor::inherit_slot(work);
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
@@ -253,6 +254,7 @@ impl Engine {
             };
             #[cfg(test)]
             let work = inherit_test_task_locals(work);
+            let work = crate::core::extractor::inherit_slot(work);
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
@@ -393,6 +395,7 @@ impl Engine {
             {
                 let work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
                     Box::pin(work);
+                let work = crate::core::extractor::inherit_slot(work);
                 crate::core::runtime::run_on_large_stack(work).await?
             }
             #[cfg(target_arch = "wasm32")]
@@ -476,6 +479,7 @@ impl Engine {
         };
         #[cfg(test)]
         let work = inherit_test_task_locals(work);
+        let work = crate::core::extractor::inherit_slot(work);
         crate::core::runtime::run_on_large_stack(work).await?
     }
 
@@ -499,6 +503,7 @@ impl Engine {
             };
             #[cfg(test)]
             let work = inherit_test_task_locals(work);
+            let work = crate::core::extractor::inherit_slot(work);
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
