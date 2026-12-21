@@ -41,8 +41,9 @@ struct Flat<'a> {
 }
 
 fn row(line: &PdfLine) -> Option<Row<'_>> {
-    let first = line.segments.first()?;
-    let last = line.segments.last()?;
+    let holds_text = |segment: &&SegmentData| !segment.text.trim().is_empty();
+    let first = line.segments.iter().find(holds_text)?;
+    let last = line.segments.iter().rfind(holds_text)?;
     if !first.is_unrotated() || !last.is_unrotated() {
         return None;
     }

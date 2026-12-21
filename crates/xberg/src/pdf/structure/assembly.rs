@@ -8382,7 +8382,7 @@ mod hard_end_join_tests {
             .elements
             .iter()
             .filter(|element| matches!(element.kind, ElementKind::Paragraph))
-            .map(|element| element.bbox.clone())
+            .map(|element| element.bbox)
             .collect()
     }
 

@@ -1,6 +1,8 @@
 //! Shared data types for PDF hierarchy extraction (backend-agnostic).
 
 use super::bounding_box::BoundingBox;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// A block of text with spatial and semantic information.
 #[cfg_attr(alef, alef(skip))]
@@ -119,8 +121,17 @@ pub(crate) struct InkExtent {
     ink: Option<(f32, f32)>,
     /// The advance of the first word and of the space after it, from the glyph advances.
     leading_word: Option<(f32, f32)>,
+    /// Which first word `leading_word` was measured for; a repair that changes the first word drops it.
+    leading_word_key: u64,
     x: f32,
     width: f32,
+}
+
+/// A hash of the first word of `text`, to tell a measured first word from a repaired one.
+fn first_word_key(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.split_whitespace().next().unwrap_or_default().hash(&mut hasher);
+    hasher.finish()
 }
 
 impl SegmentData {
@@ -138,17 +149,19 @@ impl SegmentData {
         let mut held = self.measured_extent();
         held.leading_word =
             advance.filter(|&(word, space)| word.is_finite() && space.is_finite() && word > 0.0 && space > 0.0);
+        held.leading_word_key = first_word_key(&self.text);
         self.ink_extent = (held.ink.is_some() || held.leading_word.is_some()).then_some(held);
     }
 
-    /// The advance of the first word and of the space after it, when measured for the current `x` and
-    /// `width` of an unrotated segment.
+    /// The advance of the first word and of the space after it, when measured for the current `x`,
+    /// `width` and first word of an unrotated segment.
     pub(crate) fn leading_word_advance(&self) -> Option<(f32, f32)> {
         self.ink_extent
             .filter(|held| {
                 self.is_unrotated()
                     && held.x.to_bits() == self.x.to_bits()
                     && held.width.to_bits() == self.width.to_bits()
+                    && held.leading_word_key == first_word_key(&self.text)
             })
             .and_then(|held| held.leading_word)
     }
@@ -160,6 +173,7 @@ impl SegmentData {
             _ => InkExtent {
                 ink: None,
                 leading_word: None,
+                leading_word_key: 0,
                 x: self.x,
                 width: self.width,
             },
@@ -384,6 +398,21 @@ mod tests {
         let mut turned = segment(90.0);
         turned.set_leading_word(Some((18.0, 4.0)));
         assert_eq!(turned.leading_word_advance(), None);
+    }
+
+    #[test]
+    fn leading_word_advance_is_dropped_when_a_repair_changes_the_first_word() {
+        let mut repaired = segment(0.0);
+        repaired.text = "semi- nars follow".to_string();
+        repaired.set_leading_word(Some((18.0, 4.0)));
+        repaired.text = "nars follow".to_string();
+        assert_eq!(repaired.leading_word_advance(), None);
+
+        let mut spaced = segment(0.0);
+        spaced.text = "alpha beta".to_string();
+        spaced.set_leading_word(Some((18.0, 4.0)));
+        spaced.text = "  alpha gamma".to_string();
+        assert_eq!(spaced.leading_word_advance(), Some((18.0, 4.0)));
     }
 
     #[test]

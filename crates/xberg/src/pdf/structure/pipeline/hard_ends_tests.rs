@@ -106,14 +106,41 @@ fn hard_end_keeps_pair_when_line_has_no_end_mark_and_next_word_is_lowercase() {
 }
 
 #[test]
-fn hard_end_reads_first_word_past_a_blank_segment() {
+fn hard_end_reads_the_line_past_its_blank_segments() {
+    // A blank segment holds a wide advance and sits far from the column: read as the first or the last
+    // segment, it would block the mark by its advance, its left edge or the line's right edge.
     let next = line(vec![
-        segment("", 0.0, 0.0, Some((25.0, 5.0))),
-        segment("gamma delta", 0.0, 55.0, None),
+        segment(" ", 90.0, 5.0, Some((500.0, 5.0))),
+        segment("Gamma delta", 0.0, 55.0, Some((25.0, 5.0))),
+        segment(" ", 400.0, 5.0, None),
     ]);
-    let mut page = three_lines("Alpha beta", next);
+    let mut page = three_lines("Alpha beta.", next);
     mark_hard_ends(&mut page);
-    assert_eq!(marks(&page), [false, false, false]);
+    assert_eq!(marks(&page), [false, true, false]);
+}
+
+#[test]
+fn hard_end_ignores_a_leading_word_measured_for_other_text() {
+    let mut stale = segment("Gamma delta", 0.0, 55.0, Some((500.0, 5.0)));
+    stale.text = "Delta gamma".to_string();
+    let mut page = three_lines("Alpha beta.", line(vec![stale]));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, true, false]);
+}
+
+#[test]
+fn hard_end_leaves_a_lowercase_comma_list_joined() {
+    // The sentence guard reads a line with no end mark and a lowercase next line as one sentence, so a
+    // list of lowercase entries is not told from optimal-fit prose. This is a known limit of the rule.
+    let mut page = vec![paragraph(vec![
+        edge_line(),
+        text_line("apples,", 35.0, Some((30.0, 5.0))),
+        text_line("pears,", 30.0, Some((30.0, 5.0))),
+        text_line("plums,", 30.0, Some((30.0, 5.0))),
+        text_line("figs,", 25.0, Some((30.0, 5.0))),
+    ])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false, false]);
 }
 
 #[test]
@@ -349,7 +376,8 @@ fn hard_end_reads_the_edge_past_an_indented_heading() {
 
 #[test]
 fn hard_end_skips_every_paragraph_that_is_not_running_text() {
-    let kinds: [(&str, fn(&mut PdfParagraph)); 6] = [
+    type Mark = fn(&mut PdfParagraph);
+    let kinds: [(&str, Mark); 6] = [
         ("heading", |paragraph| paragraph.heading_level = Some(2)),
         ("list item", |paragraph| paragraph.is_list_item = true),
         ("code", |paragraph| paragraph.is_code_block = true),
