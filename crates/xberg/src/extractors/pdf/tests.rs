@@ -4,6 +4,16 @@ use crate::core::config::OcrQualityThresholds;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn test_table_label(table: &crate::types::Table) -> &str {
+    table
+        .cells
+        .first()
+        .and_then(|row| row.first())
+        .map(String::as_str)
+        .unwrap_or("")
+}
+
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 mod formula_insertion_tests {
     use super::*;
@@ -936,6 +946,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
                 detections: &mut detections,
                 acceleration_override: &mut acceleration_override,
                 rendered_pages: &mut rendered_pages,
+                degraded_pages: &[],
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
@@ -943,6 +954,45 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 
         assert_eq!(images.is_some(), reused);
         assert_eq!(detections.is_some(), reused);
+    }
+}
+
+/// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (degraded_pages, reused) in [(&[][..], true), (&[0][..], false)] {
+        let config = ExtractionConfig::default();
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                degraded_pages,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused, "degraded_pages={degraded_pages:?}");
+        assert_eq!(detections.is_some(), reused, "degraded_pages={degraded_pages:?}");
     }
 }
 
@@ -1016,7 +1066,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     let withhold = |rotations: &[u32]| -> Option<PageLayout> {
         let (images, detections, mut hints) = layout(rotations.len());
         let (images, detections, _) =
-            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations)?;
+            usable_native_layout_inputs((Some(images), Some(detections), None), Some(&mut hints), rotations, &[])?;
         Some((images.expect("rasters"), detections.expect("detections"), hints))
     };
 
@@ -1059,6 +1109,62 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     );
 }
 
+/// A page rendered without an over-budget image holds blank where that image was: its crops must not
+/// reach a table, formula or region reader, while the pages that rendered whole keep their layout.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+#[test]
+fn image_omitted_pages_are_withheld_from_native_layout_readers() {
+    use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+    use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+    let picture = LayoutDetection::new(LayoutClass::Picture, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
+    let hint = LayoutHint {
+        class_name: LayoutHintClass::Picture,
+        confidence: 0.9,
+        left: 7.0,
+        bottom: 600.0,
+        right: 590.0,
+        top: 760.0,
+    };
+    let inputs = || {
+        (
+            Some(
+                std::iter::repeat_with(|| {
+                    std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])))
+                })
+                .take(2)
+                .collect::<Vec<_>>(),
+            ),
+            Some(vec![DetectionResult::new(200, 300, vec![picture.clone()]); 2]),
+            None,
+        )
+    };
+
+    let mut hints = vec![vec![hint.clone()], vec![hint.clone()]];
+    let (images, detections, _) =
+        native_routing::usable_native_layout_inputs(inputs(), Some(&mut hints), &[0, 0], &[1])
+            .expect("the whole page keeps its layout");
+    let (images, detections) = (images.expect("rasters"), detections.expect("detections"));
+    assert_eq!(*images[0], image::RgbImage::from_pixel(200, 300, image::Rgb([9; 3])));
+    assert_eq!(detections[0].detections.len(), 1);
+    assert_eq!(hints[0].len(), 1);
+    assert_eq!(*images[1], layout_runner::render_failure_placeholder());
+    assert!(
+        detections[1].detections.is_empty(),
+        "no region is cropped from the degraded raster"
+    );
+    assert!(hints[1].is_empty());
+
+    assert!(
+        native_routing::usable_native_layout_inputs(inputs(), None, &[0, 0], &[0, 1]).is_none(),
+        "a document whose every page is degraded restores nothing"
+    );
+}
+
 /// The kept native pages leave the withholding with the provider their layout run ended on.
 #[cfg(all(
     feature = "pdf",
@@ -1088,6 +1194,7 @@ fn withheld_native_layout_keeps_the_provider_of_its_layout_run() {
         ),
         None,
         &[90, 0],
+        &[],
     );
 
     let (_, _, acceleration) = kept.expect("the unrotated page keeps its layout");
@@ -1144,6 +1251,7 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
             detections: &mut detections,
             acceleration_override: &mut acceleration,
             rendered_pages: &mut rendered_pages,
+            degraded_pages: &[],
             native_only: &mut native_only,
         },
     );
@@ -1189,6 +1297,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
         detections: &mut detections,
         acceleration_override: &mut acceleration,
         rendered_pages: &mut rendered_pages,
+        degraded_pages: &[],
         native_only: &mut native_only,
     };
 
@@ -1423,10 +1532,10 @@ fn should_collect_requested_elements_when_plain_mixed_output_skips_structure_mer
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structure_merge() {
-    let table_markdown = "| hidden OCR table |";
+    let table_markdown = "| hidden OCR table |\n| --- |\n";
     let mut page = InternalDocument::new("pdf");
     page.tables.push(crate::types::Table {
-        markdown: table_markdown.to_string(),
+        cells: vec![vec!["hidden OCR table".to_string()]],
         page_number: 2,
         ..Default::default()
     });
@@ -1452,7 +1561,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
 
     assert_eq!(plain.tables.len(), 1);
     assert_eq!(plain.tables[0].page_number, 2);
-    assert_eq!(plain.tables[0].markdown, table_markdown);
+    assert_eq!(crate::table_to_markdown(&plain.tables[0]), table_markdown);
     assert!(!crate::rendering::render_plain(&plain).contains(table_markdown));
 }
 
@@ -1966,11 +2075,14 @@ fn mixed_plain_derives_prose_and_tables_from_elements_and_reconciles_following_p
             vec!["Name".into(), "Count".into()],
             vec!["A|B \n South".into(), "<br> literal".into()],
         ],
-        markdown: "| Name | Count |\n| --- | --- |\n| A\\|B <br> South | <br> literal |".into(),
         page_number: 2,
         ..Default::default()
     };
-    let raw_table_page = format!("Lead | prose\n\n{}\n\n| Status --- pending |", table.markdown);
+    let table_markdown = crate::table_to_markdown(&table);
+    let raw_table_page = format!(
+        "Lead | prose\n\n{}\n\n| Status --- pending |",
+        table_markdown.trim_end()
+    );
     let raw_ocr_page = "Raw OCR line one\nRaw OCR line two";
     let native_page = "Native neighbor";
     let bodies = [raw_ocr_page, raw_table_page.as_str(), native_page];
@@ -3253,6 +3365,11 @@ async fn test_letter_by_letter_label_page_still_goes_to_ocr_when_ocr_reads_it_al
 /// leaves the second as body text. `rotate` optionally sets `/Rotate` on the page (GH#1654).
 #[cfg(feature = "pdf")]
 fn coordinate_frame_test_pdf(rotate: Option<i32>) -> Vec<u8> {
+    coordinate_frame_test_pdf_with_crop(rotate, None)
+}
+
+#[cfg(feature = "pdf")]
+fn coordinate_frame_test_pdf_with_crop(rotate: Option<i32>, crop_box: Option<[i32; 4]>) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 
@@ -3297,6 +3414,17 @@ fn coordinate_frame_test_pdf(rotate: Option<i32>) -> Vec<u8> {
     };
     if let Some(rotate) = rotate {
         page_dict.set("Rotate", rotate);
+    }
+    if let Some(crop_box) = crop_box {
+        page_dict.set(
+            "CropBox",
+            vec![
+                crop_box[0].into(),
+                crop_box[1].into(),
+                crop_box[2].into(),
+                crop_box[3].into(),
+            ],
+        );
     }
     let page_id = document.add_object(page_dict);
 
@@ -3352,10 +3480,10 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
         .metadata
         .additional
         .get("pdf_page_coordinate_frames")
-        .expect("pdf_page_coordinate_frames must be present when a page has hierarchy blocks")
+        .expect("pdf_page_coordinate_frames must be present for a page with a usable MediaBox")
         .as_array()
         .expect("pdf_page_coordinate_frames must be a JSON array");
-    assert_eq!(frames.len(), 1, "exactly one page has hierarchy blocks");
+    assert_eq!(frames.len(), 1, "exactly one page has a usable MediaBox");
 
     let frame = &frames[0];
     assert_eq!(frame["page_number"], serde_json::json!(1));
@@ -3366,6 +3494,17 @@ async fn pdf_page_coordinate_frame_reports_raw_media_box_origin_and_unswapped_ex
     assert_eq!(frame["unit"], serde_json::json!("point"));
     assert_eq!(frame["origin"], serde_json::json!("bottom_left"));
     assert_eq!(frame["clockwise_rotation"], serde_json::json!(0));
+
+    let typed = &result.pdf_page_coordinate_frames;
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].page_number, 1);
+    assert_eq!((typed[0].origin_x, typed[0].origin_y), (10.0, -100.0));
+    assert_eq!((typed[0].width, typed[0].height), (612.0, 792.0));
+    assert_eq!(
+        serde_json::to_value(typed[0]).expect("typed frame serializes"),
+        *frame,
+        "the typed field and the additional key must carry the same record"
+    );
 }
 
 #[tokio::test]
@@ -3383,7 +3522,7 @@ async fn pdf_page_coordinate_frame_reports_rotation_without_swapping_extent() {
         .metadata
         .additional
         .get("pdf_page_coordinate_frames")
-        .expect("pdf_page_coordinate_frames must be present when a page has hierarchy blocks")
+        .expect("pdf_page_coordinate_frames must be present for a page with a usable MediaBox")
         .as_array()
         .expect("pdf_page_coordinate_frames must be a JSON array");
     assert_eq!(frames.len(), 1);
@@ -3393,6 +3532,37 @@ async fn pdf_page_coordinate_frame_reports_rotation_without_swapping_extent() {
     // Deliberately un-swapped: this describes raw PDF user space, not the displayed frame.
     assert_eq!(frame["width"], serde_json::json!(612.0));
     assert_eq!(frame["height"], serde_json::json!(792.0));
+    let typed = result
+        .pdf_page_coordinate_frames
+        .first()
+        .expect("typed rotated PDF frame must be present");
+    assert_eq!(typed.clockwise_rotation, 90);
+    assert_eq!((typed.width, typed.height), (612.0, 792.0));
+}
+
+#[tokio::test]
+#[cfg(feature = "pdf")]
+async fn pdf_page_coordinate_frame_reports_media_box_not_crop_box() {
+    let content = coordinate_frame_test_pdf_with_crop(None, Some([50, 50, 500, 600]));
+    let config = coordinate_frame_extraction_config();
+    let extractor = PdfExtractor::new();
+    let result = extractor
+        .extract_content(&content, "application/pdf", &config)
+        .await
+        .expect("cropped coordinate frame fixture must extract");
+
+    let typed = result
+        .pdf_page_coordinate_frames
+        .first()
+        .expect("the page frame must be present");
+    assert_eq!(typed.page_number, 1);
+    assert_eq!((typed.origin_x, typed.origin_y), (10.0, -100.0));
+    assert_eq!((typed.width, typed.height), (612.0, 792.0));
+    assert_eq!(
+        result.metadata.additional.get("pdf_page_coordinate_frames"),
+        Some(&serde_json::json!([typed])),
+        "the additional key must mirror the typed frame exactly"
+    );
 }
 
 #[tokio::test]
@@ -3421,6 +3591,10 @@ async fn pdf_page_coordinate_frame_omits_page_with_malformed_rotation() {
             );
         }
     }
+    assert!(
+        result.pdf_page_coordinate_frames.is_empty(),
+        "a page with malformed /Rotate must have no typed frame either"
+    );
 }
 
 #[test]
@@ -3431,7 +3605,6 @@ fn flat_plain_text_retains_table_asset_without_duplicate_rendering() {
     doc.push_element(InternalElement::text(ElementKind::Paragraph, TABLE_TEXT, 0));
     let table = crate::types::Table {
         cells: vec![vec!["Account balance".to_string(), "42".to_string()]],
-        markdown: "| Account balance | 42 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3459,7 +3632,6 @@ fn table_element_injection_remains_available_for_structured_output() {
     let mut doc = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["Heading".to_string(), "Value".to_string()]],
-        markdown: "| Heading | Value |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3501,7 +3673,6 @@ fn structured_output_skips_tables_already_present_in_the_element_stream() {
                 "designated by law".to_string(),
             ],
         ],
-        markdown: "| Persons committed to the custody | of a sheriff |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3533,7 +3704,6 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
             vec!["North".to_string(), "1200".to_string(), "4 percent".to_string()],
             vec!["South".to_string(), "980".to_string(), "7 percent".to_string()],
         ],
-        markdown: "| Region | Revenue | Growth |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3560,7 +3730,6 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "total 42 balance", 0));
     let table = crate::types::Table {
         cells: vec![vec!["Total".to_string(), "42".to_string()]],
-        markdown: "| Total | 42 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3581,9 +3750,8 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn ocr_tables_replace_native_tables_and_are_sorted() {
-    let table = |markdown: &str, page_number| crate::types::Table {
-        cells: Vec::new(),
-        markdown: markdown.to_string(),
+    let table = |label: &str, page_number| crate::types::Table {
+        cells: vec![vec![label.to_string()]],
         page_number,
         bounding_box: None,
         ..Default::default()
@@ -3593,16 +3761,15 @@ fn ocr_tables_replace_native_tables_and_are_sorted() {
     replace_tables_with_ocr_output(&mut tables, vec![table("ocr-page-2", 2), table("ocr-page-1", 1)]);
 
     assert_eq!(tables.len(), 2);
-    assert_eq!(tables[0].markdown, "ocr-page-1");
-    assert_eq!(tables[1].markdown, "ocr-page-2");
+    assert_eq!(test_table_label(&tables[0]), "ocr-page-1");
+    assert_eq!(test_table_label(&tables[1]), "ocr-page-2");
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn empty_ocr_tables_preserve_native_tables() {
     let mut tables = vec![crate::types::Table {
-        cells: Vec::new(),
-        markdown: "native".to_string(),
+        cells: vec![vec!["native".to_string()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3611,7 +3778,7 @@ fn empty_ocr_tables_preserve_native_tables() {
     replace_tables_with_ocr_output(&mut tables, Vec::new());
 
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].markdown, "native");
+    assert_eq!(test_table_label(&tables[0]), "native");
 }
 
 /// GH#1670: a mixed-path document where only page 2 goes to OCR must keep the native
@@ -3621,8 +3788,7 @@ fn empty_ocr_tables_preserve_native_tables() {
 #[test]
 fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
     let native_table = |page_number| crate::types::Table {
-        cells: Vec::new(),
-        markdown: format!("native-page-{page_number}"),
+        cells: vec![vec![format!("native-page-{page_number}")]],
         page_number,
         bounding_box: None,
         ..Default::default()
@@ -3631,8 +3797,7 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
 
     let mut ocr_page = InternalDocument::new("pdf");
     ocr_page.tables.push(crate::types::Table {
-        cells: Vec::new(),
-        markdown: "ocr-page-2".to_string(),
+        cells: vec![vec!["ocr-page-2".to_string()]],
         page_number: 2,
         bounding_box: None,
         ..Default::default()
@@ -3646,12 +3811,13 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
         3,
         "pages 1 and 3 were never sent to OCR; their native tables must survive"
     );
-    assert_eq!(tables[0].markdown, "native-page-1");
+    assert_eq!(test_table_label(&tables[0]), "native-page-1");
     assert_eq!(
-        tables[1].markdown, "ocr-page-2",
+        test_table_label(&tables[1]),
+        "ocr-page-2",
         "page 2 went to OCR; its native table is superseded"
     );
-    assert_eq!(tables[2].markdown, "native-page-3");
+    assert_eq!(test_table_label(&tables[2]), "native-page-3");
 }
 
 /// A page that goes to OCR but whose OCR pass finds no table must keep its native table,
@@ -3660,8 +3826,7 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
 #[test]
 fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     let mut tables = vec![crate::types::Table {
-        cells: Vec::new(),
-        markdown: "native-page-1".to_string(),
+        cells: vec![vec!["native-page-1".to_string()]],
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3673,7 +3838,7 @@ fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     merge_mixed_ocr_tables(&mut tables, &structured_pages);
 
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].markdown, "native-page-1");
+    assert_eq!(test_table_label(&tables[0]), "native-page-1");
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3714,7 +3879,6 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
     let mut native = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["native table".to_string()]],
-        markdown: "| native table |".to_string(),
         page_number: 2,
         bounding_box: None,
         ..Default::default()
@@ -3827,7 +3991,6 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let ocr_doc = InternalDocument::new("pdf");
     let table = crate::types::Table {
         cells: vec![vec!["native fallback".to_string()]],
-        markdown: "| native fallback |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -3867,6 +4030,7 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
         page_width: 4,
         page_height: 3,
         detections: Vec::new(),
+        deformation: None,
     }];
 
     let (images, detections) = prepare_ocr_layout_inputs(vec![std::sync::Arc::new(image)], detections);
@@ -3890,11 +4054,13 @@ fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
             page_width: 4,
             page_height: 3,
             detections: Vec::new(),
+            deformation: None,
         },
         crate::layout::DetectionResult {
             page_width: 16,
             page_height: 12,
             detections: Vec::new(),
+            deformation: None,
         },
     ];
 
@@ -4779,6 +4945,7 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
             } else {
                 crate::OcrMode::Auto
             },
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 backend: BACKEND.into(),
                 quality_thresholds: Some(OcrQualityThresholds {
@@ -4843,6 +5010,7 @@ async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &s
     let config = ExtractionConfig {
         use_cache: false,
         ocr_mode: crate::OcrMode::Force,
+        output_format: crate::core::config::OutputFormat::Plain,
         include_document_structure: true,
         ocr: Some(crate::core::config::OcrConfig {
             backend: backend.into(),
@@ -5242,7 +5410,7 @@ fn png_height(bytes: &[u8]) -> Option<u32> {
         not(target_arch = "wasm32")
     )
 ))]
-fn two_page_native_text_pdf() -> Vec<u8> {
+pub(super) fn two_page_native_text_pdf() -> Vec<u8> {
     native_text_pdf_with_optional_annotation(false)
 }
 
@@ -6394,12 +6562,9 @@ async fn test_pdf_page_marker_validation() {
             result.err()
         );
 
-        let extraction_result = result.unwrap();
-        let extraction_result = crate::extraction::derive::derive_extraction_result(
-            extraction_result,
-            true,
-            crate::core::config::OutputFormat::Plain,
-        );
+        let extraction_result = crate::core::pipeline::run_pipeline(result.unwrap(), &config)
+            .await
+            .expect("the pipeline renders the page markers");
         let marker_placeholder = "<!-- PAGE ";
         if extraction_result.content.len() > 100 {
             assert!(
@@ -6638,6 +6803,135 @@ async fn should_extract_fully_when_page_count_is_at_max_pages() {
     assert!(
         !doc.elements.is_empty(),
         "extraction at the boundary must still produce content, not an empty truncated result"
+    );
+}
+
+/// Configuration for the `max_pages` reuse tests: capped or uncapped, with optional passwords
+/// and an optional PDF page limit set on the cancellation token.
+#[cfg(feature = "pdf")]
+fn page_limit_reuse_config(
+    max_pages: Option<usize>,
+    passwords: Option<Vec<String>>,
+    limit: Option<usize>,
+) -> ExtractionConfig {
+    use crate::core::config::pdf::PdfConfig;
+
+    let mut token = crate::cancellation::CancellationToken::new();
+    token.pdf_page_limit = limit;
+    ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        cancel_token: Some(token),
+        security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
+            max_pages: Some(max_pages),
+            ..Default::default()
+        }),
+        pdf_options: Some(PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "pdf")]
+fn plain_pdf_output(doc: crate::types::internal::InternalDocument) -> (String, Vec<String>) {
+    let warnings = doc
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.to_string())
+        .collect();
+    let content =
+        crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain)
+            .content;
+    (content, warnings)
+}
+
+/// `max_pages` reuses the document it counted for the main native extraction: one parse, with
+/// the same rendered output and page-limit warning as an uncapped run.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+#[serial_test::serial]
+async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_view() {
+    let extractor = PdfExtractor::new();
+    let mut content = build_two_page_text_pdf();
+    if let Some(position) = content.windows(8).position(|window| window == b"Page one") {
+        content[position + 5] = b'X';
+    }
+    let (baseline_text, baseline_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(None, None, Some(1)),
+            )
+            .await
+            .expect("the uncapped page-limited extraction succeeds"),
+    );
+    crate::pdf::native::reset_native_document_opens(&content);
+    let (capped_text, capped_warnings) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &content,
+                "application/pdf",
+                &page_limit_reuse_config(Some(5), None, Some(1)),
+            )
+            .await
+            .expect("the capped page-limited extraction succeeds"),
+    );
+    assert_eq!(
+        crate::pdf::native::native_document_opens(&content),
+        1,
+        "max_pages must count and extract from one native parse"
+    );
+    assert_eq!(capped_text, baseline_text);
+    assert_eq!(capped_warnings, baseline_warnings);
+}
+
+/// `max_pages` keeps the configured passwords and their error for the one preopened document.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+#[serial_test::serial]
+async fn max_pages_shares_the_counted_document_without_changing_the_password_view() {
+    use base64::Engine as _;
+
+    let extractor = PdfExtractor::new();
+    let encrypted = base64::engine::general_purpose::STANDARD
+        .decode(ENCRYPTED_THREE_PAGE_PDF_BASE64)
+        .expect("fixture must be valid base64");
+    let password = Some(vec![ENCRYPTED_THREE_PAGE_PDF_PASSWORD.to_string()]);
+    let (encrypted_baseline, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(None, password.clone(), None),
+            )
+            .await
+            .expect("the uncapped encrypted extraction succeeds"),
+    );
+    let (encrypted_capped, _) = plain_pdf_output(
+        extractor
+            .extract_content(
+                &encrypted,
+                "application/pdf",
+                &page_limit_reuse_config(Some(3), password, None),
+            )
+            .await
+            .expect("the capped encrypted extraction succeeds"),
+    );
+    assert_eq!(encrypted_capped, encrypted_baseline);
+    let error = extractor
+        .extract_content(
+            &encrypted,
+            "application/pdf",
+            &page_limit_reuse_config(Some(3), None, None),
+        )
+        .await
+        .expect_err("the capped path still requires the password");
+    assert!(
+        error.to_string().contains("encrypted") || error.to_string().contains("password"),
+        "the password error must remain actionable: {error}"
     );
 }
 
@@ -7184,7 +7478,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: OCR_TEXT.chars().count() + 1,
+            max_size: OCR_TEXT.chars().count() + 1,
             overlap: 0,
             ..Default::default()
         }),
@@ -7283,7 +7577,7 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: OCR_TEXT.chars().count() + 1,
+            max_size: OCR_TEXT.chars().count() + 1,
             overlap: 0,
             ..Default::default()
         }),
@@ -8789,8 +9083,8 @@ async fn test_include_document_structure_alone_triggers_the_structured_path() {
 /// applied to the native path would silently revert this fix without failing the existing
 /// test. This test pins the plain-text side directly: with `include_document_structure` set,
 /// `Plain` output must still come from the structured document, so each table row renders as
-/// its own line (`render_table_plain` is `row.join(" ")` per row), and that output must differ
-/// from the flag left off.
+/// its own line (`render_table_plain` is `row.join(" ")` per row); the flag left off renders the
+/// rows the same way.
 #[tokio::test]
 #[cfg(feature = "pdf")]
 async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_line() {
@@ -8812,7 +9106,7 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         .extract_content(&content, "application/pdf", &flat_config)
         .await
         .expect("native extraction without include_document_structure should succeed");
-    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, true, OutputFormat::Plain);
+    let flat_result = crate::extraction::derive::derive_extraction_result(flat_result, false, OutputFormat::Plain);
 
     let structured_config = crate::core::config::ExtractionConfig {
         include_document_structure: true,
@@ -8846,10 +9140,14 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
         );
     }
 
-    assert_ne!(
-        flat_result.content, structured_result.content,
-        "include_document_structure must change the rendered Plain content for a document with a native table"
-    );
+    for row in &table.cells {
+        let rendered_row = row.join(" ");
+        assert!(
+            flat_result.content.lines().any(|line| line == rendered_row),
+            "expected table row {rendered_row:?} to render as its own line without the document structure too; got {:?}",
+            flat_result.content
+        );
+    }
 }
 
 /// Regression for #1355: when `force_ocr` renders a page blank (as xberg_native_pdf does
@@ -10048,7 +10346,7 @@ fn build_two_page_text_pdf() -> Vec<u8> {
 /// Before the fix, `page_structure_was_implicitly_tracked` in `extraction.rs` discarded the
 /// page structure whenever `config.ocr` was `None`, regardless of the two settings GH#1752
 /// gave the near-empty-fallback and scanned-page-quality-gate behaviours. Both configs here
-/// set `pdf_options: None` and `pages: None` so `force_annotation_page_tracking` is `true`,
+/// set `pdf_options: None` and `pages: None` so `force_boundary_page_tracking` is `true`,
 /// the only condition under which this site is reachable. Config X (an `ocr` block) is
 /// checked first as a control -- asserting it is `Some` before checking config Y rules out a
 /// fixture that simply never produces page structure at all, which would make the Y
@@ -10609,20 +10907,21 @@ mod native_text_stop_tests {
     }
 
     fn extract_native_bytes(content: Vec<u8>, config: ExtractionConfig) -> NativeBlockingOutput {
-        extract_native_blocking(
-            content.into(),
+        extract_native_blocking(NativeBlockingInput {
+            content: content.into(),
             config,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_images: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_results: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_hints: None,
             #[cfg(feature = "layout-detection")]
-            None,
+            layout_acceleration_override: None,
             #[cfg(feature = "layout-detection")]
-            None,
-        )
+            region_text_layout: None,
+            preopened_native: None,
+        })
         .expect("the native extraction must succeed")
     }
 
@@ -11407,6 +11706,7 @@ mod formula_provider_and_warnings {
             page_width: 1000,
             page_height: 1300,
             detections: vec![region(100.0), region(300.0)],
+            deformation: None,
         };
         (
             vec![std::sync::Arc::new(image::RgbImage::from_pixel(
@@ -12117,6 +12417,37 @@ fn formula_model_counts_only_where_formula_recognition_is_compiled_in() {
 
 const OBJECT_STREAM_PDF: &[u8] = include_bytes!("../../../tests/fixtures/pdf/encrypted_objstm_three_pages.pdf");
 
+/// A three-page PDF whose page tree sits in encrypted object streams with an empty user
+/// password, so counting it still requires authenticating with the empty password.
+fn empty_user_object_stream_pdf() -> Vec<u8> {
+    use base64::Engine as _;
+    const BASE64: &str = concat!(
+        "JVBERi0xLjcKJb/3ov4KMSAwIG9iago8PCAvRXh0ZW5zaW9ucyA8PCAvQURCRSA8PCAvQmFzZVZlcnNpb24gLzEuNyAvRXh0ZW5z",
+        "aW9uTGV2ZWwgOCA+PiA+PiAvUGFnZXMgMyAwIFIgL1R5cGUgL0NhdGFsb2cgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL09i",
+        "alN0bSAvTGVuZ3RoIDE5MiAvRmlsdGVyIC9GbGF0ZURlY29kZSAvTiA0IC9GaXJzdCAyMSA+PgpzdHJlYW0Krztrxo5UIiFwwvhs",
+        "qff+SfFumQjtfvg707U603f0H7ruRWmnffTeDEgnE7b75cEURqPwvIFd8VdbmX/DNpGXJYCxgKWi0MRz2OMVTbIUf8c+kog11Kgd",
+        "gYBqlweWEIWqSV1mL5c9rJJU3+G6vPIejWM7kGrCLOVHjeIaoW7eoRn9xFkyQG5XmKpn2g5sTJNJFM5nRO4Ie9eh7bvwDA4qhr5D",
+        "hAZR7UFyhWi88HK0kZVg2dyYdZpaVCLW3m94PtxMZW5kc3RyZWFtCmVuZG9iago3IDAgb2JqCjw8IC9GaWx0ZXIgL0ZsYXRlRGVj",
+        "b2RlIC9MZW5ndGggODAgPj4Kc3RyZWFtCpku9MzrTq89qhlMg242Wt7ZGbHaDWFuYHwCB7yTthGQB/V3XwMgqRb2FHHH0NBFqwAV",
+        "Us62SdfUsyae5DeYrIig+ziWZdO/ZswbKXFvCpiCZW5kc3RyZWFtCmVuZG9iago4IDAgb2JqCjw8IC9DRiA8PCAvU3RkQ0YgPDwg",
+        "L0F1dGhFdmVudCAvRG9jT3BlbiAvQ0ZNIC9BRVNWMyAvTGVuZ3RoIDMyID4+ID4+IC9GaWx0ZXIgL1N0YW5kYXJkIC9MZW5ndGgg",
+        "MjU2IC9PIDw3ZjhiYWQyMjA4ZTVjNWZhMTQ3NTUyNTUyZDc5N2IyMjdiNjA2YjlhMDUzNmE3ZDQxMTk1YjMzYjU4ZTkzNjQ2OTEw",
+        "ZGVhNzA2YjY5YzZmYjZiNmZkMWVjMWUxOTVkNzA+IC9PRSA8YzgwYTE1NWE2ZDQ1ZjI3ZDhjNGIzODUyODdmNjEwMzNiNDA0OTdi",
+        "MmNkZjFjY2I1ZDFlOWQ4YWU4MzVlMTE2Mj4gL1AgLTQgL1Blcm1zIDxjMmIzOWI1OGJjMmE2MTY1OWI3YzgwNWJmNTBmYjQxNz4g",
+        "L1IgNiAvU3RtRiAvU3RkQ0YgL1N0ckYgL1N0ZENGIC9VIDwzZjFmM2Y0ZTY2M2JiNGZjNjM3ZjZkZjUzMmI3NmZmZjc4NWU2MTgy",
+        "ZWY2NGUyNmMzZjRmOTIyNmJmNWY2NjJkMThmMDE1ZTE0MTBlYmJlMGIyM2MzOTU0YzM3YzY1YWY+IC9VRSA8Nzg3ZDE0MTNlZDA3",
+        "ZTY5ZGIwYjFlMzBlOTQ3ODEwODk5NjY2YTg5N2IyNDJiYWQwZmQyN2Y3NTY0NDBmZmZlYz4gL1YgNSA+PgplbmRvYmoKOSAwIG9i",
+        "ago8PCAvVHlwZSAvWFJlZiAvTGVuZ3RoIDQyIC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9EZWNvZGVQYXJtcyA8PCAvQ29sdW1ucyA0",
+        "IC9QcmVkaWN0b3IgMTIgPj4gL1cgWyAxIDIgMSBdIC9Sb290IDEgMCBSIC9TaXplIDEwIC9JRCBbPGYzZjIxZWFkNzEzZTg3YzFj",
+        "MGJkYTM3OTE1N2FiZDQ1Pjw0MzJiMzA5MWUzMmM3MGUzNDBjZDRhNGI1MTVhN2JlYj5dIC9FbmNyeXB0IDggMCBSID4+CnN0cmVh",
+        "bQp4nGNiAAImRgZ+BiYGhmIQqwHEYmBEIv4zLvnLxMA4DSjBpMwAAEr2BHkKZW5kc3RyZWFtCmVuZG9iagpzdGFydHhyZWYKMTEx",
+        "OQolJUVPRgo=",
+    );
+    base64::engine::general_purpose::STANDARD
+        .decode(BASE64)
+        .expect("the empty-user-password object-stream fixture is valid base64")
+}
+
 fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> ExtractionConfig {
     ExtractionConfig {
         security_limits: Some(crate::extractors::security::SecurityLimits {
@@ -12137,7 +12468,7 @@ fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> Extr
 #[cfg(feature = "pdf")]
 fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
     let source = PdfSource::Borrowed(OBJECT_STREAM_PDF);
-    let with_password = page_limited_config(2, Some(vec!["secret".to_string()]));
+    let with_password = page_limited_config(2, Some(vec!["wrong".to_string(), "secret".to_string()]));
     assert_eq!(native_page_count(&source, &with_password), Some(3));
     let error = enforce_page_limit(&source, &with_password).expect_err("3 pages exceed max_pages 2");
     assert!(error.to_string().contains("too many pages"), "{error}");
@@ -12148,6 +12479,68 @@ fn max_pages_counts_a_page_tree_held_in_encrypted_object_streams() {
         )
         .is_ok()
     );
+    let empty_password = empty_user_object_stream_pdf();
+    let empty_source = PdfSource::Borrowed(&empty_password);
+    let no_passwords = page_limited_config(2, None);
+    assert_eq!(native_page_count(&empty_source, &no_passwords), Some(3));
+    let error = enforce_page_limit(&empty_source, &no_passwords).expect_err("3 pages exceed max_pages 2");
+    assert!(error.to_string().contains("too many pages"), "{error}");
+}
+
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+#[test]
+fn the_reopen_helper_authenticates_an_empty_user_password_without_a_configured_password() {
+    let content = bytes::Bytes::from(empty_user_object_stream_pdf());
+    let document = crate::pdf::native::PdfReopen {
+        passwords: Vec::new(),
+        page_limit: None,
+    }
+    .open(content)
+    .expect("the empty user password authenticates");
+    assert_eq!(document.page_count().expect("the page tree reads"), 3);
+}
+
+/// Explicit layout-page selection counts the encrypted object-stream page tree with the
+/// configured passwords before it extracts or enforces `max_pages`.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[tokio::test]
+async fn layout_page_selection_counts_a_user_password_object_stream_pdf_with_configured_passwords() {
+    use crate::core::layout_pages::{LayoutPageSelection, LayoutPagesExtractor};
+    let selection = LayoutPageSelection::new(vec![3]);
+    let extractor = PdfExtractor::new();
+    let config = |passwords| ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        pdf_options: Some(crate::core::config::PdfConfig {
+            passwords,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let document = extractor
+        .extract_with_layout_pages(
+            OBJECT_STREAM_PDF,
+            "application/pdf",
+            &config(Some(vec!["wrong".to_string(), "secret".to_string()])),
+            &selection,
+        )
+        .await
+        .expect("the configured password counts all three pages");
+    assert!(
+        !document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("outside the 1-based range")),
+        "page 3 is inside the counted three-page range"
+    );
+    let error = extractor
+        .extract_with_layout_pages(OBJECT_STREAM_PDF, "application/pdf", &config(None), &selection)
+        .await
+        .expect_err("without the password the encrypted page tree cannot be counted");
+    assert!(error.to_string().contains("unable to count PDF pages"), "{error}");
 }
 
 /// A page count nothing can read fails the limit instead of skipping it.
@@ -12182,12 +12575,46 @@ async fn a_pdf_extraction_refuses_a_deskewing_ocr_backend_before_reading_the_fil
 
     let refused = extract(config("sceptre", serde_json::json!({ "deskew": true }))).await;
     let refused_with_paddle = extract(config("paddle-ocr", serde_json::json!({ "deskew": true }))).await;
+    let refused_with_alias = extract(config("paddleocr", serde_json::json!({ "deskew": true }))).await;
     let allowed = extract(config("sceptre", serde_json::json!({ "deskew": false }))).await;
 
-    for error in [refused, refused_with_paddle] {
+    for error in [refused, refused_with_paddle, refused_with_alias] {
         let message = error.expect_err("deskew must be refused for PDF input").to_string();
         assert!(message.contains("deskew is not supported for PDF input"), "{message}");
     }
     let message = allowed.expect_err("not a pdf").to_string();
     assert!(!message.contains("deskew"), "{message}");
+}
+
+/// #4577: the deskew refusal depends on the OCR route that runs, not on a backend name
+/// sitting in the configuration while OCR is off or another pipeline runs.
+#[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+#[tokio::test]
+async fn a_pdf_extraction_does_not_refuse_deskew_when_the_ocr_route_never_reads_it() {
+    let on = serde_json::json!({ "deskew": true });
+    let configs = [
+        serde_json::json!({ "ocr": { "enabled": false, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "disable_ocr": true, "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on } }),
+        serde_json::json!({ "ocr_mode": { "mode": "disabled" }, "ocr": { "enabled": true, "backend": "sceptre", "backend_options": on } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "paddle-ocr", "backend_options": on,
+            "pipeline": { "stages": [ { "backend": "tesseract", "priority": 100 } ] } } }),
+        serde_json::json!({ "ocr": { "enabled": true, "backend": "tesseract", "backend_options": on } }),
+    ];
+    for (index, value) in configs.into_iter().enumerate() {
+        let config: ExtractionConfig = serde_json::from_value(value).unwrap();
+        let error = PdfExtractor::new()
+            .extract_content(b"not a pdf", "application/pdf", &config)
+            .await
+            .expect_err("non-PDF input must fail to parse");
+        assert!(
+            matches!(error, crate::XbergError::Parsing { .. }),
+            "config {} must reach the parser: {error}",
+            index + 1
+        );
+        assert!(
+            !error.to_string().contains("deskew is not supported"),
+            "config {} must not refuse deskew: {error}",
+            index + 1
+        );
+    }
 }

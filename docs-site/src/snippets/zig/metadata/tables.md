@@ -46,12 +46,6 @@ pub fn main() !void {
             }
         }
 
-        if (table.object.get("markdown")) |markdown_val| {
-            if (markdown_val == .string) {
-                std.debug.print("{s}\n", .{markdown_val.string});
-            }
-        }
-
         if (table.object.get("page_number")) |page_val| {
             if (page_val == .integer) {
                 std.debug.print("Page: {d}\n", .{page_val.integer});

@@ -4,7 +4,7 @@
 //! spaces, dots and hyphens in it.
 
 use super::checksum::iso7064_mod_11_10;
-use super::helpers_e1::{compact_digits, lt_ee_check_digit, luhn_valid, weighted_sum};
+use super::helpers_e1::{compact_digits, lt_ee_check_digit, luhn_valid, pair, valid_date, weighted_sum};
 
 /// The characters after the first matching prefix of `prefixes`, without spaces, dots and hyphens.
 fn body(raw: &str, prefixes: &[&str]) -> Option<String> {
@@ -175,7 +175,7 @@ pub(crate) fn pt(raw: &str) -> bool {
 /// Denmark: eight digits, the first not 0, whose sum weighted 2 7 6 5 4 3 2 1 is divisible by 11.
 pub(crate) fn dk(raw: &str) -> bool {
     digits_after(raw, &["DK"])
-        .is_some_and(|d| d.len() == 8 && d[0] != 0 && weighted_sum(&d, &[2, 7, 6, 5, 4, 3, 2, 1]) % 11 == 0)
+        .is_some_and(|d| d.len() == 8 && d[0] != 0 && weighted_sum(&d, &[2, 7, 6, 5, 4, 3, 2, 1]).is_multiple_of(11))
 }
 
 /// Finland: eight digits whose last is 11 minus the first seven weighted 7 9 10 5 8 4 2 modulo 11,
@@ -196,9 +196,19 @@ pub(crate) fn se(raw: &str) -> bool {
     digits_after(raw, &["SE"]).is_some_and(|d| d.len() == 12 && d[10] == 0 && d[11] == 1 && luhn_valid(&d[..10]))
 }
 
-/// Ireland: seven digits, a check letter and optionally `A` or `H`, as for the PPS number.
+/// Ireland: seven digits, a check letter and optionally `A` or `H`, as for the PPS number; or the
+/// layout before 2013, a digit, a letter (or `+`, `*`) and five digits followed by the check
+/// letter, which is the new layout with the first digit moved behind the five: `0` + the five
+/// digits + the first digit.
 pub(crate) fn ie(raw: &str) -> bool {
-    body(raw, &["IE"]).is_some_and(|b| super::ie::pps(&b))
+    let Some(b) = body(raw, &["IE"]) else {
+        return false;
+    };
+    let bytes = b.as_bytes();
+    if b.is_ascii() && bytes.len() == 8 && bytes[0].is_ascii_digit() && matches!(bytes[1], b'A'..=b'Z' | b'+' | b'*') {
+        return super::ie::pps(&format!("0{}{}{}", &b[2..7], &b[..1], &b[7..]));
+    }
+    super::ie::pps(&b)
 }
 
 /// Luxembourg: eight digits whose last two are the first six modulo 89.
@@ -217,7 +227,8 @@ pub(crate) fn hr(raw: &str) -> bool {
 }
 
 /// Czech Republic: eight digits (a legal entity, the first not 9) whose last is derived from the
-/// first seven weighted 8 down to 2 modulo 11, or ten digits (a person) that are a birth number.
+/// first seven weighted 8 down to 2 modulo 11, or nine or ten digits (a person) that are a birth
+/// number.
 pub(crate) fn cz(raw: &str) -> bool {
     digits_after(raw, &["CZ"]).is_some_and(|d| match d.len() {
         8 => {
@@ -228,7 +239,7 @@ pub(crate) fn cz(raw: &str) -> bool {
             };
             d[0] != 9 && d[7] == check
         }
-        10 => super::cz::birth_number(&body(raw, &["CZ"]).unwrap_or_default()),
+        9 | 10 => super::cz::birth_number(&body(raw, &["CZ"]).unwrap_or_default()),
         _ => false,
     })
 }
@@ -236,12 +247,13 @@ pub(crate) fn cz(raw: &str) -> bool {
 /// Slovakia: ten digits divisible by 11, the first not 0 and the third one of 2, 3, 4, 7, 8, 9.
 pub(crate) fn sk(raw: &str) -> bool {
     digits_after(raw, &["SK"])
-        .is_some_and(|d| d.len() == 10 && d[0] != 0 && matches!(d[2], 2..=4 | 7..=9) && number(&d) % 11 == 0)
+        .is_some_and(|d| d.len() == 10 && d[0] != 0 && matches!(d[2], 2..=4 | 7..=9) && number(&d).is_multiple_of(11))
 }
 
 /// Hungary: eight digits whose sum weighted 9 7 3 1 9 7 3 1 is divisible by 10.
 pub(crate) fn hu(raw: &str) -> bool {
-    digits_after(raw, &["HU"]).is_some_and(|d| d.len() == 8 && weighted_sum(&d, &[9, 7, 3, 1, 9, 7, 3, 1]) % 10 == 0)
+    digits_after(raw, &["HU"])
+        .is_some_and(|d| d.len() == 8 && weighted_sum(&d, &[9, 7, 3, 1, 9, 7, 3, 1]).is_multiple_of(10))
 }
 
 /// Slovenia: the tax number.
@@ -250,7 +262,18 @@ pub(crate) fn si(raw: &str) -> bool {
 }
 
 /// Bulgaria: nine digits (a legal entity) whose last is the sum weighted 1-8 modulo 11, redone with
-/// 3-10 when that is 10 (a second 10 reads as 0), or ten digits that are an EGN.
+/// 3-10 when that is 10 (a second 10 reads as 0); or ten digits that are an EGN.
+///
+/// Sources: Registry Agency BULSTAT technical page (archived 16 April 2015),
+/// <https://web.archive.org/web/20150416055434/http://bulstat.registryagency.bg/About.html>:
+/// "Контролното число за деветцифровия Единен идентификационен код се изчислява по следния начин:
+/// изчислява се сумата: 1а1+2а2+3а3+4а4+5а5+6а6+7а7+8а8... остатъкът по модул 11... ако остатъкът е
+/// 10, се изчислява сумата…". For a ten-digit EGN, Наредба № РД-02-20-9 от 21.05.2012, чл. 104,
+/// <https://www.grao.bg/normact/NaredbaFunkcESGR.pdf>: "Единният граждански номер се състои от десет
+/// цифри... десетата цифра е контролна... На всяка от деветте цифри от ЕГН... се определят следните
+/// коефициенти: 2, 4, 8, 5, 10, 9, 7, 3 и 6... Полученият остатък е контролна цифра, която е нула
+/// при остатък 0 или 10." The ten-digit foreigner and "other" algorithms have no public
+/// specification and are not accepted.
 pub(crate) fn bg(raw: &str) -> bool {
     digits_after(raw, &["BG"]).is_some_and(|d| match d.len() {
         9 => {
@@ -293,11 +316,48 @@ pub(crate) fn lt(raw: &str) -> bool {
     })
 }
 
-/// Latvia: eleven digits whose first is above 3 (a legal entity) and whose sum weighted
-/// 9 1 4 8 3 10 2 5 7 6 1 leaves remainder 3 modulo 11.
+/// Latvia: eleven digits. A first digit above 3 is a legal-entity registration number; the OECD
+/// "TIN for individuals and entities consists of 11 digits" sheet gives the entity prefixes
+/// `4xxxxxxxxxx` and `5xxxxxxxxxx` (Register of Enterprises) and `9xxxxxxxxxx` (State Revenue
+/// Service): <https://www.oecd.org/content/dam/oecd/en/topics/policy-issue-focus/aeoi/latvia-tin.pdf>.
+/// No public specification found states the enterprise check-digit algorithm, so the shape is
+/// accepted and a mistyped final digit is not rejected.
+///
+/// Otherwise a natural person's personal code, per Section 6(2) and Transitional Provisions 4 of
+/// the Law on the Register of Natural Persons, <https://likumi.lv/ta/en/en/id/296185>:
+/// "The personal identity number shall consist of eleven digits... The first digit of the personal
+/// identity number is "3", the second digit is a random digit between "2" and "9"..."; for codes
+/// assigned until 30 June 2017 "the first six digits shall indicate the day, month, and year of
+/// birth... and the seventh digit shall indicate the century: the digit "0" shall represent the 19th
+/// century, the digit "1" - the 20th century, and the digit "2" - the 21st century." No check digit
+/// is published (Cabinet Regulation No. 98 of 2009 kept the algorithm restricted), so a personal
+/// code is checked for shape and date only; a wrong final digit is accepted.
 pub(crate) fn lv(raw: &str) -> bool {
-    digits_after(raw, &["LV"])
-        .is_some_and(|d| d.len() == 11 && d[0] > 3 && weighted_sum(&d, &[9, 1, 4, 8, 3, 10, 2, 5, 7, 6, 1]) % 11 == 3)
+    digits_after(raw, &["LV"]).is_some_and(|d| {
+        if d.len() != 11 {
+            return false;
+        }
+        if matches!(d[0], 4 | 5 | 9) {
+            return true;
+        }
+        if d[0] == 3 && (2..=9).contains(&d[1]) {
+            return true;
+        }
+        let Some(century) = lv_century(d[6]) else {
+            return false;
+        };
+        valid_date(century + pair(&d, 4), pair(&d, 2), pair(&d, 0))
+    })
+}
+
+/// Start year of the century encoded by a Latvian personal code's seventh digit.
+fn lv_century(digit: u32) -> Option<u32> {
+    Some(match digit {
+        0 => 1800,
+        1 => 1900,
+        2 => 2000,
+        _ => return None,
+    })
 }
 
 /// Estonia: nine digits starting with 10 whose last is the complement to ten of the first eight
@@ -334,7 +394,7 @@ pub(crate) fn gb(raw: &str) -> bool {
             return false;
         }
         let total = weighted_sum(&d[..7], &[8, 7, 6, 5, 4, 3, 2]) + d[7] * 10 + d[8];
-        total % 97 == 0 || (total + 55) % 97 == 0
+        total.is_multiple_of(97) || (total + 55).is_multiple_of(97)
     })
 }
 
@@ -368,19 +428,32 @@ mod tests {
         ("SE556188840401", se),
         ("IE6433435F", ie),
         ("IE1234567FA", ie),
+        ("IE8Z49389K", ie),
+        ("IE8+49389K", ie),
+        ("IE8*49389K", ie),
+        ("IE5+12345F", ie),
+        ("IE5*12345F", ie),
         ("LU15027442", lu),
         ("EL094259216", gr),
         ("HR33392005961", hr),
         ("CZ25123891", cz),
         ("CZ8505123451", cz),
+        ("CZ530101123", cz),
         ("SK2022749619", sk),
         ("HU12892312", hu),
         ("SI15012557", si),
         ("BG175074752", bg),
         ("BG7512310019", bg),
+        ("BG0001012346", bg),
         ("RO18547290", ro),
         ("LT119511515", lt),
         ("LV40003521600", lv),
+        ("LV90000050138", lv),
+        ("LV01019012345", lv),
+        ("LV01010021234", lv),
+        ("LV29020021234", lv),
+        ("LV32123456789", lv),
+        ("LV39123456789", lv),
         ("EE100931558", ee),
         ("MT11679112", mt),
         ("CY10259033P", cy),
@@ -409,17 +482,30 @@ mod tests {
         ("FI20774741", fi),
         ("SE556188840501", se),
         ("IE6433435G", ie),
+        ("IE8Z49389F", ie),
+        ("IE8+49389F", ie),
+        ("IE8*49389F", ie),
+        ("IE5+12345G", ie),
+        ("IE5*12345G", ie),
         ("LU15027443", lu),
         ("EL094259217", gr),
         ("HR33392005962", hr),
         ("CZ25123892", cz),
+        ("CZ540101123", cz),
+        ("CZ610101123", cz),
         ("SK2022749618", sk),
         ("HU12892313", hu),
         ("SI15012558", si),
         ("BG175074753", bg),
+        ("BG1234567891", bg),
+        ("BG1234567893", bg),
+        ("BG0000012346", bg),
+        ("BG0000812340", bg),
         ("RO18547291", ro),
         ("LT119511516", lt),
-        ("LV40003521601", lv),
+        ("LV31139012345", lv),
+        ("LV01019032345", lv),
+        ("LV29020011234", lv),
         ("EE100931559", ee),
         ("MT11679113", mt),
         ("CY10259033Q", cy),
@@ -451,5 +537,56 @@ mod tests {
     fn greece_accepts_both_prefixes() {
         assert!(gr("EL094259216"));
         assert!(gr("GR094259216"));
+    }
+
+    #[test]
+    fn a_pre_2013_irish_number_rebuilds_the_new_layout_for_either_special_character() {
+        // `d S nnnnn L` is checked as `0 nnnnn d L`; the second character is a letter, `+` or `*`.
+        for second in ['A', 'Z', '+', '*'] {
+            assert!(ie(&format!("IE8{second}49389K")), "{second}");
+            assert!(!ie(&format!("IE8{second}49389L")), "{second}");
+        }
+        assert!(!ie("IE8+4938K"));
+        assert!(!ie("IE8-49389K"));
+    }
+
+    #[test]
+    fn latvia_reads_the_century_digit_and_the_leap_year_of_the_birth_date() {
+        assert_eq!(lv_century(0), Some(1800));
+        assert_eq!(lv_century(1), Some(1900));
+        assert_eq!(lv_century(2), Some(2000));
+        assert_eq!(lv_century(3), None);
+        assert!(lv("LV01010021234"));
+        assert!(lv("LV29020021234"));
+        assert!(!lv("LV29020011234"));
+        assert!(!lv("LV01010031234"));
+    }
+
+    #[test]
+    fn latvia_accepts_the_legal_entity_and_new_personal_code_shapes_without_an_unpublished_check_digit() {
+        assert!(lv("LV40003521600"));
+        assert!(lv("LV40003521601"));
+        assert!(lv("LV32123456789"));
+        assert!(lv("LV39123456789"));
+        assert!(!lv("LV31139012345"));
+    }
+
+    #[test]
+    fn a_nine_digit_czech_number_starting_with_six_is_not_a_birth_number() {
+        assert!(cz("CZ530101123"));
+        assert!(!cz("CZ610101123"));
+    }
+
+    #[test]
+    fn bulgaria_accepts_only_the_sourced_nine_digit_and_egn_forms() {
+        assert!(bg("BG175074752"), "legal entity");
+        assert!(bg("BG0001012346"), "EGN");
+        assert!(!bg("BG0001012345"), "EGN with wrong check digit");
+        // The ten-digit foreigner and other schemes have no public specification and are removed.
+        assert!(!bg("BG0000012346"), "unsourced foreign-person rule");
+        assert!(!bg("BG0000012343"), "unsourced other rule");
+        assert!(!bg("BG0000812340"));
+        assert!(!bg("BG0000412341"));
+        assert!(!bg("BG0000612340"));
     }
 }

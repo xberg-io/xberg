@@ -38,7 +38,7 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
     let semantic = cfg.chunker_type == ChunkerType::Semantic;
     let label = format!(
         "{name} {:?} max={} overlap={}",
-        cfg.chunker_type, cfg.max_characters, cfg.overlap
+        cfg.chunker_type, cfg.max_size, cfg.overlap
     );
     assert_eq!(result.chunk_count, result.chunks.len(), "{label}: chunk_count");
 
@@ -54,11 +54,11 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
         );
 
         let size = chunk.content.chars().count();
-        if size > cfg.max_characters {
+        if size > cfg.max_size {
             assert!(
                 grapheme_count(&chunk.content) <= 1,
                 "{label}: chunk {index} has {size} chars (> {}) and is not a single grapheme",
-                cfg.max_characters
+                cfg.max_size
             );
         }
 

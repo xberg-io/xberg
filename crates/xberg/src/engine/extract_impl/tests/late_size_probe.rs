@@ -8,9 +8,17 @@ fn batch_scheduler_keeps_the_slot_of_an_input_whose_size_probe_is_late() {
     let large_path = directory.path().join("large.pdf");
     File::create(&large_path).unwrap().write_all(&[0; 32]).unwrap();
     let pending = [
-        (0, ExtractInput::from_bytes([0], "application/pdf", None), "small"),
+        (
+            0,
+            ExtractInput::from_bytes([0].to_vec(), "application/pdf", None),
+            "small",
+        ),
         (1, ExtractInput::from_uri(large_path.to_string_lossy()), "large"),
-        (2, ExtractInput::from_bytes([0; 8], "application/pdf", None), "medium"),
+        (
+            2,
+            ExtractInput::from_bytes([0; 8].to_vec(), "application/pdf", None),
+            "medium",
+        ),
     ]
     .into_iter()
     .map(|(index, input, source)| (index, input, source.to_string()))

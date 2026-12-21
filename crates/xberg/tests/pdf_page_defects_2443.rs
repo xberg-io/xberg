@@ -57,7 +57,7 @@ async fn should_keep_a_three_column_list_beside_a_section_divider_out_of_a_table
         document
             .tables
             .iter()
-            .all(|table| !table.markdown.contains("Social Security")),
+            .all(|table| !xberg::table_to_markdown(table).contains("Social Security")),
         "the publication list columns are not a table: {:?}",
         document.tables
     );

@@ -157,6 +157,7 @@ fn should_scale_tagged_tiff_by_its_physical_density_at_a_lower_target() {
         auto_adjust_dpi: false,
         min_dpi: 72,
         max_dpi: 600,
+        skip_upscale: false,
     };
     let result = crate::image::preprocessing::normalize_image_dpi_owned(
         decoded.into_raw(),

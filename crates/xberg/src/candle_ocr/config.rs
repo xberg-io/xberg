@@ -62,6 +62,8 @@ pub enum CandleTrocrVariant {
     LargePrinted,
     BaseHandwritten,
     LargeHandwritten,
+    /// German handwriting (`fhswf/TrOCR_german_handwritten`, AFL-3.0).
+    LargeHandwrittenGerman,
 }
 
 /// Task accepted by `candle-paddleocr-vl` backend options.
@@ -112,6 +114,10 @@ pub struct TrocrBackendOptions {
     /// Optional immutable Hugging Face model revision.
     #[serde(alias = "hf-revision", alias = "revision", skip_serializing_if = "Option::is_none")]
     pub hf_revision: Option<String>,
+    /// Segment a full page into text lines and run TrOCR on each crop. Defaults to
+    /// `false`, which keeps the line-only input contract and rejects tall images.
+    #[serde(alias = "full-page", skip_serializing_if = "Option::is_none")]
+    pub full_page: Option<bool>,
 }
 
 /// Runtime options accepted by the `candle-paddleocr-vl` backend.
@@ -355,6 +361,7 @@ mod tests {
             device: Some(CandleDevicePreference::Cuda),
             cache_dir: Some("/models/trocr".to_string()),
             hf_revision: Some("trocr-revision".to_string()),
+            full_page: Some(true),
         };
         assert_eq!(
             serde_json::to_value(trocr).unwrap(),
@@ -362,7 +369,8 @@ mod tests {
                 "variant": "large-handwritten",
                 "device": "cuda",
                 "cache_dir": "/models/trocr",
-                "hf_revision": "trocr-revision"
+                "hf_revision": "trocr-revision",
+                "full_page": true
             })
         );
 
@@ -428,6 +436,18 @@ mod tests {
     }
 
     #[test]
+    fn should_serialize_german_trocr_variant() {
+        let german = TrocrBackendOptions {
+            variant: Some(CandleTrocrVariant::LargeHandwrittenGerman),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(german).unwrap(),
+            serde_json::json!({"variant": "large-handwritten-german"})
+        );
+    }
+
+    #[test]
     fn should_default_deepseek_dtype_to_auto_when_absent() {
         let options: DeepseekOcrBackendOptions = parse_backend_options(None, "candle-deepseek-ocr").unwrap();
         assert_eq!(options.dtype, None);
@@ -441,11 +461,13 @@ mod tests {
     fn should_accept_legacy_candle_option_key_aliases() {
         let value = serde_json::json!({
             "cache-dir": "/legacy-cache",
-            "hf-revision": "legacy-revision"
+            "hf-revision": "legacy-revision",
+            "full-page": true
         });
         let options: TrocrBackendOptions = parse_backend_options(Some(&value), "candle-trocr").unwrap();
         assert_eq!(options.cache_dir.as_deref(), Some("/legacy-cache"));
         assert_eq!(options.hf_revision.as_deref(), Some("legacy-revision"));
+        assert_eq!(options.full_page, Some(true));
 
         let revision_alias = serde_json::json!({"revision": "short-alias"});
         let options: PaddleOcrVlBackendOptions =

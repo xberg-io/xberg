@@ -17,6 +17,10 @@ const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2
 
 /// A `.docx` with `body` as the contents of `<w:body>` and, if given, a header part.
 fn build_docx(body: &str, header: Option<&str>) -> Vec<u8> {
+    build_docx_with_styles(body, header, None)
+}
+
+fn build_docx_with_styles(body: &str, header: Option<&str>, styles: Option<&str>) -> Vec<u8> {
     let header_override = header.map_or("", |_| {
         r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#
     });
@@ -37,6 +41,9 @@ fn build_docx(body: &str, header: Option<&str>) -> Vec<u8> {
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="h1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>"#
                 .to_string(),
         ));
+    }
+    if let Some(styles) = styles {
+        parts.push(("word/styles.xml", styles.to_string()));
     }
 
     let mut buffer = Vec::new();
@@ -144,6 +151,60 @@ fn should_write_docx_merges_as_html_spans() {
         "{}",
         result.content
     );
+}
+
+/// A merged table's grid cells carry the header flag, heading level and style name of their
+/// source cell (#4352).
+#[test]
+fn should_keep_header_level_and_style_on_a_merged_table_grid() {
+    let styles = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:styles {W}>
+            <w:style w:type="paragraph" w:styleId="BannerHeading"><w:name w:val="heading 2"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Callout"><w:name w:val="Callout"/></w:style>
+        </w:styles>"#
+    );
+    let styled_cell = |properties: &str, style: &str, text: &str| {
+        format!(
+            r#"<w:tc><w:tcPr>{properties}</w:tcPr><w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#
+        )
+    };
+    let body = format!(
+        r#"<w:tbl>
+            <w:tr><w:trPr><w:tblHeader/></w:trPr>
+                {}<w:tc><w:p><w:r><w:t>Attr</w:t></w:r></w:p></w:tc>
+            </w:tr>
+            <w:tr>
+                {}<w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc>
+            </w:tr>
+        </w:tbl>"#,
+        styled_cell(TWO_COLUMNS, "BannerHeading", "Banner"),
+        styled_cell(TWO_COLUMNS, "Callout", "Merged body"),
+    );
+    let result = extract(&build_docx_with_styles(&body, None, Some(&styles)), OutputFormat::Plain);
+
+    let grid = grids(&result)[0];
+    let cell = |row: u32, col: u32| {
+        grid.cells
+            .iter()
+            .find(|cell| cell.row == row && cell.col == col)
+            .unwrap_or_else(|| panic!("no grid cell at ({row}, {col}): {grid:?}"))
+    };
+    let banner = cell(0, 0);
+    assert_eq!((banner.row_span, banner.col_span), (1, 2));
+    assert!(banner.is_header);
+    assert_eq!(banner.heading_level, Some(2));
+    assert_eq!(banner.style_name.as_deref(), Some("heading 2"));
+
+    let attr = cell(0, 2);
+    assert!(attr.is_header);
+    assert_eq!(attr.heading_level, None);
+    assert_eq!(attr.style_name, None);
+
+    let merged_body = cell(1, 0);
+    assert_eq!((merged_body.row_span, merged_body.col_span), (1, 2));
+    assert!(!merged_body.is_header);
+    assert_eq!(merged_body.heading_level, None);
+    assert_eq!(merged_body.style_name.as_deref(), Some("Callout"));
 }
 
 /// A table that declares no header row keeps its first row as the Markdown header, merged or not.
@@ -265,12 +326,10 @@ fn should_keep_a_line_break_between_the_paragraphs_of_a_cell() {
         assert_eq!(result.tables[0].cells[1][0], names, "{format:?}");
         assert_eq!(grids(&result)[0].cells[2].content, names, "{format:?}");
         assert!(result.content.contains(expected), "{format:?}: {}", result.content);
+        let markdown = xberg::table_to_markdown(&result.tables[0]);
         assert!(
-            result.tables[0]
-                .markdown
-                .contains("| Daily One<br>Morning Post<br>Evening Star |"),
-            "{}",
-            result.tables[0].markdown
+            markdown.contains("| Daily One<br>Morning Post<br>Evening Star |"),
+            "{markdown}"
         );
     }
 }

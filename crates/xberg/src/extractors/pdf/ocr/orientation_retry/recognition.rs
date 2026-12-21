@@ -14,6 +14,8 @@ pub(super) const MIN_UNIT_LETTERS: usize = 2;
 const MAX_EXTRA_RATIO: usize = 4;
 const MAX_CERTIFICATE_WORDS: usize = 1024;
 const MAX_CERTIFICATE_TEXT_BYTES: usize = 512 * 1024;
+/// A prose read is text only when its median word box is at least this fraction of the page's longer side.
+const PROSE_BOX_DIVISOR: u32 = 300;
 
 pub(super) fn eligible(config: &OcrConfig) -> bool {
     config.enabled
@@ -81,8 +83,17 @@ pub(super) fn primary_supported(result: &ExtractedDocument) -> bool {
 
 /// A primary read with nothing a replacement text-only read could drop.
 pub(super) fn plain_primary(result: &ExtractedDocument) -> bool {
+    result.tables.is_empty() && plain_primary_but_for_tables(result, false)
+}
+
+/// A primary that is plain except that it may hold tables: the garbage a page turned 180 degrees
+/// formed. Only a page the recognition read proves is turned upside down may replace it. ~keep
+pub(super) fn tabled_primary(result: &ExtractedDocument) -> bool {
+    plain_primary_but_for_tables(result, true)
+}
+
+fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool) -> bool {
     !result.content.trim().is_empty()
-        && result.tables.is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
         && result.djot_content.is_none()
@@ -94,13 +105,16 @@ pub(super) fn plain_primary(result: &ExtractedDocument) -> bool {
         && result
             .ocr_internal_document
             .as_ref()
-            .is_none_or(plain_internal_document)
-        && result.internal_document.as_ref().is_none_or(plain_internal_document)
+            .is_none_or(|document| plain_internal_document(document, tables_allowed))
+        && result
+            .internal_document
+            .as_ref()
+            .is_none_or(|document| plain_internal_document(document, tables_allowed))
 }
 
-fn plain_internal_document(document: &InternalDocument) -> bool {
+fn plain_internal_document(document: &InternalDocument, tables_allowed: bool) -> bool {
     document.images.is_empty()
-        && document.tables.is_empty()
+        && (tables_allowed || document.tables.is_empty())
         && document.diagrams.is_empty()
         && document.relationships.is_empty()
         && document.uris.is_empty()
@@ -227,18 +241,6 @@ fn words_to_keep(original: &ExtractedDocument) -> Option<Vec<&str>> {
     merged_words(original, &words)
 }
 
-/// Whether `text` holds every word the merged second read added to the primary.
-pub(super) fn keeps_merged_words(original: &ExtractedDocument, text: &str) -> bool {
-    let Some(merged) = words_to_keep(original) else {
-        return false;
-    };
-    let mut inventory = HashMap::new();
-    for token in text.split_whitespace() {
-        *inventory.entry(token).or_insert(0usize) += 1;
-    }
-    merged.into_iter().all(|token| take_occurrence(&mut inventory, token))
-}
-
 fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<&OcrElement>> {
     if result.content.len() > MAX_CERTIFICATE_TEXT_BYTES {
         return None;
@@ -351,11 +353,13 @@ pub(super) fn within_certificate_limits(result: &ExtractedDocument) -> bool {
 }
 
 /// Accepts a read of the half-turned raster once Tesseract's own layout analysis reported every text
-/// block rotated 180 degrees. On an inverted page the primary's confident words are upside-down
-/// readings, so they cannot be required in the replacement. Instead the replacement must be a
-/// complete table whose every iterator word sits in exactly one cell, and the recognition-orientation
-/// read of the unrotated pixels (same engine, same pixels) must agree with most of its tokens. Geometry is
-/// mirrored back into the caller's frame. ~keep
+/// block rotated 180 degrees. The words a merged second read added are garble from the misoriented
+/// raster and are never required in the replacement. A prose replacement, or any replacement for a
+/// primary that already holds tables, must still hold every token of the primary's confident words
+/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement must be a complete table whose
+/// every iterator word sits in exactly one cell, or prose text that holds no table (`upright_prose_text`),
+/// and the recognition-orientation read of the unrotated pixels (same engine, same pixels) must agree with
+/// most of its tokens. Geometry is mirrored back into the caller's frame. ~keep
 pub(super) fn select_half_turned(
     original: ExtractedDocument,
     mut candidate: ExtractedDocument,
@@ -426,7 +430,10 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
         element.geometry = geometry(&element.geometry)?;
     }
     for table in &mut candidate.tables {
-        table.bounding_box.iter_mut().for_each(mirror_box);
+        std::sync::Arc::make_mut(table)
+            .bounding_box
+            .iter_mut()
+            .for_each(mirror_box);
     }
     for document in [
         candidate.ocr_internal_document.as_mut(),
@@ -451,6 +458,28 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
     Some(())
 }
 
+/// The text of an upright read that holds no table: its content is its evidence words in order, at least
+/// half of those words carry a letter, and the median word box is at least a three-hundredth of the page.
+/// The first read's words are not compared here; the caller checks the confident ones with
+/// `keeps_confident_first_read`, and the witness read and its confidence decision guard against noise. ~keep
+fn upright_prose_text(candidate: &ExtractedDocument) -> Option<String> {
+    let words = checked_words(candidate)?;
+    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
+    let in_order = words
+        .iter()
+        .flat_map(|word| word.text.split_whitespace())
+        .eq(candidate.content.split_whitespace());
+    let lettered = words
+        .iter()
+        .filter(|word| word.text.chars().any(char::is_alphabetic))
+        .count();
+    let mut heights: Vec<u32> = words.iter().map(|word| word.geometry.to_aabb().3).collect();
+    heights.sort_unstable();
+    let median = heights.get(heights.len() / 2).copied().unwrap_or(0);
+    let text_sized = median >= width.max(height) / PROSE_BOX_DIVISOR;
+    (in_order && lettered * 2 >= words.len() && text_sized).then(|| candidate.content.clone())
+}
+
 fn half_turned_text(
     original: &ExtractedDocument,
     candidate: &ExtractedDocument,
@@ -458,7 +487,7 @@ fn half_turned_text(
     confidence: ConfidenceSemantics,
     row_threshold: f64,
 ) -> Option<String> {
-    if !plain_primary(original)
+    if !tabled_primary(original)
         || !candidate.formulas.is_empty()
         || candidate.document.is_some()
         || candidate.elements.as_ref().is_some_and(|elements| !elements.is_empty())
@@ -467,13 +496,40 @@ fn half_turned_text(
     {
         return None;
     }
-    let text = complete_table_text(candidate, row_threshold, table_matches_iterator_rows)?;
-    if !keeps_merged_words(original, &text) {
+    let text = match complete_table_text(candidate, row_threshold, table_matches_iterator_rows) {
+        Some(text) => text,
+        None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
+        None => return None,
+    };
+    // A table replacing a plain primary keeps the earlier rule that it owes nothing to the first read, so
+    // a caption outside the table may go. Prose, and any replacement of a primary that holds tables, still
+    // owe the confident words. ~keep
+    if (candidate.tables.is_empty() || !original.tables.is_empty())
+        && !keeps_confident_first_read(original, &text, thresholds)
+    {
         return None;
     }
     let mean = mean_text_conf_of(&candidate.metadata.additional);
     let noise = ocr_recognition_noise_decision(&text, thresholds, confidence, mean);
     (!noise.low_confidence && !noise.fragmented_noise && mean.is_some()).then_some(text)
+}
+
+/// Every token of each confident first-read word occurs in `text`, each occurrence used once. Words found
+/// only in the merged second read are not required.
+fn keeps_confident_first_read(original: &ExtractedDocument, text: &str, thresholds: &OcrQualityThresholds) -> bool {
+    let Some(words) = checked_words(original) else {
+        return false;
+    };
+    let minimum_length = thresholds.min_meaningful_word_len.min(MIN_UNIT_LETTERS);
+    let mut inventory = HashMap::new();
+    for token in text.split_whitespace() {
+        *inventory.entry(token).or_insert(0usize) += 1;
+    }
+    words
+        .into_iter()
+        .filter(|word| protected(word, thresholds, minimum_length))
+        .flat_map(|word| word.text.split_whitespace())
+        .all(|token| take_occurrence(&mut inventory, token))
 }
 
 fn accepts(
@@ -823,13 +879,21 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_read_keeps_the_words_a_merged_second_read_added() {
+    fn the_words_a_merged_second_read_added_are_the_words_a_replacement_read_keeps() {
         let merged = merged_primary("alpha bravo charlie", "alpha bravo charlie");
-        assert!(keeps_merged_words(&merged, "alpha bravo charlie"));
-        assert!(!keeps_merged_words(&merged, "alpha bravo"), "charlie is lost");
-        assert!(
-            keeps_merged_words(&primary(&["alpha", "bravo"]), "other"),
+        assert_eq!(words_to_keep(&merged), Some(vec!["charlie"]));
+        assert_eq!(
+            words_to_keep(&primary(&["alpha", "bravo"])),
+            Some(Vec::new()),
             "an unmerged primary adds no words to keep"
+        );
+        assert_eq!(
+            words_to_keep(&merged_primary(
+                "alpha bravo charlie unexplained",
+                "alpha bravo charlie"
+            )),
+            None,
+            "a content word that no evidence explains leaves nothing to keep"
         );
     }
 
@@ -852,7 +916,7 @@ mod tests {
                 height: width,
             };
         }
-        candidate.tables[0].bounding_box = Some(BoundingBox {
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).bounding_box = Some(BoundingBox {
             x0: 40.0,
             y0: 20.0,
             x1: 160.0,
@@ -941,6 +1005,37 @@ mod tests {
         assert!(!accepted_with(&original, &sideways_candidate(), true));
     }
 
+    #[test]
+    fn a_replacement_read_judged_fragmented_noise_alone_is_refused() {
+        // The same read and the same mean confidence: only the fragmented-word limit differs.
+        let original = primary_with_second_read_word("UOISJOAUOD");
+        let candidate = sideways_candidate();
+        let accepts_with = |thresholds: &OcrQualityThresholds| {
+            accepts(
+                &original,
+                &candidate,
+                thresholds,
+                ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                0.5,
+                false,
+                true,
+            )
+        };
+        assert!(
+            accepts_with(&OcrQualityThresholds::default()),
+            "the read passes every other check"
+        );
+        let strict = OcrQualityThresholds {
+            min_words_for_ocr_output_check: 0,
+            max_ocr_output_fragmented_word_ratio: 0.0,
+            ..OcrQualityThresholds::default()
+        };
+        assert!(
+            !accepts_with(&strict),
+            "a fragmented read is refused though its confidence passes"
+        );
+    }
+
     fn half_turned(original: ExtractedDocument, candidate: ExtractedDocument) -> ExtractedDocument {
         let witness = witness_tokens(&candidate);
         half_turned_with(original, candidate, &witness)
@@ -971,9 +1066,9 @@ mod tests {
             x1: 190.0,
             y1: 160.0,
         };
-        candidate.tables[0].bounding_box = Some(table_box);
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).bounding_box = Some(table_box);
         let mut internal = InternalDocument::new("ocr");
-        internal.tables.push(candidate.tables[0].clone());
+        internal.tables.push(candidate.tables[0].as_ref().clone());
         let mut element = InternalElement::text(ElementKind::Paragraph, "Cash", 0);
         element.bbox = Some(table_box);
         element.ocr_geometry = Some(crate::types::OcrBoundingGeometry::Rectangle {
@@ -1057,7 +1152,7 @@ mod tests {
         let candidate = super::super::tests::table_candidate();
         let mut cases = Vec::new();
         let mut changed = candidate.clone();
-        changed.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut changed.tables[0]).cells[0][1] = "31,299".into();
         changed.content = changed.content.replace("31,290", "31,299");
         cases.push(changed);
         let mut changed = candidate.clone();
@@ -1077,7 +1172,15 @@ mod tests {
         }
         let mut rich = original.clone();
         rich.tables = candidate.tables.clone();
-        assert_eq!(half_turned(rich.clone(), candidate).content, rich.content);
+        assert_eq!(
+            half_turned(rich.clone(), candidate.clone()).content,
+            rich.content,
+            "a table-bearing first read keeps its confident `Caption`, which the upright table omits"
+        );
+        let mut without_caption = primary(&["Cash"]);
+        without_caption.tables = candidate.tables.clone();
+        let replaced = half_turned(without_caption, candidate.clone());
+        assert_eq!(replaced.content, candidate.content);
     }
 
     #[test]
@@ -1087,7 +1190,7 @@ mod tests {
         assert!(accepted(&original, &candidate));
         assert!(!accepted(&original, &super::super::tests::table_candidate()));
         let mut changed = candidate.clone();
-        changed.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut changed.tables[0]).cells[0][1] = "31,299".into();
         changed.content = changed.content.replace("31,290", "31,299");
         assert!(!accepted(&original, &changed));
         let mut changed = candidate.clone();
@@ -1189,7 +1292,9 @@ mod tests {
         original.metadata.additional.insert("word_count".into(), 2.into());
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
-        original.tables.push(crate::types::Table::default());
+        original
+            .tables
+            .push(std::sync::Arc::new(crate::types::Table::default()));
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
         original.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {

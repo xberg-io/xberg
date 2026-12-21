@@ -36,7 +36,7 @@ pub(crate) type PdfExtractionPhaseResult = (
     Vec<crate::types::PdfFormField>,
     Vec<crate::types::ProcessingWarning>,
     Option<Vec<String>>,
-    Vec<crate::types::internal::PdfPageCoordinateFrame>,
+    Vec<crate::types::PdfPageCoordinateFrame>,
     OutlinedPages,
 );
 
@@ -51,6 +51,19 @@ pub(crate) struct OutlinedPages {
     pub(crate) margin_only: Vec<u32>,
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     pub(crate) band_kept: Vec<u32>,
+    /// The margin-only pages whose whole text layer paints nothing over a picture of prose: the hidden-layer
+    /// probe judges each of them before the band rule.
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) hidden_layer: Vec<u32>,
+}
+
+#[cfg(feature = "pdf")]
+impl OutlinedPages {
+    /// Whether the detector flagged any page.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) fn has_pages(&self) -> bool {
+        !(self.sparse_body.is_empty() && self.margin_only.is_empty())
+    }
 }
 
 #[cfg(feature = "pdf")]
@@ -172,7 +185,6 @@ fn retain_headerless_financial_tables(
     financial_rows: &crate::pdf::native::text::NativeFinancialRows,
     document: Option<&mut crate::types::internal::InternalDocument>,
 ) {
-    use crate::rendering::common::render_headerless_table_markdown;
     use crate::types::internal::ElementKind;
 
     if financial_rows.is_empty() {
@@ -196,7 +208,6 @@ fn retain_headerless_financial_tables(
                 .as_ref()
                 .is_none_or(|grid| grid.cells.iter().all(|cell| !cell.is_header))
         {
-            table.markdown = render_headerless_table_markdown(&table.cells);
             table.has_header = false;
             proven.insert(table.page_number, table);
         }
@@ -216,7 +227,6 @@ fn retain_headerless_financial_tables(
             && table.bounding_box == source.bounding_box
             && table.columns.is_none()
         {
-            table.markdown.clone_from(&source.markdown);
             table.has_header = false;
         }
     }
@@ -679,7 +689,13 @@ pub(crate) fn extract_all_from_native_document(
         .pdf_options
         .as_ref()
         .is_some_and(|options| options.extract_annotations);
-    let force_annotation_page_tracking = annotation_fallback_requested && config.pages.is_none();
+    // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let outline_search_requested = super::outline_ocr::requested(config);
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    let outline_search_requested = false;
+    let force_boundary_page_tracking =
+        (annotation_fallback_requested || outline_search_requested) && config.pages.is_none();
     let hierarchy_enabled = config
         .pdf_options
         .as_ref()
@@ -712,8 +728,7 @@ pub(crate) fn extract_all_from_native_document(
     let force_geometry_page_tracking =
         geometry_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
     let mut tracked_config;
-    let text_config = if force_annotation_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking
-    {
+    let text_config = if force_boundary_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking {
         tracked_config = config.clone();
         let mut page_config = tracked_config.pages.take().unwrap_or_default();
         if force_hierarchy_page_tracking || force_geometry_page_tracking {
@@ -725,7 +740,7 @@ pub(crate) fn extract_all_from_native_document(
         config
     };
     let page_structure_was_implicitly_tracked =
-        force_annotation_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
+        force_boundary_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
 
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(
@@ -858,6 +873,8 @@ pub(crate) fn extract_all_from_native_document(
                         extraction.grids.retain(|_| *mask.next().unwrap_or(&true));
                         let mut mask = keep.iter();
                         extraction.completed.retain(|_| *mask.next().unwrap_or(&true));
+                        let mut mask = keep.iter();
+                        extraction.scripts.retain(|_| *mask.next().unwrap_or(&true));
                     }
                     extraction
                 });
@@ -907,6 +924,9 @@ pub(crate) fn extract_all_from_native_document(
                             .collect();
                         for (metadata, grid) in heuristic_metadata.iter_mut().zip(extraction.grids) {
                             metadata.grid = grid;
+                        }
+                        for (metadata, scripts) in heuristic_metadata.iter_mut().zip(extraction.scripts) {
+                            metadata.scripts = scripts;
                         }
                         combined.extend(extraction.tables);
                         native_grids.extend(heuristic_metadata);
@@ -1087,12 +1107,24 @@ pub(crate) fn extract_all_from_native_document(
         return Err(crate::error::XbergError::Cancelled);
     }
 
-    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page, computed alongside the
-    // margin-filtering media-box read below while the native document is still in scope. Not
-    // yet filtered to pages that actually end up with hierarchy blocks -- `mod.rs` does that
-    // once `assign_hierarchy_to_pages` has run, since that happens after this function
-    // returns and the `NativeDocument` this loop reads from is dropped. ~keep
-    let mut pdf_page_coordinate_frames: Vec<crate::types::internal::PdfPageCoordinateFrame> = Vec::new();
+    // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page with a usable MediaBox
+    // and a `/Rotate` that is absent or well-formed. Computed here while the native document is
+    // still in scope; page geometry (including tables and hierarchy boxes) uses this frame.
+    let pdf_page_coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame> = (0..doc.doc.page_count().unwrap_or(0))
+        .filter_map(|page_index| {
+            let (llx, lly, urx, ury) = doc.doc.get_page_media_box(page_index).ok()?;
+            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
+            // malformed gets no record at all rather than a silently-degraded
+            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
+            // absent `/Rotate`. ~keep
+            let rotation = match doc.doc.get_page_rotation_status(page_index) {
+                Ok(xberg_native_pdf::PageRotation::Absent) => 0,
+                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => rotation,
+                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => return None,
+            };
+            crate::types::PdfPageCoordinateFrame::from_media_box((page_index + 1) as u32, llx, lly, urx, ury, rotation)
+        })
+        .collect();
     use crate::pdf::native::table::repeated_schema_header;
     let ruled_count = native_table_grids.iter().take_while(|metadata| metadata.ruled).count();
     let complete_table_mask: Vec<bool> = native_table_grids
@@ -1145,7 +1177,7 @@ pub(crate) fn extract_all_from_native_document(
         }
 
         for (page_index, page) in native_pages.iter_mut().enumerate() {
-            let (llx, lower_y, urx, upper_y) =
+            let (_, lower_y, _, upper_y) =
                 doc.doc
                     .get_page_media_box(page_index)
                     .map_err(|error| crate::error::XbergError::Parsing {
@@ -1163,34 +1195,6 @@ pub(crate) fn extract_all_from_native_document(
                     margins,
                 )
             });
-
-            // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
-            // malformed gets no record at all rather than a silently-degraded
-            // `clockwise_rotation: 0`, which would be indistinguishable from an honestly
-            // absent `/Rotate`. ~keep
-            match doc.doc.get_page_rotation_status(page_index) {
-                Ok(xberg_native_pdf::PageRotation::Absent) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        0,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Valid(rotation)) => {
-                    pdf_page_coordinate_frames.extend(crate::types::internal::PdfPageCoordinateFrame::new(
-                        (page_index + 1) as u32,
-                        llx,
-                        lower_y,
-                        urx,
-                        upper_y,
-                        rotation,
-                    ));
-                }
-                Ok(xberg_native_pdf::PageRotation::Malformed) | Err(_) => {}
-            }
         }
 
         let total_segs: usize = native_pages.iter().map(|page| page.segments.len()).sum();
@@ -1319,7 +1323,7 @@ pub(crate) fn extract_all_from_native_document(
 
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let outlined_ocr_pages = if cut_short {
-        if super::outline_ocr::requested(config, &native_text) {
+        if super::outline_ocr::requested(config) {
             skipped_stages.push("outline OCR candidates");
         }
         OutlinedPages::default()
@@ -1593,7 +1597,6 @@ mod tests {
 
         for table in [&tables[0], &document.tables[0]] {
             assert!(!table.has_header, "{table:?}");
-            assert_eq!(crate::table_to_markdown(table), table.markdown);
         }
         let markdown = crate::rendering::render_markdown(&document);
         assert!(markdown.starts_with("|  |  |\n"), "{markdown}");
@@ -1832,6 +1835,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         };
         let mut segments = vec![
             segment("header", 1000.01),

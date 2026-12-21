@@ -18,7 +18,7 @@ Command-line interface for the Xberg document intelligence library.
 
 This crate provides a production-ready CLI tool for document extraction, MIME type detection, batch processing, embeddings, chunking, and cache management. It exposes the core extraction capabilities of the Xberg Rust library through an easy-to-use command-line interface.
 
-The CLI supports 115 file formats across 150 file extensions including PDF, DOCX, PPTX, XLSX, images, HTML, and more, with optional OCR support for scanned documents.
+The CLI supports 116 file formats across 152 file extensions including PDF, DOCX, PPTX, XLSX, images, HTML, and more, with optional OCR support for scanned documents.
 
 ## Architecture
 
@@ -311,8 +311,8 @@ min_confidence = 50.0
 
 # Text chunking (useful for LLM processing)
 [chunking]
-max_chars = 1000
-max_overlap = 200
+max_size = 1000
+overlap = 200
 
 # PDF-specific options
 [pdf_options]
@@ -859,7 +859,7 @@ xberg extract document.pdf --format json
 #   "content": "Document content...",
 #   "mime_type": "application/pdf",
 #   "metadata": { "title": "...", "author": "..." },
-#   "tables": [{ "markdown": "...", "cells": [...], "page_number": 0 }]
+#   "tables": [{ "cells": [...], "page_number": 0 }]
 # }
 ```
 

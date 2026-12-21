@@ -46,7 +46,7 @@ Item 3
 
 fn markdown_chunk_config() -> ChunkingConfig {
     ChunkingConfig {
-        max_characters: 200,
+        max_size: 200,
         overlap: 0,
         chunker_type: ChunkerType::Markdown,
         ..Default::default()
@@ -108,7 +108,7 @@ mod html_extraction {
         ExtractionConfig {
             output_format: OutputFormat::Markdown,
             chunking: Some(ChunkingConfig {
-                max_characters: 300,
+                max_size: 300,
                 chunker_type: ChunkerType::Markdown,
                 ..Default::default()
             }),

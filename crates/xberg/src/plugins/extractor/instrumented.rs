@@ -86,6 +86,31 @@ impl InternalDocumentExtractor for InstrumentedExtractor {
         result
     }
 
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let extractor_name = self.inner.name().to_owned();
+        let size_bytes = content.len();
+
+        let span = crate::telemetry::spans::extractor_span(&extractor_name, mime_type, size_bytes);
+        let start = Instant::now();
+
+        let result = self
+            .inner
+            .extract_shared(content, mime_type, config)
+            .instrument(span.clone())
+            .await;
+
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        record_metrics(&extractor_name, mime_type, size_bytes, elapsed_ms, &result);
+        record_span_status(&span, &result);
+
+        result
+    }
+
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let extractor_name = self.inner.name().to_owned();
         let size_bytes = path.metadata().map(|m| m.len() as usize).unwrap_or(0);

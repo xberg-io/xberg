@@ -205,6 +205,7 @@ pub(super) fn corridor_span(text: &str, x: f32, y: f32, w: f32) -> crate::layout
         mirrored: false,
         page_rotation_applied: 0,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 

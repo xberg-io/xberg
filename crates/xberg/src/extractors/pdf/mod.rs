@@ -228,7 +228,7 @@ fn accepted_mixed_ocr_tables(structured_pages: &ahash::AHashMap<u32, InternalDoc
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn accepted_mixed_ocr_coordinate_frames(
     structured_pages: &ahash::AHashMap<u32, InternalDocument>,
-) -> Vec<crate::types::internal::OcrPageCoordinateFrame> {
+) -> Vec<crate::types::OcrPageCoordinateFrame> {
     let mut page_numbers = structured_pages.keys().copied().collect::<Vec<_>>();
     page_numbers.sort_unstable();
     page_numbers
@@ -335,14 +335,16 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
-    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
-    authenticate_for_count(&document, configured_passwords(config));
-    document.page_count().ok()
+    crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
+        content.to_shared(),
+        configured_passwords(config),
+    )
+    .0
 }
 
 /// The passwords `pdf_options.passwords` configures, in order.
 #[cfg(feature = "pdf")]
-fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
     config
         .pdf_options
         .as_ref()
@@ -350,19 +352,27 @@ fn configured_passwords(config: &ExtractionConfig) -> &[String] {
         .unwrap_or_default()
 }
 
-/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
-/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
-/// the document as it was: the count then fails and the caller decides what that means.
+/// A native document opened once for a `max_pages` extraction so the page-limit gate and the
+/// main native extraction share one parse instead of parsing the same bytes twice.
 #[cfg(feature = "pdf")]
-fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
-    if document.authenticate(b"").unwrap_or(false) {
-        return;
-    }
-    for password in passwords {
-        if document.authenticate(password.as_bytes()).unwrap_or(false) {
-            return;
-        }
-    }
+struct PreopenedNativeDocument {
+    result: Result<crate::pdf::native::NativeDocument>,
+}
+
+/// Open the document for a `max_pages` extraction, count it with the configured passwords and
+/// enforce the page limit, returning the opened document for the main extraction to consume.
+#[cfg(feature = "pdf")]
+fn open_native_document_with_page_limit(
+    content: bytes::Bytes,
+    config: &ExtractionConfig,
+) -> Result<PreopenedNativeDocument> {
+    let source = PdfSource::Shared(content.clone());
+    let (native_count, result) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
+        content,
+        configured_passwords(config),
+    );
+    enforce_page_limit_with(&source, config, || native_count)?;
+    Ok(PreopenedNativeDocument { result })
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
@@ -513,6 +523,8 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
+    #[cfg(all(test, feature = "ocr-pipeline"))]
+    let work = crate::plugins::registry::carry_test_ocr_backend(work);
     tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
@@ -531,7 +543,6 @@ where
 enum PdfSource<'a> {
     Borrowed(&'a [u8]),
     /// A heap buffer, or a file mapping from [`crate::core::io::open_file_bytes`].
-    #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
     Shared(bytes::Bytes),
     /// A borrowed caller buffer together with the one shared copy every reader of it takes,
     /// so the page count, the layout pass and the native engine do not each copy the slice.
@@ -556,7 +567,7 @@ impl<'a> PdfSource<'a> {
     /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
     fn to_shared(&self) -> bytes::Bytes {
         match self {
-            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Borrowed(bytes) => crate::core::io::owned_or_copy(None, bytes),
             Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
         }
     }
@@ -564,7 +575,7 @@ impl<'a> PdfSource<'a> {
     /// Take the shared copy of a borrowed source now, so every later reader shares it.
     fn into_copied(self) -> Self {
         match self {
-            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            Self::Borrowed(bytes) => Self::Copied(bytes, crate::core::io::owned_or_copy(None, bytes)),
             source => source,
         }
     }
@@ -658,26 +669,49 @@ fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
 }
 
 #[cfg(feature = "pdf")]
-fn extract_native_blocking(
+struct NativeBlockingInput {
     content: bytes::Bytes,
     config: ExtractionConfig,
-    #[cfg(feature = "layout-detection")] layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
-    #[cfg(feature = "layout-detection")] layout_results: Option<Vec<crate::pdf::structure::types::PageLayoutResult>>,
-    #[cfg(feature = "layout-detection")] layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
-    #[cfg(feature = "layout-detection")] layout_acceleration_override: Option<
-        crate::core::config::acceleration::AccelerationConfig,
-    >,
-    #[cfg(feature = "layout-detection")] region_text_layout: Option<
-        crate::engine::layout_region_text::RegionTextLayout,
-    >,
-) -> Result<NativeBlockingOutput> {
+    #[cfg(feature = "layout-detection")]
+    layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
+    #[cfg(feature = "layout-detection")]
+    layout_results: Option<Vec<crate::pdf::structure::types::PageLayoutResult>>,
+    #[cfg(feature = "layout-detection")]
+    layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
+    #[cfg(feature = "layout-detection")]
+    layout_acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
+    #[cfg(feature = "layout-detection")]
+    region_text_layout: Option<crate::engine::layout_region_text::RegionTextLayout>,
+    preopened_native: Option<PreopenedNativeDocument>,
+}
+
+#[cfg(feature = "pdf")]
+fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingOutput> {
+    let NativeBlockingInput {
+        content,
+        config,
+        #[cfg(feature = "layout-detection")]
+        layout_images,
+        #[cfg(feature = "layout-detection")]
+        layout_results,
+        #[cfg(feature = "layout-detection")]
+        layout_hints,
+        #[cfg(feature = "layout-detection")]
+        layout_acceleration_override,
+        #[cfg(feature = "layout-detection")]
+        region_text_layout,
+        preopened_native,
+    } = input;
     ensure_pdf_not_cancelled(&config)?;
     let passwords = config
         .pdf_options
         .as_ref()
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or(&[]);
-    let mut native_document = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?;
+    let mut native_document = match preopened_native {
+        Some(preopened) => preopened.result?,
+        None => crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?,
+    };
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
@@ -1487,6 +1521,7 @@ fn prepare_ocr_layout_inputs(
                 page_width: image.width(),
                 page_height: image.height(),
                 detections: Vec::new(),
+                deformation: None,
             })
             .collect();
     } else {
@@ -1504,6 +1539,7 @@ fn prepare_ocr_layout_inputs(
                     page_width: image.width(),
                     page_height: image.height(),
                     detections: Vec::new(),
+                    deformation: None,
                 };
             }
         }
@@ -1733,6 +1769,7 @@ async fn run_ocr_with_layout_pages(
                                 gate_decisions,
                                 raster_dpis,
                                 rendered_pages,
+                                ..
                             },
                         acceleration_override,
                         warning,
@@ -3364,7 +3401,9 @@ pub(crate) async fn recognize_formula_regions_for_test(
 /// the leveled frame, so a PDF extraction refuses it.
 fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
     #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
-    if let Some(ocr) = config.ocr.as_ref() {
+    if !config.effective_disable_ocr()
+        && let Some(ocr) = config.ocr.as_ref()
+    {
         crate::image::deskew::reject_for_pdf(ocr)?;
     }
     #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
@@ -3862,6 +3901,35 @@ impl InternalDocumentExtractor for PdfExtractor {
         crate::pdf::render::with_task_render_warnings(self.extract_core(content.into(), mime_type, config, None)).await
     }
 
+    /// Takes the caller's shared buffer as the native document's source, so the upload is
+    /// never copied; the borrowed [`extract_content`](Self::extract_content) path copies once.
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        #[cfg(feature = "tokio-runtime")]
+        let source = content.as_ptr() as usize..content.as_ptr() as usize + content.len();
+        let result = crate::pdf::render::with_task_render_warnings(self.extract_core(
+            PdfSource::Shared(content),
+            mime_type,
+            config,
+            None,
+        ))
+        .await;
+        #[cfg(feature = "tokio-runtime")]
+        {
+            // A cached result must not pin the caller's whole buffer through an image slice.
+            return result.map(|mut document| {
+                detach_from_source(&mut document, &source);
+                document
+            });
+        }
+        #[cfg(not(feature = "tokio-runtime"))]
+        result
+    }
+
     #[cfg(feature = "tokio-runtime")]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let bytes = load_pdf_source(path).await?;
@@ -4064,7 +4132,22 @@ impl PdfExtractor {
         let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
-        enforce_page_limit(&content, config)?;
+        let preopened_native = if config
+            .security_limits
+            .as_ref()
+            .and_then(|limits| limits.max_pages)
+            .is_some()
+        {
+            let blocking_content = content.to_shared();
+            let blocking_config = config.clone();
+            Some(
+                spawn_pdf_blocking(move || open_native_document_with_page_limit(blocking_content, &blocking_config))
+                    .await?,
+            )
+        } else {
+            enforce_page_limit(&content, config)?;
+            None
+        };
 
         #[cfg(all(feature = "pdf", feature = "layout-detection"))]
         #[allow(unused_mut, unused_variables)]
@@ -4078,6 +4161,7 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
+            markdown_degraded_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
         let blocking_content = content.to_shared();
@@ -4097,20 +4181,21 @@ impl PdfExtractor {
                 },
             );
         let native_output = spawn_pdf_blocking(move || {
-            extract_native_blocking(
-                blocking_content,
-                *blocking_config,
+            extract_native_blocking(NativeBlockingInput {
+                content: blocking_content,
+                config: *blocking_config,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_images,
+                layout_images: markdown_layout_images,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_results,
+                layout_results: markdown_layout_results,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_hints,
+                layout_hints: markdown_layout_hints,
                 #[cfg(feature = "layout-detection")]
-                markdown_layout_acceleration_override,
+                layout_acceleration_override: markdown_layout_acceleration_override,
                 #[cfg(feature = "layout-detection")]
                 region_text_layout,
-            )
+                preopened_native,
+            })
         })
         .await?;
         #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
@@ -4195,6 +4280,7 @@ impl PdfExtractor {
                 detections: &mut markdown_layout_detections,
                 acceleration_override: &mut markdown_layout_acceleration_override,
                 rendered_pages: &mut markdown_rendered_pages,
+                degraded_pages: &markdown_degraded_pages,
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only_layout_inputs,
             },
@@ -4218,6 +4304,7 @@ impl PdfExtractor {
                     detections: &mut markdown_layout_detections,
                     acceleration_override: &mut markdown_layout_acceleration_override,
                     rendered_pages: &mut markdown_rendered_pages,
+                    degraded_pages: &markdown_degraded_pages,
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },
@@ -4663,6 +4750,8 @@ impl PdfExtractor {
 mod source_mapping_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod thin_layer_scan_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 #[test]

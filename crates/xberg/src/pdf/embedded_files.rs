@@ -398,6 +398,23 @@ fn embedded_file_skip_warning(
     None
 }
 
+/// Load a PDF with lopdf: the empty password first, then the configured passwords in order,
+/// mirroring the native reopens. Without a password an encrypted document's attachment streams
+/// stay ciphertext and read as empty.
+#[cfg(feature = "tokio-runtime")]
+fn load_document_with_passwords(pdf_bytes: &[u8], passwords: &[String]) -> Option<Document> {
+    if let Ok(document) = Document::load_mem(pdf_bytes)
+        && !document.is_encrypted()
+    {
+        return Some(document);
+    }
+    passwords.iter().find_map(|password| {
+        Document::load_mem_with_options(pdf_bytes, lopdf::LoadOptions::with_password(password))
+            .ok()
+            .filter(|document| !document.is_encrypted())
+    })
+}
+
 /// Extract embedded files from PDF bytes and recursively process them.
 ///
 /// Returns `(children, warnings)`. The children are `ArchiveEntry` values
@@ -417,9 +434,10 @@ pub(crate) async fn extract_and_process_embedded_files(
         return (children, warnings);
     }
 
+    let passwords = crate::extractors::pdf::configured_passwords(config).to_vec();
     let owned = pdf_bytes.to_vec();
     let sources = match run_blocking_work(move || {
-        Document::load_mem(&owned)
+        load_document_with_passwords(&owned, &passwords)
             .map(|document| collect_attachment_sources(&document))
             .unwrap_or_default()
     })

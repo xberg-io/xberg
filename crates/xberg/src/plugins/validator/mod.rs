@@ -334,7 +334,6 @@ mod tests {
 
         let table = Table {
             cells: vec![vec!["A".to_string(), "B".to_string()]],
-            markdown: "| A | B |".to_string(),
             page_number: 0,
             bounding_box: None,
             ..Default::default()
@@ -343,7 +342,7 @@ mod tests {
         let result = ExtractedDocument {
             content: "test".to_string(),
             mime_type: Cow::Borrowed("text/plain"),
-            tables: vec![table],
+            tables: vec![std::sync::Arc::new(table)],
             ..Default::default()
         };
 

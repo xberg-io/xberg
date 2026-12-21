@@ -2,8 +2,9 @@
 
 86. Often, cruise ships conduct all on-board transactions, with the exception of gambling, on a cashless basis. At the end of the cruise, guests pay one bill that covers all onboard transactions. Suppose that 60 single travelers and 70 couples were surveyed as to their on-board bills for a seven-day cruise from Los Angeles to the Mexican Riviera. Following is a summary of the bills for each group.
 
-| Amount($) | Frequency Rel. Frequency |
+|  |  |
 | --- | --- |
+| Amount($) | Frequency Rel. Frequency |
 | 51–100 | 5 |
 | 101–150 | 10 |
 | 151–200 | 15 |
@@ -12,8 +13,9 @@
 | 301–350 | 5 |
 | Table 2.67 Singles |  |
 
-| Amount($) | Frequency Rel. Frequency |
+|  |  |
 | --- | --- |
+| Amount($) | Frequency Rel. Frequency |
 | 100–150 | 5 |
 | 201–250 | 5 |
 | 251–300 | 5 |

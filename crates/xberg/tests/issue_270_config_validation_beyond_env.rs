@@ -62,14 +62,14 @@ fn should_reject_chunking_overlap_that_is_not_smaller_than_the_chunk_size() {
 
     let message = error.to_string();
     assert!(
-        message.contains("max_overlap") && message.contains("max_chars"),
+        message.contains("overlap") && message.contains("max_size"),
         "the error must name both offending fields; got: {message}"
     );
 
     let _ = std::fs::remove_dir_all(path.parent().expect("temp file must have a parent"));
 }
 
-/// A `preset` replaces `max_characters` and `overlap` before anything reads them,
+/// A `preset` replaces `max_size` and `overlap` before anything reads them,
 /// so the raw pair must not be validated alongside one — otherwise a perfectly
 /// usable preset-driven config is rejected on values that are never used.
 #[test]
@@ -95,7 +95,7 @@ fn should_still_accept_a_valid_config() {
 
     let config = ExtractionConfig::from_toml_file(&path).expect("a valid config must still load");
     let chunking = config.chunking.expect("the chunking section must survive loading");
-    assert_eq!(chunking.max_characters, 1000);
+    assert_eq!(chunking.max_size, 1000);
     assert_eq!(chunking.overlap, 100);
 
     let _ = std::fs::remove_dir_all(path.parent().expect("temp file must have a parent"));

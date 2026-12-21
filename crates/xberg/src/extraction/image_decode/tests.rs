@@ -766,6 +766,111 @@ fn flatten_alpha_ignores_a_faint_dark_shadow_around_light_ink() {
     assert_eq!(flattened.get_pixel(10, 10).0, [250, 250, 250], "the light ink is kept");
 }
 
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+fn flatten_alpha_for_ocr_png(image: &image::DynamicImage) -> bytes::Bytes {
+    let mut png = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        .expect("encode PNG");
+    bytes::Bytes::from(png)
+}
+
+/// Issue #4716: a transparent picture whose colour channels carry the content is handed to the
+/// OCR engine as stored, so flattening does not replace its pixels.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_keeps_a_picture_whose_colours_carry_content() {
+    let mut content = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+    content.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+    content.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+
+    assert_eq!(
+        out, data,
+        "a content-bearing transparent picture must be passed as stored"
+    );
+}
+
+/// A flat colour layer shaped only by its alpha still reaches OCR composited onto a background.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_flattens_a_flat_colour_layer_shaped_by_alpha() {
+    let shaped = image::GrayAlphaImage::from_fn(2, 1, |x, _| image::LumaA([0, if x == 0 { 255 } else { 0 }]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageLumaA8(shaped));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0]);
+    assert_eq!(flattened.get_pixel(1, 0).0, [255, 255, 255]);
+}
+
+/// A transparent pixel's colour is never painted, so it does not stop a flat layer from flattening.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_ignores_the_colour_of_transparent_pixels() {
+    let mut layer = image::RgbaImage::from_pixel(2, 1, image::Rgba([240, 240, 240, 255]));
+    layer.put_pixel(1, 0, image::Rgba([10, 20, 30, 0]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(layer));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [240, 240, 240]);
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [0, 0, 0],
+        "light ink is composited onto black"
+    );
+}
+
+/// A faint dark shadow around light ink is below the visibility bar, so OCR still flattens the
+/// glyph onto black as [`flatten_alpha`] does.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_ignores_a_faint_dark_shadow_around_light_ink() {
+    let mut glyph = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 0]));
+    for y in 4..28 {
+        for x in 4..28 {
+            glyph.put_pixel(x, y, image::Rgba([250, 250, 250, 255]));
+        }
+    }
+    for x in 0..32 {
+        glyph.put_pixel(x, 0, image::Rgba([0, 0, 0, 10]));
+        glyph.put_pixel(x, 31, image::Rgba([0, 0, 0, 10]));
+    }
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(glyph));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let decoded = image::load_from_memory(&out).expect("decode flattened PNG");
+    assert_eq!(
+        decoded.color(),
+        image::ColorType::Rgb8,
+        "a faint shadow must not stop the glyph from flattening"
+    );
+    let flattened = decoded.into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 5).0, [0, 0, 0], "the canvas is black");
+    assert_eq!(flattened.get_pixel(10, 10).0, [250, 250, 250], "the light ink is kept");
+}
+
 #[test]
 fn source_audit_skips_only_modules_that_exist_in_test_builds_alone() {
     let call = "fn read(bytes: &[u8]) { let _ = image::load_from_memory(bytes); }";

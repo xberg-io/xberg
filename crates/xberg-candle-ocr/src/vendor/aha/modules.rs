@@ -790,27 +790,43 @@ impl NaiveAttnGateUpDownMLPBlock {
     }
 }
 
+/// Whether CUDA K/V operands may skip the dense copy.
+///
+/// Reading Candle 0.11's `cuda_backend::gemm_config` says CUDA accepts exactly the layouts
+/// [`has_strided_matmul_layout`] describes: it passes cuBLAS a leading dimension of `head_dim`
+/// (no row padding) and one batch stride derived from `stride[1]`, and returns
+/// `MatMulNonContiguous` otherwise (an error, unlike Metal's silent misread). Nothing has run
+/// on a CUDA device yet, so this stays `false` until the `cuda_strided_kv_*` tests in this
+/// file's `tests::cuda` module (`ci-gpu.yaml`, job `candle-ops-gpu-tests`) pass on hardware.
+/// Flip it to `true` then, and delete the copy for good.
+const CUDA_STRIDED_KV_VERIFIED: bool = false;
+
+/// Whether `t`, a `(batch, heads, kv_len, head_dim)` tensor, has the layout a [`KvCache`] view
+/// has: dense rows of `head_dim` and evenly spaced heads, which a single-stride batched GEMM
+/// reads correctly (Candle's CPU `ab_skip`/`gemm` checks and Metal match). The `transpose(1, 2)` layout of the cache-free attention paths, and a
+/// head slice that leaves a gap between batches, do not.
+fn has_strided_matmul_layout(t: &Tensor) -> Result<bool> {
+    let (batch, heads, _, head_dim) = t.dims4().map_err(CandleOcrError::Candle)?;
+    let stride = t.stride();
+    let dense_rows = stride[3] == 1 && stride[2] == head_dim;
+    // The GPU matmuls read only the head stride for the whole batch.
+    let even_heads = batch == 1 || stride[0] == heads * stride[1];
+    Ok(dense_rows && even_heads)
+}
+
 /// Return `t`, a `(batch, heads, kv_len, head_dim)` K or V tensor, in a layout the
 /// device's matmul accepts, copying only when it has to.
 ///
-/// The CPU matmul takes any strides. The Metal one takes a [`KvCache`] view as it is
-/// (dense rows of `head_dim`, evenly spaced heads), but rejects the `transpose(1, 2)`
-/// layout of the cache-free attention paths. CUDA is unverified, so it always gets a
-/// dense tensor.
+/// CPU and Metal take a [`KvCache`] view as it is (see [`has_strided_matmul_layout`]); the CPU
+/// matmul errors on anything else and the Metal one misreads it, so the `transpose(1, 2)` layout
+/// of the cache-free attention paths is copied. CUDA is unverified (see
+/// [`CUDA_STRIDED_KV_VERIFIED`]), so it always gets a dense tensor.
 fn matmul_operand(t: &Tensor) -> Result<Tensor> {
     let device = t.device();
-    if device.is_cpu() {
+    let strided_ok = (device.is_cpu() || device.is_metal() || (device.is_cuda() && CUDA_STRIDED_KV_VERIFIED))
+        && has_strided_matmul_layout(t)?;
+    if strided_ok {
         return Ok(t.clone());
-    }
-    if device.is_metal() {
-        let (batch, heads, _, head_dim) = t.dims4().map_err(CandleOcrError::Candle)?;
-        let stride = t.stride();
-        let dense_rows = stride[3] == 1 && stride[2] == head_dim;
-        // Candle's Metal matmul reads only the head stride for the whole batch.
-        let even_heads = batch == 1 || stride[0] == heads * stride[1];
-        if dense_rows && even_heads {
-            return Ok(t.clone());
-        }
     }
     t.contiguous().map_err(CandleOcrError::Candle)
 }
@@ -1121,6 +1137,242 @@ mod tests {
         let kv = ramp(&[1, 2, 3, 8], 1.0);
         let mask = Tensor::zeros((2, 3), DType::F32, &Device::Cpu).unwrap();
         assert!(eager_attention_forward(&q, &kv, &kv, Some(2), Some(&mask), 1.0).is_err());
+    }
+
+    /// Strided K/V matmul vs the dense path, written for any device so the CPU test here and the
+    /// CUDA tests in `cuda` run the same checks.
+    mod strided_kv {
+        use super::*;
+
+        /// `(batch, kv heads, query groups, query length, cached positions, head dim)`
+        pub type Shape = (usize, usize, usize, usize, usize, usize);
+
+        // Single query rows and single cached positions take the `gemv` paths, the rest `gemm`.
+        pub const SHAPES: [Shape; 6] = [
+            (1, 2, 1, 1, 1, 64),
+            (1, 2, 1, 1, 7, 64),
+            (1, 2, 8, 1, 300, 64),
+            (2, 4, 1, 1, 33, 32),
+            (2, 2, 3, 5, 40, 64),
+            (1, 1, 1, 70, 520, 128),
+        ];
+
+        pub fn on_device(shape: &[usize], seed: f32, dtype: DType, device: &Device) -> Tensor {
+            ramp(shape, seed).to_dtype(dtype).unwrap().to_device(device).unwrap()
+        }
+
+        /// `softmax(q k^T) v` with K and V handed to the matmuls exactly as given, never copied.
+        pub fn attend_raw(
+            q: &Tensor,
+            k: &Tensor,
+            v: &Tensor,
+            n_rep: usize,
+        ) -> std::result::Result<Vec<f32>, candle_core::Error> {
+            let (b, heads, q_len, d) = q.dims4()?;
+            let q = q.contiguous()?.reshape((b, heads / n_rep, n_rep * q_len, d))?;
+            let scores = (q.matmul(&k.transpose(2, 3)?)? * (1.0 / (d as f64).sqrt()))?;
+            let out = candle_nn::ops::softmax_last_dim(&scores)?.matmul(v)?;
+            out.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()
+        }
+
+        pub fn dense(t: &Tensor) -> Tensor {
+            t.force_contiguous().unwrap()
+        }
+
+        pub fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+            assert_eq!(a.len(), b.len());
+            a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+        }
+
+        /// K/V as a [`KvCache`] hands them out: a narrowed view of a larger buffer.
+        pub fn cache_views(shape: Shape, dtype: DType, device: &Device) -> (Tensor, Tensor, Tensor) {
+            let (b, n_kv, n_rep, q_len, kv_len, d) = shape;
+            let mut cache = KvCache::new(2);
+            let k = on_device(&[b, n_kv, kv_len, d], 0.2, dtype, device);
+            let v = on_device(&[b, n_kv, kv_len, d], 0.3, dtype, device);
+            let (k, v) = cache.append(&k, &v).unwrap();
+            let q = on_device(&[b, n_kv * n_rep, q_len, d], 0.1, dtype, device);
+            (q, k, v)
+        }
+
+        /// K/V as the cache-free attention paths produce them: `transpose(1, 2)` of a projection.
+        pub fn transposed(shape: Shape, dtype: DType, device: &Device) -> (Tensor, Tensor, Tensor) {
+            let (b, n_kv, n_rep, q_len, kv_len, d) = shape;
+            let split = |seed| {
+                on_device(&[b, kv_len, n_kv, d], seed, dtype, device)
+                    .transpose(1, 2)
+                    .unwrap()
+            };
+            let q = on_device(&[b, n_kv * n_rep, q_len, d], 0.1, dtype, device);
+            (q, split(0.2), split(0.3))
+        }
+
+        /// Two batches whose heads are not evenly spaced (a head was sliced off the end).
+        pub fn gapped(dtype: DType, device: &Device) -> (Tensor, Tensor, Tensor) {
+            let (b, n_kv, q_len, kv_len, d) = (2, 2, 3, 5, 32);
+            let gap = |seed| {
+                on_device(&[b, n_kv + 1, kv_len, d], seed, dtype, device)
+                    .narrow(1, 0, n_kv)
+                    .unwrap()
+            };
+            let q = on_device(&[b, n_kv, q_len, d], 0.1, dtype, device);
+            (q, gap(0.2), gap(0.3))
+        }
+    }
+
+    #[test]
+    fn should_match_dense_when_the_cpu_matmul_reads_strided_kv_views() {
+        use strided_kv::*;
+        let device = Device::Cpu;
+        for shape in SHAPES {
+            let n_rep = shape.2;
+            let (q, k, v) = cache_views(shape, DType::F32, &device);
+            if shape.0 * shape.1 > 1 {
+                assert!(!k.is_contiguous(), "{shape:?}: the cache view must be strided");
+            }
+            assert!(has_strided_matmul_layout(&k).unwrap(), "{shape:?}");
+            // The CPU never copies, and the attention kernel agrees with the dense reference.
+            assert_eq!(matmul_operand(&k).unwrap().is_contiguous(), k.is_contiguous());
+            let diff = max_diff(
+                &attend_raw(&q, &k, &v, n_rep).unwrap(),
+                &attend_raw(&q, &dense(&k), &dense(&v), n_rep).unwrap(),
+            );
+            assert!(diff < 1e-5, "{shape:?}: {diff}");
+        }
+    }
+
+    #[test]
+    fn should_copy_transposed_and_gapped_kv_on_cpu_where_the_matmul_rejects_them() {
+        use strided_kv::*;
+        let device = Device::Cpu;
+        let reference =
+            |q: &Tensor, k: &Tensor, v: &Tensor, n_rep: usize| attend_raw(q, &dense(k), &dense(v), n_rep).unwrap();
+        let through_kernel = |q: &Tensor, k: &Tensor, v: &Tensor, n_rep: usize, d: usize| {
+            let scale = 1.0 / (d as f64).sqrt();
+            let out = eager_attention_forward(q, k, v, Some(n_rep), None, scale).unwrap();
+            out.transpose(1, 2)
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .to_vec1::<f32>()
+                .unwrap()
+        };
+        for shape in SHAPES {
+            let (q, k, v) = transposed(shape, DType::F32, &device);
+            // With one head or one position the transposed view already has dense rows.
+            if shape.1 > 1 && shape.4 > 1 {
+                assert!(!has_strided_matmul_layout(&k).unwrap(), "{shape:?}");
+                // Single-batch shapes may take a gemv path that reads it; batched ones cannot.
+                assert!(
+                    shape.0 == 1 || attend_raw(&q, &k, &v, shape.2).is_err(),
+                    "{shape:?}: the CPU matmul now takes this layout; drop the copy"
+                );
+            }
+            let diff = max_diff(
+                &through_kernel(&q, &k, &v, shape.2, shape.5),
+                &reference(&q, &k, &v, shape.2),
+            );
+            assert!(diff < 1e-5, "{shape:?}: {diff}");
+        }
+        let (q, k, v) = gapped(DType::F32, &device);
+        assert!(!has_strided_matmul_layout(&k).unwrap());
+        let diff = max_diff(&through_kernel(&q, &k, &v, 1, 32), &reference(&q, &k, &v, 1));
+        assert!(diff < 1e-5, "{diff}");
+    }
+
+    /// CUDA counterpart of the Metal checks below. These tests drive `Tensor::matmul` with K and
+    /// V as stored, so they verify the strided kernel itself, whatever
+    /// [`CUDA_STRIDED_KV_VERIFIED`] says. Run on a GPU:
+    /// `cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture`
+    #[cfg(feature = "cuda")]
+    mod cuda {
+        use super::strided_kv::*;
+        use super::*;
+
+        const DTYPES: [DType; 3] = [DType::F32, DType::F16, DType::BF16];
+
+        fn tolerance(dtype: DType) -> f32 {
+            if dtype == DType::F32 { 1e-5 } else { 1e-2 }
+        }
+
+        #[test]
+        #[ignore = "needs a CUDA device"]
+        fn cuda_strided_kv_cache_views_match_dense() {
+            let device = Device::new_cuda(0).unwrap();
+            for shape in SHAPES {
+                for dtype in DTYPES {
+                    let (q, k, v) = cache_views(shape, dtype, &device);
+                    if shape.0 * shape.1 > 1 {
+                        assert!(!k.is_contiguous(), "{shape:?}: the cache view must be strided");
+                    }
+                    assert!(has_strided_matmul_layout(&k).unwrap(), "{shape:?}");
+                    let got = attend_raw(&q, &k, &v, shape.2)
+                        .unwrap_or_else(|e| panic!("{shape:?} {dtype:?}: strided matmul failed: {e}"));
+                    let want = attend_raw(&q, &dense(&k), &dense(&v), shape.2).unwrap();
+                    let diff = max_diff(&got, &want);
+                    assert!(diff < tolerance(dtype), "{shape:?} {dtype:?}: {diff}");
+                }
+            }
+        }
+
+        /// The layouts [`has_strided_matmul_layout`] rejects must either fail loudly or still be
+        /// right, never be silently wrong; the log says which one CUDA does.
+        #[test]
+        #[ignore = "needs a CUDA device"]
+        fn cuda_strided_kv_rejected_layouts_never_misread() {
+            let device = Device::new_cuda(0).unwrap();
+            for dtype in DTYPES {
+                let mut cases: Vec<(String, (Tensor, Tensor, Tensor), usize)> = SHAPES
+                    .iter()
+                    .map(|&shape| {
+                        (
+                            format!("transposed {shape:?}"),
+                            transposed(shape, dtype, &device),
+                            shape.2,
+                        )
+                    })
+                    .collect();
+                cases.push(("gapped".to_string(), gapped(dtype, &device), 1));
+                for (name, (q, k, v), n_rep) in cases {
+                    let want = attend_raw(&q, &dense(&k), &dense(&v), n_rep).unwrap();
+                    match attend_raw(&q, &k, &v, n_rep) {
+                        Ok(got) => {
+                            let diff = max_diff(&got, &want);
+                            eprintln!("{name} {dtype:?}: accepted, diff {diff}");
+                            assert!(diff < tolerance(dtype), "{name} {dtype:?}: silently wrong, diff {diff}");
+                        }
+                        Err(e) => eprintln!("{name} {dtype:?}: rejected loudly ({e})"),
+                    }
+                }
+            }
+        }
+
+        /// End to end through [`eager_attention_forward`], which copies on CUDA until
+        /// [`CUDA_STRIDED_KV_VERIFIED`] is flipped; stays valid after.
+        #[test]
+        #[ignore = "needs a CUDA device"]
+        fn cuda_strided_kv_eager_attention_matches_dense() {
+            let device = Device::new_cuda(0).unwrap();
+            for shape in SHAPES {
+                let n_rep = shape.2;
+                let scale = 1.0 / (shape.5 as f64).sqrt();
+                for dtype in DTYPES {
+                    for (q, k, v) in [cache_views(shape, dtype, &device), transposed(shape, dtype, &device)] {
+                        let run = |k: &Tensor, v: &Tensor| {
+                            let out = eager_attention_forward(&q, k, v, Some(n_rep), None, scale).unwrap();
+                            out.to_dtype(DType::F32)
+                                .unwrap()
+                                .flatten_all()
+                                .unwrap()
+                                .to_vec1::<f32>()
+                                .unwrap()
+                        };
+                        let diff = max_diff(&run(&k, &v), &run(&dense(&k), &dense(&v)));
+                        assert!(diff < tolerance(dtype), "{shape:?} {dtype:?}: {diff}");
+                    }
+                }
+            }
+        }
     }
 
     /// Run with `--features metal` on Apple hardware.

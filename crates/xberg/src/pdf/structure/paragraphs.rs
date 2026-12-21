@@ -464,7 +464,13 @@ fn embedded_bullet_positions(text: &str) -> Vec<usize> {
     let mut group_starts = Vec::new();
     for (position, character) in text.char_indices() {
         track_expression_group(&mut group_starts, position, character);
-        if matches!(character, '\u{2022}' | '\u{00B7}') {
+        if matches!(character, '\u{2022}' | '\u{00B7}')
+            && !super::list_marker::is_middle_dot_ellipsis(
+                character,
+                &text[..position],
+                &text[position + character.len_utf8()..],
+            )
+        {
             let right = position + character.len_utf8();
             let next = text[right..].chars().next();
             let glued = previous.is_some_and(char::is_alphanumeric) && next.is_some_and(char::is_alphanumeric);
@@ -639,7 +645,9 @@ fn closes_expression_groups(left: &str, rest: &str) -> bool {
 }
 
 fn is_explicit_list_marker(left: &str, glyph: char, right: &str) -> bool {
-    (glyph == '•' || (glyph == '·' && left.ends_with(char::is_whitespace))) && right.starts_with(char::is_whitespace)
+    !super::list_marker::is_middle_dot_ellipsis(glyph, left, right)
+        && (glyph == '•' || (glyph == '·' && left.ends_with(char::is_whitespace)))
+        && right.starts_with(char::is_whitespace)
 }
 
 fn after_length_unit(text: &str) -> Option<&str> {
@@ -783,6 +791,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }];
 
     let line = super::types::PdfLine {
@@ -841,6 +850,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }];
 
         let lines = vec![super::super::types::PdfLine {
@@ -1407,6 +1417,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }];
         let lines = vec![super::super::types::PdfLine {
             native_scripts: Vec::new(),
@@ -1561,6 +1572,19 @@ mod tests {
         )];
         split_embedded_list_items(&mut paragraphs);
         assert_eq!(paragraphs.len(), 3, "a middle dot before a word still opens an item");
+    }
+
+    #[test]
+    fn middle_dot_ellipsis_does_not_split_a_formula_row() {
+        let formula = "a21 a22 · · · a2n";
+        assert!(embedded_bullet_positions(formula).is_empty());
+        assert!(!is_explicit_list_marker("a21 a22 ", '·', " · · a2n"));
+        assert!(is_explicit_list_marker("Options ", '·', " Static analysis"));
+        let mut paragraphs = vec![make_body_paragraph(formula, 10.0)];
+        split_embedded_list_items(&mut paragraphs);
+        assert_eq!(paragraphs.len(), 1);
+        assert!(!paragraphs[0].is_list_item);
+        assert_eq!(paragraphs[0].lines[0].segments[0].text, formula);
     }
 
     #[test]

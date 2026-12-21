@@ -152,12 +152,19 @@ pub(crate) use scoring::{mean_text_conf_of, page_ocr_confidence, word_count_of};
 // there (`all(feature = "ocr", feature = "pdf")`, since this module tree only exists under
 // `feature = "pdf"`).
 #[cfg(feature = "ocr")]
-pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_numeric_tokens};
+pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_decimal_comma_tokens, repair_ocr_numeric_tokens};
 
 // ~keep The standalone-image PaddleOCR fallback judges its candidate with the same text-quality
 // score a PDF pipeline stage must clear.
-#[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(any(
+    all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")),
+    all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32"))
+))]
+#[allow(unused_imports)]
 pub(crate) use scoring::compute_quality_score;
+#[cfg(all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[allow(unused_imports)]
+pub(crate) use scoring::is_ocr_recognition_noise;
 
 // ~keep These three are reachable only from `extractors::pdf`'s own `#[cfg(test)]` unit tests,
 // so a non-test build of this crate never exercises the re-export itself (the underlying items

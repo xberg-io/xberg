@@ -34,7 +34,8 @@ The three ONNX Runtime-only models are blocked by concrete gaps in tract 0.23.4:
   `1`.
 - **PP-DocLayout-V3** clears its input facts, but tract's `LayerNormalization` translator then
   mis-infers the shape of the DETR decoder's norm layer — an op-translation bug, not a shape-pinning
-  gap.
+  gap. **PP-DocLayout-V4** uses the same DETR decoder stack and is gated ONNX Runtime-only for the
+  same reason (its tract path has not been qualified).
 - **SLANeXt** uses the ONNX `Loop` operator, which tract does not implement.
 
 Revisit each only if a non-quantized export or an upstream tract fix lands.

@@ -54,10 +54,10 @@ async fn check_images_driven_ocr_page_frame() {
                     .collect(),
                     ..Default::default()
                 },
-                tables: vec![Table {
+                tables: vec![std::sync::Arc::new(Table {
                     bounding_box: Some(UPRIGHT_TABLE_PIXELS),
                     ..Default::default()
-                }],
+                })],
                 ..Default::default()
             })
         }
@@ -286,17 +286,16 @@ mod handoff {
             document.push_element(element);
         }
         let mut response = ocr_response([ABOVE, INSIDE, BELOW].join("\n"), document);
-        response.tables.push(Table {
+        response.tables.push(std::sync::Arc::new(Table {
             bounding_box: Some(BoundingBox {
                 x0: 100.0,
                 y0: 140.0,
                 x1: 700.0,
                 y1: 260.0,
             }),
-            markdown: format!("| Balance |\n| --- |\n| {INSIDE} |"),
             cells: vec![vec!["Balance".to_owned()], vec![INSIDE.to_owned()]],
             ..Default::default()
-        });
+        }));
 
         let (tables, document) = run_layout_ocr(response).await;
         assert_eq!(tables.len(), 1);

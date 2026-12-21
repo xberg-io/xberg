@@ -676,6 +676,21 @@ impl TableValidator {
     pub(crate) fn current_cells(&self) -> usize {
         self.current_cells
     }
+
+    /// Configured ceiling on the running cell total.
+    pub(crate) fn max_cells(&self) -> usize {
+        self.max_cells
+    }
+
+    /// Cells still available before the configured ceiling is reached.
+    pub(crate) fn remaining_cells(&self) -> usize {
+        self.max_cells.saturating_sub(self.current_cells)
+    }
+
+    /// Return cells charged for positions that were not emitted.
+    pub(crate) fn release_cells(&mut self, count: usize) {
+        self.current_cells = self.current_cells.saturating_sub(count);
+    }
 }
 
 /// Bundle of the four hostile-input validators tied to a single document
@@ -793,6 +808,21 @@ impl SecurityBudget {
     /// the running total of cells exceeds `max_table_cells`.
     pub(crate) fn add_cells(&mut self, count: usize) -> Result<(), SecurityError> {
         self.table.add_cells(count)
+    }
+
+    /// Configured `max_table_cells` ceiling.
+    pub(crate) fn max_table_cells(&self) -> usize {
+        self.table.max_cells()
+    }
+
+    /// Table cells still available in the document-wide budget.
+    pub(crate) fn remaining_table_cells(&self) -> usize {
+        self.table.remaining_cells()
+    }
+
+    /// Return table cells charged for positions that were not emitted.
+    pub(crate) fn release_table_cells(&mut self, count: usize) {
+        self.table.release_cells(count);
     }
 }
 

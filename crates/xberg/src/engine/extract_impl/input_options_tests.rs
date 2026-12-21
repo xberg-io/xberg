@@ -218,3 +218,32 @@ fn resolving_input_options_rejects_nonpositive_pdf_page_limits() {
         ));
     }
 }
+
+#[test]
+fn extract_input_layout_option_resolves_and_wrapper_overrides_it() {
+    let base = ExtractionConfig {
+        use_layout_for_markdown: false,
+        ..Default::default()
+    };
+    let mut input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
+    let borrowed = effective_input_config(&input, &base).unwrap();
+    assert!(matches!(borrowed, Cow::Borrowed(_)));
+
+    input.use_layout_for_markdown = Some(true);
+    let resolved = effective_input_config(&input, &base).unwrap();
+    assert!(resolved.use_layout_for_markdown);
+
+    let mut wrapper = ExtractInputWithOptions::new(input);
+    let resolved = effective_input_config(&wrapper, &base).unwrap();
+    assert!(
+        resolved.use_layout_for_markdown,
+        "an omitted wrapper option inherits the nested input option"
+    );
+
+    wrapper.use_layout_for_markdown = Some(false);
+    let resolved = effective_input_config(&wrapper, &base).unwrap();
+    assert!(
+        !resolved.use_layout_for_markdown,
+        "an explicit wrapper option overrides the nested input option"
+    );
+}

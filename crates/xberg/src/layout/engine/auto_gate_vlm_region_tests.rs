@@ -42,6 +42,7 @@ impl LayoutModel for PictureRegionModel {
                 x2: width * 0.9,
                 y2: height * 0.5,
             },
+            quad: None,
         }])
     }
 

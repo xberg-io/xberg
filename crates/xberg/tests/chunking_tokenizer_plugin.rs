@@ -60,7 +60,7 @@ fn unique_name(suffix: &str) -> String {
 
 fn token_sized_config(backend_name: &str, max_tokens: usize) -> ChunkingConfig {
     ChunkingConfig {
-        max_characters: max_tokens,
+        max_size: max_tokens,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Text,

@@ -235,19 +235,31 @@ impl PageRenderer {
             // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
             self.knockout_resources.release_plane();
         }
+        let omit_allowed = self.soft_mask_depth == 0;
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
                 .saturating_add(pixmap.data().len() as u64)
                 .max(self.knockout_resources.retained_bytes());
             // A colour-key /Mask and an in-data soft mask index the full-size samples. ~keep
-            if matches!(mask_obj, Some(Object::Array(_))) || pdf_image.soft_mask_in_data().is_some() {
-                blit = budget.admit_jpeg_at(&pdf_image, canvas, placement)?;
+            let admission = if matches!(mask_obj, Some(Object::Array(_))) || pdf_image.soft_mask_in_data().is_some() {
+                budget.admit_jpeg_at(&pdf_image, canvas, placement).map(|admitted| {
+                    blit = admitted;
+                })
             } else {
                 let unmasked = mask_obj.is_none() && smask_obj.is_none();
-                let admitted = budget.admit_jpeg_decode(&pdf_image, canvas, placement, unmasked)?;
-                decode = admitted.decode;
-                blit = admitted.blit;
+                budget
+                    .admit_jpeg_decode(&pdf_image, canvas, placement, unmasked)
+                    .map(|admitted| {
+                        decode = admitted.decode;
+                        blit = admitted.blit;
+                    })
+            };
+            if let Err(error) = admission {
+                if omit_allowed && budget.omit_refused() {
+                    return Ok(());
+                }
+                return Err(error);
             }
         }
         // Masks read the full-size RGBA raster and a direct draw resamples it, so only an unmasked
@@ -272,6 +284,21 @@ impl PageRenderer {
             blit_native_resized(pixmap, resized, components, raw_transform, paint, clip_mask);
             return Ok(());
         }
+        // A colour-key /Mask on a raw CMYK image needs the stored CMYK samples, which the decoded
+        // raster no longer carries, so that combination keeps the source raster. Every other mask
+        // reads the decoded image or a separate plane, so the raw raster can be moved below.
+        let keep_raster_for_color_key = matches!(mask_obj.as_ref(), Some(Object::Array(_)))
+            && *pdf_image.color_space() != crate::extractors::images::ColorSpace::Indexed
+            && pdf_image.color_key_samples().is_none()
+            && pdf_image.samples_are_raw()
+            && pdf_image.bits_per_component() == 8
+            && matches!(
+                pdf_image.data(),
+                ImageData::Raw {
+                    format: crate::extractors::images::PixelFormat::CMYK,
+                    ..
+                }
+            );
         let decoded = match (pdf_image.data(), decode) {
             (ImageData::Jpeg(bytes), image_budget::JpegDecode::Reduced(denominator)) => {
                 image_budget::decode_reduced_jpeg(bytes, denominator)
@@ -291,9 +318,10 @@ impl PageRenderer {
                     (image::DynamicImage::new_luma8(0, 0), Some(rgba))
                 })
             }
-            // The same masks are the only later readers of a raw raster, so without them it is
-            // moved into the decoded image instead of copied. ~keep
-            _ if mask_obj.is_none() && smask_obj.is_none() => Ok((pdf_image.take_dynamic_image()?, None)),
+            // A raw raster is moved into the decoded image instead of copied. A colour-key mask
+            // reads the moved samples back from that decoded image; the tint transforms do not move.
+            // ~keep
+            _ if !keep_raster_for_color_key => Ok((pdf_image.take_dynamic_image()?, None)),
             _ => Ok((pdf_image.to_dynamic_image()?, None)),
         };
         let (dynamic_image, rgba_image) = match decoded {
@@ -340,7 +368,7 @@ impl PageRenderer {
                                 )?;
                             }
                             if let Ok(mask_dyn) = mask_image.into_dynamic_image() {
-                                let mask_gray = mask_dyn.to_luma8();
+                                let mask_gray = mask_dyn.into_luma8();
                                 let is_image_mask = mask_stream
                                     .as_dict()
                                     .and_then(|dict| dict.get("ImageMask"))
@@ -538,7 +566,7 @@ impl PageRenderer {
                 } else {
                     match parse_color_key_mask(mask_array, ncomp) {
                         Some(ranges) => {
-                            apply_color_key_mask(&pdf_image, &ranges, &mut rgba_image);
+                            apply_color_key_mask(&pdf_image, &dynamic_image, &ranges, &mut rgba_image);
                         }
                         None => {
                             tracing::warn!("Ignoring malformed color-key /Mask array (ncomp={})", ncomp);
@@ -565,7 +593,7 @@ impl PageRenderer {
                         )?;
                     }
                     if let Ok(smask_dyn) = smask_image.into_dynamic_image() {
-                        let smask_gray = smask_dyn.to_luma8();
+                        let smask_gray = smask_dyn.into_luma8();
 
                         let room = self.masked_raster_limit(
                             pixmap,

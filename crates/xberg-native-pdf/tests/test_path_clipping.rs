@@ -291,3 +291,41 @@ fn clip_pending_discarded_by_restore() {
     let paths = paths_of(b"0 0 10 10 re W q Q n 0 0 100 100 re f\n");
     assert_eq!(heights(&paths), [100.0]);
 }
+
+#[test]
+fn zero_width_clip_hides_a_line_on_it() {
+    assert!(paths_of(b"10 0 0 50 re W n 10 5 m 10 40 l S\n").is_empty());
+}
+
+#[test]
+fn form_under_empty_clip_then_unclipped() {
+    let p = paths_with_form("q 0 0 0 0 re W n /Fm Do Q /Fm Do", "0 0 100 100 re f");
+    assert_eq!(heights(&p), [100.0]);
+}
+
+#[test]
+fn same_form_under_clips_that_differ_only_in_x() {
+    let p = paths_with_form(
+        "q 0 0 50 50 re W n /Fm Do Q q 10 0 50 50 re W n /Fm Do Q",
+        "0 0 100 100 re f",
+    );
+    assert_eq!(heights(&p), [50.0, 50.0]);
+}
+
+#[test]
+fn same_form_under_clips_that_differ_only_in_y() {
+    let p = paths_with_form(
+        "q 0 0 50 50 re W n /Fm Do Q q 0 10 50 50 re W n /Fm Do Q",
+        "0 0 100 100 re f",
+    );
+    assert_eq!(heights(&p), [50.0, 50.0]);
+}
+
+#[test]
+fn same_form_under_clips_that_differ_only_in_width() {
+    let p = paths_with_form(
+        "q 0 0 50 50 re W n /Fm Do Q q 0 0 40 50 re W n /Fm Do Q",
+        "0 0 100 100 re f",
+    );
+    assert_eq!(heights(&p), [50.0, 50.0]);
+}

@@ -142,7 +142,7 @@ fn undersized_ruled_section_keeps_all_rows_in_native_and_core() {
     };
     let result = extract_bytes_document_blocking(&ruled_pdf(&sections), "application/pdf", &config)
         .expect("extract the synthetic PDF through Core");
-    let core: Vec<_> = result.tables.into_iter().map(|table| table.cells).collect();
+    let core: Vec<_> = result.tables.into_iter().map(|table| table.cells.clone()).collect();
     assert_eq!(core, expected);
     assert_eq!(result.content.matches(PROSE).count(), 1);
     for value in rows.iter().flatten() {

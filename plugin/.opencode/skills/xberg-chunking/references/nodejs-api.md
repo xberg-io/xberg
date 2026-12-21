@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:b4607967f6ff6afc480acc57232f98709dc4593663a6856af96cc35dbee6cf10
-Source-Hash: blake3:a890a4849a5be4a12ad9a0afe23bb96acf127016be5147ce7e9612bb62903de4
+Content-Hash: blake3:235193bc2757f8f8297af2d2e101c8334aa32edc271a751d2a84fd886f402c2c
+Source-Hash: blake3:4db34620c5abb2cd35138cba0380c02363aaa64720d9c0ebf77bd90b44c5d359
 Schema-Version: v1
 -->
 
@@ -288,16 +288,17 @@ interface ExtractedDocument {
 ```typescript
 interface Table {
   cells: string[][]; // 2D array (rows × columns)
-  markdown: string;
   pageNumber: number; // 1-indexed
 }
 ```
 
 ```typescript
+import { tableToMarkdown } from "@xberg-io/xberg";
+
 const output = await extract({ kind: "uri", uri: "document.pdf" });
 output.results[0].tables?.forEach((table) => {
   console.log(`Table with ${table.cells?.length ?? 0} rows`);
-  console.log(table.markdown);
+  console.log(tableToMarkdown(table));
 });
 ```
 
@@ -482,4 +483,4 @@ console.log(listSupportedFormats());
 
 ## Supported Document Formats
 
-Xberg supports 115 formats across 150 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.
+Xberg supports 116 formats across 152 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.

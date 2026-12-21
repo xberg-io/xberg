@@ -1,5 +1,5 @@
 //! Resolving the markers [`super::lift_inline_html`] and the HTML table parse leave in a parsed page:
-//! line breaks, script annotations and the table Markdown that carries them.
+//! line breaks and script annotations.
 
 use super::*;
 
@@ -100,69 +100,6 @@ fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<Text
     (trimmed.to_string(), all)
 }
 
-/// The cells with their script annotations written as `<sup>`/`<sub>`, for the table's own Markdown;
-/// the cells themselves stay plain text, as DOC and native PDF tables keep them.
-fn cells_with_script_tags(cells: &[Vec<String>], records: &[CellScriptAnnotation]) -> Vec<Vec<String>> {
-    let mut by_cell: HashMap<(usize, usize), Vec<&TextAnnotation>> = HashMap::new();
-    for record in records {
-        by_cell
-            .entry((record.row, record.col))
-            .or_default()
-            .push(&record.annotation);
-    }
-    let mut tagged = cells.to_vec();
-    for ((row, col), annotations) in by_cell {
-        let Some(cell) = tagged.get_mut(row).and_then(|cells| cells.get_mut(col)) else {
-            continue;
-        };
-        *cell = cell_with_script_tags(cell, &annotations);
-    }
-    tagged
-}
-
-/// One cell's text with its script tags, every other `<`, `>` and `\` escaped so the cell's own
-/// text cannot read as HTML (a source `\<` would otherwise unescape the `<`). Closing tags come
-/// before opening ones at one offset; a wider span opens first and closes last (the later-starting
-/// span closes first), and of two spans with equal bounds the one recorded last (the outer, as the
-/// inner closes first) opens first. ~keep
-fn cell_with_script_tags(cell: &str, annotations: &[&TextAnnotation]) -> String {
-    let mut tags: Vec<(u32, bool, u32, usize, &str)> = Vec::new();
-    for (index, annotation) in annotations.iter().enumerate() {
-        let (open, close) = match annotation.kind {
-            AnnotationKind::Superscript => ("<sup>", "</sup>"),
-            AnnotationKind::Subscript => ("<sub>", "</sub>"),
-            _ => continue,
-        };
-        tags.push((
-            annotation.start,
-            true,
-            u32::MAX - annotation.end,
-            usize::MAX - index,
-            open,
-        ));
-        tags.push((annotation.end, false, u32::MAX - annotation.start, index, close));
-    }
-    tags.sort_by_key(|&(at, opening, order, tiebreak, _)| (at, opening, order, tiebreak));
-    let escape = |out: &mut String, text: &str| {
-        for ch in text.chars() {
-            if matches!(ch, '<' | '>' | '\\') {
-                out.push('\\');
-            }
-            out.push(ch);
-        }
-    };
-    let mut out = String::with_capacity(cell.len() + tags.len() * "</sup>".len());
-    let mut last = 0;
-    for (at, _, _, _, tag) in tags {
-        let at = (at as usize).clamp(last, cell.len());
-        escape(&mut out, &cell[last..at]);
-        out.push_str(tag);
-        last = at;
-    }
-    escape(&mut out, &cell[last..]);
-    out
-}
-
 /// Resolve the markers in the cells of the source grid the HTML table parse retained (header roles and
 /// merged cells), so the grid still matches the table's resolved cells and the renderers keep it.
 fn resolve_retained_grid(attributes: &mut ahash::AHashMap<String, String>) {
@@ -220,8 +157,16 @@ pub(super) fn resolve_markers(document: &mut InternalDocument) -> bool {
                 );
             }
         }
-        table.markdown =
-            crate::rendering::common::render_table_markdown(&cells_with_script_tags(&table.cells, &records));
+        if !records.is_empty() {
+            table.cell_annotations = records
+                .iter()
+                .map(|record| crate::types::TableCellAnnotation {
+                    row: record.row as u32,
+                    col: record.col as u32,
+                    annotation: record.annotation.clone(),
+                })
+                .collect();
+        }
         let line_breaks = table.cells.iter().flatten().any(|cell| cell.contains('\n'));
         let Some(element) = document.elements.iter_mut().find(|element| {
             element.kind

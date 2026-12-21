@@ -11,6 +11,7 @@ fn det(class: LayoutClass, x1: f32, y1: f32) -> LayoutDetection {
             x2: x1 + 10.0,
             y2: y1 + 10.0,
         },
+        quad: None,
     }
 }
 
@@ -25,6 +26,7 @@ fn orders_formulas_top_to_bottom_then_left_to_right() {
             det(LayoutClass::Formula, 10.0, 40.0),
             det(LayoutClass::Formula, 10.0, 5.0),
         ],
+        deformation: None,
     };
     let ordered = formula_regions_in_reading_order(&page);
     let coords: Vec<(f32, f32)> = ordered.iter().map(|d| (d.bbox.y1, d.bbox.x1)).collect();
@@ -37,6 +39,7 @@ fn pages_without_formulas_yield_no_regions() {
         page_width: 100,
         page_height: 100,
         detections: vec![det(LayoutClass::Text, 0.0, 0.0), det(LayoutClass::Table, 5.0, 5.0)],
+        deformation: None,
     };
     assert!(formula_regions_in_reading_order(&page).is_empty());
 }

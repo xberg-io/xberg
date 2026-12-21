@@ -266,7 +266,7 @@ fn build_chunks_from_sections(
         let content = format!("{}\n\n{}", prefix, section.value.trim());
         let page_data = section_page_data(section, page_index.as_ref());
 
-        if config.max_characters == 0 || content.len() <= config.max_characters {
+        if config.max_size == 0 || content.len() <= config.max_size {
             let token_count = token_counter.as_ref().and_then(|counter| counter(&content));
             let metadata = section_chunk_metadata(section.byte_start, section.byte_end, token_count, &page_data);
             chunks.push(build_chunk(content, metadata));
@@ -319,7 +319,7 @@ mod tests {
 
     fn make_config() -> ChunkingConfig {
         ChunkingConfig {
-            max_characters: 10000,
+            max_size: 10000,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Yaml,
@@ -455,7 +455,7 @@ mod tests {
         let long_text = "word ".repeat(500);
         let yaml = format!("description: |\n  {}\nother: ok", long_text.trim());
         let config = ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             ..make_config()
         };
         let result = chunk_yaml_by_sections(&yaml, &config, None).unwrap();
@@ -515,11 +515,11 @@ mod tests {
     }
 
     #[test]
-    fn test_max_characters_zero_disables_splitting() {
+    fn test_max_size_zero_disables_splitting() {
         let long_text = "word ".repeat(500);
         let yaml = format!("big: |\n  {}\nsmall: ok", long_text.trim());
         let config = ChunkingConfig {
-            max_characters: 0,
+            max_size: 0,
             ..make_config()
         };
         let result = chunk_yaml_by_sections(&yaml, &config, None).unwrap();
@@ -714,7 +714,7 @@ mod tests {
         let long_text = "word ".repeat(500);
         let yaml = format!("description: |\n  {}\nother: ok", long_text.trim());
         let config = ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             ..make_config()
         };
         let boundaries = vec![PageBoundary {
@@ -828,7 +828,7 @@ mod tests {
         let long_text = "word ".repeat(500);
         let yaml = format!("description: |\n  {}\nother: ok", long_text.trim());
         let config = ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             sizing: crate::core::config::ChunkSizing::Tokenizer {
                 model: "chunking-yaml-oversized-word-count-tokenizer".to_string(),
                 cache_dir: None,

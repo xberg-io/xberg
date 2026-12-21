@@ -30,7 +30,7 @@ fn config(redact: bool) -> ExtractionConfig {
 }
 
 async fn public_extract(bytes: &[u8], mime: &str, redact: bool) -> ExtractedDocument {
-    let result = extract(ExtractInput::from_bytes(bytes, mime, None), &config(redact))
+    let result = extract(ExtractInput::from_bytes(bytes.to_vec(), mime, None), &config(redact))
         .await
         .expect("public extraction");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
@@ -98,9 +98,12 @@ async fn literal_caret_heading_cannot_borrow_the_superscript_proof() {
     let baseline = public_extract(input, "text/html", false).await;
     assert_eq!(headings(&baseline)[0].text, "Jane ^Doe^");
 
-    let error = extract(ExtractInput::from_bytes(input, "text/html", None), &config(true))
-        .await
-        .expect_err("unproved styled header must fail closed");
+    let error = extract(
+        ExtractInput::from_bytes(input.to_vec(), "text/html", None),
+        &config(true),
+    )
+    .await
+    .expect_err("unproved styled header must fail closed");
     assert!(
         error
             .to_string()
@@ -182,12 +185,12 @@ async fn unproved_formatted_heading_cannot_leak_through_plain_fallback() {
         sup_symbol: "**".to_string(),
         ..Default::default()
     });
-    let source = ExtractInput::from_bytes(input, "text/html", None);
+    let source = ExtractInput::from_bytes(input.to_vec(), "text/html", None);
     let baseline = extract(source, &options).await.expect("unredacted Markdown extraction");
     assert_eq!(headings(&baseline.results[0])[0].text, "Jane Doe");
 
     options.redaction = config(true).redaction;
-    let result = extract(ExtractInput::from_bytes(input, "text/html", None), &options).await;
+    let result = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options).await;
     let error = result.expect_err("the structured caret proof does not certify a bold-delimited heading");
     assert!(
         error
@@ -205,7 +208,7 @@ async fn unsupported_superscript_delimiter_cannot_hide_the_semantic_heading() {
         sup_symbol: "!".to_string(),
         ..Default::default()
     });
-    let baseline = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+    let baseline = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options)
         .await
         .unwrap();
     assert!(baseline.results[0].content.contains("Jane !Doe!"));
@@ -215,7 +218,7 @@ async fn unsupported_superscript_delimiter_cannot_hide_the_semantic_heading() {
     for metadata in [true, false] {
         options.output_format = OutputFormat::Markdown;
         options.html_options.as_mut().unwrap().extract_metadata = metadata;
-        let error = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+        let error = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options)
             .await
             .expect_err("a renderer-owned unsupported delimiter must not hide a match");
         assert!(
@@ -228,7 +231,7 @@ async fn unsupported_superscript_delimiter_cannot_hide_the_semantic_heading() {
     // Plain output carries the plain heading text, so the match is provable and redacted. ~keep
     options.output_format = OutputFormat::Plain;
     options.html_options.as_mut().unwrap().extract_metadata = true;
-    let plain = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+    let plain = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options)
         .await
         .expect("Plain heading text is redacted directly");
     assert!(plain.results[0].content.contains(MASK));
@@ -236,7 +239,7 @@ async fn unsupported_superscript_delimiter_cannot_hide_the_semantic_heading() {
 
     options.output_format = OutputFormat::Markdown;
     let literal = extract(
-        ExtractInput::from_bytes(b"<h2>Jane !Doe!</h2>", "text/html", None),
+        ExtractInput::from_bytes(b"<h2>Jane !Doe!</h2>".to_vec(), "text/html", None),
         &options,
     )
     .await
@@ -254,14 +257,14 @@ async fn supplied_default_script_tags_keep_the_heading_redaction_proof_gh3505() 
         sub_symbol: "<sub>".to_string(),
         ..Default::default()
     });
-    let baseline = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+    let baseline = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options)
         .await
         .expect("unredacted Markdown extraction");
     assert!(baseline.results[0].content.contains("## Jane <sup>Doe</sup>"));
     assert!(baseline.results[0].content.contains("### H<sub>2</sub>O"));
 
     options.redaction = config(true).redaction;
-    let redacted = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+    let redacted = extract(ExtractInput::from_bytes(input.to_vec(), "text/html", None), &options)
         .await
         .expect("the tags the Markdown renderer writes are proved like the default symbols");
     let redacted = &redacted.results[0];

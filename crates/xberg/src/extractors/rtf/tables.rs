@@ -1,6 +1,5 @@
 //! Table extraction and state management for RTF documents.
 
-use crate::extraction::{cells_to_markdown, cells_to_text};
 use crate::types::Table;
 
 /// State machine for tracking table construction during RTF parsing.
@@ -58,9 +57,8 @@ impl TableState {
         self.current_row.clear();
     }
 
-    /// Finalize the table with format control. If `plain` is true, the table
-    /// text representation uses tab-separated format instead of markdown pipes.
-    pub(crate) fn finalize_with_format(mut self, plain: bool) -> Option<Table> {
+    /// Finalize the table.
+    pub(crate) fn finalize_with_format(mut self, _plain: bool) -> Option<Table> {
         if self.in_row || !self.current_cell.is_empty() || !self.current_row.is_empty() {
             self.push_row();
         }
@@ -69,14 +67,8 @@ impl TableState {
             return None;
         }
 
-        let markdown = if plain {
-            cells_to_text(&self.rows)
-        } else {
-            cells_to_markdown(&self.rows)
-        };
         Some(Table {
             cells: self.rows,
-            markdown,
             page_number: 1,
             bounding_box: None,
             ..Default::default()

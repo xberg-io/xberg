@@ -379,6 +379,26 @@ fn should_reject_oversized_heic_dimensions_before_reencoding_decode() {
     );
 }
 
+/// JPEG flattens an alpha image before encoding, so the peak estimate includes that copy.
+#[test]
+fn jpeg_reencode_peak_includes_the_flatten_copy_for_alpha_images() {
+    let alpha = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 0])));
+    let opaque = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2, 2, image::Rgb([0, 0, 0])));
+    // Fixed overhead plus the alpha image's 16 live bytes and 4 * 3 encode bytes, the peak
+    // without the flatten copy: opaque fits, and alpha fits only if the flatten copy is ignored.
+    let without_flatten = ENCODE_FIXED_OVERHEAD_BYTES + 2 * 2 * (4 + 3);
+    let limits = SecurityLimits {
+        max_content_size: usize::try_from(without_flatten).unwrap(),
+        ..Default::default()
+    };
+
+    validate_reencode_peak(&opaque, ImageOutputFormat::Jpeg { quality: 85 }, 0, &limits)
+        .expect("opaque RGB JPEG needs only the encode buffer");
+    let error = validate_reencode_peak(&alpha, ImageOutputFormat::Jpeg { quality: 85 }, 0, &limits)
+        .expect_err("alpha JPEG must also charge the flatten copy");
+    assert!(matches!(error, EncodeWarning::EncodeFailed { .. }));
+}
+
 /// A flat color layer whose shape lives only in the alpha channel must survive JPEG, which has none.
 #[test]
 fn jpeg_reencode_composites_alpha_onto_a_contrasting_background() {

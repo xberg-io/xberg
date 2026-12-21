@@ -10,7 +10,7 @@ async fn should_keep_paragraph_breaks_in_markdown_list_item_chunks() {
     let config = ExtractionConfig {
         use_cache: false,
         chunking: Some(ChunkingConfig {
-            max_characters: 1000,
+            max_size: 1000,
             overlap: 0,
             chunker_type: ChunkerType::Markdown,
             ..Default::default()

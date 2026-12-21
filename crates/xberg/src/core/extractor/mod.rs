@@ -15,9 +15,9 @@ mod lenient;
 pub(crate) mod time_limit;
 
 #[allow(unused_imports)]
-pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages};
+pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages, extract_shared_bytes_with_layout_pages};
 #[allow(unused_imports)]
-pub(crate) use file::{extract_file, has_tokenizer_failure_warning};
+pub(crate) use file::extract_file;
 
 #[cfg(all(
     test,
@@ -27,6 +27,9 @@ pub(crate) use file::{extract_file, has_tokenizer_failure_warning};
     not(target_arch = "wasm32")
 ))]
 mod tessdata_model_tests;
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod shared_route_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
@@ -54,7 +57,7 @@ mod tests {
 
         assert!(result.is_ok());
         let result = result.unwrap();
-        assert_text_content(&result.content, "Hello, world!");
+        assert_text_content(&result.content, "Hello, world\\!");
         assert_eq!(result.mime_type, "text/plain");
     }
 

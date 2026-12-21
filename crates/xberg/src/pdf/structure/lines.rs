@@ -218,6 +218,14 @@ fn same_line_gap_in_em(prev_seg: &SegmentData, next_seg: &SegmentData) -> Option
     Some((next_start - prev_end) / max_font_size)
 }
 
+/// Whether two runs on one visual line sit within the word-space gap threshold, so no
+/// space would be inserted between them by geometry alone. Callers that bypass normal word
+/// spacing, such as a same-line hyphen join, use this to keep a literal hyphen only for runs
+/// that actually abut; a visible horizontal gap stays with the spacing and merge rules.
+pub(super) fn same_line_segments_are_adjacent(prev_seg: &SegmentData, next_seg: &SegmentData) -> bool {
+    same_line_gap_in_em(prev_seg, next_seg).is_some_and(|gap| gap.abs() <= SEGMENT_GAP_SPACE_RATIO)
+}
+
 /// Returns true if the character is a CJK ideograph, Hiragana, Katakana, or Hangul.
 pub(crate) fn is_cjk_char(c: char) -> bool {
     let cp = c as u32;
@@ -293,6 +301,29 @@ pub(super) fn segments_need_space(
     next_seg: &SegmentData,
     next_word: &str,
 ) -> bool {
+    segments_need_space_with(prev_seg, prev_word, next_seg, next_word, None)
+}
+
+/// The spacing between two pieces known to sit on the same visual line (two segments of one
+/// [`PdfLine`]), including raised note numbers and superscripts. A raised piece changes the
+/// baseline but not the line, so its geometry is still meaningful and it never reads as a line
+/// wrap.
+pub(super) fn same_line_segments_need_space(
+    prev_seg: &SegmentData,
+    prev_word: &str,
+    next_seg: &SegmentData,
+    next_word: &str,
+) -> bool {
+    segments_need_space_with(prev_seg, prev_word, next_seg, next_word, Some(true))
+}
+
+fn segments_need_space_with(
+    prev_seg: &SegmentData,
+    prev_word: &str,
+    next_seg: &SegmentData,
+    next_word: &str,
+    same_line_override: Option<bool>,
+) -> bool {
     if !needs_space_between(prev_word, next_word) {
         return false;
     }
@@ -320,8 +351,10 @@ pub(super) fn segments_need_space(
         return true;
     }
 
-    let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
-    let same_line = (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5;
+    let same_line = same_line_override.unwrap_or_else(|| {
+        let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
+        (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5
+    });
     if !same_line {
         return true;
     }
@@ -419,6 +452,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 
@@ -427,6 +461,20 @@ mod tests {
         let prev = segment("eli", 100.0, 15.0, 10.0, 700.0);
         let next = segment("t", 115.0, 5.0, 10.0, 700.0);
         assert!(!segments_need_space(&prev, "eli", &next, "t"));
+    }
+
+    #[test]
+    fn same_line_segments_are_adjacent_only_inside_the_word_gap_threshold() {
+        let prev = segment("Alt-", 100.0, 30.0, 10.0, 700.0);
+        let abutting = segment("return", 130.0, 30.0, 10.0, 700.0);
+        let within_threshold = segment("return", 131.4, 30.0, 10.0, 700.0);
+        let gapped = segment("return", 131.6, 30.0, 10.0, 700.0);
+        let spaced = segment(" return", 130.0, 36.0, 10.0, 700.0);
+
+        assert!(same_line_segments_are_adjacent(&prev, &abutting));
+        assert!(same_line_segments_are_adjacent(&prev, &within_threshold));
+        assert!(!same_line_segments_are_adjacent(&prev, &gapped));
+        assert!(!same_line_segments_are_adjacent(&prev, &spaced));
     }
 
     #[test]

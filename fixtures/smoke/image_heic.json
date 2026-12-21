@@ -33,22 +33,21 @@
 			"value": "image/png"
 		},
 		{
-			"type": "contains",
-			"field": "results[0].images[0].data_base64",
-			"value": "iVBORw0KGgoAAAANSUhEUgAABnQAAAb/"
+			"type": "equals",
+			"field": "results[0].images[0].width",
+			"value": 1652
 		},
 		{
-			"type": "min_length",
-			"field": "results[0].images[0].data_base64",
-			"value": 1000000
+			"type": "equals",
+			"field": "results[0].images[0].height",
+			"value": 1791
 		}
 	],
 	"call": "extract",
 	"config": {
 		"ocr_mode": { "mode": "disabled" },
 		"images": {
-			"extract_images": true,
-			"include_data_base64": true
+			"extract_images": true
 		}
 	}
 }

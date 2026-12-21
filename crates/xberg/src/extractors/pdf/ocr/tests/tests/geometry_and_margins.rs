@@ -58,10 +58,10 @@ fn undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin() {
         y1: 40.0,
     };
     let mut result = crate::types::ExtractedDocument {
-        tables: vec![crate::types::Table {
+        tables: vec![std::sync::Arc::new(crate::types::Table {
             bounding_box: Some(region),
             ..Default::default()
-        }],
+        })],
         formulas: vec![crate::types::Formula {
             latex: "x^2".to_string(),
             bbox: Some(region),
@@ -1293,7 +1293,6 @@ fn test_structured_mixed_merge_preserves_assets_and_remaps_relationships() {
     let mut doc = InternalDocument::new("pdf");
     doc.tables.push(crate::types::Table {
         cells: vec![vec!["kept".to_string()]],
-        markdown: "| kept |".to_string(),
         page_number: 2,
         bounding_box: None,
         ..Default::default()
@@ -1493,7 +1492,7 @@ fn test_structured_mixed_merge_reindexes_pages_with_assets() {
         .push_element(InternalElement::text(ElementKind::Heading { level: 2 }, "heading before table", 0).with_page(2));
     structured_page.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(2));
     structured_page.tables.push(crate::types::Table {
-        markdown: "| value |\n| --- |\n| retained |".to_string(),
+        cells: vec![vec!["value".to_string()], vec!["retained".to_string()]],
         page_number: 2,
         ..Default::default()
     });
@@ -1511,7 +1510,10 @@ fn test_structured_mixed_merge_reindexes_pages_with_assets() {
         1,
         "the page's table must be merged into the parent"
     );
-    assert_eq!(native.tables[0].markdown, "| value |\n| --- |\n| retained |");
+    assert_eq!(
+        crate::table_to_markdown(&native.tables[0]),
+        "| value |\n| --- |\n| retained |\n"
+    );
     assert_eq!(native.tables[0].page_number, 2);
     assert!(
         native.elements.iter().any(|element| {

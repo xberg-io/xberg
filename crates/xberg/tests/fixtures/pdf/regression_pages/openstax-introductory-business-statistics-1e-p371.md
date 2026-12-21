@@ -4,8 +4,9 @@ Chapter 8 | Confidence Intervals 363
 
 The FEC has reported financial information for 556 Leadership PACs that operating during the 2011–2012 election cycle. The following table shows the total receipts during this cycle for a random selection of 30 Leadership PACs.
 
-| $46,500.00 | $0 | $40,966.50 | $105,887.20 | $5,175.00 |
+|  |  |  |  |  |
 | --- | --- | --- | --- | --- |
+| $46,500.00 | $0 | $40,966.50 | $105,887.20 | $5,175.00 |
 | $29,050.00 | $19,500.00 | $181,557.20 $31,500.00 |  | $149,970.80 |
 | $2,555,363.20 $12,025.00 |  | $409,000.00 $60,521.70 |  | $18,000.00 |
 | $61,810.20 | $76,530.80 | $119,459.20 $0 |  | $63,520.00 |

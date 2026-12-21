@@ -212,7 +212,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let pdf = two_page_pdf_second_page_rotated(90);
+    let pdf = two_page_pdf_second_page_oversized();
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingOcrBackend { calls: calls.clone() });
     crate::plugins::register_ocr_backend(backend).unwrap();
@@ -252,7 +252,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     let success_warnings = take_xberg_native_pdf_render_warnings();
     crate::plugins::unregister_ocr_backend("cancel-counting-backend").unwrap();
 
-    let error = failed.expect_err("rotating the second page must exceed the budget");
+    let error = failed.expect_err("rendering the second page must exceed the budget");
     assert!(
         error.to_string().contains("security_limits.max_content_size"),
         "{error}"
@@ -566,11 +566,7 @@ fn coordinate_frames_are_ordered_by_page_number() {
             page_number,
             ..Default::default()
         }]);
-        doc.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(
-            page_number,
-            width,
-            height,
-        ));
+        doc.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(page_number, width, height));
         doc
     }
 
@@ -644,7 +640,7 @@ fn a_page_without_valid_dimensions_does_not_get_a_frame() {
 
     {
         let mut page = crate::types::internal::InternalDocument::new("pdf");
-        page.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(1, 1700, 2200));
+        page.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(1, 1700, 2200));
         assert!(
             page.prebuilt_ocr_elements.is_none(),
             "test setup: no public elements on this page"
@@ -711,7 +707,7 @@ fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() 
 #[test]
 fn carry_page_ocr_payload_forward_keeps_the_frame() {
     let mut existing = crate::types::internal::InternalDocument::new("pdf");
-    existing.ocr_coordinate_frame = Some(crate::types::internal::OcrPageCoordinateFrame::new(4, 1700, 2200));
+    existing.ocr_coordinate_frame = Some(crate::types::OcrPageCoordinateFrame::new(4, 1700, 2200));
     existing.prebuilt_ocr_elements = Some(vec![crate::types::OcrElement {
         text: "word".to_string(),
         page_number: 4,
@@ -829,6 +825,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
                 x2: 2.0,
                 y2: 2.0,
             },
+            quad: None,
         };
         (
             image::DynamicImage::new_rgb8(4, 4),
@@ -836,6 +833,7 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
                 page_width: 4,
                 page_height: 4,
                 detections: vec![detection],
+                deformation: None,
             },
         )
     };

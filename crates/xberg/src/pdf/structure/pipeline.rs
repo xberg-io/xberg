@@ -41,8 +41,8 @@ use super::paragraphs::{
 use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
     collapse_spaced_hyphens, expand_ligatures, expand_ligatures_mapped, finalize_hyphens, finalize_hyphens_mapped,
-    normalize_text_encoding, normalize_unicode_text, normalize_unicode_text_mapped, repair_contextual_ligatures,
-    repair_contextual_ligatures_mapped, repair_ligature_spaces,
+    normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
+    repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
 use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
 
@@ -3266,7 +3266,9 @@ fn blocks_to_paragraphs(
                 next.has_same_rotation(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
+            let whole_visual_line = visual_line_texts.of_segment(line_idx);
             let is_list = starts_new_line
+                && !super::list_marker::opens_middle_dot_ellipsis(whole_visual_line)
                 && (looks_like_list_item(&line.text) || (has_same_line_follower && is_bare_list_marker(&line.text)));
             // A numbered section heading always begins a new element. Without this
             // term a run of same-size, same-weight, evenly-spaced headings
@@ -5096,6 +5098,7 @@ fn finalize_paragraph(
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
         && !is_marker_past_next_line(lines)
+        && !super::list_marker::opens_middle_dot_ellipsis(trimmed)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -5335,6 +5338,9 @@ fn list_marker_is_spaced(text: &str) -> bool {
 pub(crate) fn looks_like_list_item(text: &str) -> bool {
     let t = text.trim_start();
 
+    if super::list_marker::opens_middle_dot_ellipsis(t) {
+        return false;
+    }
     if t.starts_with(super::list_marker::BULLET_GLYPHS) {
         return true;
     }
@@ -5691,6 +5697,20 @@ fn table_model_load_failed_warning(model_name: &str) -> crate::types::Processing
     }
 }
 
+/// The warning for an auto-routed table model whose classifier or wireless model failed to load,
+/// which also keeps the document out of the extraction cache.
+#[cfg(feature = "layout-detection")]
+fn table_model_auto_load_failed_warning(model_name: &str) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+    crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("pdf_tables"),
+        message: std::borrow::Cow::Owned(format!(
+            "layout detection found table regions but the {model_name} could not be loaded for a page; \
+             its tables were read with the wired SLANeXT model"
+        )),
+    }
+}
+
 /// The table model loaders; a parameter so tests can simulate a missing model without loading one.
 #[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy)]
@@ -5706,6 +5726,10 @@ struct TableModelLoaders {
         Option<&crate::core::config::acceleration::AccelerationConfig>,
         usize,
     ) -> Option<crate::layout::SlanetLease>,
+    classifier: fn(
+        Option<&crate::core::config::acceleration::AccelerationConfig>,
+        usize,
+    ) -> Option<crate::layout::TableClassifierLease>,
 }
 
 #[cfg(feature = "layout-detection")]
@@ -5713,7 +5737,150 @@ const TABLE_MODEL_LOADERS: TableModelLoaders = TableModelLoaders {
     available: is_table_model_available,
     tatr: crate::layout::take_or_create_tatr,
     slanet: crate::layout::take_or_create_slanet,
+    classifier: crate::layout::take_or_create_table_classifier,
 };
+
+/// Loads the classifier and wireless model for `slanet_auto`; a missing model warns once and keeps
+/// the document out of the cache while table recognition falls back to the wired model.
+#[cfg(feature = "layout-detection")]
+fn load_auto_table_models(
+    loaders: TableModelLoaders,
+    acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    session_thread_budget: usize,
+    warning: &mut Option<crate::types::ProcessingWarning>,
+) -> Option<(crate::layout::TableClassifierLease, crate::layout::SlanetLease)> {
+    let classifier = match (loaders.classifier)(acceleration, session_thread_budget) {
+        Some(classifier) => classifier,
+        None => {
+            tracing::warn!("SLANeXT table classifier unavailable in worker thread");
+            warning.get_or_insert_with(|| table_model_auto_load_failed_warning("table classifier"));
+            return None;
+        }
+    };
+    match (loaders.slanet)("slanet_wireless", acceleration, session_thread_budget) {
+        Some(wireless) => Some((classifier, wireless)),
+        None => {
+            tracing::warn!("SLANeXT wireless model unavailable in worker thread");
+            warning.get_or_insert_with(|| table_model_auto_load_failed_warning("SLANeXT wireless model"));
+            None
+        }
+    }
+}
+
+/// How many pages may run table-model inference at once.
+///
+/// The model pool retains at most `pool_capacity` sessions, so more workers
+/// would only wait on leases and add resident memory. `Auto` keeps one worker
+/// because each page may hold both SLANeXT variants and the shared classifier
+/// lease. The configured thread budget caps the workers, and under the shared
+/// ONNX Runtime pool its size caps them too. When sessions own their own
+/// threads, [`table_page_thread_budget`] divides the budget across the workers.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_workers_for(
+    page_count: usize,
+    session_thread_budget: usize,
+    shared_pool_threads: Option<usize>,
+    pool_capacity: usize,
+) -> usize {
+    let budget = session_thread_budget.max(1);
+    let budget = shared_pool_threads.map_or(budget, |threads| budget.min(threads.max(1)));
+    page_count.min(pool_capacity).min(budget).max(1)
+}
+
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capacity: usize) -> usize {
+    table_page_workers_for(
+        page_count,
+        session_thread_budget,
+        crate::ort_discovery::shared_thread_pool_size(),
+        pool_capacity,
+    )
+}
+
+/// Sessions a table-model page pool may retain for `table_model`.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn table_model_pool_capacity(table_model: crate::core::config::layout::TableModel) -> usize {
+    use crate::core::config::layout::TableModel;
+
+    match table_model {
+        TableModel::Tatr => crate::layout::TATR_MODEL_POOL_CAPACITY,
+        TableModel::SlanetWired | TableModel::SlanetWireless | TableModel::SlanetPlus => {
+            crate::layout::SLANET_MODEL_POOL_CAPACITY
+        }
+        TableModel::SlanetAuto | TableModel::Disabled => 1,
+    }
+}
+
+/// Per-session intra-op thread budget for table-model workers.
+///
+/// A serial pass keeps the caller's budget verbatim. Parallel workers split it
+/// so privately threaded ORT sessions stay within the configured total.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn table_page_thread_budget(session_thread_budget: usize, workers: usize) -> usize {
+    if workers <= 1 {
+        session_thread_budget
+    } else {
+        (session_thread_budget / workers).max(1)
+    }
+}
+
+/// Run `run` over the table pages, at most `workers` pages concurrently.
+///
+/// Results stay in page order and the first warning in page order wins. A
+/// cancellation stops starting new pages without interrupting one in progress.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn map_table_pages<P, T, F>(
+    pages: &[P],
+    workers: usize,
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
+    run: F,
+) -> (Vec<T>, Option<crate::types::ProcessingWarning>)
+where
+    P: Sync,
+    T: Send,
+    F: Fn(&P, &mut Option<crate::types::ProcessingWarning>) -> T + Sync,
+{
+    let is_cancelled = || cancel_token.is_some_and(|token| token.is_cancelled());
+    let workers = workers.min(pages.len()).max(1);
+    if workers <= 1 || pages.len() <= 1 {
+        let mut results = Vec::with_capacity(pages.len());
+        let mut warning = None;
+        for page in pages {
+            if is_cancelled() {
+                tracing::debug!("native structure pipeline: cancelled during table model inference");
+                break;
+            }
+            results.push(run(page, &mut warning));
+        }
+        return (results, warning);
+    }
+
+    let chunk_size = pages.len().div_ceil(workers);
+    let chunks: Vec<(Vec<T>, Option<crate::types::ProcessingWarning>)> = pages
+        .par_chunks(chunk_size)
+        .map(|chunk| {
+            let mut results = Vec::with_capacity(chunk.len());
+            let mut warning = None;
+            for page in chunk {
+                if is_cancelled() {
+                    tracing::debug!("native structure pipeline: cancelled during table model inference");
+                    break;
+                }
+                results.push(run(page, &mut warning));
+            }
+            (results, warning)
+        })
+        .fork_safe_collect();
+    let mut results = Vec::with_capacity(pages.len());
+    let mut warning = None;
+    for (chunk_results, chunk_warning) in chunks {
+        results.extend(chunk_results);
+        if warning.is_none() {
+            warning = chunk_warning;
+        }
+    }
+    (results, warning)
+}
 
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn extract_document_structure_from_segments(
@@ -6098,9 +6265,27 @@ fn build_document_structure_with_native(
                 TableModel::Disabled => "disabled",
             };
 
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_layout_rasters = layout_images.is_some_and(|images| !images.is_empty())
+                && layout_results.is_some_and(|results| !results.is_empty());
+            #[cfg(not(target_arch = "wasm32"))]
+            let table_page_workers = if use_model_inference && has_layout_rasters {
+                table_page_workers(
+                    table_pages.len(),
+                    session_thread_budget,
+                    table_model_pool_capacity(table_model),
+                )
+            } else {
+                1
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let table_thread_budget = table_page_thread_budget(session_thread_budget, table_page_workers);
+            #[cfg(target_arch = "wasm32")]
+            let table_thread_budget = session_thread_budget;
+
             // The availability probe loads the model, so skip it when no page has a table to recognise.
             let has_table_model = if use_model_inference && !table_pages.is_empty() {
-                let available = (loaders.available)(table_model, acceleration, session_thread_budget);
+                let available = (loaders.available)(table_model, acceleration, table_thread_budget);
 
                 if !available {
                     table_model_warning =
@@ -6125,15 +6310,15 @@ fn build_document_structure_with_native(
             if has_table_model {
                 if let (Some(images @ [_, ..]), Some(results @ [_, ..])) = (layout_images, layout_results) {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
-                        .iter()
-                        .map(|tp| {
+                    let recognized_tables = {
+                        let recognize_page = |tp: &TablePageData,
+                                              warning: &mut Option<crate::types::ProcessingWarning>|
+                         -> super::table_grid::RecognizedNativeTables {
                             if let Some(variant) = slanet_variant {
-                                let Some(mut slanet) = (loaders.slanet)(variant, acceleration, session_thread_budget)
+                                let Some(mut slanet) = (loaders.slanet)(variant, acceleration, table_thread_budget)
                                 else {
                                     tracing::warn!("SLANeXT model unavailable in worker thread");
-                                    table_model_warning
-                                        .get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
                                     return heuristic_tables(tp).into();
                                 };
 
@@ -6142,20 +6327,7 @@ fn build_document_structure_with_native(
                                 {
                                     let hints = &hints_pages[tp.page_idx];
                                     let mut classifier_pair = if is_auto {
-                                        match (
-                                            crate::layout::take_or_create_table_classifier(
-                                                acceleration,
-                                                session_thread_budget,
-                                            ),
-                                            crate::layout::take_or_create_slanet(
-                                                "slanet_wireless",
-                                                acceleration,
-                                                session_thread_budget,
-                                            ),
-                                        ) {
-                                            (Some(classifier), Some(alternate)) => Some((classifier, alternate)),
-                                            _ => None,
-                                        }
+                                        load_auto_table_models(loaders, acceleration, table_thread_budget, warning)
                                     } else {
                                         None
                                     };
@@ -6179,10 +6351,9 @@ fn build_document_structure_with_native(
 
                                 heuristic_tables(tp).into()
                             } else {
-                                let Some(mut tatr) = (loaders.tatr)(acceleration, session_thread_budget) else {
+                                let Some(mut tatr) = (loaders.tatr)(acceleration, table_thread_budget) else {
                                     tracing::warn!("TATR model unavailable in worker thread");
-                                    table_model_warning
-                                        .get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
                                     return heuristic_tables(tp).into();
                                 };
 
@@ -6209,8 +6380,14 @@ fn build_document_structure_with_native(
 
                                 heuristic_tables(tp).into()
                             }
-                        })
-                        .collect();
+                        };
+                        let (recognized_tables, page_warning) =
+                            map_table_pages(&table_pages, table_page_workers, cancel_token, |tp, warning| {
+                                recognize_page(tp, warning)
+                            });
+                        table_model_warning = table_model_warning.or(page_warning);
+                        recognized_tables
+                    };
                     #[cfg(target_arch = "wasm32")]
                     let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
                         .iter()
@@ -7374,7 +7551,6 @@ const RUNNING_MARGIN_SHARE_NUMERATOR: usize = 1;
 const RUNNING_MARGIN_SHARE_DENOMINATOR: usize = 2;
 const RUNNING_MARGIN_BODY_CHARS: usize = 80;
 const RUNNING_MARGIN_MAX_WORDS: usize = 20;
-const RUNNING_MARGIN_MAX_CHARS: usize = 120;
 
 /// Which margin band a paragraph's box sits in: `Some(true)` for the top band a running
 /// header occupies, `Some(false)` for the bottom footer band, `None` for body text.
@@ -7416,8 +7592,7 @@ pub(super) fn running_margin_key(
     }
     let header = running_margin_band(paragraph, frame)?;
     let text = paragraph_text_whitespace_collapsed(paragraph);
-    if text.is_empty() || text.chars().count() > RUNNING_MARGIN_MAX_CHARS || has_deferred_layout_class(paragraph, hints)
-    {
+    if text.is_empty() || has_deferred_layout_class(paragraph, hints) {
         return None;
     }
     Some((running_margin_key_text(&text), header))
@@ -7845,14 +8020,18 @@ fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
         return;
     }
 
+    const MIN_SUBSTANTIVE_CHARS: usize = 80;
+
     if page_furniture_exceeds_budget(paragraphs, |_, paragraph| paragraph.is_page_furniture) {
+        // ~keep Short furniture marks are cleared so the safety valve does not delete them.
+        // ~keep Long furniture is kept either way and stays on its header/footer layer instead of becoming body text.
         for para in paragraphs.iter_mut() {
-            para.is_page_furniture = false;
+            if para.is_page_furniture && paragraph_alphanum_len(para) <= MIN_SUBSTANTIVE_CHARS {
+                para.is_page_furniture = false;
+            }
         }
         return;
     }
-
-    const MIN_SUBSTANTIVE_CHARS: usize = 80;
 
     paragraphs.retain(|p| {
         if !p.is_page_furniture {
@@ -8835,8 +9014,8 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     witnesses: &TextRepairWitnesses,
 ) {
     let bullet_glyphs = source_bullet_glyphs(paragraphs);
-    apply_to_all_segments(paragraphs, |text, monospace| {
-        fused_text_repairs(text, witnesses, monospace)
+    apply_to_all_segments(paragraphs, |text, monospace, inferred_space_offsets| {
+        fused_text_repairs(text, witnesses, monospace, inferred_space_offsets)
     });
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
     split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);

@@ -7,6 +7,10 @@ use super::extraction_and_rotation::create_test_font;
 /// `(word, size, drop below the line's baseline)`, the shape of the Austin layer's words.
 type Word = (&'static str, f32, f32);
 
+const WORDS: [&str; 12] = [
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu",
+];
+
 const TITLE: (f32, &[Word]) = (640.0, &[("Annual", 30.0, 0.0), ("Review", 32.0, 0.8)]);
 
 const BODY: [(f32, &[Word]); 3] = [
@@ -66,13 +70,13 @@ fn widths_font() -> FontInfo {
 }
 
 /// Each word placed by its own `Tm` at its size and dropped baseline, 0.3 em after the previous one.
-fn layer(render_mode: u8, lines: &[(f32, &[Word])]) -> String {
+fn layer_of(render_mode: u8, lines: &[(f32, Vec<Word>)]) -> String {
     let font = widths_font();
     let mut stream = format!("BT /F1 1 Tf {render_mode} Tr ");
     for (baseline, words) in lines {
         let mut x = 90.0;
-        for (word, size, drop) in *words {
-            let y = baseline - drop;
+        for &(word, size, drop) in words {
+            let y = *baseline - drop;
             stream.push_str(&format!("{size} 0 0 {size} {x} {y} Tm ({word}) Tj "));
             let advance: f32 = word.bytes().map(|b| font.get_glyph_width(u16::from(b))).sum();
             x += advance / 1000.0 * size + 0.3 * size;
@@ -80,6 +84,35 @@ fn layer(render_mode: u8, lines: &[(f32, &[Word])]) -> String {
     }
     stream.push_str("ET");
     stream
+}
+
+fn layer(render_mode: u8, lines: &[(f32, &[Word])]) -> String {
+    let lines: Vec<(f32, Vec<Word>)> = lines
+        .iter()
+        .map(|&(baseline, words)| (baseline, words.to_vec()))
+        .collect();
+    layer_of(render_mode, &lines)
+}
+
+/// Build printed lines from per-line word sizes and drops, one baseline 14 points below the last.
+fn gate_lines(spec: &[(&[f32], &[f32])]) -> Vec<(f32, Vec<Word>)> {
+    spec.iter()
+        .enumerate()
+        .map(|(line, (sizes, drops))| {
+            let words = sizes
+                .iter()
+                .zip(*drops)
+                .enumerate()
+                .map(|(index, (&size, &drop))| (WORDS[index], size, drop))
+                .collect();
+            (640.0 - 14.0 * line as f32, words)
+        })
+        .collect()
+}
+
+/// The number of distinct baselines in `spans` after extraction.
+fn baseline_count(spans: &[TextSpan]) -> usize {
+    lines_by_baseline(spans).len()
 }
 
 fn spans(stream: &str) -> Vec<TextSpan> {
@@ -334,6 +367,204 @@ fn a_gutter_cuts_a_row_into_runs_with_their_own_sizes() {
 
     let heading = spans.iter().find(|span| span.text == title).unwrap();
     assert!(heading.font_size > 20.0, "gutter was ignored: {}", heading.font_size);
+}
+
+/// Three large heading words outnumber the two body words on the row, so the row's median size is
+/// the heading size. The gutter between them is still measured from the words on either side, not
+/// the row median, and the body words keep their own size.
+#[test]
+fn a_gutter_beside_heading_words_splits_off_body_words() {
+    let font = widths_font();
+    let heading_size = 30.0_f32;
+    let heading_words = ["Annual", "Budget", "Report"];
+    let mut stream = layer(3, &BODY).strip_suffix("ET").unwrap().to_string();
+    let mut x = 90.0;
+    for word in heading_words {
+        stream.push_str(&format!("{heading_size} 0 0 {heading_size} {x} 560 Tm ({word}) Tj "));
+        let advance: f32 = word.bytes().map(|b| font.get_glyph_width(u16::from(b))).sum();
+        x += advance / 1000.0 * heading_size + 0.3 * heading_size;
+    }
+    // Wider than 3 ems of the body size, narrower than 3 ems of the heading row median.
+    x += 80.0;
+    for word in ["alpha", "beta"] {
+        stream.push_str(&format!("11.8 0 0 11.8 {x} 560 Tm ({word}) Tj "));
+        let advance: f32 = word.bytes().map(|b| font.get_glyph_width(u16::from(b))).sum();
+        x += advance / 1000.0 * 11.8 + 0.3 * 11.8;
+    }
+    stream.push_str("ET");
+    let spans = spans(&stream);
+    let size_of = |word: &str| {
+        spans
+            .iter()
+            .find(|span| span.text.contains(word))
+            .unwrap_or_else(|| panic!("missing word {word}: {spans:?}"))
+            .font_size
+    };
+
+    for heading in heading_words {
+        assert!(
+            size_of(heading) > 20.0,
+            "heading {heading} lost its size: {}",
+            size_of(heading)
+        );
+    }
+    for body in ["alpha", "beta"] {
+        assert!(
+            size_of(body) < 16.0,
+            "body word {body} took the heading size: {}",
+            size_of(body)
+        );
+    }
+}
+
+#[test]
+fn leveller_requires_eight_distinct_word_sizes() {
+    let small = [10.0_f32, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6];
+    let drops = [0.0_f32, 0.7, 1.4];
+    let layer_with = |small_count: usize| {
+        let lines: Vec<(f32, Vec<Word>)> = (0..4)
+            .map(|line| {
+                let sizes = [15.0_f32, small[line % small_count], small[(line + 3) % small_count]];
+                let words = sizes
+                    .iter()
+                    .zip(drops)
+                    .enumerate()
+                    .map(|(index, (&size, drop))| (WORDS[index], size, drop))
+                    .collect();
+                (640.0 - 14.0 * line as f32, words)
+            })
+            .collect();
+        spans(&layer_of(3, &lines))
+    };
+
+    let seven = layer_with(6);
+    assert!(baseline_count(&seven) > 4, "seven distinct sizes must stay as drawn");
+    let eight = layer_with(7);
+    assert_eq!(baseline_count(&eight), 4, "eight distinct sizes level the layer");
+}
+
+#[test]
+fn leveller_requires_three_measured_runs() {
+    let drops = [0.0_f32, 0.8, 1.4];
+    let three = gate_lines(&[
+        (&[10.0, 10.5, 15.0], &drops),
+        (&[10.1, 10.6, 15.1], &drops),
+        (&[10.2, 10.7, 15.2], &drops),
+    ]);
+    assert_eq!(baseline_count(&spans(&layer_of(3, &three))), 3);
+
+    let two = gate_lines(&[
+        (&[10.0, 10.5, 15.0], &drops),
+        (&[10.1, 10.6, 15.1], &drops),
+        (&[10.2, 15.2], &drops[..2]),
+    ]);
+    assert!(
+        baseline_count(&spans(&layer_of(3, &two))) > 3,
+        "two measured runs must stay as drawn"
+    );
+}
+
+#[test]
+fn leveller_requires_three_words_in_a_measured_run() {
+    let drops = [0.0_f32, 0.8];
+    let pairs = gate_lines(&[
+        (&[10.0, 15.0], &drops),
+        (&[10.1, 15.1], &drops),
+        (&[10.2, 15.2], &drops),
+        (&[10.3, 15.3], &drops),
+    ]);
+    assert!(
+        baseline_count(&spans(&layer_of(3, &pairs))) > 4,
+        "two-word runs must not be measured"
+    );
+
+    let drops = [0.0_f32, 0.8, 1.4];
+    let triples = gate_lines(&[
+        (&[10.0, 10.5, 15.0], &drops),
+        (&[10.1, 10.6, 15.1], &drops),
+        (&[10.2, 10.7, 15.2], &drops),
+    ]);
+    assert_eq!(baseline_count(&spans(&layer_of(3, &triples))), 3);
+}
+
+#[test]
+fn leveller_requires_a_median_size_noise_of_one_point_four() {
+    let drops = [0.0_f32, 0.8, 1.4];
+    let below = gate_lines(&[
+        (&[8.0, 8.2, 11.1], &drops),
+        (&[8.1, 8.3, 11.2], &drops),
+        (&[8.4, 8.6, 11.5], &drops),
+    ]);
+    assert!(
+        baseline_count(&spans(&layer_of(3, &below))) > 3,
+        "a noise ratio below 1.4 must stay as drawn"
+    );
+
+    let drops = [0.0_f32, 0.5, 1.0, 1.4];
+    let at = gate_lines(&[
+        (&[8.0, 8.2, 8.4, 11.2], &drops),
+        (&[8.0, 9.0, 9.5, 11.2], &drops),
+        (&[8.0, 10.0, 10.8, 11.2], &drops),
+    ]);
+    assert_eq!(
+        baseline_count(&spans(&layer_of(3, &at))),
+        3,
+        "a noise ratio of 1.4 levels the layer"
+    );
+
+    let drops = [0.0_f32, 0.8, 1.4];
+    let above = gate_lines(&[
+        (&[8.0, 8.5, 11.3], &drops),
+        (&[8.1, 8.6, 11.4], &drops),
+        (&[8.2, 8.7, 11.5], &drops),
+    ]);
+    assert_eq!(
+        baseline_count(&spans(&layer_of(3, &above))),
+        3,
+        "a noise ratio above 1.4 levels the layer"
+    );
+}
+
+#[test]
+fn leveller_stops_at_half_the_runs_sharing_one_baseline() {
+    let jitter = [0.0_f32, 0.8, 1.4];
+    let flat = [0.0_f32; 3];
+    let sizes = [
+        [10.0_f32, 10.4, 15.0],
+        [10.1, 10.5, 15.1],
+        [10.2, 10.6, 15.2],
+        [10.3, 10.7, 15.3],
+    ];
+    let layer_with = |flat_runs: usize| {
+        let lines: Vec<(f32, Vec<Word>)> = sizes
+            .iter()
+            .enumerate()
+            .map(|(line, sizes)| {
+                let drops = if line < flat_runs { &flat[..] } else { &jitter[..] };
+                let words = sizes
+                    .iter()
+                    .zip(drops)
+                    .enumerate()
+                    .map(|(index, (&size, &drop))| (WORDS[index], size, drop))
+                    .collect();
+                (640.0 - 14.0 * line as f32, words)
+            })
+            .collect();
+        spans(&layer_of(3, &lines))
+    };
+
+    let below = layer_with(1);
+    assert_eq!(baseline_count(&below), 4, "a share below one half levels");
+    let at = layer_with(2);
+    assert!(
+        baseline_count(&at) > 4,
+        "a one-baseline share of one half stays as drawn"
+    );
+    let above = layer_with(3);
+    assert!(
+        baseline_count(&above) > 4,
+        "a one-baseline share above one half stays as drawn"
+    );
 }
 
 /// A title set six times the body size does not reach down to the first body line under it: the

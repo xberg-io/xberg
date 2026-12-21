@@ -40,17 +40,14 @@ impl Read {
         match self {
             Read::Words(words) => document.content = (*words).to_string(),
             Read::TableOnly(rows) => {
-                let mut lines: Vec<String> = rows.iter().map(|row| format!("| {} |", row.join(" | "))).collect();
-                lines.insert(1, format!("|{}", " --- |".repeat(rows[0].len())));
-                document.tables = vec![Table {
+                document.tables = vec![std::sync::Arc::new(Table {
                     cells: rows
                         .iter()
                         .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
                         .collect(),
-                    markdown: lines.join("\n"),
                     page_number: 1,
                     ..Default::default()
-                }];
+                })];
             }
         }
         document

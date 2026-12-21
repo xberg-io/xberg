@@ -694,7 +694,6 @@ fn handle_odt_frame(
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             };
             let idx = builder.push_image(description.as_deref(), image, None, None);
             if let Some(h) = href {
@@ -2043,6 +2042,15 @@ impl InternalDocumentExtractor for OdtExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_odt_sync).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_odt_sync).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

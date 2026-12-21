@@ -143,7 +143,7 @@ def test_map_result_to_doc_persists_entities_tables_summary() -> None:
 
     document = make_document(
         entities=[make_entity("person", "Alice", 0, 5, 0.87)],
-        tables=[make_table("|a|b|\n|-|-|\n|1|2|", 3, [["a", "b"], ["1", "2"]])],
+        tables=[make_table(3, [["a", "b"], ["1", "2"]])],
         summary="A concise abstractive summary.",
     )
 
@@ -154,7 +154,7 @@ def test_map_result_to_doc_persists_entities_tables_summary() -> None:
         {"category": "person", "text": "Alice", "start": 0, "end": 5, "confidence": pytest.approx(0.87)},
     ]
     assert doc["tables"] == [
-        {"markdown": "|a|b|\n|-|-|\n|1|2|", "page_number": 3, "cells": [["a", "b"], ["1", "2"]]},
+        {"markdown": "| a | b |\n| --- | --- |\n| 1 | 2 |\n", "page_number": 3, "cells": [["a", "b"], ["1", "2"]]},
     ]
 
 

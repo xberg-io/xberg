@@ -5,7 +5,7 @@
   "docs": {
     "topic": "contract",
     "title": "Access extracted tables",
-    "description": "Iterate through structured table cells and Markdown output",
+    "description": "Iterate through structured table cells and render Markdown output",
     "presentation": {
       "operations": [
         {
@@ -13,8 +13,7 @@
           "path": "results[0].tables",
           "item": "table",
           "fields": [
-            "cells",
-            "markdown"
+            "cells"
           ]
         }
       ]
@@ -57,11 +56,20 @@
     },
     {
       "type": "contains_all",
-      "field": "results[0].tables[0].markdown",
+      "field": "results[0].tables[0].cells[0]",
       "values": [
         "Product",
         "Category",
+        "Price",
+        "Stock"
+      ]
+    },
+    {
+      "type": "contains_all",
+      "field": "results[0].tables[0].cells[1]",
+      "values": [
         "Laptop",
+        "Electronics",
         "$999.99"
       ]
     }

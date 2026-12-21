@@ -11,7 +11,16 @@ from typing import Any, Protocol, runtime_checkable
 from anyio import Path as AsyncPath
 from surrealdb import RecordID, Value
 from surrealdb.errors import ServerError
-from xberg import ExtractedDocument, ExtractInput, ExtractionConfig, ExtractionResult, Metadata, extract, extract_batch
+from xberg import (
+    ExtractedDocument,
+    ExtractInput,
+    ExtractionConfig,
+    ExtractionResult,
+    Metadata,
+    extract,
+    extract_batch,
+    table_to_markdown,
+)
 
 from surrealdb_xberg.exceptions import DimensionMismatchError, IngestionError, SchemaNotInitializedError
 from surrealdb_xberg.types import DocumentRecord
@@ -169,7 +178,7 @@ def _tables_to_list(document: ExtractedDocument) -> list[dict[str, Any]]:
     """
     return [
         {
-            "markdown": table.markdown,
+            "markdown": table_to_markdown(table),
             "page_number": table.page_number,
             "cells": table.cells,
         }

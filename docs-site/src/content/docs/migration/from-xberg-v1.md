@@ -18,6 +18,7 @@ you use.
 | [ODT and ODP images](#odt-and-odp-image-bytes) | Code that reads image bytes from ODT or ODP files | `data` is empty unless image data was requested |
 | [Structured formats](#structured-formats-no-longer-repeat-the-document) | Code that reads `flattened_fields` or per-path keys | The metadata keys are gone |
 | [Keyword limits](#keyword-extraction-limits) | Keyword extraction from more than 4 MiB of text | Keywords are scored from a sample |
+| [Image bytes in JSON](#image-bytes-in-json) | JSON clients that read `images[].data` as an integer array or use `data_base64` | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed |
 | [Table header rows](#tables) | PDF tables with ruled lines and no header row | Markdown has an empty header row |
 
 ### Removed OCR keys are ignored in some bindings
@@ -58,7 +59,7 @@ or made optional moved the arguments after them:
 | --- | --- |
 | `ExtractionConfig` | `forceOcr`, `ocrStrategy`, `disableOcr` (positions 4 to 6) became one `ocrMode` (position 4), and the later `forceOcrPages` is gone |
 | `FileExtractionConfig` (WebAssembly only) | The four OCR arguments became one `ocrMode` (position 4) |
-| `ImageExtractionConfig` | `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi` and `maxDpi` moved behind `includeDataBase64`, in front of `maxImagesPerPage` |
+| `ImageExtractionConfig` | `includeDataBase64` is removed, so `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi`, `maxDpi` and `maxImagesPerPage` move one position earlier |
 | `PdfConfig` | `annotationsInContent` was added after `keepWhiteText`, so `passwords` and everything after it move by one |
 | `Table` | `hasHeader` and `cellAnnotations` were added after `cellStyles`, so `boundingBox`, `tableId` and `columns` move by two |
 | `OcrConfig`, `OcrPipelineStage` (PHP) | `paddleOcrConfig` is gone, so the optional arguments after it move by one |
@@ -214,8 +215,9 @@ config = OcrConfig(backend="paddle-ocr", paddle_ocr_settings=PaddleOcrConfig(mod
 const ocr: OcrConfig = { backend: "paddle-ocr", paddleOcrSettings: { modelTier: "medium" } };
 ```
 
-A configuration file that still sets `paddle_ocr_config` fails with an unknown-field error. The bindings marked
-**Ignored** in [Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings) drop it without an error.
+A configuration file, REST or MCP request that still sets `paddle_ocr_config` is read with the 1.x leniency for the
+whole 2.x series and sets `paddle_ocr_settings`, which wins when both are present. The bindings marked **Ignored** in
+[Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings) drop it without an error.
 
 ## Pages are returned only on request
 
@@ -255,7 +257,7 @@ In Rust, `boundaries_from_extraction_result` now returns a `Result` and fails wh
 ## Tables
 
 `table_to_markdown` renders a table as Markdown from its cells, so the result is the same before and after a JSON round
-trip. Use it instead of the stored `Table.markdown`, which is kept for now.
+trip. It replaces the stored `Table.markdown`, which is removed.
 
 | Language | Before | After |
 | --- | --- | --- |
@@ -284,6 +286,40 @@ let table = Table { cells, markdown, page_number, bounding_box, table_id, cell_s
 let table = Table { cells, page_number, ..Default::default() };
 ```
 
+## Coordinate frames and table boxes
+
+Per-page coordinate frames are typed on the result, in addition to the keys in `metadata.additional` that 1.x
+callers already read:
+
+| Field | Type | Contents |
+| --- | --- | --- |
+| `ExtractedDocument.ocr_page_coordinate_frames` | `OcrPageCoordinateFrame[]` | One processed-raster frame per OCR page with public elements: `page_number`, `width`, `height`, `unit: "pixel"`, `origin: "top_left"` |
+| `ExtractedDocument.pdf_page_coordinate_frames` | `PdfPageCoordinateFrame[]` | One raw MediaBox frame per PDF page with a usable MediaBox and valid or absent `/Rotate`: `page_number`, `origin_x`, `origin_y`, `width`, `height`, `unit: "point"`, `origin: "bottom_left"`, `clockwise_rotation` |
+
+`metadata.additional.ocr_page_coordinate_frames` and `metadata.additional.pdf_page_coordinate_frames` keep the
+same records through 2.0. A 1.x result that has only those keys still deserializes; the typed fields are `None`
+until it passes through extraction, or are populated from the keys when a 1.x payload is fed to the pipeline.
+PDF frames now cover every page with a usable MediaBox (except a page whose `/Rotate` is malformed, which is
+omitted fail-closed), not only pages that have hierarchy blocks.
+
+`Table.bounding_box` always uses the page's coordinate frame:
+
+- On PDF pages (native or OCR) it is in PDF points with a bottom-left origin in raw PDF user space. The
+  `pdf_page_coordinate_frames` record gives the MediaBox origin (which can be non-zero or negative), extent and
+  `/Rotate`. OCR tables are converted from raster pixels with both the MediaBox origin offset and the y-flip.
+- On standalone image pages it is in processed-raster pixels with a top-left origin, matching `OcrElement`
+  geometry and `ocr_page_coordinate_frames`.
+- Formats without page geometry leave it unset.
+
+```json
+{
+  "pdf_page_coordinate_frames": [
+    { "page_number": 1, "origin_x": 10.0, "origin_y": -100.0, "width": 612.0, "height": 792.0,
+      "unit": "point", "origin": "bottom_left", "clockwise_rotation": 0 }
+  ]
+}
+```
+
 ## Keyword extraction limits
 
 - Scoring reads at most `keywords.max_input_bytes` of text (default 4 MiB). Longer text is sampled evenly across the
@@ -305,6 +341,27 @@ links name the path inside the package (`Pictures/<file>`).
 ```json
 { "images": { "extract_images": true } }
 ```
+
+## Image bytes in JSON
+
+`ExtractedImage.data` serializes as a standard padded Base64 string in JSON, and the deserializer still accepts
+the 1.x integer-array shape for `data`. `ExtractedImage.data_base64` is removed, as is
+`ImageExtractionConfig.include_data_base64`: every extracted image carries its bytes in `data`, serialized as Base64
+when the result is JSON. Rust code and the bindings keep `data` as bytes.
+
+**Before:**
+
+```json
+{ "data": [251, 255], "data_base64": "+/8=", "format": "png" }
+```
+
+**After:**
+
+```json
+{ "data": "+/8=", "format": "png" }
+```
+
+A 1.x config file that still sets `images.include_data_base64` is read with the key ignored.
 
 ## Structured formats no longer repeat the document
 
@@ -464,6 +521,6 @@ async fn get(&self, key: &str) -> Result<Option<Bytes>>;
 
 - Configuration files and JSON that the Rust core reads still accept the four 1.x OCR keys.
 - Results serialized by 1.x with tables can still be read.
-- `Table.markdown` and the `--output-format` flag of the CLI still work. Use `table_to_markdown` and
-  `--content-format` in new code.
+- The `--output-format` flag of the CLI still works. Use `--content-format` in new code. Use
+  `table_to_markdown` instead of the removed `Table.markdown`.
 - Error codes 1000 to 1017 are unchanged.

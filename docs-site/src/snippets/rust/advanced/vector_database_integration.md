@@ -14,7 +14,7 @@ async fn extract_and_vectorize(
 ) -> Result<Vec<VectorRecord>, Box<dyn std::error::Error>> {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 512,
+            max_size: 512,
             overlap: 50,
             embedding: Some(EmbeddingConfig {
                 model: xberg::EmbeddingModelType::Preset {

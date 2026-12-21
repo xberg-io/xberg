@@ -3,7 +3,7 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
-    max_characters: 500,
+    max_size: 500,
     overlap: 50,
     embedding: Xberg::EmbeddingConfig.new(
       model: Xberg::EmbeddingModelType.new(

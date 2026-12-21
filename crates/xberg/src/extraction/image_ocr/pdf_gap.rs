@@ -243,6 +243,7 @@ pub(crate) async fn process(
         indices: index,
         data: bytes,
         config: mut primary_config,
+        second_read: _,
         backend,
     }) = task
     else {
@@ -413,6 +414,7 @@ mod tests {
     #[test]
     fn omitted_and_explicit_zero_margins_are_eligible_for_pdf_gap() {
         let mut config = ExtractionConfig {
+            output_format: OutputFormat::Plain,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         };
@@ -439,6 +441,7 @@ mod tests {
     fn forced_page_and_document_ocr_are_ineligible() {
         let mut config = ExtractionConfig {
             use_cache: false,
+            output_format: OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(6),

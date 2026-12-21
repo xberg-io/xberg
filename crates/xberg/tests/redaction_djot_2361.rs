@@ -27,7 +27,7 @@ async fn convert(
     pages: bool,
 ) -> ExtractedDocument {
     let config = config(output_format, redact, pages);
-    let response = extract(ExtractInput::from_bytes(bytes, mime, None), &config)
+    let response = extract(ExtractInput::from_bytes(bytes.to_vec(), mime, None), &config)
         .await
         .expect("public extraction of controlled fixture");
     assert_eq!(response.results.len(), 1);
@@ -180,7 +180,7 @@ async fn should_reject_djot_with_an_opaque_raw_block() {
     assert_eq!(baseline.metadata.output_format.as_deref(), Some("djot"));
     assert!(baseline.content.contains("Jane <b>Doe</b> end"));
     let error = extract(
-        ExtractInput::from_bytes(source, "text/djot", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/djot", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await
@@ -297,7 +297,7 @@ async fn should_fail_when_redaction_processor_is_disabled() {
     ] {
         let mut config = config(OutputFormat::Djot, true, false);
         config.postprocessor = Some(postprocessor);
-        let error = extract(ExtractInput::from_bytes(source, "text/html", None), &config)
+        let error = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
             .await
             .unwrap_err();
         assert!(
@@ -320,7 +320,7 @@ async fn should_succeed_without_redaction_when_redaction_processor_is_disabled()
         enabled: false,
         ..Default::default()
     });
-    let result = extract(ExtractInput::from_bytes(source, "text/html", None), &config)
+    let result = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
         .await
         .unwrap();
     assert_eq!(result.results[0].content, baseline.content);
@@ -333,7 +333,7 @@ async fn should_fail_when_builtin_redaction_is_unregistered() {
     let source = b"<ol start='4'><li>First</li><li>Second</li></ol>";
     xberg::unregister_post_processor("redaction").unwrap();
     let response = extract(
-        ExtractInput::from_bytes(source, "text/html", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await;
@@ -371,7 +371,7 @@ async fn should_accept_a_custom_processor_named_redaction_without_the_builtin() 
     xberg::unregister_post_processor("redaction").unwrap();
     xberg::register_post_processor(Arc::new(CustomRedaction)).unwrap();
     let response = extract(
-        ExtractInput::from_bytes(source, "text/html", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await;
@@ -434,7 +434,7 @@ async fn should_fail_closed_on_html_table_scripts_in_redacted_djot_gh3505_covera
     // Djot redaction re-renders HTML from its elements and cannot yet verify a table, with or
     // without scripts, so it refuses the document rather than return the term. ~keep
     let error = extract(
-        ExtractInput::from_bytes(source, "text/html", None),
+        ExtractInput::from_bytes(source.to_vec(), "text/html", None),
         &config(OutputFormat::Djot, true, false),
     )
     .await

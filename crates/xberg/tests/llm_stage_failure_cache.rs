@@ -490,7 +490,7 @@ async fn a_partly_failed_chunk_classification_is_not_cached() {
     .await;
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 60,
+            max_size: 60,
             overlap: 0,
             ..Default::default()
         }),
