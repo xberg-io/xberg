@@ -1311,7 +1311,7 @@ impl SyncExtractor for HtmlExtractor {
         let html_options = apply_content_filter_to_html_options(Some(html_options), config.content_filter.as_ref());
         // The LaTeX pass converts with these same options, before the plain pass takes them.
         #[cfg(feature = "office")]
-        let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
+        let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref(), false);
 
         let should_extract_images = config.needs_image_data();
 
@@ -1530,6 +1530,29 @@ impl InternalDocumentExtractor for HtmlExtractor {
             .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
         }
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        // A batch always parses off the async worker, as `extract_content` does, however small the
+        // input; the blocking task takes a handle on the shared buffer instead of a copy.
+        #[cfg(feature = "tokio-runtime")]
+        if crate::core::batch_mode::is_batch_mode() {
+            let mime_owned = mime_type.to_string();
+            let config_owned = config.clone();
+            let span = tracing::Span::current();
+            return tokio::task::spawn_blocking(move || {
+                let _guard = span.entered();
+                HtmlExtractor::new().extract_sync(&content, &mime_owned, &config_owned)
+            })
+            .await
+            .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
+        }
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
     #[cfg(feature = "tokio-runtime")]

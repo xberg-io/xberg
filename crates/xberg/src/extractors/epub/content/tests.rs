@@ -352,3 +352,21 @@ fn test_deeply_nested_svg_does_not_overflow_the_stack() {
     let text = extract_text_from_xhtml(&xhtml);
     assert!(text.contains("tail"), "got: {text}");
 }
+
+#[test]
+fn should_resolve_a_chapter_without_a_switch_to_itself() {
+    let xhtml = "<html><body><p>No conditional content here.</p></body></html>";
+    let resolved = resolve_epub_switch_elements(xhtml, &[XHTML_NAMESPACE]);
+    assert!(matches!(resolved, Cow::Borrowed(text) if std::ptr::eq(text, xhtml)));
+}
+
+#[test]
+fn should_resolve_an_upper_case_switch_element() {
+    let xhtml = r#"<html xmlns:epub="http://www.idpf.org/2007/ops"><body><epub:SWITCH>
+<epub:CASE required-namespace="urn:unsupported"><p>WRONG_CASE</p></epub:CASE>
+<epub:DEFAULT><p>RIGHT_DEFAULT</p></epub:DEFAULT>
+</epub:SWITCH></body></html>"#;
+    let resolved = resolve_epub_switch_elements(xhtml, &[XHTML_NAMESPACE]);
+    assert!(resolved.contains("RIGHT_DEFAULT"), "got: {resolved}");
+    assert!(!resolved.contains("WRONG_CASE"), "got: {resolved}");
+}

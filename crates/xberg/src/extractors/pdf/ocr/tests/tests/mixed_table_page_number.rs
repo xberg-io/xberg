@@ -124,14 +124,14 @@ impl OcrBackend for TablePageBackend {
         Ok(ExtractedDocument {
             content: format!("{IN_TABLE}\n\n{BESIDE_TABLE}"),
             ocr_internal_document: Some(page),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![
                     vec!["Quarterly".into(), "inventory".into(), "report".into()],
                     vec!["north".into(), "region".into()],
                 ],
                 bounding_box: TABLE_BOX,
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         })
     }

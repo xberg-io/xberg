@@ -107,14 +107,14 @@ impl OcrBackend for Counted {
             } else {
                 "Tuesday"
             };
-            document.tables.push(xberg::types::Table {
+            document.tables.push(std::sync::Arc::new(xberg::types::Table {
                 cells: vec![
                     vec!["Day".into(), "Meeting".into()],
                     vec![day.into(), "Committee".into()],
                 ],
                 page_number: 1,
                 ..Default::default()
-            });
+            }));
         }
         document.metadata.additional.insert(
             "mean_text_conf".into(),

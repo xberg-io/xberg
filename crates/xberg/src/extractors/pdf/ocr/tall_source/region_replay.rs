@@ -66,7 +66,7 @@ pub(in crate::extractors::pdf::ocr) fn certified_raster(
     {
         return None;
     }
-    Some((*width, *height, png.len()))
+    Some((*width, *height, png.retained_bytes()))
 }
 
 pub(in crate::extractors::pdf::ocr) fn record_selected(read: &RetainedHocrRead, raster: Raster) {

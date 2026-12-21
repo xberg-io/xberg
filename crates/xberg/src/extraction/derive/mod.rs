@@ -18,6 +18,7 @@ use crate::types::document_structure::{
 use crate::types::extraction::{ExtractedDocument, ExtractionMethod};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipTarget};
 use crate::types::tables::Table;
+use std::sync::Arc;
 
 mod formulas;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -126,8 +127,47 @@ pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
             .as_ref()
             .filter(|d| is_adopted_ocr_document(d))
     {
-        result.tables = document.tables.clone();
+        result.tables = document.tables.iter().cloned().map(Arc::new).collect();
     }
+}
+
+/// The public `tables` of a derived document: a table that a page already holds an equal `Arc` of
+/// takes that allocation instead of keeping a second copy of the grid, so `tables` and
+/// `pages[n].tables` are stored (and held in memory) once. A table on no page keeps its own
+/// allocation. Matching is by content, so it covers pages built here and pages an extractor
+/// prebuilt alike. ~keep
+fn share_tables_with_pages(tables: Vec<Table>, pages: Option<&[crate::types::PageContent]>) -> Vec<Arc<Table>> {
+    let page_tables = || pages.into_iter().flatten().flat_map(|page| page.tables.iter());
+    if tables.is_empty() || page_tables().next().is_none() {
+        return tables.into_iter().map(Arc::new).collect();
+    }
+    // Each distinct allocation is indexed once (by pointer), under a hash of its content, so
+    // neither deduplicating the pages' tables nor finding an equal one scans a bucket.
+    let mut seen: std::collections::HashSet<*const Table> = std::collections::HashSet::new();
+    let mut held: std::collections::HashMap<u64, Vec<&Arc<Table>>> = std::collections::HashMap::new();
+    for table in page_tables() {
+        if seen.insert(Arc::as_ptr(table)) {
+            held.entry(table_key(table)).or_default().push(table);
+        }
+    }
+    tables
+        .into_iter()
+        .map(|table| {
+            held.get(&table_key(&table))
+                .and_then(|bucket| bucket.iter().find(|candidate| candidate.as_ref() == &table))
+                .map_or_else(|| Arc::new(table), |shared| Arc::clone(shared))
+        })
+        .collect()
+}
+
+/// A cheap content key for [`share_tables_with_pages`]: equal tables share a key, and the full
+/// equality check still decides whether an allocation is reused.
+fn table_key(table: &Table) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    table.page_number.hash(&mut hasher);
+    table.cells.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Cap on how many unresolvable keys a single warning names before it summarises
@@ -1278,7 +1318,7 @@ fn derive(
         mime_type,
         metadata,
         extraction_method,
-        tables: doc.tables,
+        tables: share_tables_with_pages(doc.tables, pages.as_deref()),
         images,
         pages,
         ocr_elements,

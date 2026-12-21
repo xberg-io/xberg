@@ -35,7 +35,7 @@ fn pin_of(doc: &xberg::ExtractedDocument) -> Pin {
         content_len: doc.content.len(),
         content: fnv1a(doc.content.as_bytes()),
         tables: doc.tables.len(),
-        tables_digest: json(&doc.tables),
+        tables_digest: json(&doc.tables.iter().map(|table| table.as_ref()).collect::<Vec<_>>()),
         pages: doc.pages.as_ref().map_or(0, Vec::len),
         pages_digest: json(&doc.pages),
         metadata: json(&doc.metadata),

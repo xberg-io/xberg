@@ -26235,7 +26235,7 @@ pub unsafe extern "C" fn xberg_extract_input_alef_take_factory_bytes(
             }
         };
         if let Some(bytes) = bytes {
-            let bytes = bytes.into_boxed_slice();
+            let bytes = Vec::from(bytes).into_boxed_slice();
             unsafe {
                 *out_len = bytes.len();
                 *out_bytes = Box::into_raw(bytes).cast::<u8>();
@@ -27226,7 +27226,7 @@ pub unsafe extern "C" fn xberg_extracted_document_tables_get(handle: AlefHandle,
                 set_last_error(1, "index out of range");
                 0
             }
-            Ok(Some(value)) => match insert_handle::<xberg::Table>(value) {
+            Ok(Some(value)) => match insert_handle::<xberg::Table>(std::sync::Arc::unwrap_or_clone(value)) {
                 Ok(handle) => handle,
                 Err(error) => {
                     set_handle_error(&error);

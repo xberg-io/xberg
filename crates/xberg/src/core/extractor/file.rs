@@ -738,11 +738,11 @@ mod tests {
         ExtractedDocument {
             content: "| Name | Age |\n| --- | --- |\n| Ada | 36 |".to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["Name".to_string(), "Age".to_string()]],
                 page_number: 1,
                 ..Default::default()
-            }],
+            })],
             document: Some(DocumentStructure {
                 nodes: vec![DocumentNode {
                     id: "table-0".to_string(),
@@ -1097,13 +1097,7 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
     if let Some(ocr) = normalized.ocr.as_ref()
         && let Some(tessdata) = ocr.tessdata_bytes.as_ref()
     {
-        let mut keys: Vec<&String> = tessdata.keys().collect();
-        keys.sort();
-        for key in keys {
-            hasher.update(key.as_bytes());
-            hasher.update(&(tessdata[key].len() as u64).to_le_bytes());
-            hasher.update(&tessdata[key]);
-        }
+        hasher.update(&tessdata.digest());
     }
 
     let hash = hasher.finalize();
@@ -1122,6 +1116,7 @@ fn get_extraction_cache() -> Option<&'static crate::cache::GenericCache> {
 
 pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_pages(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -1135,16 +1130,20 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     let (extractor, is_builtin) = super::helpers::get_extractor_with_layout_pages(mime_type, pages)?;
 
+    let run_extractor = || async {
+        match shared {
+            Some(shared) => extractor.extract_shared(shared.clone(), mime_type, config).await,
+            None => extractor.extract_content(content, mime_type, config).await,
+        }
+    };
     let extraction = async {
         #[cfg(feature = "otel")]
         {
             let stage_span = crate::telemetry::spans::extraction_stage_span(extractor.name(), extractor.priority());
-            Box::pin(extractor.extract_content(content, mime_type, config))
-                .instrument(stage_span)
-                .await
+            Box::pin(run_extractor()).instrument(stage_span).await
         }
         #[cfg(not(feature = "otel"))]
-        Box::pin(extractor.extract_content(content, mime_type, config)).await
+        Box::pin(run_extractor()).await
     };
     #[cfg(all(
         feature = "pdf",
@@ -1291,6 +1290,45 @@ mod cache_key_tests {
     }
 
     #[test]
+    fn tessdata_digest_is_computed_once_per_map_across_cache_keys_and_clones() {
+        use crate::core::config::{OcrConfig, TessdataBytes};
+        use std::collections::HashMap;
+
+        let models: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        let config = |models: &TessdataBytes| ExtractionConfig {
+            ocr: Some(OcrConfig {
+                tessdata_bytes: Some(models.clone()),
+                ..OcrConfig::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(models.digests_computed(), 0, "nothing is hashed until a key needs it");
+        let first = hash_extraction_config(&config(&models), "image/png");
+        for _ in 0..3 {
+            assert_eq!(hash_extraction_config(&config(&models), "image/png"), first);
+        }
+        assert_eq!(
+            models.digests_computed(),
+            1,
+            "four cache keys over one shared map hash the models once"
+        );
+
+        let equal: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        assert_eq!(
+            hash_extraction_config(&config(&equal), "image/png"),
+            first,
+            "equal bytes in a new map share a key"
+        );
+        let different: TessdataBytes =
+            HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[3, 2, 1]))]).into();
+        assert_ne!(
+            hash_extraction_config(&config(&different), "image/png"),
+            first,
+            "different bytes change the key"
+        );
+    }
+
+    #[test]
     #[cfg(feature = "ocr")]
     fn tessdata_bytes_changes_the_cache_key() {
         use crate::core::config::OcrConfig;
@@ -1303,14 +1341,14 @@ mod cache_key_tests {
 
         let a = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(eng),
+                tessdata_bytes: Some(eng.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()
         };
         let b = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(deu),
+                tessdata_bytes: Some(deu.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()

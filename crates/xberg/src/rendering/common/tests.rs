@@ -645,3 +645,24 @@ fn should_reject_issue_2123_unmatched_trailing_dollars() {
     );
     assert_eq!(annotated_math(r"$x\\$$", &AnnotationKind::math(false)), None);
 }
+
+#[test]
+fn table_markdown_len_matches_the_rendered_table() {
+    let tables: Vec<Vec<Vec<String>>> = vec![
+        vec![],
+        vec![vec![]],
+        vec![vec!["a".into(), "b".into()], vec!["1".into(), "2".into()]],
+        vec![
+            vec!["h|1".into(), "h2".into(), "h3".into()],
+            vec!["line\nbreak".into(), "crlf\r\nbreak".into()],
+            vec!["lone\rcr".into(), "multi-byte \u{e9}\u{4e2d}|".into(), String::new()],
+        ],
+    ];
+    for cells in tables {
+        assert_eq!(
+            table_markdown_len(&cells),
+            render_table_markdown(&cells).len(),
+            "{cells:?}"
+        );
+    }
+}

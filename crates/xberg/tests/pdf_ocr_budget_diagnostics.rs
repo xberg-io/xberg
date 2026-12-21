@@ -62,10 +62,10 @@ impl OcrBackend for FixedBackend {
         if !self.embedded_only || embedded {
             result.content = self.text.to_owned();
             if matches!(self.payload, Payload::Table) {
-                result.tables.push(xberg::types::Table {
+                result.tables.push(std::sync::Arc::new(xberg::types::Table {
                     cells: vec![vec!["Item".to_owned(), "Amount".to_owned()]],
                     ..Default::default()
-                });
+                }));
             } else if matches!(self.payload, Payload::Formula) {
                 result.formulas.push(xberg::types::Formula {
                     latex: RECOVERED_FORMULA.to_owned(),

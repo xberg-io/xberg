@@ -317,7 +317,7 @@ pub(super) async fn run<'a>(
 /// route's encoded PNG bytes per page.
 pub(super) struct RenderedBatch<'a> {
     pub(super) slice: Option<std::borrow::Cow<'a, [image::DynamicImage]>>,
-    pub(super) encoded: Vec<(usize, std::sync::Arc<Vec<u8>>, u32, u32)>,
+    pub(super) encoded: Vec<super::super::rendering::EncodedPage>,
 }
 
 /// What a batch's page reads produced, indexed by the page's offset within the batch.

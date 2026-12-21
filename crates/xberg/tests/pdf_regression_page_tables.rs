@@ -31,7 +31,7 @@ fn page_tables(stem: &str) -> Option<Vec<Table>> {
     };
     let document = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
         .unwrap_or_else(|e| panic!("extract {stem}: {e}"));
-    Some(document.tables)
+    Some(document.tables.iter().map(|table| table.as_ref().clone()).collect())
 }
 
 fn trimmed(row: &[String]) -> Vec<&str> {

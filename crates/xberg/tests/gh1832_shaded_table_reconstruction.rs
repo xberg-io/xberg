@@ -290,7 +290,7 @@ fn first_table_with_preprocessing(psm: i32, shaded: bool, downstream_otsu: bool)
     let config = config_with_preprocessing(psm, shaded, downstream_otsu);
     let document = extract_bytes_document_blocking(SCANNED_TABLE, "application/pdf", &config)
         .expect("forced OCR of the scanned table must succeed");
-    document.tables.into_iter().next()
+    document.tables.into_iter().next().map(std::sync::Arc::unwrap_or_clone)
 }
 
 /// The page must come back with a table at all (xberg-io/xberg#1797 was the whole grid discarded

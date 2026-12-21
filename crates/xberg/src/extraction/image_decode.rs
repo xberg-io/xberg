@@ -637,7 +637,13 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
 /// their own and only the alpha channel shapes the picture. The visibility bar matches
 /// [`flatten_rgba`]: pixels at or above [`VISIBLE_ALPHA`] when there are any, otherwise alpha 1,
 /// so faint shadows and antialiasing below the bar do not count as colour content.
-#[cfg(feature = "image-encode")]
+#[cfg(all(
+    feature = "image-encode",
+    any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    )
+))]
 fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
     let min_alpha = if rgba.pixels().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
         VISIBLE_ALPHA

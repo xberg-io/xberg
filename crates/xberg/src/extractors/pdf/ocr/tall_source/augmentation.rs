@@ -128,7 +128,7 @@ impl PrimaryProof {
             protected,
             page_owners,
             original_page: primary.content.clone(),
-            original_table: table.clone(),
+            original_table: table.as_ref().clone(),
             table: band,
         })
     }

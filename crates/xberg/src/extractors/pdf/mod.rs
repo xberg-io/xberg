@@ -543,7 +543,6 @@ where
 enum PdfSource<'a> {
     Borrowed(&'a [u8]),
     /// A heap buffer, or a file mapping from [`crate::core::io::open_file_bytes`].
-    #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
     Shared(bytes::Bytes),
     /// A borrowed caller buffer together with the one shared copy every reader of it takes,
     /// so the page count, the layout pass and the native engine do not each copy the slice.
@@ -568,7 +567,7 @@ impl<'a> PdfSource<'a> {
     /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
     fn to_shared(&self) -> bytes::Bytes {
         match self {
-            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Borrowed(bytes) => crate::core::io::owned_or_copy(None, bytes),
             Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
         }
     }
@@ -576,7 +575,7 @@ impl<'a> PdfSource<'a> {
     /// Take the shared copy of a borrowed source now, so every later reader shares it.
     fn into_copied(self) -> Self {
         match self {
-            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            Self::Borrowed(bytes) => Self::Copied(bytes, crate::core::io::owned_or_copy(None, bytes)),
             source => source,
         }
     }
@@ -3900,6 +3899,35 @@ impl InternalDocumentExtractor for PdfExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         crate::pdf::render::with_task_render_warnings(self.extract_core(content.into(), mime_type, config, None)).await
+    }
+
+    /// Takes the caller's shared buffer as the native document's source, so the upload is
+    /// never copied; the borrowed [`extract_content`](Self::extract_content) path copies once.
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        #[cfg(feature = "tokio-runtime")]
+        let source = content.as_ptr() as usize..content.as_ptr() as usize + content.len();
+        let result = crate::pdf::render::with_task_render_warnings(self.extract_core(
+            PdfSource::Shared(content),
+            mime_type,
+            config,
+            None,
+        ))
+        .await;
+        #[cfg(feature = "tokio-runtime")]
+        {
+            // A cached result must not pin the caller's whole buffer through an image slice.
+            return result.map(|mut document| {
+                detach_from_source(&mut document, &source);
+                document
+            });
+        }
+        #[cfg(not(feature = "tokio-runtime"))]
+        result
     }
 
     #[cfg(feature = "tokio-runtime")]

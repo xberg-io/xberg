@@ -13080,7 +13080,11 @@ impl From<xberg::ExtractedDocument> for ExtractedDocument {
             mime_type: v.mime_type.into(),
             metadata: Metadata::from(v.metadata),
             extraction_method: v.extraction_method.map(ExtractionMethod::from),
-            tables: v.tables.into_iter().map(Table::from).collect::<Vec<_>>(),
+            tables: v
+                .tables
+                .into_iter()
+                .map(|a| Table::from(std::sync::Arc::unwrap_or_clone(a)))
+                .collect::<Vec<_>>(),
             counts: DocumentCounts::from(v.counts),
             detected_languages: v
                 .detected_languages
@@ -14260,7 +14264,7 @@ impl From<xberg::PageContent> for PageContent {
             tables: v
                 .tables
                 .into_iter()
-                .map(|a| Table::from((*a).clone()))
+                .map(|a| Table::from(std::sync::Arc::unwrap_or_clone(a)))
                 .collect::<Vec<_>>(),
             image_indices: v.image_indices.into_iter().map(|x| x as _).collect::<Vec<_>>(),
             image_preprocessing: v.image_preprocessing.map(ImagePreprocessingMetadata::from),
@@ -19892,7 +19896,7 @@ impl From<ExtractedDocument> for xberg::ExtractedDocument {
         __result.mime_type = v.mime_type.into();
         __result.metadata = v.metadata.into();
         __result.extraction_method = v.extraction_method.map(Into::into);
-        __result.tables = v.tables.into_iter().map(Into::into).collect();
+        __result.tables = v.tables.into_iter().map(|x| std::sync::Arc::new(x.into())).collect();
         __result.counts = v.counts.into();
         __result.detected_languages = v
             .detected_languages

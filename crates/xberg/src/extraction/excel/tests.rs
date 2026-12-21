@@ -2295,6 +2295,8 @@ async fn should_extract_the_sheets_within_budget_through_the_extractor_gh2820() 
             max_table_cells: 10,
             ..Default::default()
         }),
+        // Plain output keeps the extractor's own page text, which the assertions below read.
+        output_format: crate::core::config::OutputFormat::Plain,
         ..Default::default()
     };
     let doc = crate::extractors::excel::ExcelExtractor::new()

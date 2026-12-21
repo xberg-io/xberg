@@ -12,6 +12,7 @@ use super::strip_fixture::{
 };
 use super::try_replace;
 use crate::core::config::{ExtractionConfig, OcrConfig};
+use crate::extractors::pdf::ocr::rendering::PageSource;
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement};
@@ -220,7 +221,7 @@ async fn replace(document: &PdfDocument, lines: Lines) -> (bool, ExtractedDocume
         strip_heights: Arc::clone(&strip_heights),
     });
     let mut original = page_read(lines);
-    let page = (0, Arc::new(vec![0; 1000]), WIDTH, HEIGHT);
+    let page = (0, PageSource::Png(Arc::new(vec![0; 1000])), WIDTH, HEIGHT);
     let replaced = try_replace(
         &mut original,
         &backend,

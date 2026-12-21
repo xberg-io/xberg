@@ -13,6 +13,7 @@
 !THIRD_PARTY_LICENSES.md
 !vendored/
 !vendored/sysinfo/
+!vendored/model2vec-rs/
 !crates/xberg/
 !crates/xberg-gliner/
 !crates/xberg-cli/

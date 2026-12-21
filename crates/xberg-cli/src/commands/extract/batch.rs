@@ -6,11 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
-use crate::{
-    WireFormat,
-    output::{BatchEnvelope, write_processing_warnings},
-    style,
-};
+use crate::{WireFormat, output::BatchEnvelope};
 
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
@@ -38,24 +34,19 @@ pub fn batch_command(
     }
     match format {
         WireFormat::Json => {
-            let total_t0 = Instant::now();
-
             let inputs = build_batch_inputs(&uris, file_configs_map.as_ref())?;
-            let (output, per_file_ms) = run_json_batch_sync(inputs, &config)?;
-            let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
             if let Some(dir) = &content_output_dir {
-                write_batch_documents(&uris, &output.results, &config, dir)?;
+                check_output_destinations(&uris, &inputs, &config, dir)?;
             }
-            let envelope = BatchEnvelope {
-                results: output.results,
-                total_ms,
-                per_file_ms,
-                errors: output.errors,
-            };
-            write_batch_envelope(std::io::stdout().lock(), &envelope)?;
-            let mut diagnostics = std::io::stderr().lock();
-            write_batch_errors(&envelope.errors, &mut diagnostics).context("Failed to write batch errors")?;
-            fail_batch_errors(&envelope.errors)?;
+            let input_count = inputs.len();
+            super::stream::write_json_envelope(
+                std::io::stdout(),
+                &uris,
+                inputs,
+                &config,
+                content_output_dir.as_deref(),
+            )
+            .with_context(|| format!("Failed to batch extract {input_count} inputs"))?;
         }
         WireFormat::Text => batch_text_output(
             &uris,
@@ -76,20 +67,6 @@ pub fn batch_command(
     Ok(())
 }
 
-/// Stdout is line-buffered, so pretty-printed JSON is buffered here to avoid one write per line.
-fn write_batch_envelope<W: Write>(out: W, envelope: &BatchEnvelope) -> Result<()> {
-    let mut out = std::io::BufWriter::new(out);
-    serde_json::to_writer_pretty(&mut out, envelope).context("Failed to serialize batch extraction results to JSON")?;
-    writeln!(out).context("Failed to write batch extraction results to stdout")?;
-    out.flush()
-        .context("Failed to write batch extraction results to stdout")?;
-    Ok(())
-}
-
-#[expect(
-    clippy::print_stdout,
-    reason = "batch extraction results are the command's stdout result output"
-)]
 fn batch_text_output(
     uris: &[String],
     file_configs_map: Option<&std::collections::HashMap<String, serde_json::Value>>,
@@ -99,30 +76,11 @@ fn batch_text_output(
 ) -> Result<()> {
     let inputs = build_batch_inputs(uris, file_configs_map)?;
     refuse_binary_text_output(config, &inputs, content_output_dir.is_some())?;
-    let batch_result = run_batch_sync(inputs, config)?;
-    if let Some(dir) = content_output_dir {
-        write_batch_documents(uris, &batch_result.results, config, dir)?;
-    }
-    let dir = output_dir.unwrap_or(Path::new("."));
-    let mut diagnostics = std::io::stderr().lock();
-    for (i, result) in batch_result.results.iter().enumerate() {
-        if let Some(images) = &result.images {
-            write_extracted_images(images, dir)?;
-        }
-        if content_output_dir.is_none() {
-            println!("{}", style::header(&format!("=== Document {} ===", i + 1)));
-            println!("{} {}", style::label("MIME Type:"), style::success(&result.mime_type));
-            println!("{}\n{}", style::label("Content:"), result.content);
-            println!();
-        }
-        // Warnings go to `stderr` for the same reason as in `extract_command`: the
-        // batch text stream is content, not diagnostics.
-        write_processing_warnings(&result.processing_warnings, &mut diagnostics)
-            .context("Failed to write processing warnings")?;
-    }
-    write_batch_errors(&batch_result.errors, &mut diagnostics).context("Failed to write batch errors")?;
-    fail_batch_errors(&batch_result.errors)?;
-    Ok(())
+    // Items are written as they finish (in input order), so peak memory is the inputs in flight
+    // plus any out-of-order backlog rather than the whole batch.
+    let input_count = inputs.len();
+    super::stream::stream_text(uris, inputs, config, output_dir, content_output_dir, true)
+        .with_context(|| format!("Failed to batch extract {input_count} inputs"))
 }
 
 #[expect(
@@ -138,6 +96,9 @@ fn batch_toon_output(
 ) -> Result<()> {
     let total_t0 = Instant::now();
     let inputs = build_batch_inputs(uris, file_configs_map)?;
+    if let Some(dir) = content_output_dir {
+        check_output_destinations(uris, &inputs, config, dir)?;
+    }
     let (output, per_file_ms) = run_json_batch_sync(inputs, config)?;
     let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
     if let Some(dir) = content_output_dir {
@@ -196,85 +157,423 @@ fn write_batch_documents(
     config: &ExtractionConfig,
     output_dir: &Path,
 ) -> Result<()> {
-    write_batch_documents_tracked(
-        uris,
-        results,
-        config,
-        output_dir,
-        &mut std::collections::HashSet::with_capacity(results.len()),
-    )
+    let mut files = ContentFiles::new(false);
+    files.write(uris, results, config, output_dir)
 }
 
-/// Write `results` under `output_dir`, rejecting a destination already in `seen`; the caller keeps
-/// `seen` across calls so a streamed batch detects collisions between windows.
-pub(super) fn write_batch_documents_tracked(
-    uris: &[String],
-    results: &[ExtractedDocument],
-    config: &ExtractionConfig,
-    output_dir: &Path,
-    seen: &mut std::collections::HashSet<PathBuf>,
-) -> Result<()> {
-    let mut destinations = Vec::with_capacity(results.len());
-    for result in results {
-        let source_index = result
-            .metadata
-            .additional
-            .get("source_index")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .context("Batch extraction result has no valid source_index for file output")?;
-        let discovered_stem;
-        let stem = match uris.get(source_index) {
-            Some(uri) => Path::new(uri)
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .filter(|value| !value.is_empty())
-                .with_context(|| format!("Cannot derive a safe output name from input '{uri}'"))?,
-            // Past the input list: a URL discovered by following links, numbered after the inputs.
-            None => {
-                discovered_stem = format!("discovered-{source_index}");
-                discovered_stem.as_str()
-            }
+/// Content files of a batch written under `--content-output-dir`.
+///
+/// Every destination of a call is validated before its first byte is written, and `seen` carries
+/// across calls so a streamed batch detects collisions between windows. With `defer` set the files
+/// are written under temporary names and only renamed into place by [`ContentFiles::commit`], so a
+/// collision or failure found late (a discovered document, a driver error) leaves no content files
+/// behind, as the buffered writer guaranteed by checking every destination before writing any.
+pub(super) struct ContentFiles {
+    seen: std::collections::HashSet<PathBuf>,
+    defer: bool,
+    /// Content files written but not yet committed.
+    staged: Vec<Staged>,
+    /// Extracted images staged the same way; unlike content they replace what is at their
+    /// destination, as writing them directly always did, but only once the whole batch committed.
+    staged_images: Vec<Staged>,
+}
+
+#[cfg(test)]
+type CommitHook = std::cell::RefCell<Option<Box<dyn Fn()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Runs at the start of every commit on this thread, so a test can stage a race deterministically.
+    pub(super) static BEFORE_COMMIT: CommitHook = const { std::cell::RefCell::new(None) };
+    /// Runs after the staging ownership check, before images are published.
+    pub(super) static AFTER_OWNERSHIP_CHECK: CommitHook = const { std::cell::RefCell::new(None) };
+}
+
+/// A staged file: the short unique temporary name this run created exclusively, the destination
+/// it moves to, and the identity of the file created so commit and cleanup only touch their own.
+struct Staged {
+    staging: PathBuf,
+    destination: PathBuf,
+    identity: Option<(u64, u64)>,
+}
+
+impl Staged {
+    /// Whether `staging` is still the file this run created, not one another run put in its place.
+    /// Fails closed: without a recorded identity, or when the file's identity cannot be read, the
+    /// file is not treated as ours, so it is neither moved into place nor deleted.
+    fn is_ours(&self) -> bool {
+        self.is_ours_by(file_identity)
+    }
+
+    fn is_ours_by(&self, identify: impl Fn(&std::fs::Metadata) -> Option<(u64, u64)>) -> bool {
+        match (self.identity, std::fs::symlink_metadata(&self.staging)) {
+            (Some(created), Ok(now)) => identify(&now) == Some(created),
+            _ => false,
+        }
+    }
+
+    /// Remove the published `destination`, but only if it is still the exact file this run
+    /// published (same device and inode as the staged file); a successor's file is left alone.
+    fn remove_published(&self) {
+        let still_ours = match (self.identity, std::fs::symlink_metadata(&self.destination)) {
+            (Some(created), Ok(now)) => file_identity(&now) == Some(created),
+            _ => false,
         };
-        let extension = content_extension(result, config);
-        let destination = output_dir.join(format!("{stem}.{extension}"));
-        if !seen.insert(destination.clone()) {
+        if still_ours {
+            let _ = std::fs::remove_file(&self.destination);
+        }
+    }
+
+    /// Apply `permissions` to the staged file through an opened handle, after checking that the
+    /// handle is the file this run created (a symlink swapped in at the path opens its target,
+    /// whose identity differs, and is refused).
+    fn set_staged_permissions(&self, permissions: std::fs::Permissions) -> std::io::Result<()> {
+        // Write-only: the staged file carries the destination's mode, which may deny reading.
+        let file = std::fs::OpenOptions::new().write(true).open(&self.staging)?;
+        let identity = file_identity(&file.metadata()?);
+        if self.identity.is_none() || identity != self.identity {
+            return Err(std::io::Error::other("staging file was replaced"));
+        }
+        file.set_permissions(permissions)
+    }
+
+    fn remove(&self) {
+        if self.is_ours() {
+            let _ = std::fs::remove_file(&self.staging);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// Without inode numbers the file's creation time identifies it. Where the platform cannot report
+/// one the identity is unavailable and ownership checks fail closed (the staging file is left alone).
+#[cfg(not(unix))]
+fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    let created = metadata.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((u64::try_from(created.as_nanos()).ok()?, 0))
+}
+
+/// Create a new, short, uniquely named file in `dir`, failing if the name is taken. The name does
+/// not derive from the destination, so a destination at the filesystem's name limit still stages.
+fn create_staging(dir: &Path, destination: &Path) -> Result<(Staged, std::fs::File)> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let staging = dir.join(format!(".xb{}-{sequence:x}-{nanos:x}.part", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&staging) {
+            Ok(file) => {
+                let identity = file.metadata().ok().and_then(|metadata| file_identity(&metadata));
+                let staged = Staged {
+                    staging,
+                    destination: destination.to_path_buf(),
+                    identity,
+                };
+                return Ok((staged, file));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("Failed to create staging file '{}'", staging.display()));
+            }
+        }
+    }
+    anyhow::bail!("Could not find an unused staging file name in '{}'", dir.display())
+}
+
+impl ContentFiles {
+    pub(super) fn new(defer: bool) -> Self {
+        Self {
+            seen: std::collections::HashSet::new(),
+            defer,
+            staged: Vec::new(),
+            staged_images: Vec::new(),
+        }
+    }
+
+    /// Write extracted images. A deferred batch stages them, so an image is only put in place
+    /// (replacing what is there) once the whole batch committed; otherwise a later rejection would
+    /// leave images behind or overwrite existing ones.
+    pub(super) fn write_images(&mut self, images: &[xberg::ExtractedImage], output_dir: &Path) -> Result<()> {
+        if !self.defer {
+            return write_extracted_images(images, output_dir);
+        }
+        for image in images.iter().filter(|image| !image.data.is_empty()) {
+            let destination = output_dir.join(format!("image_{}.{}", image.image_index, image.format));
+            // A rename would replace a symlink itself rather than write through it, as a direct
+            // write does, so a symlinked destination is refused instead of silently swapped out.
+            if std::fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                anyhow::bail!(
+                    "Refusing to replace image file '{}': it is a symbolic link",
+                    destination.display()
+                );
+            }
+            // The direct writer opened an existing image for writing, enforcing its permissions; a
+            // rename would replace it even when this process cannot write it, so check that first.
+            match std::fs::OpenOptions::new().write(true).open(&destination) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Refusing to replace image file '{}'", destination.display()));
+                }
+            }
+            let (staged, mut file) = create_staging(output_dir, &destination)?;
+            // Registered only now that the exclusive create succeeded, so cleanup never removes a
+            // file this run did not create; a failed write below still removes what it made.
+            self.staged_images.push(staged);
+            // The staged file is created with the umask's mode; renaming it over an existing image
+            // would loosen that image's permissions, so it takes the destination's instead.
+            match std::fs::metadata(&destination) {
+                Ok(existing) => file.set_permissions(existing.permissions()).with_context(|| {
+                    format!(
+                        "Failed to preserve permissions of image file '{}'",
+                        destination.display()
+                    )
+                })?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Failed to inspect image file '{}'", destination.display()));
+                }
+            }
+            file.write_all(&image.data)
+                .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn write(
+        &mut self,
+        uris: &[String],
+        results: &[ExtractedDocument],
+        config: &ExtractionConfig,
+        output_dir: &Path,
+    ) -> Result<()> {
+        let mut destinations = Vec::with_capacity(results.len());
+        let mut claimed = std::collections::HashSet::with_capacity(results.len());
+        for result in results {
+            let source_index = result
+                .metadata
+                .additional
+                .get("source_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .context("Batch extraction result has no valid source_index for file output")?;
+            let stem = output_stem(uris, source_index)?;
+            let extension = content_extension(result, config);
+            let destination = output_dir.join(format!("{stem}.{extension}"));
+            if self.seen.contains(&destination) || claimed.contains(&destination) {
+                anyhow::bail!(
+                    "Batch output name collision for '{}'; rename the inputs so each output name is unique",
+                    destination.display()
+                );
+            }
+            if destination.exists() {
+                anyhow::bail!("Output file already exists: '{}'", destination.display());
+            }
+            claimed.insert(destination.clone());
+            destinations.push(destination);
+        }
+        self.seen.extend(claimed);
+
+        for (result, destination) in results.iter().zip(destinations) {
+            let binary_format = result
+                .metadata
+                .output_format
+                .as_deref()
+                .filter(|name| *name == super::DOCX_CONTENT_FORMAT || *name == super::PDF_CONTENT_FORMAT);
+            if self.defer {
+                let dir = destination.parent().unwrap_or(Path::new("."));
+                let bytes = super::document_bytes(result, binary_format)?;
+                let (staged, mut file) = create_staging(dir, &destination)?;
+                // Registered only after the exclusive create succeeded: a staging file this run did
+                // not create is never ours to remove. A failed write still removes what it made.
+                self.staged.push(staged);
+                file.write_all(&bytes)
+                    .with_context(|| format!("Failed to write output file '{}'", destination.display()))?;
+            } else {
+                super::write_document_file(result, binary_format, &destination)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Move every staged file to its destination. Fails, leaving nothing behind, if a
+    /// destination appeared since it was validated, including one created while the files are
+    /// being moved: nothing already at a destination is ever replaced.
+    pub(super) fn commit(&mut self) -> Result<()> {
+        #[cfg(test)]
+        BEFORE_COMMIT.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
+        if let Some(staged) = self.staged.iter().find(|staged| staged.destination.exists()) {
+            anyhow::bail!("Output file already exists: '{}'", staged.destination.display());
+        }
+        let foreign = self
+            .staged
+            .iter()
+            .chain(&self.staged_images)
+            .find(|staged| !staged.is_ours())
+            .map(|staged| staged.staging.clone());
+        if let Some(staging) = foreign {
+            self.discard();
             anyhow::bail!(
-                "Batch output name collision for '{}'; rename the inputs so each output name is unique",
-                destination.display()
+                "Staging file '{}' was removed or replaced while the batch ran",
+                staging.display()
             );
         }
-        if destination.exists() {
-            anyhow::bail!("Output file already exists: '{}'", destination.display());
+        let staged = std::mem::take(&mut self.staged);
+        let images = std::mem::take(&mut self.staged_images);
+        #[cfg(test)]
+        AFTER_OWNERSHIP_CHECK.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
+        for (position, item) in staged.iter().enumerate() {
+            if let Err(error) = move_without_overwrite(&item.staging, &item.destination) {
+                for item in staged[position..].iter().chain(&images) {
+                    item.remove();
+                }
+                for item in &staged[..position] {
+                    item.remove_published();
+                }
+                return Err(error)
+                    .with_context(|| format!("Failed to write output file '{}'", item.destination.display()));
+            }
         }
-        destinations.push(destination);
+        for (position, item) in images.iter().enumerate() {
+            // The destination's mode may have changed since the image was staged; carry its current
+            // mode over so the rename does not restore a stale one.
+            let published = match std::fs::metadata(&item.destination) {
+                // Through a freshly opened handle whose identity is verified to be the staged file:
+                // a pathname chmod could follow a symlink swapped in since the ownership check, and
+                // handles are not kept open across the batch (one per image would exhaust fds).
+                Ok(existing) => item.set_staged_permissions(existing.permissions()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+            .and_then(|()| std::fs::rename(&item.staging, &item.destination));
+            if let Err(error) = published {
+                for item in &images[position..] {
+                    item.remove();
+                }
+                // Images renamed before this failure stay replaced (a rename over an existing image
+                // cannot be undone without a backup); only the content files are rolled back.
+                for item in &staged {
+                    item.remove_published();
+                }
+                return Err(error)
+                    .with_context(|| format!("Failed to write image file '{}'", item.destination.display()));
+            }
+        }
+        Ok(())
     }
 
-    for (result, destination) in results.iter().zip(destinations) {
-        let binary_format = result
-            .metadata
-            .output_format
-            .as_deref()
-            .filter(|name| *name == super::DOCX_CONTENT_FORMAT || *name == super::PDF_CONTENT_FORMAT);
-        super::write_document_file(result, binary_format, &destination)?;
+    /// Remove every file staged but not committed.
+    pub(super) fn discard(&mut self) {
+        for item in std::mem::take(&mut self.staged)
+            .into_iter()
+            .chain(std::mem::take(&mut self.staged_images))
+        {
+            item.remove();
+        }
     }
-    Ok(())
 }
 
-fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &'static str {
-    let format = result
-        .metadata
-        .output_format
-        .as_deref()
-        .unwrap_or(match &config.output_format {
-            xberg::OutputFormat::Plain => "plain",
-            xberg::OutputFormat::Markdown => "markdown",
-            xberg::OutputFormat::Djot => "djot",
-            xberg::OutputFormat::Html => "html",
-            xberg::OutputFormat::Json => "json",
-            xberg::OutputFormat::DocTags => "doctags",
-            xberg::OutputFormat::Custom(_) => "plain",
-        });
+/// Move `staging` to `destination` without replacing a file already there (`rename` would, on
+/// Unix, silently). A hard link fails atomically when the destination exists. Where hard links are
+/// unavailable the fallback must itself be atomic and non-replacing (`renameat2` with
+/// `RENAME_NOREPLACE` on Linux); without such a primitive the move fails rather than risk
+/// replacing a file another writer created in the meantime.
+fn move_without_overwrite(staging: &Path, destination: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(staging, destination) {
+        Ok(()) => std::fs::remove_file(staging).inspect_err(|_| {
+            // The destination is a link to the file the caller is about to roll back; leave neither.
+            let _ = std::fs::remove_file(destination);
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+        Err(_) => rename_no_replace(staging, destination),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let to_c_string = |path: &Path| {
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
+    let (from, to) = (to_c_string(from)?, to_c_string(to)?);
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let status = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if status == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EPERM)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "the filesystem supports neither hard links nor a non-replacing rename ({error}); \
+                 write the output to a filesystem that supports hard links"
+            ),
+        ));
+    }
+    Err(error)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "this platform has no atomic non-replacing rename and the filesystem has no hard links",
+    ))
+}
+
+impl Drop for ContentFiles {
+    fn drop(&mut self) {
+        self.discard();
+    }
+}
+
+fn output_format_name(format: &xberg::OutputFormat) -> &str {
+    match format {
+        xberg::OutputFormat::Plain => "plain",
+        xberg::OutputFormat::Markdown => "markdown",
+        xberg::OutputFormat::Djot => "djot",
+        xberg::OutputFormat::Html => "html",
+        xberg::OutputFormat::Json => "json",
+        xberg::OutputFormat::DocTags => "doctags",
+        xberg::OutputFormat::Custom(name)
+            if name == super::DOCX_CONTENT_FORMAT || name == super::PDF_CONTENT_FORMAT =>
+        {
+            name.as_str()
+        }
+        xberg::OutputFormat::Custom(_) => "plain",
+    }
+}
+
+fn extension_for_format(format: &str) -> &'static str {
     match format {
         "markdown" => "md",
         "djot" => "dj",
@@ -287,18 +586,397 @@ fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &
     }
 }
 
-/// Run batch extraction using the synchronous batch API for non-JSON output paths.
-fn run_batch_sync(inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let input_count = inputs.len();
-    // Describe the attempted operation only; the returned `ExtractionResult` retains every
-    // per-input failure with its original source and index. ~keep
-    block_on_extract_batch(inputs, config).with_context(|| format!("Failed to batch extract {input_count} inputs"))
+fn content_extension(result: &ExtractedDocument, config: &ExtractionConfig) -> &'static str {
+    let format = result
+        .metadata
+        .output_format
+        .as_deref()
+        .unwrap_or_else(|| output_format_name(&config.output_format));
+    extension_for_format(format)
+}
+
+fn output_stem(uris: &[String], index: usize) -> Result<std::borrow::Cow<'_, str>> {
+    match uris.get(index) {
+        Some(uri) => Path::new(uri)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .filter(|value| !value.is_empty())
+            .map(std::borrow::Cow::Borrowed)
+            .with_context(|| format!("Cannot derive a safe output name from input '{uri}'")),
+        // Past the input list: a URL discovered by following links, numbered after the inputs.
+        None => Ok(std::borrow::Cow::Owned(format!("discovered-{index}"))),
+    }
+}
+
+/// Reject, before anything is extracted or written, two inputs that would write the same
+/// `--content-output-dir` file, and a destination that already exists. The extension is predicted
+/// from each input's `output_format` (else the batch's); the writer re-checks the real names, which
+/// also covers documents found by following links.
+///
+/// The check is made for every input, including one that later fails to extract: a stale file at the
+/// predicted name of a failing input, or two inputs sharing a name of which one fails, ends the
+/// batch before any work is done instead of surfacing as a late error (an existing destination of a
+/// successful input aborted the batch after all extraction before). Only an input whose name cannot
+/// be derived at all is skipped here.
+pub(super) fn check_output_destinations(
+    uris: &[String],
+    inputs: &[ExtractInputWithOptions],
+    config: &ExtractionConfig,
+    output_dir: &Path,
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let format = input
+            .input
+            .config
+            .as_ref()
+            .and_then(|file| file.output_format.as_ref())
+            .unwrap_or(&config.output_format);
+        // An input with no usable name cannot be predicted; if it still yields a document the
+        // writer rejects it, and if it fails it stays a per-input error instead of ending the batch.
+        let Ok(stem) = output_stem(uris, index) else {
+            continue;
+        };
+        let destination = output_dir.join(format!("{stem}.{}", extension_for_format(output_format_name(format))));
+        if !seen.insert(destination.clone()) {
+            anyhow::bail!(
+                "Batch output name collision for '{}'; rename the inputs so each output name is unique",
+                destination.display()
+            );
+        }
+        if destination.exists() {
+            anyhow::bail!("Output file already exists: '{}'", destination.display());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod binary_output_tests {
     use super::*;
     use xberg::{ExtractInput, FileExtractionConfig, OutputFormat};
+
+    #[test]
+    fn output_destinations_reject_colliding_stems_before_any_extraction() {
+        let inputs = vec![
+            ExtractInputWithOptions::new(ExtractInput::default()),
+            ExtractInputWithOptions::new(ExtractInput::default()),
+        ];
+        let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        let error = check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
+            .expect_err("same stem and format collide");
+        assert!(error.to_string().contains("name collision"), "{error}");
+    }
+
+    #[test]
+    fn output_destinations_skip_an_input_with_no_usable_name() {
+        let inputs = vec![
+            ExtractInputWithOptions::new(ExtractInput::default()),
+            ExtractInputWithOptions::new(ExtractInput::default()),
+        ];
+        let uris = vec!["..".to_string(), "a/report.pdf".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
+            .expect("an unnamed input is a per-input matter, not a reason to end the batch");
+    }
+
+    #[test]
+    fn moving_a_staged_file_never_replaces_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join(".a.md.xberg-partial");
+        let destination = dir.path().join("a.md");
+        std::fs::write(&staging, "new").unwrap();
+        std::fs::write(&destination, "created meanwhile").unwrap();
+
+        let error = move_without_overwrite(&staging, &destination).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "created meanwhile");
+        std::fs::remove_file(&destination).unwrap();
+        move_without_overwrite(&staging, &destination).unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
+        assert!(!staging.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_no_replace_rename_refuses_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("s");
+        let destination = dir.path().join("d");
+        std::fs::write(&staging, "new").unwrap();
+        std::fs::write(&destination, "theirs").unwrap();
+
+        let error = rename_no_replace(&staging, &destination).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "theirs");
+        std::fs::remove_file(&destination).unwrap();
+        rename_no_replace(&staging, &destination).unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
+    }
+
+    fn document(content: &str) -> ExtractedDocument {
+        let mut document = ExtractedDocument::default();
+        document.content = content.to_string();
+        document
+    }
+
+    fn indexed(mut document: ExtractedDocument, index: u64) -> ExtractedDocument {
+        document
+            .metadata
+            .additional
+            .insert("source_index".into(), serde_json::json!(index));
+        document
+    }
+
+    #[test]
+    fn a_destination_at_the_name_limit_still_stages_and_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}.txt", "a".repeat(240));
+        let uris = vec![name.clone()];
+        let mut config = ExtractionConfig::default();
+        config.output_format = xberg::OutputFormat::Plain;
+        let results = vec![indexed(document("x"), 0)];
+        let mut files = ContentFiles::new(true);
+        files.write(&uris, &results, &config, dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(format!("{}.txt", "a".repeat(240)))).unwrap(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn ownership_fails_closed_when_identity_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        assert!(staged.is_ours_by(file_identity) == staged.identity.is_some());
+        // The identity of the live file cannot be read: not ours, though the file exists.
+        assert!(!staged.is_ours_by(|_| None));
+        // No identity was recorded at creation: not ours either.
+        let unrecorded = Staged {
+            staging: staged.staging.clone(),
+            destination,
+            identity: None,
+        };
+        assert!(unrecorded.staging.exists());
+        assert!(!unrecorded.is_ours());
+        unrecorded.remove();
+        assert!(unrecorded.staging.exists(), "an unverifiable file is never deleted");
+    }
+
+    // Replacing the file needs a verifiable identity of the replacement; inode numbers are Unix-only.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreign_file_at_a_staging_name_is_never_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        // Another run replaced our staging file; ours is no longer there to own.
+        std::fs::remove_file(&staged.staging).unwrap();
+        std::fs::write(&staged.staging, "theirs").unwrap();
+        let mut files = ContentFiles::new(true);
+        files.staged.push(staged);
+        let staging = files.staged[0].staging.clone();
+
+        let error = files.commit().unwrap_err();
+
+        assert!(error.to_string().contains("replaced"), "{error}");
+        assert_eq!(std::fs::read_to_string(&staging).unwrap(), "theirs");
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn staging_names_are_unique_and_exclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a.md");
+        let (first, _a) = create_staging(dir.path(), &destination).unwrap();
+        let (second, _b) = create_staging(dir.path(), &destination).unwrap();
+        assert_ne!(first.staging, second.staging);
+        assert!(first.staging.file_name().unwrap().len() < 64);
+    }
+
+    #[test]
+    fn staged_images_replace_only_after_the_batch_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "old");
+        drop(files);
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "old");
+        let leftovers = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(leftovers, 1, "a rejected batch leaves no staged image");
+
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_image_destination_is_refused_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.bin");
+        std::fs::write(&target, "keep").unwrap();
+        let link = dir.path().join("image_0.png");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        let error = files
+            .write_images(std::slice::from_ref(&image), dir.path())
+            .unwrap_err();
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        drop(files);
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_image_keeps_its_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_image_uses_the_permissions_the_destination_has_at_commit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        let restricted = existing.clone();
+        BEFORE_COMMIT.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::set_permissions(&restricted, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }));
+        });
+        let committed = files.commit();
+        BEFORE_COMMIT.with(|hook| *hook.borrow_mut() = None);
+        committed.unwrap();
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "new");
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_write_only_image_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        files.commit().unwrap();
+        let mode = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o200);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_file_swapped_for_a_symlink_never_redirects_the_permission_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("image_0.png");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let private = outside.path().join("private.txt");
+        std::fs::write(&private, "secret").unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let image = xberg::ExtractedImage {
+            data: bytes::Bytes::from_static(b"new"),
+            format: "png".into(),
+            image_index: 0,
+            ..Default::default()
+        };
+        let mut files = ContentFiles::new(true);
+        files.write_images(std::slice::from_ref(&image), dir.path()).unwrap();
+        let staging_dir = dir.path().to_path_buf();
+        let target = private.clone();
+        AFTER_OWNERSHIP_CHECK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let staging = std::fs::read_dir(&staging_dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.extension().is_some_and(|ext| ext == "part"))
+                    .unwrap();
+                std::fs::remove_file(&staging).unwrap();
+                std::os::unix::fs::symlink(&target, &staging).unwrap();
+            }));
+        });
+        let committed = files.commit();
+        AFTER_OWNERSHIP_CHECK.with(|hook| *hook.borrow_mut() = None);
+        let _ = committed;
+        let mode = std::fs::metadata(&private).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the swapped-in symlink's target must keep its permissions");
+    }
+
+    #[test]
+    fn output_destinations_allow_same_stem_with_different_formats() {
+        let with_format = |format| {
+            ExtractInputWithOptions::new(ExtractInput {
+                config: Some(FileExtractionConfig {
+                    output_format: Some(format),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        let inputs = vec![with_format(OutputFormat::Markdown), with_format(OutputFormat::Html)];
+        let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
+        let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
+        check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir).expect("distinct extensions");
+    }
 
     #[test]
     fn batch_text_output_rejects_a_per_file_docx_override() {
@@ -447,29 +1125,97 @@ mod tests {
         }
     }
 
+    /// Blank the wall-clock numbers (`total_ms`, `extraction_duration_ms`, the `per_file_ms`
+    /// entries) so the rest of the pretty-printed text can be compared byte for byte.
+    fn normalise_timings(text: &str) -> String {
+        let mut in_per_file = false;
+        let mut out = String::new();
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let indent = &line[..line.len() - trimmed.len()];
+            let comma = if trimmed.ends_with(',') { "," } else { "" };
+            if trimmed.starts_with("\"per_file_ms\": [") {
+                in_per_file = true;
+                out.push_str(line);
+            } else if in_per_file && trimmed.starts_with(']') {
+                in_per_file = false;
+                out.push_str(line);
+            } else if in_per_file {
+                out.push_str(&format!("{indent}0{comma}"));
+            } else if trimmed.starts_with("\"total_ms\": ") {
+                out.push_str(&format!("{indent}\"total_ms\": 0{comma}"));
+            } else if trimmed.starts_with("\"extraction_duration_ms\": ") {
+                out.push_str(&format!("{indent}\"extraction_duration_ms\": 0{comma}"));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     #[test]
-    fn batch_envelope_is_buffered_and_byte_identical_to_unbuffered_output() {
+    fn streamed_json_envelope_is_byte_identical_to_the_buffered_envelope() {
+        let dir = tempdir().unwrap();
+        let mut uris: Vec<String> = (0..12)
+            .map(|index| {
+                let path = dir.path().join(format!("doc{index:02}.txt"));
+                std::fs::write(&path, format!("document {index}")).unwrap();
+                path.display().to_string()
+            })
+            .collect();
+        uris.push(dir.path().join("missing.txt").display().to_string());
+        let config = ExtractionConfig::default();
+
+        let (output, per_file_ms) = run_json_batch_sync(build_batch_inputs(&uris, None).unwrap(), &config).unwrap();
         let envelope = BatchEnvelope {
-            results: vec![ExtractedDocument::default(), ExtractedDocument::default()],
-            total_ms: 12.5,
-            per_file_ms: vec![Some(1.0), None],
-            errors: Vec::new(),
+            results: output.results,
+            total_ms: 0.0,
+            per_file_ms,
+            errors: output.errors,
         };
         let mut expected = serde_json::to_vec_pretty(&envelope).unwrap();
         expected.push(b'\n');
 
         let mut sink = CountingWriter::default();
-        write_batch_envelope(&mut sink, &envelope).unwrap();
-
-        assert_eq!(sink.bytes, expected);
+        let outcome = super::super::stream::write_json_envelope(
+            &mut sink,
+            &uris,
+            build_batch_inputs(&uris, None).unwrap(),
+            &config,
+            None,
+        );
+        assert!(outcome.is_err(), "the missing input must still fail the command");
+        // Serialised through a BufWriter: far fewer writes than one per token.
+        assert!(
+            sink.writes <= sink.bytes.len() / 8192 + 2,
+            "{} writes for {} bytes",
+            sink.writes,
+            sink.bytes.len()
+        );
+        let text = String::from_utf8(sink.bytes).unwrap();
+        assert!(text.ends_with("}\n"));
         assert!(
             expected.iter().filter(|&&b| b == b'\n').count() > 20,
             "fixture must span many lines"
         );
-        assert!(
-            sink.writes <= expected.len() / 8192 + 2,
-            "output must not be written line by line, got {}",
-            sink.writes
+
+        // Wall-clock fields differ run to run; everything else must match byte for byte.
+        assert_eq!(
+            normalise_timings(&text),
+            normalise_timings(&String::from_utf8(expected).unwrap())
+        );
+        let actual: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let keys: Vec<_> = actual.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["results", "total_ms", "per_file_ms", "errors"]);
+        let order: Vec<_> = text
+            .lines()
+            .filter(|line| line.starts_with("  \"") && line.ends_with('['))
+            .collect();
+        assert_eq!(
+            order,
+            ["  \"results\": [", "  \"per_file_ms\": [", "  \"errors\": ["],
+            "top-level arrays must keep the buffered order"
         );
     }
 

@@ -3614,7 +3614,7 @@ pub fn extract_input_from_bytes(
     mime_type: String,
     filename: Option<String>,
 ) -> JsExtractInput {
-    xberg::ExtractInput::from_bytes(bytes, mime_type, filename).into()
+    xberg::ExtractInput::from_bytes(Vec::<u8>::from(bytes), mime_type, filename).into()
 }
 /// Reconstruct an extraction input from metadata and out-of-band bytes for native bindings.
 ///
@@ -3627,7 +3627,7 @@ pub fn extract_input_from_json_with_bytes(
     bytes: napi::bindgen_prelude::Buffer,
     metadata_json: String,
 ) -> napi::Result<JsExtractInput> {
-    xberg::ExtractInput::from_json_with_bytes(bytes, metadata_json)
+    xberg::ExtractInput::from_json_with_bytes(Vec::<u8>::from(bytes), metadata_json)
         .map(|val| val.into())
         .map_err(alef_napi_err)
 }
@@ -28772,7 +28772,7 @@ impl TryFrom<JsExtractInput> for xberg::ExtractInput {
             if let Some(__v) = val.kind {
                 __result.kind = __v.into();
             }
-            __result.bytes = val.bytes.map(Into::into);
+            __result.bytes = val.bytes.map(|v| Vec::<u8>::from(v).into());
             __result.uri = val.uri;
             __result.mime_type = val.mime_type;
             __result.filename = val.filename;
@@ -28790,7 +28790,7 @@ impl From<xberg::ExtractInput> for JsExtractInput {
     fn from(val: xberg::ExtractInput) -> Self {
         Self {
             kind: Some(val.kind.into()),
-            bytes: val.bytes.map(Into::into),
+            bytes: val.bytes.map(|v| Vec::<u8>::from(v).into()),
             uri: val.uri.map(|v| v.to_string()),
             mime_type: val.mime_type.map(|v| v.to_string()),
             filename: val.filename.map(|v| v.to_string()),
@@ -28848,7 +28848,7 @@ impl TryFrom<JsExtractedDocument> for xberg::ExtractedDocument {
             }
             __result.extraction_method = val.extraction_method.map(Into::into);
             if let Some(__v) = val.tables {
-                __result.tables = __v.into_iter().map(Into::into).collect();
+                __result.tables = __v.into_iter().map(|v| std::sync::Arc::new(v.into())).collect();
             }
             if let Some(__v) = val.counts {
                 __result.counts = __v.into();
@@ -28935,7 +28935,7 @@ impl From<xberg::ExtractedDocument> for JsExtractedDocument {
             mime_type: Some(val.mime_type.to_string()),
             metadata: Some(val.metadata.into()),
             extraction_method: val.extraction_method.map(Into::into),
-            tables: Some(val.tables.into_iter().map(Into::into).collect()),
+            tables: Some(val.tables.into_iter().map(|v| std::sync::Arc::unwrap_or_clone(v).into()).collect()),
             counts: Some(val.counts.into()),
             detected_languages: val.detected_languages.map(|v| v.into_iter().collect()),
             detected_language_confidences: val
@@ -32092,7 +32092,7 @@ impl From<xberg::PageContent> for JsPageContent {
         Self {
             page_number: val.page_number,
             content: val.content,
-            tables: val.tables.into_iter().map(|v| (*v).clone().into()).collect(),
+            tables: val.tables.into_iter().map(|v| std::sync::Arc::unwrap_or_clone(v).into()).collect(),
             image_indices: val.image_indices.into_iter().collect(),
             image_preprocessing: val.image_preprocessing.map(Into::into),
             hierarchy: val.hierarchy.map(Into::into),

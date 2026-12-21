@@ -94,6 +94,11 @@ fn marker_suffix<'a>(kind: Option<char>, rest: &'a str) -> (&'a str, &'a str) {
             }
             (&rest[..end], &rest[end..])
         }
+        // A streamed table's last row: its line end belongs to the row, as a `T` marker's does.
+        Some('S') => {
+            let end = usize::from(rest.starts_with('\n'));
+            (&rest[..end], &rest[end..])
+        }
         Some('C') => {
             let mut end = usize::from(rest.starts_with('\n'));
             while rest[end..].starts_with([' ', '\t', '>']) {

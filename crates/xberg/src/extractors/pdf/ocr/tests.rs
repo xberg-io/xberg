@@ -665,6 +665,37 @@ Name: ___
         bytes
     }
 
+    /// A two-page PDF whose second page is too wide to render within a small `max_content_size` even at the
+    /// lowest DPI, so rendering it fails after the first page rendered (and may have recorded a warning).
+    #[cfg(feature = "pdf")]
+    fn two_page_pdf_second_page_oversized() -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let mut kids = Vec::new();
+        for media_box in [[100, 200], [20000, 8]] {
+            let content = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+            let page = document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), media_box[0].into(), media_box[1].into()],
+                "Resources" => dictionary! {},
+                "Contents" => content,
+            });
+            kids.push(Object::from(page));
+        }
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2 }),
+        );
+        let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("fixture PDF must serialize");
+        bytes
+    }
+
     /// Two-page PDF: page 1 an ordinary unrotated portrait page, page 2 a landscape MediaBox
     /// with the given `/Rotate`. Lets a test target `ocr_page_numbers = &[2]` and prove the
     /// rotation applied is page 2's own value, not page 0's/page 1's -- `rotated_landscape_pdf`
@@ -924,11 +955,11 @@ Name: ___
                 }),
                 ..Default::default()
             },
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["header".to_string()], vec!["value".to_string()]],
                 page_number: 99,
                 ..Default::default()
-            }],
+            })],
             formulas: vec![Formula {
                 latex: "x^2".to_string(),
                 bbox: None,

@@ -237,12 +237,12 @@ async fn translate_table(
 }
 
 async fn translate_tables(
-    tables: &mut [Table],
+    tables: &mut [std::sync::Arc<Table>],
     config: &TranslationConfig,
     usages: &mut Vec<LlmUsage>,
 ) -> crate::Result<()> {
     for table in tables.iter_mut() {
-        translate_table(table, config, usages).await?;
+        translate_table(std::sync::Arc::make_mut(table), config, usages).await?;
     }
     Ok(())
 }
