@@ -53,6 +53,14 @@ REPORT_TIMEOUT = 15
 REPORT_PARTS = "parts"  # the download folder; without `merge-multiple` each shard keeps a subfolder in it ~keep
 FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words/findings.json", "retention-days": 1, "if-no-files-found": "ignore"}
 NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
+# The nightly shard also sends the file that records how its read step ended: a shard that died before that step has
+# no findings, and the report names it from this file. The two paths are one block scalar: they end in a newline. ~keep
+RECORD_FILE = "${{ runner.temp }}/words/read-outcome.txt"
+NIGHTLY_FINDINGS_UPLOAD = {**FINDINGS_UPLOAD, "path": f"{FINDINGS_UPLOAD['path']}\n{RECORD_FILE}\n"}
+RECORD_STEP_ENV = {"SHARD": "${{ matrix.shard }}", "READ_STEP_OUTCOME": "${{ steps.read.outcome }}"}
+RECORD_STEP_RUN = (
+    'mkdir -p "$RUNNER_TEMP/words"\necho "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"\n'
+)
 MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
 # The test files of the report: the nightly test job and the mise task both run them. ~keep
 REPORT_TEST_FILES = {"scripts/ci/test_corpus_report.py", "scripts/ci/test_corpus_report_flow.py"}
@@ -106,15 +114,47 @@ def outcome_reference_violations(workflow: dict) -> list[str]:
     return violations
 
 
-def findings_upload_violations(name: str, job: dict | None, artifact: str) -> list[str]:
-    """Keep the one upload of the findings of a shard to the name, the file and the missing-file setting."""
+def findings_upload_violations(
+    name: str, job: dict | None, artifact: str, settings: dict = FINDINGS_UPLOAD
+) -> list[str]:
+    """Keep the one upload of the findings of a shard to the name, the files and the missing-file setting."""
     if job is None:
         return [f"{name}: the job is missing"]
     uploads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     uploads = [s for s in uploads if str(s["with"]["name"]).startswith("corpus-findings")]
-    if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **FINDINGS_UPLOAD}:
-        return [f"{name}: one upload sends findings.json of the shard as {artifact} and ignores a missing file"]
+    if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **settings}:
+        return [f"{name}: one upload sends the findings of the shard as {artifact} and ignores a missing file"]
     return []
+
+
+def read_outcome_record_violations(job: dict | None) -> list[str]:
+    """Keep the step that records how the read step of a shard ended: its text, its source and its place.
+
+    It runs after the read step, whatever the read step did, and before the upload that sends the file. The outcome
+    comes from the read step itself, since the result of the matrix job is one value for every shard. ~keep
+    """
+    if job is None:
+        return ["check: the job is missing"]
+    steps = job["steps"]
+    reads = [i for i, s in enumerate(steps) if "corpus-baseline.py run" in s.get("run", "")]
+    records = [i for i, s in enumerate(steps) if "read-outcome.txt" in s.get("run", "")]
+    uploads = [i for i, s in enumerate(steps) if str(s.get("with", {}).get("name", "")).startswith("corpus-findings")]
+    if len(reads) != 1 or steps[reads[0]].get("id") != "read":
+        return ["check: the step that reads the documents has the id read"]
+    if len(records) != 1 or len(uploads) != 1 or not reads[0] < records[0] < uploads[0]:
+        return ["check: one step records the outcome of the read step, after it and before the upload"]
+    step = steps[records[0]]
+    condition = step.get("if", "")
+    violations = []
+    if "always()" not in condition or "github.event_name == 'schedule'" not in condition:
+        violations.append("check: the outcome of the read step is recorded after a failed read, for a nightly run")
+    if COMPLETE_MANUAL_RUN not in condition:
+        violations.append("check: the outcome of the read step is recorded for a manual run that does not rebaseline")
+    if step.get("env") != RECORD_STEP_ENV:
+        violations.append(f"check: the record step reads {RECORD_STEP_ENV}")
+    if step.get("run") != RECORD_STEP_RUN:
+        violations.append("check: the record step writes the shard and the outcome to read-outcome.txt")
+    return violations
 
 
 def report_job_violations(
@@ -410,6 +450,18 @@ def edit_step(job: str, match: str, edit: Callable[[dict], None]) -> Callable[[d
     return change
 
 
+def drop_the_record_step(workflow: dict) -> None:
+    steps = workflow["jobs"]["check"]["steps"]
+    steps.remove(next(s for s in steps if "read-outcome.txt" in s.get("run", "")))
+
+
+def record_after_the_upload(workflow: dict) -> None:
+    steps = workflow["jobs"]["check"]["steps"]
+    record = next(s for s in steps if "read-outcome.txt" in s.get("run", ""))
+    steps.remove(record)
+    steps.append(record)
+
+
 def drop_the_word_check_outputs(workflow: dict) -> None:
     del workflow["jobs"]["corpus-words"]["outputs"]
 
@@ -540,7 +592,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
         )
     )
     violations.extend(outcome_reference_violations(workflow))
-    violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD))
+    violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD, NIGHTLY_FINDINGS_UPLOAD))
+    violations.extend(read_outcome_record_violations(check or None))
     for name, job in workflow["jobs"].items():
         if "permissions" in job and name != NIGHTLY_REPORT_JOB:
             violations.append(f"{name}: a job must not widen the permissions")
@@ -938,6 +991,18 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             edit_step("check", "corpus-findings", lambda s: s["with"].update(name=NIGHTLY_UPLOAD.replace("-part", ""))),
             edit_step("check", "corpus-findings", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
             edit_step("check", "corpus-findings", lambda s: s["with"].update({"if-no-files-found": "error"})),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(path=FINDINGS_UPLOAD["path"])),
+            edit_step("check", "corpus-baseline.py run", lambda s: s.pop("id")),
+            edit_step("check", "read-outcome.txt", lambda s: s["env"].update(READ_STEP_OUTCOME="success")),
+            edit_step("check", "read-outcome.txt", lambda s: s["env"].update(SHARD="0/2")),
+            edit_step("check", "read-outcome.txt", lambda s: s.update({"if": s["if"].replace("always() && ", "")})),
+            edit_step(
+                "check", "read-outcome.txt", lambda s: s.update({"if": s["if"].replace(COMPLETE_MANUAL_RUN, "")})
+            ),
+            edit_step("check", "read-outcome.txt", lambda s: s.update(run=s["run"].replace("read-outcome", "outcome"))),
+            edit_step("check", "read-outcome.txt", lambda s: s.update(run=s["run"].replace("$SHARD ", ""))),
+            drop_the_record_step,
+            record_after_the_upload,
             report_with_a_secret,
             upload_findings_from_a_manual_run,
             require_a_reference,

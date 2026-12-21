@@ -2241,5 +2241,96 @@ class StepOutcomeTests(Base):
         assert len(self.groups()) == 1
 
 
+class ShardReadOutcomeTests(Base):
+    """Each shard of the nightly run records how its read step ended, so the report names a shard that never read.
+
+    The job result of a matrix is one value for every shard, so it cannot tell a shard that died before the read step
+    from a shard whose read step failed. The shard uploads `read-outcome.txt` beside its findings: its name, a space and
+    the outcome of the step. ~keep
+    """
+
+    NIGHTLY = ("--expect", "2", "--build-outcome", "success", "--read-outcome", "failure")
+
+    def run_issue_body(self) -> str:
+        found = self.by_title(RUN_TITLE)
+        assert len(found) == 1, found
+        return self.issue(found[0])["body"]
+
+    def run_with(self, findings: tuple[dict, ...], outcomes: tuple[str, ...], loose: bool = False) -> str:
+        """Report one folder for each findings dict and one for each outcome line; `loose` passes the files."""
+        paths = [self.write_part(d) for d in findings]
+        for line in outcomes:
+            self.parts += 1
+            folder = self.tmp / f"part-{self.parts}"
+            folder.mkdir()
+            (folder / "read-outcome.txt").write_text(line + "\n")
+            paths.append(folder)
+        if loose:  # one artifact unpacked straight into `parts`: the glob names the files
+            paths = [f for p in paths for f in sorted(p.iterdir())]
+        cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
+        cmd += ["--pause", "0", *self.NIGHTLY, *map(str, paths)]
+        done = subprocess.run(
+            cmd, capture_output=True, text=True, env=self.environment("schedule", "refs/heads/main"), check=False
+        )
+        assert done.returncode == 0, f"rc={done.returncode} stderr={done.stderr.strip()[-300:]}"
+        return self.run_issue_body()
+
+    def test_should_name_the_shard_that_died_before_the_read_step(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("1/2 skipped",))
+        assert f"the documents of shard 1/2 were not read, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+
+    def test_should_name_each_shard_that_died_before_the_read_step(self) -> None:
+        body = self.run_with((), ("0/2 skipped", "1/2 cancelled"))
+        assert f"the documents of shard 0/2 were not read, see {RUN_URL}" in body, body
+        assert f"the documents of shard 1/2 were not read, see {RUN_URL}" in body, body
+        assert "shards wrote findings" not in body, body
+
+    def test_should_count_the_shard_whose_read_step_failed_without_findings(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("1/2 failure",))
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "documents of shard" not in body, body
+
+    def test_should_count_the_shard_that_read_and_wrote_no_findings(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("1/2 success",))
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "documents of shard" not in body, body
+
+    def test_should_name_the_unread_shard_and_count_the_lost_one(self) -> None:
+        body = self.run_with((), ("0/2 skipped", "1/2 failure"))
+        assert f"the documents of shard 0/2 were not read, see {RUN_URL}" in body, body
+        assert "documents of shard 1/2" not in body, body
+        assert "only 0 of 2 shards wrote findings" in body, body
+
+    def test_should_not_name_a_shard_that_wrote_findings(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("0/2 skipped", "1/2 skipped"))
+        assert "documents of shard 0/2" not in body, body
+        assert f"the documents of shard 1/2 were not read, see {RUN_URL}" in body, body
+
+    def test_should_read_the_findings_beside_the_outcome_of_one_artifact_unpacked_into_parts(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("1/2 skipped",), loose=True)
+        assert f"the documents of shard 1/2 were not read, see {RUN_URL}" in body, body
+
+    def test_should_keep_the_findings_when_the_outcome_file_sits_in_the_folder_of_the_shard(self) -> None:
+        folder = self.write_part(part(docs(3), shard="0/1"))
+        (folder / "read-outcome.txt").write_text("0/1 failure\n")
+        cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
+        cmd += ["--pause", "0", "--expect", "1", str(folder)]
+        env = self.environment("schedule", "refs/heads/main")
+        done = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+        assert done.returncode == 0, done.stderr
+        assert self.by_title(RUN_TITLE) == []
+        assert len(self.groups()) == 1
+
+    def test_should_fall_back_to_the_job_result_when_no_shard_recorded_an_outcome(self) -> None:
+        body = self.run_with((), ())
+        assert "only 0 of 2 shards wrote findings" in body, body
+
+    def test_should_ignore_an_outcome_line_that_is_not_a_shard_and_an_outcome(self) -> None:
+        body = self.run_with((part([], ok=["a"], shard="0/2"),), ("garbage",))
+        assert "only 1 of 2 shards wrote findings" in body, body
+        assert "documents of shard" not in body, body
+
+
 if __name__ == "__main__":
     unittest.main()

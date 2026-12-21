@@ -1625,6 +1625,39 @@ class Reporter:
         self.refresh_nights()
 
 
+def part_files(parts: list[Path], name: str) -> list[Path]:
+    """The files called `name` among the parts: a folder holds it, and a part that is a file is it by its name."""
+    named = (p if p.is_file() else p / name for p in parts)
+    return [f for f in named if f.name == name and f.is_file()]
+
+
+def unread_shards(files: list[Path], written: set[str | None]) -> list[str]:
+    """The shards that recorded a read step that never started and wrote no findings, as `I/N`, in order.
+
+    A line of `read-outcome.txt` is the name of the shard, a space and the outcome of its read step. A line of any
+    other form is ignored.
+    """
+    pattern = re.compile(r"(\d+/\d+) (skipped|cancelled)")
+    lines = (line.strip() for f in files for line in f.read_text(encoding="utf-8").splitlines())
+    found = (m.group(1) for m in map(pattern.fullmatch, lines) if m)
+    return sorted({s for s in found if s not in written})
+
+
+def missing_shard_failures(a: argparse.Namespace, data: list[dict], want: int, outcomes: list[Path]) -> list[str]:
+    """What the run issue says when a shard wrote no findings and no step before the read step is to blame.
+
+    A shard whose read step never started names itself from its own `read-outcome.txt`. The result of a matrix job is
+    one value for all shards, so it names a shard only when no shard recorded its outcome, as in a push run. ~keep
+    """
+    unread = unread_shards(outcomes, {d["shard"] for d in data})
+    failures = [f"the documents of shard {s} were not read, see {a.run_url}" for s in unread]
+    if not outcomes and a.read_outcome in ("skipped", "cancelled") and not data:
+        failures.append(f"the documents were not read, see {a.run_url}")
+    elif len(data) + len(unread) < want:
+        failures.append(f"only {len(data)} of {want} shards wrote findings")
+    return failures
+
+
 def cmd_report(a: argparse.Namespace) -> int:
     """File, update and close the issues of the word regressions that the findings of the shards name.
 
@@ -1646,8 +1679,8 @@ def cmd_report(a: argparse.Namespace) -> int:
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
     # download-artifact keeps one folder for each artifact, except when the pattern matches a single artifact: it then
-    # unpacks the file straight into `parts`, so the glob `parts/*` names the file itself. ~keep
-    files = [f for f in (p if p.is_file() else p / "findings.json" for p in a.parts) if f.is_file()]
+    # unpacks the files straight into `parts`, so the glob `parts/*` names each file itself. ~keep
+    files = part_files(a.parts, "findings.json")
     data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
     refs = {d["reference"]["commit"] for d in data}
     failures = [f["text"] for d in data for f in d["run"]]
@@ -1659,10 +1692,8 @@ def cmd_report(a: argparse.Namespace) -> int:
             failures.append(f"the tests of the word check failed, see {a.run_url}")
         elif a.build_outcome == "failure":
             failures.append(f"the CLI did not build, see {a.run_url}")
-        elif a.read_outcome in ("skipped", "cancelled") and not data:
-            failures.append(f"the documents were not read, see {a.run_url}")
         else:
-            failures.append(f"only {len(data)} of {want} shards wrote findings")
+            failures.extend(missing_shard_failures(a, data, want, part_files(a.parts, "read-outcome.txt")))
     if len(refs) > 1:
         failures.append("the shards compared with different references")
     if not failures and refs == {None}:  # a run that failed as a whole files its failure, whatever the survivors hold

@@ -181,6 +181,7 @@ jobs:
       # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
       # 120-minute job limit for the checkout, the corpus fetch, the downloads and the upload. ~keep
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
+        id: read
         run: |
           on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
           echo "documents on disk: $on_disk"
@@ -203,8 +204,21 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      # The result of the check job is one value for both shards, so the shard records how its own read step ended:
+      # its name, a space and the outcome. The outcome is skipped when a step before the read step failed. ~keep
+      - name: Record how the read step of this shard ended
+        if: >-
+          ${{ always() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          READ_STEP_OUTCOME: ${{ steps.read.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/words"
+          echo "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"
+
       # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard that
-      # died before it wrote them leaves no file, and the report counts that shard as missing. ~keep
+      # died before it wrote them leaves only its outcome file, and the report names that shard. ~keep
       - name: Upload the findings of this shard
         if: >-
           ${{ always() &&
@@ -212,7 +226,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: corpus-findings-part-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/words/findings.json
+          path: |
+            ${{ runner.temp }}/words/findings.json
+            ${{ runner.temp }}/words/read-outcome.txt
           retention-days: 1
           if-no-files-found: ignore
 
