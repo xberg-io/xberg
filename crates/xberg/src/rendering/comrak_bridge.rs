@@ -1952,6 +1952,12 @@ fn build_comrak_ast_with_table_mode<'a>(
                     append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
+                if doc.source_format == "xml" {
+                    for value in crate::rendering::common::readable_xml_attribute_values(elem_attributes) {
+                        append_text(arena, heading, " ");
+                        append_text(arena, heading, &value);
+                    }
+                }
                 parent.append(heading);
             }
 

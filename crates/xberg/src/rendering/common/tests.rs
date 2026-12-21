@@ -666,3 +666,37 @@ fn table_markdown_len_matches_the_rendered_table() {
         );
     }
 }
+
+#[test]
+fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
+    for readable in [
+        "Export quarterly revenue report",
+        "Quarterly revenue by region",
+        "Quarterly 2024 revenue",
+        "Quarterly revenue 2024 2025",
+        "Café résumé for review",
+    ] {
+        assert!(
+            super::is_readable_xml_attribute_value(readable),
+            "{readable:?} should be readable prose"
+        );
+    }
+    for rejected in [
+        "Alice",
+        "icon104.png",
+        "Ctrl+E1",
+        "#ff0000",
+        "M10,60 C20,70 30,80 40,90",
+        "p1042",
+        "0 0 300 100",
+        "2024 2025",
+        "Quarterly report 2024 2025 2026",
+        "http://www.w3.org/2000/svg",
+        "display: block",
+    ] {
+        assert!(
+            !super::is_readable_xml_attribute_value(rejected),
+            "{rejected:?} must not be treated as readable prose"
+        );
+    }
+}
