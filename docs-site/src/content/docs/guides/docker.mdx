@@ -106,9 +106,9 @@ docker run -p 8000:8000 \
   serve --config /config/xberg.toml
 ```
 
-The images bind `0.0.0.0`, so the server refuses to start unless `XBERG_API_TOKEN` is set. To run without a token (for example behind a trusted reverse proxy), set `XBERG_ALLOW_UNAUTHENTICATED=true` instead.
+The images bind `0.0.0.0`, so the server refuses to start unless `XBERG_API_TOKEN` is set. Clients send the token as `Authorization: Bearer <token>` or `X-Api-Key: <token>`; `GET /health` and `GET /ready` stay open for probes. To run without a token (for example behind a trusted reverse proxy), set `XBERG_ALLOW_UNAUTHENTICATED=true` instead.
 
-See [API Server Guide](/guides/api-server/) for endpoint documentation.
+See [API Server Guide](/guides/api-server/) for endpoint documentation, including the Open WebUI External endpoint (`PUT /process`) and Docling endpoints (`POST /v1/convert/file`, `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}`).
 
 ### CLI Mode
 
@@ -150,7 +150,7 @@ See [API Server Guide - MCP Section](/guides/api-server/#mcp-server) for integra
 | ---------------------------------- | ------------- | ------------------------------------------------------------------------------------------------ |
 | `XBERG_MAX_REQUEST_BODY_BYTES`     | `104857600`   | Max request body size in bytes                                                                   |
 | `XBERG_MAX_MULTIPART_FIELD_BYTES`  | `104857600`   | Max multipart field (upload) size in bytes                                                       |
-| `XBERG_API_TOKEN`                  | unset         | Bearer token required on every route except `GET /health`; required when binding `0.0.0.0`       |
+| `XBERG_API_TOKEN`                  | unset         | Bearer token (or `X-Api-Key`) required on every route except `GET /health` and `GET /ready`; required when binding `0.0.0.0` |
 | `XBERG_ALLOW_UNAUTHENTICATED`      | `false`       | Start on a non-loopback host without a token                                                     |
 | `XBERG_CORS_ORIGINS`               | unset         | Comma-separated allowed origins (`*` allows all); cross-origin requests are denied when unset    |
 | `RUST_LOG`                         | `info`        | Log level: `error`, `warn`, `info`, `debug`, `trace`                                             |

@@ -993,7 +993,7 @@ fn h09g_a_hidden_layer_shown_in_one_letter_pieces_stays_whole() {
 
 /// Helvetica whose codes `a` to `z` read as the 26 letters that start at `base`, so a content stream of
 /// ASCII shows letters of another script with the widths of the standard font.
-fn letters_font(base: char) -> FontInfo {
+pub(super) fn letters_font(base: char) -> FontInfo {
     let mut cmap = b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n26 beginbfchar\n".to_vec();
     for (index, code) in (b'a'..=b'z').enumerate() {
         let letter = u32::from(base) + index as u32;

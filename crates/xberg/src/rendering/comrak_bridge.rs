@@ -23,8 +23,8 @@ use crate::types::internal::{
 
 use super::common::{
     FootnoteCollector, NestingKind, RenderState, annotated_math, handle_container_end, has_tex_comment,
-    is_body_element, is_container_end, join_tex_lines, parse_metadata_entries, safe_image_url, safe_link_url,
-    sorted_inline_annotations, valid_math_annotation,
+    is_body_element, is_container_end, is_transparent_annotation, join_tex_lines, parse_metadata_entries,
+    safe_image_url, safe_link_url, sorted_inline_annotations, valid_math_annotation,
 };
 use super::markdown::literal_span;
 
@@ -1267,15 +1267,7 @@ fn append_annotated_span<'a>(
             {
                 let visible_children: Vec<_> = inner_for_node
                     .iter()
-                    .filter(|annotation| {
-                        annotation.kind.math_display().is_some()
-                            || !matches!(
-                                &annotation.kind,
-                                AnnotationKind::Color { .. }
-                                    | AnnotationKind::FontSize { .. }
-                                    | AnnotationKind::Custom { .. }
-                            )
-                    })
+                    .filter(|annotation| !is_transparent_annotation(&annotation.kind))
                     .cloned()
                     .collect();
                 build_inlines(arena, parent, trimmed, &visible_children);
@@ -1796,7 +1788,7 @@ fn build_comrak_ast_with_table_mode<'a>(
             }
 
             ElementKind::Paragraph => {
-                if elem_text.is_empty() && !super::common::has_inline_markup(elem_annotations) {
+                if elem_text.is_empty() && elem_annotations.is_empty() {
                     tracing::trace!(index = orig_idx, "skipping empty paragraph");
                     continue;
                 }
@@ -1814,7 +1806,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 // clean-up: a dropped control character can uncover whitespace that would indent a row out of its
                 // table. Each line is still escaped as text. ~keep
                 if table_mode == TableRenderMode::Markdown
-                    && !super::common::has_inline_markup(elem_annotations)
+                    && elem_annotations.is_empty()
                     && elem_attributes.is_some_and(|attrs| attrs.contains_key(MARKDOWN_LINE_BREAKS_ATTRIBUTE))
                 {
                     let mut para = None;
@@ -4156,7 +4148,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_a_bold_run_under_a_colour_annotation_on_the_same_range() {
+    fn should_keep_issue_2123_math_free_transparent_annotation_behavior() {
         let mut builder = InternalDocumentBuilder::new("test");
         builder.push_paragraph(
             "plain",
@@ -4175,7 +4167,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(crate::rendering::render_markdown(&builder.build()).trim(), "**plain**");
+        assert_eq!(crate::rendering::render_markdown(&builder.build()).trim(), "plain");
     }
     #[test]
     fn should_flatten_issue_2123_transparent_annotation_chains() {

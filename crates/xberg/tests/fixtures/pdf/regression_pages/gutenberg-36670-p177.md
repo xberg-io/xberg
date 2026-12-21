@@ -19,8 +19,9 @@ if 3 is added to its denominator.
 
 3
 
-|  | x |
+|  |  |
 | --- | --- |
+|  | x |
 | Let | = the required fraction. |
 |  | y |
 |  | x + 2 1 |

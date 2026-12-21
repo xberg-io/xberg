@@ -436,3 +436,38 @@ fn styled_html_drops_script_link_href_and_keeps_text() {
     );
     assert!(out.contains("click me"), "link text must survive: {out}");
 }
+
+#[test]
+fn styled_html_drops_nested_markup_under_transparent_annotations() {
+    use crate::types::document_structure::{AnnotationKind, TextAnnotation};
+    for kind in [
+        AnnotationKind::Color { value: "red".into() },
+        AnnotationKind::FontSize { value: "12pt".into() },
+        AnnotationKind::Custom {
+            name: "style".into(),
+            value: None,
+        },
+    ] {
+        let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        b.push_paragraph(
+            "plain",
+            vec![
+                TextAnnotation {
+                    start: 0,
+                    end: 5,
+                    kind: kind.clone(),
+                },
+                TextAnnotation {
+                    start: 0,
+                    end: 5,
+                    kind: AnnotationKind::Bold,
+                },
+            ],
+            None,
+            None,
+        );
+        let out = render(HtmlOutputConfig::default(), &b.build());
+        assert!(out.contains(r#"<p class="kb-p">plain</p>"#), "{kind:?}: {out}");
+        assert!(!out.contains("<strong>"), "{kind:?}: {out}");
+    }
+}

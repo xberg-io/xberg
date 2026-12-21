@@ -17,6 +17,9 @@ pub(crate) const PAGE_CHARS_CACHE_ENTRIES: usize = 2;
 /// Pages of decoded content streams kept by `page_content_cache`.
 const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
 
+/// Pages of annotation summaries kept by `page_annotations_cache`.
+const PAGE_ANNOTATIONS_CACHE_ENTRIES: usize = 16;
+
 /// Bytes of decoded content streams kept by `page_content_cache`. Vector-heavy
 /// pages decode to tens of megabytes each, so 64 of them alone could hold
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
@@ -322,6 +325,8 @@ impl PdfDocument {
             cached_object_clone_count: AtomicUsize::new(0),
             #[cfg(test)]
             cached_object_clone_ids: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            annotation_summary_build_count: AtomicUsize::new(0),
             font_identity_cache: Mutex::new(BoundedEntryCache::new(512)),
             font_id_hash_cache: Mutex::new(HashMap::new()),
             font_reference_hash_cache: Mutex::new(BoundedEntryCache::new(FONT_IDENTITY_MAX_RESOLVED_REFERENCES)),
@@ -348,6 +353,7 @@ impl PdfDocument {
             xobject_stream_cache_bytes: AtomicUsize::new(0),
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
+            page_annotations_cache: Mutex::new(BoundedEntryCache::new(PAGE_ANNOTATIONS_CACHE_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
             page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(
                 PAGE_CONTENT_CACHE_ENTRIES,
@@ -837,6 +843,7 @@ impl PdfDocument {
             }
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
+            self.page_annotations_cache.lock_or_recover().clear();
             self.search_index.lock_or_recover().clear();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \

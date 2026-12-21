@@ -82,7 +82,9 @@ impl PdfDocument {
         self.search_index.lock_or_recover().clear();
     }
 
-    pub(crate) fn reads_styles(&self) -> bool {
+    /// Whether the spans of this document carry the style runs of their characters
+    /// (`PdfDocument::set_read_styles`).
+    pub fn reads_styles(&self) -> bool {
         self.read_styles.load(Ordering::Relaxed)
     }
 

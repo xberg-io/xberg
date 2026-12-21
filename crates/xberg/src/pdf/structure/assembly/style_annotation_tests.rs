@@ -78,7 +78,7 @@ fn leak_styles_the_annotation_walk_never_holds_a_colour_or_a_font() {
         "a caller that tests the walk for annotations must not see a style: {annotations:?}"
     );
 
-    let styles = text_style_annotations(&paragraph, &hyphens, &text);
+    let styles = text_style_annotations(&paragraph, &hyphens, &text, &[]);
     assert_eq!(
         styles.len(),
         2,
@@ -114,4 +114,298 @@ fn furniture_annotated_header_and_footer_text_carries_no_style_annotation() {
         "running headers and footers carry no style annotation: {:?}",
         furniture.elements[0].annotations
     );
+}
+
+const BLUE: (f32, f32, f32) = (0.0, 0.0, 1.0);
+
+/// A segment in the colour `rgb` and the font `font`.
+fn styled_segment(text: &str, (red, green, blue): (f32, f32, f32), font: &str) -> SegmentData {
+    let mut style = TextStyle::of_fill(Color::new(red, green, blue), false);
+    style.set_font(font);
+    SegmentData {
+        text_style: Some(TextStyles::new(style, text.chars().count())),
+        ..segment(text)
+    }
+}
+
+/// A paragraph of one line for each segment, one below the other.
+fn paragraph_of_lines(segments: Vec<SegmentData>) -> PdfParagraph {
+    let lines: Vec<PdfLine> = segments
+        .into_iter()
+        .enumerate()
+        .map(|(index, segment)| {
+            let baseline_y = 700.0 - 14.0 * index as f32;
+            PdfLine {
+                native_scripts: Vec::new(),
+                segments: vec![SegmentData { baseline_y, ..segment }],
+                baseline_y: Some(baseline_y),
+                dominant_font_size: 12.0,
+                is_bold: false,
+                is_monospace: false,
+            }
+        })
+        .collect();
+    PdfParagraph {
+        word_count: PdfParagraph::compute_word_count("", &lines),
+        lines,
+        ..paragraph("", false)
+    }
+}
+
+fn is_colour_of(annotation: &TextAnnotation, wanted: &str) -> bool {
+    matches!(&annotation.kind, AnnotationKind::Color { value } if value == wanted)
+}
+
+fn is_font_of(annotation: &TextAnnotation, wanted: &str) -> bool {
+    matches!(&annotation.kind, AnnotationKind::Custom { name, value }
+        if name == "xberg.font" && value.as_deref() == Some(wanted))
+}
+
+/// The text that `annotation` covers in `text`.
+fn covered<'a>(text: &'a str, annotation: &TextAnnotation) -> &'a str {
+    &text[annotation.start as usize..annotation.end as usize]
+}
+
+/// A paragraph whose own text is set, the shape that a paragraph with no script markup takes.
+fn paragraph_with_text(text: &str, own_text: &str, bold: bool) -> PdfParagraph {
+    PdfParagraph {
+        text: own_text.to_string(),
+        is_bold: bold,
+        ..paragraph(text, false)
+    }
+}
+
+#[test]
+fn a_paragraph_with_its_own_text_carries_its_style_annotations_beside_a_bold_run() {
+    for bold in [false, true] {
+        let paragraph = paragraph_with_text("coloured words", "coloured words", bold);
+        let document = assemble_internal_document(vec![vec![paragraph]], &[], None, &[], &Default::default());
+        let annotations = &document.elements[0].annotations;
+
+        assert!(
+            annotations.iter().any(is_colour) && annotations.iter().any(is_font),
+            "bold {bold}: the paragraph carries a colour and a font: {annotations:?}"
+        );
+        assert_eq!(
+            annotations.iter().any(|a| a.kind == AnnotationKind::Bold),
+            bold,
+            "bold {bold}: {annotations:?}"
+        );
+    }
+}
+
+#[test]
+fn style_annotations_are_dropped_when_the_paragraph_text_is_not_the_text_of_its_lines() {
+    // The lines read `coloured words`; the paragraph text is another text of the same length, so a
+    // style range that fits the lines would colour other characters.
+    let paragraph = paragraph_with_text("coloured words", "different text", false);
+    let document = assemble_internal_document(vec![vec![paragraph]], &[], None, &[], &Default::default());
+
+    assert_eq!(document.elements[0].text, "different text");
+    assert!(
+        document.elements[0].annotations.is_empty(),
+        "no style annotation fits another text: {:?}",
+        document.elements[0].annotations
+    );
+}
+
+#[test]
+fn a_segment_whose_style_runs_cover_another_character_count_than_its_text_carries_none() {
+    let mut segment = segment("coloured words");
+    let style = segment
+        .text_style
+        .as_ref()
+        .expect("a styled segment")
+        .runs()
+        .next()
+        .expect("a run")
+        .1
+        .clone();
+    segment.text_style = Some(TextStyles::new(style, 5));
+    let mut paragraph = paragraph("coloured words", false);
+    paragraph.lines[0].segments = vec![segment];
+
+    let styles = text_style_annotations(&paragraph, &Default::default(), "coloured words", &[]);
+
+    assert!(
+        styles.is_empty(),
+        "5 characters of runs do not fit 14 characters: {styles:?}"
+    );
+}
+
+#[test]
+fn a_welded_hyphen_ends_the_style_runs_of_its_line_before_the_next_line() {
+    let paragraph = paragraph_of_lines(vec![
+        styled_segment("coloured mem-", (1.0, 0.0, 0.0), "Helvetica"),
+        styled_segment("ory follows", BLUE, "Courier"),
+    ]);
+    let hyphens = Default::default();
+    let (text, _) = extract_text_and_annotations(&paragraph, &hyphens);
+    assert_eq!(text, "coloured memory follows", "the line break hyphen is welded");
+
+    let styles = text_style_annotations(&paragraph, &hyphens, &text, &[]);
+
+    let red: Vec<&str> = styles
+        .iter()
+        .filter(|a| is_colour(a))
+        .map(|a| covered(&text, a))
+        .collect();
+    let blue: Vec<&str> = styles
+        .iter()
+        .filter(|a| is_colour_of(a, "#0000ff"))
+        .map(|a| covered(&text, a))
+        .collect();
+    assert_eq!(
+        red,
+        ["coloured mem"],
+        "the red run ends where the hyphen was: {styles:?}"
+    );
+    assert_eq!(blue, ["ory follows"], "{styles:?}");
+    let fonts: Vec<&str> = styles
+        .iter()
+        .filter(|a| is_font_of(a, "Helvetica") || is_font_of(a, "Courier"))
+        .map(|a| covered(&text, a))
+        .collect();
+    assert_eq!(fonts, ["coloured mem", "ory follows"], "{styles:?}");
+}
+
+/// A list item and the line below it that continues it, the second in blue and Courier.
+fn list_item_and_continuation() -> Vec<PdfParagraph> {
+    let item = PdfParagraph {
+        is_list_item: true,
+        ..paragraph_of_lines(vec![styled_segment(
+            "first item has five words",
+            (1.0, 0.0, 0.0),
+            "Helvetica",
+        )])
+    };
+    let continuation = paragraph_of_lines(vec![SegmentData {
+        baseline_y: 686.0,
+        ..styled_segment("wraps onto the next line", BLUE, "Courier")
+    }]);
+    vec![item, continuation]
+}
+
+fn assert_continuation_is_styled(document: &InternalDocument) {
+    let item = document
+        .elements
+        .iter()
+        .find(|element| element.text.contains("wraps onto"))
+        .expect("the continuation joined the list item");
+    let blue: Vec<&str> = item
+        .annotations
+        .iter()
+        .filter(|a| is_colour_of(a, "#0000ff"))
+        .map(|a| covered(&item.text, a))
+        .collect();
+    let courier: Vec<&str> = item
+        .annotations
+        .iter()
+        .filter(|a| is_font_of(a, "Courier"))
+        .map(|a| covered(&item.text, a))
+        .collect();
+    assert_eq!(blue, ["wraps onto the next line"], "{:?}", item.annotations);
+    assert_eq!(courier, ["wraps onto the next line"], "{:?}", item.annotations);
+    assert!(item.annotations.iter().any(is_colour), "the item keeps its own colour");
+}
+
+#[test]
+fn a_line_that_continues_a_list_item_keeps_its_style_annotations() {
+    let document = assemble_internal_document(vec![list_item_and_continuation()], &[], None, &[], &Default::default());
+    assert_continuation_is_styled(&document);
+}
+
+#[test]
+fn a_line_that_continues_a_list_item_beside_a_table_keeps_its_style_annotations() {
+    let table = crate::types::Table {
+        cells: vec![vec!["cell".to_string()]],
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 50.0,
+            y1: 10.0,
+        }),
+        ..Default::default()
+    };
+    let document = assemble_internal_document(
+        vec![list_item_and_continuation()],
+        &[table],
+        None,
+        &[],
+        &Default::default(),
+    );
+    assert!(!document.tables.is_empty(), "the page has a table");
+    assert_continuation_is_styled(&document);
+}
+
+/// A one-line paragraph that is red throughout and bold in its middle word.
+fn paragraph_with_a_bold_middle_word() -> PdfParagraph {
+    let word = |text: &str, x: f32, bold: bool| SegmentData {
+        x,
+        is_bold: bold,
+        ..segment(text)
+    };
+    let lines = vec![PdfLine {
+        native_scripts: Vec::new(),
+        segments: vec![
+            word("before", 0.0, false),
+            word("strong", 70.0, true),
+            word("after", 140.0, false),
+        ],
+        baseline_y: Some(700.0),
+        dominant_font_size: 12.0,
+        is_bold: false,
+        is_monospace: false,
+    }];
+    PdfParagraph {
+        word_count: PdfParagraph::compute_word_count("", &lines),
+        lines,
+        ..paragraph("", false)
+    }
+}
+
+#[test]
+fn a_style_is_cut_at_the_boundaries_of_the_bold_run_it_would_contain() {
+    let paragraph = paragraph_with_a_bold_middle_word();
+    let hyphens = Default::default();
+    let (text, markup) = extract_text_and_annotations(&paragraph, &hyphens);
+    let bold = markup
+        .iter()
+        .find(|a| a.kind == AnnotationKind::Bold)
+        .unwrap_or_else(|| panic!("the middle word is bold: {markup:?}"));
+
+    let styles = text_style_annotations(&paragraph, &hyphens, &text, &markup);
+    for style in &styles {
+        let overlaps = style.start < bold.end && bold.start < style.end;
+        let inside = bold.start <= style.start && style.end <= bold.end;
+        assert!(
+            !overlaps || inside,
+            "style {style:?} contains or partly overlaps the bold run {bold:?}"
+        );
+    }
+    let coloured: u32 = styles.iter().filter(|a| is_colour(a)).map(|a| a.end - a.start).sum();
+    assert_eq!(
+        coloured as usize,
+        text.len(),
+        "the cuts keep every character coloured: {styles:?}"
+    );
+}
+
+#[test]
+fn a_bold_and_coloured_paragraph_keeps_its_bold_markup_in_markdown_and_djot() {
+    let document = assemble_internal_document(
+        vec![vec![paragraph_with_a_bold_middle_word()]],
+        &[],
+        None,
+        &[],
+        &Default::default(),
+    );
+    let markdown = crate::rendering::render_markdown(&document);
+    let djot = crate::rendering::render_djot(&document);
+    assert!(
+        markdown.contains("**strong**"),
+        "Markdown lost the bold run: {markdown:?}"
+    );
+    assert!(djot.contains("*strong*"), "Djot lost the bold run: {djot:?}");
 }

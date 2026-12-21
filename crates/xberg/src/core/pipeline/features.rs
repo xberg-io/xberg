@@ -66,7 +66,7 @@ const PAGE_ANCHORED_RETRY_SCANS: usize = 64;
 
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
-#[cfg(feature = "chunking")]
+#[cfg(test)]
 fn normalize_page_content(raw: &str) -> Cow<'_, str> {
     if raw.split("\n\n").all(|s| !s.is_empty() && s.trim().len() == s.len()) {
         return Cow::Borrowed(raw);
@@ -78,6 +78,97 @@ fn normalize_page_content(raw: &str) -> Cow<'_, str> {
             .collect::<Vec<_>>()
             .join("\n\n"),
     )
+}
+
+/// The segments `normalize_page_content` joins with `"\n\n"`, without building the copy.
+#[cfg(feature = "chunking")]
+fn normalized_segments(raw: &str) -> impl Iterator<Item = &str> {
+    raw.split("\n\n").map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A page's paragraph-normalised text, matched against a haystack without allocating its copy.
+///
+/// `normalize_page_content` borrows an already-normal page but allocates a joined string for
+/// every page with trailing whitespace or empty paragraphs. Matching the segments directly finds
+/// the same first occurrence as `haystack[start..].find(&normalize_page_content(raw))`: every
+/// occurrence starts with the first trimmed segment, and candidates are tried in byte order. ~keep
+#[cfg(feature = "chunking")]
+struct NormalizedPage<'a> {
+    raw: &'a str,
+    /// Whether trimming changes `raw`, so its segments can be matched as one substring.
+    already_normal: bool,
+    len: usize,
+}
+
+#[cfg(feature = "chunking")]
+impl<'a> NormalizedPage<'a> {
+    fn new(raw: &'a str) -> Self {
+        if raw.split("\n\n").all(|s| !s.is_empty() && s.trim().len() == s.len()) {
+            return Self {
+                raw,
+                already_normal: true,
+                len: raw.len(),
+            };
+        }
+        let len = normalized_segments(raw)
+            .enumerate()
+            .fold(0usize, |total, (index, segment)| {
+                total + segment.len() + if index == 0 { 0 } else { 2 }
+            });
+        Self {
+            raw,
+            already_normal: false,
+            len,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    /// The first byte of the normalised page in `haystack[*search_offset..]`, returned as an
+    /// absolute offset, like `haystack[*search_offset..].find(normalized)`.
+    fn find_from(&self, haystack: &str, search_offset: usize) -> Option<usize> {
+        let tail = haystack.get(search_offset..)?;
+        if self.already_normal {
+            return tail.find(self.raw).map(|relative| search_offset + relative);
+        }
+        let mut segments = normalized_segments(self.raw);
+        let Some(first) = segments.next() else {
+            return Some(search_offset);
+        };
+        let mut from = 0usize;
+        while let Some(relative) = tail.get(from..)?.find(first) {
+            let candidate = from + relative;
+            if self.matches_at(tail, candidate) {
+                return Some(search_offset + candidate);
+            }
+            // The next candidate may overlap this occurrence of the first segment.
+            let step = tail.get(candidate..)?.chars().next().map_or(0, char::len_utf8);
+            from = candidate + step;
+        }
+        None
+    }
+
+    fn matches_at(&self, tail: &str, start: usize) -> bool {
+        let mut cursor = start;
+        for (index, segment) in normalized_segments(self.raw).enumerate() {
+            if index > 0 {
+                if tail.get(cursor..).and_then(|rest| rest.strip_prefix("\n\n")).is_none() {
+                    return false;
+                }
+                cursor += 2;
+            }
+            let Some(end) = cursor.checked_add(segment.len()) else {
+                return false;
+            };
+            if tail.get(cursor..end) != Some(segment) {
+                return false;
+            }
+            cursor = end;
+        }
+        true
+    }
 }
 
 /// First pass: locate each page's content within `content`, advancing a monotonic
@@ -104,7 +195,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
             continue;
         }
 
-        let normalized = normalize_page_content(&page.content);
+        let normalized = NormalizedPage::new(&page.content);
 
         let window_end = search_offset.saturating_add(unplaced.saturating_add(normalized.len()).saturating_mul(2));
         let window =
@@ -119,12 +210,9 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         // An exact match beyond the window beats a first-line anchor inside it: the line may be
         // repeated text that belongs to no page.
         let remaining = content.len().saturating_sub(search_offset);
-        let anchored = page
-            .content
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .is_some_and(|line| window[search_offset..].contains(line.trim()));
-        let budget = if anchored {
+        let first_line = page.content.lines().find(|l| !l.trim().is_empty()).map(str::trim);
+        let anchor_in_window = first_line.and_then(|line| window[search_offset..].find(line));
+        let budget = if anchor_in_window.is_some() {
             &mut anchored_retry_budget
         } else {
             &mut retry_budget
@@ -138,7 +226,15 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
             }
         }
 
-        if let Some(boundary) = locate_by_first_line(content, window, page, &normalized, &mut search_offset) {
+        if let (Some(line), Some(anchor)) = (first_line, anchor_in_window) {
+            let boundary = locate_by_first_line(
+                content,
+                line,
+                search_offset + anchor,
+                page.page_number,
+                &normalized,
+                &mut search_offset,
+            );
             unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
             located.push(Some(boundary));
             continue;
@@ -159,12 +255,11 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
 #[cfg(feature = "chunking")]
 fn locate_exact_block(
     content: &str,
-    normalized: &str,
+    normalized: &NormalizedPage<'_>,
     page_number: u32,
     search_offset: &mut usize,
 ) -> Option<PageBoundary> {
-    let pos = content[*search_offset..].find(normalized)?;
-    let byte_start = *search_offset + pos;
+    let byte_start = normalized.find_from(content, *search_offset)?;
     let byte_end = content.floor_char_boundary(byte_start + normalized.len());
     *search_offset = byte_end;
     Some(PageBoundary {
@@ -174,8 +269,8 @@ fn locate_exact_block(
     })
 }
 
-/// Fallback locate: anchor on the page's first non-blank line only, searching `window`, the
-/// prefix of `content` the page may start in.
+/// Fallback locate: anchor on `line`, the page's first non-blank line, at `byte_start` where the
+/// caller found it inside the search window.
 ///
 /// The search cursor advances just past the matched anchor **line** — not the
 /// estimated full-page length — so a bad length estimate for this page cannot
@@ -187,25 +282,23 @@ fn locate_exact_block(
 #[cfg(feature = "chunking")]
 fn locate_by_first_line(
     content: &str,
-    window: &str,
-    page: &crate::types::PageContent,
-    normalized: &str,
+    line: &str,
+    byte_start: usize,
+    page_number: u32,
+    normalized: &NormalizedPage<'_>,
     search_offset: &mut usize,
-) -> Option<PageBoundary> {
-    let line = page.content.lines().find(|l| !l.trim().is_empty())?.trim();
-    let pos = window[*search_offset..].find(line)?;
-    let byte_start = *search_offset + pos;
+) -> PageBoundary {
     let raw_end = (byte_start + normalized.len()).min(content.len());
     let byte_end = content.floor_char_boundary(raw_end).max(byte_start);
 
     let safe_advance = content.floor_char_boundary((byte_start + line.len()).min(content.len()));
     *search_offset = safe_advance.max(*search_offset);
 
-    Some(PageBoundary {
-        page_number: page.page_number,
+    PageBoundary {
+        page_number,
         byte_start,
         byte_end,
-    })
+    }
 }
 
 /// Repair overlaps left by [`locate_by_first_line`]'s length estimate: walking
@@ -1171,6 +1264,39 @@ mod tests {
         }
     }
 
+    /// A plain chunk that opens at a heading takes that heading even when the heading line repeats
+    /// text already seen earlier in the document (#4684).
+    #[test]
+    fn plain_chunk_opening_at_a_repeated_heading_line_takes_that_heading() {
+        let heading = "Applied Logistic Regression Second Edition Book And Solutions Manual Set";
+        let plain = format!("Download Ebook {heading}\n\n{heading}\n\nRight here, we have countless book.");
+        let markdown = format!("Download Ebook {heading}\n\n# {heading}\n\nRight here, we have countless book.");
+        let mut result = ExtractedDocument {
+            content: plain,
+            mime_type: std::borrow::Cow::Borrowed("text/markdown"),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 100,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let opening = chunks
+            .iter()
+            .find(|chunk| chunk.content.starts_with(heading))
+            .unwrap_or_else(|| panic!("no chunk opens with the heading: {chunks:#?}"));
+        assert_eq!(opening.metadata.heading_path, [heading], "{chunks:#?}");
+    }
+
     /// Plain output chunked against a longer Markdown rendering: each chunk takes the heading of its
     /// own page, although the rendering's offsets run ahead of the plain ones (#4452).
     #[test]
@@ -1407,6 +1533,66 @@ mod tests {
     }
 
     #[test]
+    fn normalized_page_finds_the_same_occurrence_as_the_normalized_copy() {
+        let raws = [
+            "",
+            " ",
+            "\n\n",
+            "one",
+            " one",
+            "one ",
+            "one \n\n",
+            " a \n\n b ",
+            "a\n\nb",
+            "a\n\n\nb",
+            "a\n\n\n\nb",
+            "a \n\nb",
+            "a\nb\n\nc d",
+            "aa\n\nb",
+            "aa \n\nb",
+            "\u{e9}\u{e9} \n\nb",
+            "caf\u{e9}\u{a0}\n\nx",
+            "\n\na\n\n",
+            "a\r\n\r\nb",
+        ];
+        let haystacks = [
+            "",
+            "one",
+            "one one",
+            "one\n\none",
+            " a \n\n b ",
+            "a\n\nb",
+            "a\n\nb a\n\nb",
+            "aaa\n\nb",
+            "aa\n\naa\n\nb",
+            "pre a\n\nb post a\n\nb",
+            "\u{e9}\u{e9}\u{e9}\n\nb \u{e9}\u{e9}\n\nb",
+            "a\nb\n\nc d",
+            "ba\n\nb",
+            "a\r\n\r\nb",
+        ];
+        for raw in raws {
+            let expected_text = normalize_page_content(raw);
+            let pattern = NormalizedPage::new(raw);
+            assert_eq!(pattern.len(), expected_text.len(), "raw={raw:?}");
+            for haystack in haystacks {
+                let mut starts: Vec<usize> = haystack.char_indices().map(|(index, _)| index).collect();
+                starts.push(haystack.len());
+                for start in starts {
+                    let expected = haystack[start..]
+                        .find(expected_text.as_ref())
+                        .map(|relative| start + relative);
+                    assert_eq!(
+                        pattern.find_from(haystack, start),
+                        expected,
+                        "raw={raw:?} haystack={haystack:?} start={start}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn recompute_boundaries_exact_match_produces_full_boundary_set() {
         let p1 = "Hello world";
         let p2 = "Second page text";
@@ -1515,6 +1701,35 @@ mod tests {
 
             assert_eq!(boundaries.last().unwrap().byte_start, want, "k={k}");
         }
+    }
+
+    /// The anchored retry budget covers more than one drifted page. Each page whose first line
+    /// matches spends a retry on its own, so two of them must still leave enough budget for a
+    /// target that only matches beyond the search window.
+    #[test]
+    fn recompute_boundaries_anchored_retry_budget_covers_several_drifted_pages() {
+        let mut content = String::new();
+        let mut pages = Vec::new();
+        for i in 0..2 {
+            content.push_str(&format!("Head{i}\n\nrendered {}\n\n", "b".repeat(300)));
+            pages.push(make_page(i as u32 + 1, format!("Head{i}\n\nraw {}", "a".repeat(300))));
+        }
+        let target = "TargetHead\n\nexact target body";
+        content.push_str(&format!(
+            "TargetHead\n\nwrong target body\n\n{}",
+            "filler line\n".repeat(10_000)
+        ));
+        let target_start = content.len();
+        content.push_str(target);
+        pages.push(make_page(3, target));
+
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        assert_eq!(
+            boundaries[2].byte_start, target_start,
+            "the anchored retry budget must survive two drifted pages to find the exact target"
+        );
+        assert_eq!(&content[boundaries[2].byte_start..boundaries[2].byte_end], target);
     }
 
     /// The page search window is twice the unplaced plus current page length plus the slack:

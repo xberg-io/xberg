@@ -21,6 +21,7 @@ impl PdfDocument {
         let count = self.page_count()?;
         if limit < count {
             self.page_limit = Some(limit);
+            self.page_annotations_cache.lock_or_recover().clear();
             return Ok(Some(count));
         }
         Ok(None)

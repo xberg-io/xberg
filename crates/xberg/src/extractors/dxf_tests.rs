@@ -934,6 +934,26 @@ fn hand_encoded_values_at_each_range_edge_are_skipped_by_their_width() {
 }
 
 #[test]
+fn a_binary_dxf_that_ends_inside_a_record_keeps_only_the_complete_record_before_it() {
+    let mut content = concat(&[
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"ENTITIES"),
+        wide_text(0, b"TEXT"),
+        wide_text(1, b"Complete"),
+        wide_text(0, b"TEXT"),
+    ]);
+    let cut = wide_text(1, b"Cut");
+    content.extend_from_slice(&cut[..cut.len() - 1]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(summary.texts, vec![text_entity("TEXT", "0", None, None, "Complete")]);
+    assert_eq!(
+        summary.warnings,
+        vec!["Binary DXF data ends inside a group code or its value".to_string()]
+    );
+    assert_eq!(summary.entity_types, counts(&[("TEXT", 1)]));
+}
+
+#[test]
 fn a_binary_record_cut_inside_a_value_is_dropped_but_the_record_before_it_is_kept() {
     for cut in [
         wide(40, &[1, 2, 3]),

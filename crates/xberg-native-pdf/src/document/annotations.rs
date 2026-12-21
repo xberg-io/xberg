@@ -25,6 +25,88 @@ impl PdfDocument {
         10.0
     }
 
+    fn parse_widget_rect(arr: &[Object]) -> Option<crate::geometry::Rect> {
+        use crate::geometry::Rect;
+        if arr.len() != 4 {
+            return None;
+        }
+        let mut coords = [0.0f32; 4];
+        for (i, item) in arr.iter().enumerate() {
+            match item {
+                Object::Integer(n) => coords[i] = *n as f32,
+                Object::Real(f) => coords[i] = *f as f32,
+                _ => return None,
+            }
+        }
+        let x = coords[0].min(coords[2]);
+        let y = coords[1].min(coords[3]);
+        let w = (coords[2] - coords[0]).abs();
+        let h = (coords[3] - coords[1]).abs();
+        if w < 0.1 || h < 0.1 {
+            return None;
+        }
+        Some(Rect::new(x, y, w, h))
+    }
+
+    /// Number of per-page annotation summaries built, for cache-reuse tests.
+    #[cfg(test)]
+    pub(crate) fn annotation_summary_build_count_runtime(&self) -> usize {
+        self.annotation_summary_build_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The cached per-page annotation summary, building it on first use.
+    pub(crate) fn page_annotation_summary(
+        &self,
+        page_index: usize,
+    ) -> Result<std::sync::Arc<crate::annotations::PageAnnotationSummary>> {
+        let generation = self.page_cache_generation();
+        let key = (page_index, generation);
+        if let Some(cached) = self.page_annotations_cache.lock_or_recover().get(&key).cloned() {
+            return Ok(cached);
+        }
+
+        let page_ref = self.get_page_ref(page_index)?;
+        let page_obj = self.load_object_shared(page_ref)?;
+        let annots_holder;
+        let annots: &[Object] = match page_obj.as_dict().and_then(|dict| dict.get("Annots")) {
+            Some(Object::Array(arr)) => arr,
+            Some(Object::Reference(annot_ref)) => {
+                annots_holder = self.load_object_shared(*annot_ref)?;
+                match annots_holder.as_array() {
+                    Some(arr) => arr,
+                    None => &[],
+                }
+            }
+            _ => &[],
+        };
+
+        let mut entries = Vec::new();
+        for (index, annot_obj) in annots.iter().enumerate() {
+            let Object::Reference(annot_ref) = annot_obj else {
+                continue;
+            };
+            let Ok(object) = self.load_object_shared(*annot_ref) else {
+                continue;
+            };
+            if object.as_dict().is_none() {
+                continue;
+            }
+            entries.push(crate::annotations::CachedAnnotation::new(index, object));
+        }
+        let summary = std::sync::Arc::new(crate::annotations::PageAnnotationSummary::new(entries));
+        #[cfg(test)]
+        self.annotation_summary_build_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        let mut cache = self.page_annotations_cache.lock_or_recover();
+        if let Some(existing) = cache.get(&key).cloned() {
+            return Ok(existing);
+        }
+        cache.insert(key, std::sync::Arc::clone(&summary));
+        Ok(summary)
+    }
+
     /// Extract widget annotation values as TextSpans positioned at their /Rect locations.
     ///
     /// Converts each widget annotation's field value into a `TextSpan` with the annotation's
@@ -32,50 +114,19 @@ impl PdfDocument {
     /// correctly by existing layout algorithms.
     pub(super) fn extract_widget_spans(&self, page_index: usize) -> Vec<TextSpan> {
         use crate::extractors::forms::field_flags;
-        use crate::geometry::Rect;
 
-        let page_obj = match self.get_page_shared(page_index) {
-            Ok(o) => o,
+        let summary = match self.page_annotation_summary(page_index) {
+            Ok(summary) => summary,
             Err(_) => return Vec::new(),
-        };
-        let page_dict = match page_obj.as_dict() {
-            Some(d) => d,
-            None => return Vec::new(),
-        };
-
-        let annots_holder;
-        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr,
-            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
-                Ok(shared) => {
-                    annots_holder = shared;
-                    match annots_holder.as_array() {
-                        Some(arr) => arr,
-                        None => return Vec::new(),
-                    }
-                }
-                Err(_) => return Vec::new(),
-            },
-            _ => return Vec::new(),
         };
 
         let mut spans = Vec::new();
         let base_sequence = 1_000_000;
         // ~keep
 
-        for (idx, annot_obj) in annots_arr.iter().enumerate() {
-            let annot_ref = match annot_obj {
-                Object::Reference(r) => *r,
-                _ => continue,
-            };
-            let annot_obj_shared = match self.load_object_shared(annot_ref) {
-                Ok(obj) => obj,
-                Err(_) => continue,
-            };
-            let dict = match annot_obj_shared.as_dict() {
-                Some(d) => d,
-                None => continue,
-            };
+        for entry in summary.entries() {
+            let idx = entry.index();
+            let dict = entry.dict();
 
             let subtype = match dict.get("Subtype").and_then(|s| s.as_name()) {
                 Some(s) => s.to_string(),
@@ -94,60 +145,19 @@ impl PdfDocument {
             }
 
             let rect = match dict.get("Rect") {
-                Some(Object::Array(arr)) if arr.len() == 4 => {
-                    let mut coords = [0.0f32; 4];
-                    let mut ok = true;
-                    for (i, item) in arr.iter().enumerate() {
-                        match item {
-                            Object::Integer(n) => coords[i] = *n as f32,
-                            Object::Real(f) => coords[i] = *f as f32,
-                            _ => {
-                                ok = false;
-                                break;
-                            }
-                        }
-                    }
-                    if !ok {
+                Some(rect_obj) => {
+                    let Ok(rect_obj) = self.resolve_borrowed(rect_obj) else {
                         continue;
-                    }
-                    let x = coords[0].min(coords[2]);
-                    let y = coords[1].min(coords[3]);
-                    let w = (coords[2] - coords[0]).abs();
-                    let h = (coords[3] - coords[1]).abs();
-                    if w < 0.1 || h < 0.1 {
+                    };
+                    let Some(arr) = rect_obj.as_array() else {
                         continue;
+                    };
+                    match Self::parse_widget_rect(arr) {
+                        Some(rect) => rect,
+                        None => continue,
                     }
-                    Rect::new(x, y, w, h)
                 }
-                Some(Object::Reference(r)) => match self.load_object(*r) {
-                    Ok(Object::Array(arr)) if arr.len() == 4 => {
-                        let mut coords = [0.0f32; 4];
-                        let mut ok = true;
-                        for (i, item) in arr.iter().enumerate() {
-                            match item {
-                                Object::Integer(n) => coords[i] = *n as f32,
-                                Object::Real(f) => coords[i] = *f as f32,
-                                _ => {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if !ok {
-                            continue;
-                        }
-                        let x = coords[0].min(coords[2]);
-                        let y = coords[1].min(coords[3]);
-                        let w = (coords[2] - coords[0]).abs();
-                        let h = (coords[3] - coords[1]).abs();
-                        if w < 0.1 || h < 0.1 {
-                            continue;
-                        }
-                        Rect::new(x, y, w, h)
-                    }
-                    _ => continue,
-                },
-                _ => continue,
+                None => continue,
             };
 
             let ft = dict
@@ -354,47 +364,17 @@ impl PdfDocument {
     pub(super) fn annotation_content_spans(&self, page_index: usize) -> Vec<TextSpan> {
         use crate::geometry::Rect;
 
-        let page_obj = match self.get_page_shared(page_index) {
-            Ok(o) => o,
+        let summary = match self.page_annotation_summary(page_index) {
+            Ok(summary) => summary,
             Err(_) => return Vec::new(),
-        };
-        let page_dict = match page_obj.as_dict() {
-            Some(d) => d,
-            None => return Vec::new(),
-        };
-
-        let annots_holder;
-        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr,
-            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
-                Ok(shared) => {
-                    annots_holder = shared;
-                    match annots_holder.as_array() {
-                        Some(arr) => arr,
-                        None => return Vec::new(),
-                    }
-                }
-                Err(_) => return Vec::new(),
-            },
-            _ => return Vec::new(),
         };
 
         let mut spans: Vec<TextSpan> = Vec::new();
         let base_sequence = 2_000_000usize; // sort after widget spans ~keep
 
-        for (idx, annot_obj) in annots_arr.iter().enumerate() {
-            let annot_ref = match annot_obj {
-                Object::Reference(r) => *r,
-                _ => continue,
-            };
-            let annot_obj_shared = match self.load_object_shared(annot_ref) {
-                Ok(obj) => obj,
-                Err(_) => continue,
-            };
-            let dict = match annot_obj_shared.as_dict() {
-                Some(d) => d,
-                None => continue,
-            };
+        for entry in summary.entries() {
+            let idx = entry.index();
+            let dict = entry.dict();
 
             let subtype = match dict.get("Subtype").and_then(|s| s.as_name()) {
                 Some(s) => s.to_string(),
@@ -442,13 +422,11 @@ impl PdfDocument {
                 }
             };
 
-            let rect_obj = match dict.get("Rect") {
-                Some(Object::Reference(r)) => match self.load_object(*r) {
-                    Ok(o) => o,
-                    Err(_) => continue,
-                },
-                Some(o) => o.clone(),
-                None => continue,
+            let Some(rect_entry) = dict.get("Rect") else {
+                continue;
+            };
+            let Ok(rect_obj) = self.resolve_borrowed(rect_entry) else {
+                continue;
             };
             let rect = match rect_obj.as_array() {
                 Some(arr) if arr.len() == 4 => {
@@ -622,47 +600,16 @@ impl PdfDocument {
         // Lightweight annotation text extraction — avoids full get_annotations() overhead.
         // Only reads /Subtype, /V, /Contents, /F, and /Parent (for field value inheritance).
         // Uses get_page() which is cached after first access. ~keep
-        let page_obj = match self.get_page_shared(page_index) {
-            Ok(o) => o,
+        let summary = match self.page_annotation_summary(page_index) {
+            Ok(summary) => summary,
             Err(_) => return,
-        };
-        let page_dict = match page_obj.as_dict() {
-            Some(d) => d,
-            None => return,
-        };
-
-        let annots_holder;
-        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr,
-            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
-                Ok(shared) => {
-                    annots_holder = shared;
-                    match annots_holder.as_array() {
-                        Some(arr) => arr,
-                        None => return,
-                    }
-                }
-                Err(_) => return,
-            },
-            _ => return,
         };
 
         let mut annot_texts: Vec<String> = Vec::new();
 
-        for annot_obj in annots_arr {
+        for entry in summary.entries() {
             let len_before_annot = annot_texts.len();
-            let annot_ref = match annot_obj {
-                Object::Reference(r) => *r,
-                _ => continue,
-            };
-            let annot_obj_shared = match self.load_object_shared(annot_ref) {
-                Ok(obj) => obj,
-                Err(_) => continue,
-            };
-            let dict = match annot_obj_shared.as_dict() {
-                Some(d) => d,
-                None => continue,
-            };
+            let dict = entry.dict();
 
             // Check /F flags — skip invisible/hidden annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
@@ -726,7 +673,7 @@ impl PdfDocument {
                 "popup" => {
                     let mut got_text = false;
                     if let Some(parent_ref) = dict.get("Parent").and_then(|o| o.as_reference())
-                        && let Ok(parent_obj) = self.load_object(parent_ref)
+                        && let Ok(parent_obj) = self.load_object_shared(parent_ref)
                         && let Some(parent_dict) = parent_obj.as_dict()
                         && let Some(Object::String(s)) = parent_dict.get("Contents")
                     {
@@ -785,7 +732,7 @@ impl PdfDocument {
         annotation: &crate::annotations::Annotation,
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Option<String> {
-        self.extract_text_from_ap_stream_filtered(annotation.raw_dict.as_ref()?, excluded_layers)
+        self.extract_text_from_ap_stream_filtered(annotation.raw_dict.as_deref()?, excluded_layers)
     }
 
     fn extract_text_from_ap_stream(&self, annot_dict: &std::collections::HashMap<String, Object>) -> Option<String> {
@@ -800,16 +747,12 @@ impl PdfDocument {
         use crate::extractors::TextExtractor;
 
         let ap_obj = annot_dict.get("AP")?;
-        let ap = if let Some(r) = ap_obj.as_reference() {
-            self.load_object(r).ok()?
-        } else {
-            ap_obj.clone()
-        };
+        let ap = self.resolve_borrowed(ap_obj).ok()?;
         let ap_dict = ap.as_dict()?;
 
         let n_obj = ap_dict.get("N")?;
         let (n_stream, n_ref) = match n_obj {
-            Object::Reference(r) => (self.load_object(*r).ok()?, *r),
+            Object::Reference(r) => (self.load_object_shared(*r).ok()?, *r),
             _ => return None,
         };
 

@@ -44,6 +44,40 @@ fn a_colour_after_a_redrawn_word_starts_its_run_at_the_character_it_colours_or_r
     }
 }
 
+/// Hebrew letters shown by `TJ` and `Tj` are put in reading order, so the characters of a span are not in
+/// the order the colour change was noted against. A span reports no style run, or runs that still lie
+/// over the letters drawn in their colour: never runs at the wrong letters.
+#[test]
+fn text_put_in_reading_order_keeps_each_style_run_over_the_letters_it_colours() {
+    let black = "\u{05D0}\u{05D1}";
+    let red = "\u{05D2}\u{05D3}";
+    let logical = format!("{black}{red}");
+    let mut reordered = 0;
+    for stream in [
+        "BT /F1 12 Tf 1 0 0 1 72 700 Tm [(ab)] TJ 1 0 0 rg [(cd)] TJ ET",
+        "BT /F1 12 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 rg [(cd)] TJ ET",
+        "BT /F1 12 Tf 1 0 0 1 72 700 Tm [(ab)] TJ 1 0 0 rg (cd) Tj ET",
+    ] {
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), super::pen_continuation::letters_font('\u{05D0}'));
+        extractor.read_styles = true;
+        let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+        for span in &spans {
+            reordered += usize::from(span.text != logical);
+            let Some(style) = &span.style else { continue };
+            for (range, run) in style.runs() {
+                let letters: Vec<char> = span.text.chars().skip(range.start).take(range.len()).collect();
+                let wanted = if run.color.is_some() { red } else { black };
+                assert!(
+                    letters.iter().all(|letter| wanted.contains(*letter)),
+                    "{stream}: the run {range:?} lies over {letters:?}, not the letters drawn in its colour: {spans:?}"
+                );
+            }
+        }
+    }
+    assert!(reordered > 0, "the premise: some stream was put in reading order");
+}
+
 #[test]
 fn spans_that_merge_carry_their_style_runs_along() {
     // `people` in black and `marketing` in red, each in a text object of its own, merge into one span.

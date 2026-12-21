@@ -1,8 +1,13 @@
 //! Spain: the holder's DNI or NIE as printed on the permiso de conducir.
 //!
-//! The control letter is the number modulo 23 looked up in `TRWAGMYFPDXBNJZSQVHLCKE`; an NIE
-//! replaces its leading `X`, `Y` or `Z` with 0, 1 or 2 first. The older provincial licence
-//! numbers have no published layout and are not detected.
+//! Source: Ministerio del Interior, "Cálculo del dígito de control del NIF/NIE",
+//! <https://www.interior.gob.es/opencms/es/servicios-al-ciudadano/tramites-y-gestiones/dni/calculo-del-digito-de-control-del-nif-nie/>
+//! (citing Real Decreto 255/2025, art. 12): "Se divide el número entre 23 y el resto se sustituye
+//! por una letra que se determina por inspección mediante la siguiente tabla" and "Los NIE de
+//! extranjeros residentes en España tienen una letra (X, Y, Z), 7 números y dígito de control. Para
+//! el cálculo del dígito de control se sustituye: X → 0, Y → 1, Z → 2 y se aplica el mismo
+//! algoritmo que para el NIF." The older provincial licence numbers have no published layout and
+//! are not detected.
 
 use once_cell::sync::Lazy;
 use regex::Regex;

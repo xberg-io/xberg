@@ -51,6 +51,19 @@ pub(crate) struct OutlinedPages {
     pub(crate) margin_only: Vec<u32>,
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     pub(crate) band_kept: Vec<u32>,
+    /// The margin-only pages whose whole text layer paints nothing over a picture of prose: the hidden-layer
+    /// probe judges each of them before the band rule.
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) hidden_layer: Vec<u32>,
+}
+
+#[cfg(feature = "pdf")]
+impl OutlinedPages {
+    /// Whether the detector flagged any page.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) fn has_pages(&self) -> bool {
+        !(self.sparse_body.is_empty() && self.margin_only.is_empty())
+    }
 }
 
 #[cfg(feature = "pdf")]
@@ -676,7 +689,13 @@ pub(crate) fn extract_all_from_native_document(
         .pdf_options
         .as_ref()
         .is_some_and(|options| options.extract_annotations);
-    let force_annotation_page_tracking = annotation_fallback_requested && config.pages.is_none();
+    // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let outline_search_requested = super::outline_ocr::requested(config);
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    let outline_search_requested = false;
+    let force_boundary_page_tracking =
+        (annotation_fallback_requested || outline_search_requested) && config.pages.is_none();
     let hierarchy_enabled = config
         .pdf_options
         .as_ref()
@@ -709,8 +728,7 @@ pub(crate) fn extract_all_from_native_document(
     let force_geometry_page_tracking =
         geometry_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
     let mut tracked_config;
-    let text_config = if force_annotation_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking
-    {
+    let text_config = if force_boundary_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking {
         tracked_config = config.clone();
         let mut page_config = tracked_config.pages.take().unwrap_or_default();
         if force_hierarchy_page_tracking || force_geometry_page_tracking {
@@ -722,7 +740,7 @@ pub(crate) fn extract_all_from_native_document(
         config
     };
     let page_structure_was_implicitly_tracked =
-        force_annotation_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
+        force_boundary_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
 
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(
@@ -855,6 +873,8 @@ pub(crate) fn extract_all_from_native_document(
                         extraction.grids.retain(|_| *mask.next().unwrap_or(&true));
                         let mut mask = keep.iter();
                         extraction.completed.retain(|_| *mask.next().unwrap_or(&true));
+                        let mut mask = keep.iter();
+                        extraction.scripts.retain(|_| *mask.next().unwrap_or(&true));
                     }
                     extraction
                 });
@@ -904,6 +924,9 @@ pub(crate) fn extract_all_from_native_document(
                             .collect();
                         for (metadata, grid) in heuristic_metadata.iter_mut().zip(extraction.grids) {
                             metadata.grid = grid;
+                        }
+                        for (metadata, scripts) in heuristic_metadata.iter_mut().zip(extraction.scripts) {
+                            metadata.scripts = scripts;
                         }
                         combined.extend(extraction.tables);
                         native_grids.extend(heuristic_metadata);
@@ -1300,7 +1323,7 @@ pub(crate) fn extract_all_from_native_document(
 
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let outlined_ocr_pages = if cut_short {
-        if super::outline_ocr::requested(config, &native_text) {
+        if super::outline_ocr::requested(config) {
             skipped_stages.push("outline OCR candidates");
         }
         OutlinedPages::default()

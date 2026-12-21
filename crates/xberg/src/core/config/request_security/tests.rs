@@ -238,6 +238,76 @@ fn should_reject_new_llm_stage_at_every_path_without_operator_opt_in() {
 }
 
 #[test]
+fn should_reject_caller_vlm_stage_inheriting_operator_vlm_config_through_pipeline_change() {
+    let llm = serde_json::json!({"model": "openai/gpt-4o-mini", "temperature": 0.2});
+    let operator = serde_json::json!({
+        "ocr": {
+            "backend": "tesseract",
+            "vlm_config": llm,
+            "pipeline": {"stages": [{"backend": "tesseract"}]}
+        }
+    });
+    let caller_stage_without_config = serde_json::json!({
+        "ocr": {
+            "backend": "tesseract",
+            "vlm_config": llm,
+            "pipeline": {"stages": [{"backend": "vlm"}]}
+        }
+    });
+    let caller_stage_null_config = serde_json::json!({
+        "ocr": {
+            "backend": "tesseract",
+            "vlm_config": llm,
+            "pipeline": {"stages": [{"backend": "vlm", "vlm_config": null}]}
+        }
+    });
+
+    assert_eq!(
+        check_caller_llm_stages(&operator, &operator, false),
+        Ok(()),
+        "the operator's own pipeline must stay usable"
+    );
+    for run in [caller_stage_without_config, caller_stage_null_config] {
+        assert_eq!(
+            check_caller_llm_stages(&operator, &run, false),
+            Err(env_credentials_error("ocr.vlm_config")),
+            "{run}"
+        );
+    }
+
+    let operator_config = super::super::ExtractionConfig {
+        ocr: Some(super::super::OcrConfig {
+            backend: "tesseract".to_string(),
+            vlm_config: Some(operator_vlm()),
+            pipeline: Some(super::super::OcrPipelineConfig {
+                stages: vec![super::super::OcrPipelineStage {
+                    backend: "tesseract".to_string(),
+                    priority: 100,
+                    language: None,
+                    tesseract_config: None,
+                    paddle_ocr_settings: None,
+                    vlm_config: None,
+                    backend_options: None,
+                }],
+                quality_thresholds: Default::default(),
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let caller = serde_json::json!({
+        "ocr": {
+            "vlm_config": {"model": "openai/gpt-4o-mini", "temperature": 0.2},
+            "pipeline": {"stages": [{"backend": "vlm", "vlm_config": null}]}
+        }
+    });
+    assert_eq!(
+        resolve_remote_caller_extraction_config(&operator_config, Some(&caller), false).map(drop),
+        Err(env_credentials_error("ocr.vlm_config"))
+    );
+}
+
+#[test]
 fn should_reject_new_vlm_in_ocr_pipeline_stage_without_operator_opt_in() {
     let effective = serde_json::json!({
         "ocr": {"pipeline": {"stages": [{"backend": "tesseract"}, {"vlm_config": {"model": "openai/gpt-4o"}}]}}

@@ -65,7 +65,7 @@ fn line(x: f32, y: f32, size: f32, runs: &[Run]) -> String {
 /// (`F5`) and a Type3 font with no `/BaseFont` (`F6`).
 fn pdf(contents: &[String]) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = vec![Vec::new(), Vec::new()];
-    let mut add = |body: Vec<u8>, objects: &mut Vec<Vec<u8>>| {
+    let add = |body: Vec<u8>, objects: &mut Vec<Vec<u8>>| {
         objects.push(body);
         objects.len()
     };

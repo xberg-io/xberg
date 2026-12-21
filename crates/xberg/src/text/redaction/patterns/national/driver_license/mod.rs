@@ -5,26 +5,27 @@
 //!   The printed form that appends the two issue digits is a second detector that reports only the
 //!   sixteen characters.
 //! - `es.driver_license`: the DNI or NIE of the holder, mod-23 letter checked, behind a keyword.
-//! - `br.driver_license`: the CNH registration number, two modulo-11 check digits, behind a keyword.
-//! - `fr`, `pl`, `ie`: structure only, no public check digit; always behind a keyword.
+//! - `br.driver_license`: the CNH registration number, eleven-digit shape only behind a keyword
+//!   because no public specification states the check-digit algorithm.
+//! - `fr`, `ie`: structure only, no public check digit; always behind a keyword.
 //!
-//! Not detected: Italian and Dutch numbers, whose layout this crate could not source from the issuing
-//! authority; Australian, Canadian and United States numbers, which are issued per state or
-//! province with no national layout, and the Danish, Finnish, Norwegian, Swedish and German numbers,
-//! whose layout is not published by the issuing authority.
+//! Not detected: Italian, Dutch and Polish numbers, whose printed layout this crate could not source
+//! from the issuing authority (Poland's regulation defines 9, 11 or 14 characters but not the
+//! slash-separated printed layout); Australian, Canadian and United States numbers, which are issued
+//! per state or province with no national layout, and the Danish, Finnish, Norwegian, Swedish and
+//! German numbers, whose layout is not published by the issuing authority.
 
 mod br;
 mod es;
 mod fr;
 mod gb;
 mod ie;
-mod pl;
 
 use super::{Detector, Tier};
 use crate::types::redaction::PiiCategory;
 
 /// Driver-licence detectors in registry order.
-pub(crate) static DETECTORS: [Detector; 7] = [
+pub(crate) static DETECTORS: [Detector; 6] = [
     Detector {
         id: "gb.driver_license",
         country: "GB",
@@ -70,17 +71,6 @@ pub(crate) static DETECTORS: [Detector; 7] = [
         keywords: fr::KEYWORDS,
     },
     Detector {
-        id: "pl.driver_license",
-        country: "PL",
-        category: PiiCategory::DriverLicense,
-        candidate: &pl::CANDIDATE,
-        validate: pl::validate,
-        report: None,
-        // The slash layout also fits case and reference numbers. ~keep
-        tier: Tier::Contextual,
-        keywords: pl::KEYWORDS,
-    },
-    Detector {
         id: "ie.driver_license",
         country: "IE",
         category: PiiCategory::DriverLicense,
@@ -98,7 +88,7 @@ pub(crate) static DETECTORS: [Detector; 7] = [
         candidate: &br::CANDIDATE,
         validate: br::validate,
         report: None,
-        // Two modulo-11 digits leave about one random 11-digit run in 100, a shape shared with the CPF. ~keep
+        // An eleven-digit shape behind a keyword; no check digit is published. ~keep
         tier: Tier::Contextual,
         keywords: br::KEYWORDS,
     },

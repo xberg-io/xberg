@@ -165,8 +165,8 @@ pub(crate) struct ColumnTrack {
 }
 
 impl ColumnTrack {
-    /// A column anchored on `left`, for the direct-assignment test seam that has only a position.
-    #[cfg(test)]
+    /// A column anchored on `left`, for the direct-assignment seam and fixed-width fields that
+    /// carry only a left position.
     fn left_aligned(left: u32) -> Self {
         Self {
             left,
@@ -817,12 +817,13 @@ fn group_words_into_cell_tokens<'a>(
     words: &'a [HocrWord],
     row_positions: &[u32],
     narrative_ledger: bool,
+    turned_page: bool,
 ) -> Vec<(HocrWord, Vec<&'a HocrWord>)> {
     if words.len() <= 1 || row_positions.is_empty() {
         return words.iter().map(|word| (word.clone(), vec![word])).collect();
     }
 
-    cell_token_rows_with_mode(words, row_positions, narrative_ledger)
+    cell_token_rows_with_mode(words, row_positions, narrative_ledger, turned_page)
         .into_iter()
         .flatten()
         .collect()
@@ -830,14 +831,16 @@ fn group_words_into_cell_tokens<'a>(
 
 /// The cell tokens of [`group_words_into_cell_tokens`], one list per row of `row_positions`.
 fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
-    cell_token_rows_with_mode(words, row_positions, false)
+    cell_token_rows_with_mode(words, row_positions, false, false)
 }
 
-/// [`cell_token_rows`], with a borderless ledger's narrative rules enabled or left off.
+/// [`cell_token_rows`], with a borderless ledger's narrative rules or a turned page's reading frame
+/// enabled or left off.
 fn cell_token_rows_with_mode<'a>(
     words: &'a [HocrWord],
     row_positions: &[u32],
     narrative_ledger: bool,
+    turned_page: bool,
 ) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
     let median_height = median_word_height(words);
     let merge_gap = median_height as f64 * CELL_MERGE_GAP_HEIGHT_RATIO;
@@ -849,10 +852,13 @@ fn cell_token_rows_with_mode<'a>(
         }
     }
 
+    adopt_small_row_neighbours(&mut rows, median_height, merge_gap);
     for row_words in &mut rows {
         row_words.sort_by_key(|w| w.left);
     }
-    let column_edges = if narrative_ledger {
+    // On a turned page the words are laid along the turned baseline, where free text in a cell
+    // can repeat an x-edge just as in a ledger; a word box crossing that edge vetoes it.
+    let column_edges = if narrative_ledger || turned_page {
         repeated_column_edge_words_with_crossing(&rows, median_height, true)
     } else {
         repeated_column_edge_words(&rows, median_height)
@@ -861,6 +867,63 @@ fn cell_token_rows_with_mode<'a>(
     rows.iter()
         .map(|row_words| merge_row_into_cell_tokens(row_words, merge_gap, &column_edges, narrative_ledger))
         .collect()
+}
+
+/// Move a script- or footnote-sized word to the row of the larger word whose right edge it
+/// touches, when the row model put it in an adjacent row.
+///
+/// A raised or lowered marker (`33` beside `specifications`, a table cell's `2` or `IT`) sits
+/// closer in y to its own line's neighbours but can tie with the next row's taller words; its
+/// separate row then sends it to a column by raw x, which on a wide label lands in the next
+/// column's header. A word at most 0.8 of the median height, horizontally within one cell-merge
+/// gap of a taller left neighbour and within a line height vertically, belongs to that
+/// neighbour's row. ~keep
+fn adopt_small_row_neighbours(rows: &mut [Vec<&HocrWord>], median_height: u32, merge_gap: f64) {
+    if median_height == 0 {
+        return;
+    }
+    let small_limit = median_height.saturating_mul(4) / 5;
+    let mut moves: Vec<(*const HocrWord, usize, usize)> = Vec::new();
+    for (from, row) in rows.iter().enumerate() {
+        for &word in row {
+            if word.height == 0 || word.height > small_limit {
+                continue;
+            }
+            let mut best: Option<(usize, u32)> = None;
+            for (target, other_row) in rows.iter().enumerate() {
+                if target == from {
+                    continue;
+                }
+                for &base in other_row {
+                    if base.height <= word.height
+                        || base.left > word.left
+                        || !base.text.trim_end().ends_with(char::is_alphabetic)
+                    {
+                        continue;
+                    }
+                    let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
+                    if f64::from(gap) > merge_gap {
+                        continue;
+                    }
+                    if (base.y_center() - word.y_center()).abs() > f64::from(median_height) {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, left)| base.left > left) {
+                        best = Some((target, base.left));
+                    }
+                }
+            }
+            if let Some((target, _)) = best {
+                moves.push((word as *const HocrWord, from, target));
+            }
+        }
+    }
+    for (pointer, from, to) in moves {
+        if let Some(position) = rows[from].iter().position(|word| std::ptr::eq(*word, pointer)) {
+            let word = rows[from].remove(position);
+            rows[to].push(word);
+        }
+    }
 }
 
 /// The rows of `words` that hold at least two cell tokens, under the row model and cell merge
@@ -1201,7 +1264,44 @@ pub(crate) fn reconstruct_table_with_columns(
     column_threshold: u32,
     row_threshold_ratio: f64,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
-    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false)
+    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false, false)
+}
+
+/// [`reconstruct_table_with_columns`] with the column tracks fixed by the caller, as for a
+/// monospaced Fortran fixed-width record whose field boundaries are known from its character grid.
+pub(crate) fn reconstruct_table_with_fixed_columns(
+    words: &[HocrWord],
+    columns: &[u32],
+    row_threshold_ratio: f64,
+) -> (Vec<Vec<String>>, Vec<u32>) {
+    if words.is_empty() || columns.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let median_height = median_word_height(words);
+    let (row_positions, stacked_header) =
+        collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
+    let groups = group_words_into_cell_tokens(words, &row_positions, false, false);
+    let tracks: Vec<ColumnTrack> = columns.iter().copied().map(ColumnTrack::left_aligned).collect();
+    let result = assign_grouped_words_to_cells(&groups, &row_positions, median_height, &tracks, stacked_header);
+    let non_empty_cols = non_empty_column_mask(&result);
+    let kept: Vec<u32> = columns
+        .iter()
+        .zip(non_empty_cols.iter())
+        .filter(|&(_, &keep)| keep)
+        .map(|(&left, _)| left)
+        .collect();
+    (remove_empty_rows_and_columns(result), kept)
+}
+
+/// [`reconstruct_table_with_columns`] for a table read in a turned page's upright frame: a
+/// repeated x-edge crossed by free text in a cell does not split that cell into a column.
+#[cfg(feature = "pdf")]
+pub(crate) fn reconstruct_table_with_columns_for_turned_page(
+    words: &[HocrWord],
+    column_threshold: u32,
+    row_threshold_ratio: f64,
+) -> (Vec<Vec<String>>, Vec<u32>) {
+    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false, true)
 }
 
 /// [`reconstruct_table_with_columns`] for a borderless ledger whose text column is capitalised:
@@ -1212,7 +1312,7 @@ pub(crate) fn reconstruct_table_with_columns_for_ledger(
     column_threshold: u32,
     row_threshold_ratio: f64,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
-    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, true)
+    reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, true, false)
 }
 
 fn reconstruct_table_with_columns_mode(
@@ -1220,6 +1320,7 @@ fn reconstruct_table_with_columns_mode(
     column_threshold: u32,
     row_threshold_ratio: f64,
     narrative_ledger: bool,
+    turned_page: bool,
 ) -> (Vec<Vec<String>>, Vec<u32>) {
     if words.is_empty() {
         return (Vec::new(), Vec::new());
@@ -1228,7 +1329,7 @@ fn reconstruct_table_with_columns_mode(
     let median_height = median_word_height(words);
     let (row_positions, stacked_header) =
         collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
-    let groups = group_words_into_cell_tokens(words, &row_positions, narrative_ledger);
+    let groups = group_words_into_cell_tokens(words, &row_positions, narrative_ledger, turned_page);
     let cell_tokens: Vec<HocrWord> = groups.iter().map(|(token, _)| token.clone()).collect();
     let columns = detect_columns(&cell_tokens, &row_positions, column_threshold);
 

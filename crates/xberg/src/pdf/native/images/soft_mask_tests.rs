@@ -1,4 +1,4 @@
-use super::tests::{RGB_2X2, image_dict, painted_images_pdf, painted_pdf};
+use super::tests::{RGB_2X2, image_dict, painted_pdf};
 use super::*;
 
 /// [`painted_pdf`] plus a tagged structure tree whose `Figure` elements carry `alt_texts` on
@@ -114,6 +114,7 @@ fn max_images_per_page_counts_listed_entries_not_skipped_soft_masks() {
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[test]
 fn skipped_full_page_stencil_entry_carries_is_mask() {
+    use super::tests::painted_images_pdf;
     let base = image_dict(2, 2, "DeviceRGB", "/Mask 6 0 R");
     let stencil = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1";
     let pdf = painted_images_pdf(&[(&base, &RGB_2X2), (stencil, &[0x40, 0x80])]);

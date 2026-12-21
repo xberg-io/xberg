@@ -395,6 +395,8 @@ pub use core::extract::{
 };
 #[cfg(feature = "pdf")]
 pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
+#[cfg(feature = "pdf")]
+pub use extraction::plan_geometry::write::{PolygonAnnotationInput, PolygonAnnotationPlacement};
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 
@@ -674,9 +676,20 @@ pub fn clear_engine_caches() -> usize {
     removed
 }
 
+#[cfg(all(test, feature = "onnx-runtime"))]
+static ONNX_ENGINE_CACHE_CLEAR_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of times [`clear_onnx_engine_caches`] ran in this test binary.
+#[cfg(all(test, feature = "onnx-runtime"))]
+pub(crate) fn onnx_engine_cache_clear_count() -> usize {
+    ONNX_ENGINE_CACHE_CLEAR_CALLS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Drop only engines whose sessions use the shared ONNX Runtime session options. ~keep
 #[cfg(feature = "onnx-runtime")]
 pub(crate) fn clear_onnx_engine_caches() -> usize {
+    #[cfg(test)]
+    ONNX_ENGINE_CACHE_CLEAR_CALLS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let removed = 0;
     #[cfg(feature = "embeddings")]
     let removed = removed + embeddings::clear_onnx_engine_cache();
