@@ -96,6 +96,40 @@ impl<T> ResourcePool<T> {
 
 /// Borrow a resource `usable` accepts, building one when no slot is out and none
 /// matches. Waits while every slot is borrowed.
+/// Releases a build reservation on every exit path, including a panic inside `build`.
+struct BuildReservation<'a, T> {
+    pool: &'a std::sync::Mutex<ResourcePool<T>>,
+    ready: &'a std::sync::Condvar,
+    active: bool,
+}
+
+impl<'a, T> BuildReservation<'a, T> {
+    const fn new(pool: &'a std::sync::Mutex<ResourcePool<T>>, ready: &'a std::sync::Condvar) -> Self {
+        Self {
+            pool,
+            ready,
+            active: true,
+        }
+    }
+
+    fn disarm(mut self) {
+        self.active = false;
+    }
+}
+
+impl<T> Drop for BuildReservation<'_, T> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut pooled = self.pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pooled.ensure_pid_for_pid(crate::fork_safety::current_pid());
+        pooled.borrowed = pooled.borrowed.saturating_sub(1);
+        drop(pooled);
+        self.ready.notify_one();
+    }
+}
+
 fn acquire_resource<T, U, B>(
     pool: &std::sync::Mutex<ResourcePool<T>>,
     ready: &std::sync::Condvar,
@@ -130,16 +164,13 @@ where
             pooled = ready.wait(pooled).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
+    let reservation = BuildReservation::new(pool, ready);
     match build() {
-        Ok(resource) => Ok((pid, resource)),
-        Err(error) => {
-            let mut pooled = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            pooled.ensure_pid_for_pid(pid);
-            pooled.borrowed = pooled.borrowed.saturating_sub(1);
-            drop(pooled);
-            ready.notify_one();
-            Err(error)
+        Ok(resource) => {
+            reservation.disarm();
+            Ok((pid, resource))
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -529,5 +560,39 @@ mod tests {
             .recv_timeout(TEST_TIMEOUT)
             .expect("child must not wait on inherited state");
         assert_eq!(value.expect("build succeeds"), 7);
+    }
+
+    #[test]
+    fn a_panicking_build_releases_its_reserved_slot_for_the_next_acquire() {
+        let pool = pool::<u8>(1);
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = borrow(
+                &pool,
+                |_| true,
+                || -> Result<u8, String> { panic!("model build panicked") },
+            );
+        }));
+        assert!(panic.is_err());
+        assert_eq!(
+            pool.0.lock().unwrap_or_else(PoisonError::into_inner).borrowed,
+            0,
+            "a panicking build must release its reservation"
+        );
+
+        let next = borrow(&pool, |_| true, || Ok(9)).expect("the next acquire must not wait forever");
+        assert_eq!(next, 9);
+    }
+
+    #[test]
+    fn a_failed_build_releases_its_reserved_slot_for_the_next_acquire() {
+        let pool = pool::<u8>(1);
+        let error = borrow(&pool, |_| true, || Err("build failed".to_string())).expect_err("build fails");
+        assert_eq!(error, "build failed");
+        assert_eq!(
+            pool.0.lock().unwrap_or_else(PoisonError::into_inner).borrowed,
+            0,
+            "a failed build must release its reservation"
+        );
+        assert_eq!(borrow(&pool, |_| true, || Ok(11)), Ok(11));
     }
 }
