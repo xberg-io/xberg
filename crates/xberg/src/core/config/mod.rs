@@ -32,6 +32,8 @@ pub mod redaction;
 pub(crate) mod remote_errors;
 pub mod render_admission;
 #[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) mod request_limits;
+#[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
 pub mod sparse_embedding;

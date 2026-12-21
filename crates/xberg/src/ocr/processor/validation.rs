@@ -63,21 +63,25 @@ pub(super) fn validate_language_and_traineddata(language: &str, tessdata_path: &
 /// every requested language wins:
 /// 1. `OcrConfig.tessdata_path` override (`override_path` argument)
 /// 2. `TESSDATA_PREFIX` environment variable
-/// 3. xberg's cache for `model`: `<cache>/tessdata/<model>`, where `<cache>` is `XBERG_CACHE_DIR`
+/// 3. Read-only model store roots from `XBERG_MODEL_PATH`: each root's `<root>/tessdata/<model>`
+///    directory, pin-verified for both [`TessdataModel::Fast`] and [`TessdataModel::Best`]
+///    (a pack must classify as the requested set) and searched before the writable cache
+/// 4. xberg's cache for `model`: `<cache>/tessdata/<model>`, where `<cache>` is `XBERG_CACHE_DIR`
 ///    or [`crate::cache_dir::cache_base_for`]'s platform default
-/// 4. For [`TessdataModel::Fast`] only: the flat `<cache>/tessdata` older releases downloaded
+/// 5. For [`TessdataModel::Fast`] only: the flat `<cache>/tessdata` older releases downloaded
 ///    into, then the system fallback paths (macOS, Linux, Windows) unless
 ///    `XBERG_TESSDATA_SYSTEM_PATHS` is `0` or `false`. Both hold tessdata_fast data, so they never
 ///    satisfy a [`TessdataModel::Best`] request.
-/// 5. If languages are still missing, materialize them into `<cache>/tessdata/<model>`: for
+/// 6. If languages are still missing, materialize them into `<cache>/tessdata/<model>`: for
 ///    `fast`, from a flat-cache file that matches its pin or the bundled `eng`, otherwise by a
 ///    pinned, SHA-256 verified download from the model's GitHub repository.
 ///
 /// The override and `TESSDATA_PREFIX` are the caller's choice and are used whichever model set
-/// they hold; `model` applies only to the directories xberg manages. In the managed and built-in
-/// `best` directories a pinned language counts as present only when its file is the pinned
-/// `tessdata_best` pack; in the managed one a wrong file is moved aside and the pack fetched, or,
-/// when the directory cannot be written, used as given with a warning.
+/// they hold; `model` applies only to the directories xberg manages and the model store. In the
+/// managed and built-in `best` directories and in model store directories for either set, a
+/// pinned language counts as present only when its file is the pinned pack of that set; in the
+/// managed best directory a wrong file is moved aside and the pack fetched, or, when the
+/// directory cannot be written, used as given with a warning.
 ///
 /// # Arguments
 ///
@@ -112,12 +116,19 @@ pub(crate) struct TessdataEnv {
     pub(crate) system_paths: bool,
     /// The model set (`OcrConfig.tessdata_model`); not read from the environment.
     pub(crate) model: TessdataModel,
+    /// The read-only model store roots from `XBERG_MODEL_PATH`, searched before the writable
+    /// cache: each contributes `<root>/tessdata/<model>`.
+    pub(crate) model_store_roots: Vec<PathBuf>,
 }
 
 impl TessdataEnv {
     /// Read the values from the process environment, for the default model set.
     pub(crate) fn from_process() -> Self {
-        Self::from_lookup(|name| env::var(name).ok())
+        let mut tessdata_env = Self::from_lookup(|name| env::var(name).ok());
+        // Read the root list with var_os so a non-UTF-8 path survives, sharing the same splitting
+        // helper as Hugging Face model-store lookup.
+        tessdata_env.model_store_roots = crate::cache_dir::model_store_roots();
+        tessdata_env
     }
 
     /// Read the values through `lookup`, which maps a variable name to its value.
@@ -130,6 +141,9 @@ impl TessdataEnv {
                 value == "0" || value.eq_ignore_ascii_case("false")
             }),
             model: TessdataModel::default(),
+            model_store_roots: lookup("XBERG_MODEL_PATH")
+                .map(|value| crate::cache_dir::model_store_roots_for(Some(std::ffi::OsStr::new(&value))))
+                .unwrap_or_default(),
         }
     }
 
@@ -184,7 +198,13 @@ fn resolve_tessdata_path_with(
     let cache_base = crate::cache_dir::cache_base_for(tessdata_env.cache_dir.as_deref());
     let managed = model_cache_dir(&cache_base, tessdata_env.model);
     let flat = cache_base.join("tessdata");
-    let sources = adoption_sources(&flat, tessdata_env.model, tessdata_env.system_paths, provision.system);
+    let sources = adoption_sources(
+        &flat,
+        tessdata_env.model,
+        tessdata_env.system_paths,
+        provision.system,
+        &tessdata_env.model_store_roots,
+    );
     let xberg_owned =
         |dir: &Path| dir == managed.as_path() || (tessdata_env.model == TessdataModel::Fast && dir == flat);
 
@@ -195,7 +215,7 @@ fn resolve_tessdata_path_with(
                 tessdata_env.model,
                 &sources,
                 provision.pins,
-                holds_verified_best(&dir, override_path, tessdata_env, provision.system),
+                verified_dir_model(&dir, override_path, tessdata_env, provision.system) == Some(tessdata_env.model),
             );
         }
         log_resolved(&dir, languages, override_path, tessdata_env, provision.pins);
@@ -220,10 +240,10 @@ fn resolve_tessdata_path_with(
 
     // ~keep A best request is only ever filled into the managed best directory, whose packs are
     // held to their pins unless the caller named that directory, which then keeps its packs.
-    let repair = destination
+    let destination_verified = destination
         .to_str()
-        .is_some_and(|dir| holds_verified_best(dir, override_path, tessdata_env, provision.system));
-    let destination_is_verified = repair;
+        .and_then(|dir| verified_dir_model(dir, override_path, tessdata_env, provision.system));
+    let repair = destination_verified.is_some();
     let used_as_given =
         materialize_missing_languages(&destination, languages, tessdata_env.model, &sources, provision, repair)?;
     adopt_shared_packs(&destination, tessdata_env.model, &sources, provision.pins, repair);
@@ -243,8 +263,7 @@ fn resolve_tessdata_path_with(
         .iter()
         .all(|lang| destination.join(format!("{lang}.traineddata")).is_file());
     if serves_as_given
-        && (held_to_pins.is_empty()
-            || directory_serves(dest_str, &held_to_pins, destination_is_verified, provision.pins))
+        && (held_to_pins.is_empty() || directory_serves(dest_str, &held_to_pins, destination_verified, provision.pins))
     {
         log_resolved(dest_str, languages, override_path, tessdata_env, provision.pins);
         Ok(dest_str.to_string())
@@ -554,15 +573,32 @@ fn any_language_exists(directory: &Path, languages: &[String]) -> bool {
 
 /// Local directories a missing pack of the requested set may be copied from after its pin is
 /// verified: the flat cache `flat` and the `fast` cache beside it (for `best` too, since `osd`
-/// and `equ` are the same bytes in both sets; a directory is never its own source), then the
-/// built-in `best` directory and the system paths.
+/// and `equ` are the same bytes in both sets; a directory is never its own source), then each
+/// read-only model store root's set directory — and its `fast` directory for `best` shared packs
+/// — the built-in `best` directory and the system paths.
 fn adoption_sources(
     flat: &Path,
     model: TessdataModel,
     system_paths: bool,
     system: &SystemTessdataDirs<'_>,
+    model_store_roots: &[PathBuf],
 ) -> Vec<PathBuf> {
     let mut sources = vec![flat.to_path_buf(), flat.join(TessdataModel::Fast.as_str())];
+    sources.extend(
+        model_store_roots
+            .iter()
+            .map(|root| model_store_tessdata_dir(root, model)),
+    );
+    if model == TessdataModel::Best {
+        // Shared packs (`osd`, `equ`) have the same bytes in both sets; a fast model store can
+        // supply them without a download. Pins still reject non-shared best packs from that set.
+        let fast_sources: Vec<PathBuf> = model_store_roots
+            .iter()
+            .map(|root| model_store_tessdata_dir(root, TessdataModel::Fast))
+            .filter(|dir| !sources.contains(dir))
+            .collect();
+        sources.extend(fast_sources);
+    }
     if system_paths {
         if model == TessdataModel::Best {
             sources.extend(system.best.iter().map(PathBuf::from));
@@ -572,15 +608,22 @@ fn adoption_sources(
     sources
 }
 
+/// Where a read-only model store root (`XBERG_MODEL_PATH`) keeps the language packs of `model`.
+fn model_store_tessdata_dir(root: &Path, model: TessdataModel) -> PathBuf {
+    root.join("tessdata").join(model.as_str())
+}
+
 /// [`adoption_sources`] for a caller that fills a set directory outside the resolver (`cache
 /// warm`): the same list for the cache whose flat tessdata directory is `flat`, with the system
 /// directories unless `XBERG_TESSDATA_SYSTEM_PATHS` turns them off.
 pub(crate) fn adoption_sources_beside(flat: &Path, model: TessdataModel) -> Vec<PathBuf> {
+    let env = TessdataEnv::from_process();
     adoption_sources(
         flat,
         model,
-        TessdataEnv::from_process().system_paths,
+        env.system_paths,
         &SYSTEM_TESSDATA_DIRS,
+        &env.model_store_roots,
     )
 }
 
@@ -595,8 +638,8 @@ type SourceState = Vec<Option<(u64, std::time::SystemTime)>>;
 /// attempt is retried only once a candidate source file changes, so an unusable source is not
 /// re-hashed on every request.
 ///
-/// `repair` is whether `directory` was reached as xberg's own verified best directory
-/// ([`holds_verified_best`]); a directory the caller named (`tessdata_path`, `TESSDATA_PREFIX`)
+/// `repair` is whether `directory` was reached as xberg's own pin-verified directory
+/// ([`verified_dir_model`]); a directory the caller named (`tessdata_path`, `TESSDATA_PREFIX`)
 /// keeps a pack it already has, even when it is the managed one.
 fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf], pins: &PinTables<'_>, repair: bool) {
     static FAILED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, SourceState>>> =
@@ -759,60 +802,75 @@ fn first_serving_dir(
     tessdata_search_dirs_with(override_path, tessdata_env, system)
         .into_iter()
         .find(|dir| {
-            let verified = holds_verified_best(dir, override_path, tessdata_env, system);
+            let verified = verified_dir_model(dir, override_path, tessdata_env, system);
             directory_serves(dir, languages, verified, pins)
         })
 }
 
-/// Whether `directory` is one xberg vouches for as `tessdata_best`: the managed best cache or the
-/// read-only best directory of an image, reached through the search order rather than named by
-/// the caller. A pack there is held to its pin; everywhere else a file is used as it is.
-fn holds_verified_best(
+/// The model set `directory` is pin-verified for, when reached through the search order rather
+/// than named by the caller: the managed best cache, the built-in best image directory, or a
+/// read-only model store root's directory for the requested set (both `fast` and `best`). A pack
+/// there is held to that set's pin; everywhere else a file is used as it is.
+fn verified_dir_model(
     directory: &str,
     override_path: Option<&Path>,
     tessdata_env: &TessdataEnv,
     system: &SystemTessdataDirs<'_>,
-) -> bool {
-    if tessdata_env.model != TessdataModel::Best {
-        return false;
-    }
+) -> Option<TessdataModel> {
     let canonical = canonical_tessdata_dir(directory);
     let names_directory = |named: &str| canonical_tessdata_dir(named) == canonical;
     if override_path.and_then(Path::to_str).is_some_and(names_directory)
         || tessdata_env.tessdata_prefix.as_deref().is_some_and(names_directory)
     {
-        return false;
+        return None;
     }
     let cache_base = crate::cache_dir::cache_base_for(tessdata_env.cache_dir.as_deref());
-    Path::new(directory) == model_cache_dir(&cache_base, TessdataModel::Best) || system.best.contains(&directory)
+    if tessdata_env.model == TessdataModel::Best
+        && (Path::new(directory) == model_cache_dir(&cache_base, TessdataModel::Best)
+            || system.best.contains(&directory))
+    {
+        return Some(TessdataModel::Best);
+    }
+    if tessdata_env
+        .model_store_roots
+        .iter()
+        .any(|root| Path::new(directory) == model_store_tessdata_dir(root, tessdata_env.model))
+    {
+        return Some(tessdata_env.model);
+    }
+    None
 }
 
 /// Whether `directory` holds a usable pack for every one of `languages`: a regular file, which in
-/// a `verified_best` directory must also be the pinned `tessdata_best` pack when its language has
-/// one. A wrong, empty or truncated file there counts as missing.
-fn directory_serves(directory: &str, languages: &[String], verified_best: bool, pins: &PinTables<'_>) -> bool {
+/// a pin-verified directory must also be the pinned pack of that directory's set when its language
+/// has one. A wrong, empty or truncated file there counts as missing.
+fn directory_serves(
+    directory: &str,
+    languages: &[String],
+    verified_model: Option<TessdataModel>,
+    pins: &PinTables<'_>,
+) -> bool {
     !directory.is_empty()
         && !languages.is_empty()
         && languages.iter().all(|lang| {
             let pack = Path::new(directory).join(format!("{lang}.traineddata"));
-            pack_serves(&pack, lang, verified_best, pins)
+            pack_serves(&pack, lang, verified_model, pins)
         })
 }
 
-fn pack_serves(pack: &Path, lang: &str, verified_best: bool, pins: &PinTables<'_>) -> bool {
-    if verified_best && pins.pin(lang, TessdataModel::Best).is_some() {
-        pins.classify(lang, pack).is(TessdataModel::Best)
-    } else {
-        pack.is_file()
+fn pack_serves(pack: &Path, lang: &str, verified_model: Option<TessdataModel>, pins: &PinTables<'_>) -> bool {
+    match verified_model {
+        Some(model) if pins.pin(lang, model).is_some() => pins.classify(lang, pack).is(model),
+        _ => pack.is_file(),
     }
 }
 
-/// A candidate tessdata directory and whether the primary resolution holds its packs to the
-/// `tessdata_best` pins ([`holds_verified_best`]).
+/// A candidate tessdata directory and the model set its packs are held to, when any
+/// ([`verified_dir_model`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchDir {
     pub(crate) path: String,
-    pub(crate) verified_best: bool,
+    pub(crate) verified_model: Option<TessdataModel>,
 }
 
 impl SearchDir {
@@ -821,7 +879,7 @@ impl SearchDir {
     pub(crate) fn as_given(path: impl Into<String>) -> Self {
         Self {
             path: path.into(),
-            verified_best: false,
+            verified_model: None,
         }
     }
 }
@@ -832,7 +890,7 @@ pub(crate) fn retry_search_dirs(override_path: Option<&Path>, tessdata_env: &Tes
     tessdata_search_dirs(override_path, tessdata_env)
         .into_iter()
         .map(|path| SearchDir {
-            verified_best: holds_verified_best(&path, override_path, tessdata_env, &SYSTEM_TESSDATA_DIRS),
+            verified_model: verified_dir_model(&path, override_path, tessdata_env, &SYSTEM_TESSDATA_DIRS),
             path,
         })
         .collect()
@@ -844,12 +902,13 @@ pub(crate) fn first_directory_holding(directories: &[SearchDir], languages: &[St
     require_language_names(languages).ok()?;
     directories
         .iter()
-        .find(|dir| directory_serves(&dir.path, languages, dir.verified_best, &PINNED))
+        .find(|dir| directory_serves(&dir.path, languages, dir.verified_model, &PINNED))
         .map(|dir| dir.path.clone())
 }
 
 /// Candidate tessdata directories in the resolver's priority order:
-/// `override_path` (`OcrConfig.tessdata_path`), `TESSDATA_PREFIX`, then for
+/// `override_path` (`OcrConfig.tessdata_path`), `TESSDATA_PREFIX`, the read-only model store
+/// roots (`<root>/tessdata/<model>` for `XBERG_MODEL_PATH`), then for
 /// [`TessdataModel::Fast`] the flat `<cache>/tessdata`, `<cache>/tessdata/fast` and the system
 /// paths, and for [`TessdataModel::Best`] `<cache>/tessdata/best` and the read-only `best`
 /// directory an image can provide; system and image directories only unless
@@ -880,6 +939,14 @@ fn tessdata_search_dirs_with(
     {
         dirs.push(path.clone());
     }
+
+    // Read-only model store roots (`XBERG_MODEL_PATH`) rank before the writable cache, matching
+    // how Hugging Face models resolve from the same store.
+    dirs.extend(tessdata_env.model_store_roots.iter().map(|root| {
+        model_store_tessdata_dir(root, tessdata_env.model)
+            .to_string_lossy()
+            .into_owned()
+    }));
 
     let cache_base = crate::cache_dir::cache_base_for(tessdata_env.cache_dir.as_deref());
     // ~keep The flat cache comes first for fast so a cache filled before model sets existed,
@@ -964,7 +1031,7 @@ fn materialize_missing_languages(
     // served; a directory the caller named keeps its packs.
     for lang in languages {
         let traineddata_path = tessdata_path.join(format!("{}.traineddata", lang));
-        if pack_serves(&traineddata_path, lang, verified_best, provision.pins) {
+        if pack_serves(&traineddata_path, lang, verified_best.then_some(model), provision.pins) {
             continue;
         }
         // ~keep Held until the pack is published, so no other process moves it aside meanwhile.

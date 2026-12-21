@@ -517,7 +517,7 @@ Ordered, read-only Hugging Face cache roots (the `models--<owner>--<name>/snapsh
 
 `xberg cache seal-model-store <root>`, run as root, writes `<root>/.xberg-store-manifest` with each file's device, inode, size, timestamps and SHA-256. A process that is not root then skips hashing a file whose identity still matches, but only while the file, its directories and the manifest are root-owned and not group- or world-writable. Seal on the filesystem the store is served from; a different mount hashes as before. A manifest written while a container image is built records identities that do not survive the image being unpacked, so it matches nothing there.
 
-The full container image sets `XBERG_MODEL_PATH=/usr/share/xberg/models` and ships its PaddleOCR and layout models in that store, unsealed.
+Each root is also searched for Tesseract language packs at `<root>/tessdata/<model>` (`fast` or `best`) before the writable cache. The full container image sets `XBERG_MODEL_PATH=/usr/share/xberg/models` and ships its PaddleOCR and layout models and warmed Tesseract `tessdata_fast` data in that store, unsealed.
 
 ```bash title="Share a Read-Only Model Store"
 export XBERG_MODEL_PATH=/usr/share/xberg/models

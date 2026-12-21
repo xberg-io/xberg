@@ -12,14 +12,19 @@ use crate::{
 use super::{
     auth::ApiAuth,
     config::load_server_config,
-    readiness::{Readiness, WarmFamily, families_from_env, spawn_warming},
+    readiness::{Readiness, WarmFamily, families_from_selection, spawn_warming},
     router::create_router_with_readiness,
     types::ApiSizeLimits,
 };
 
-/// Read `XBERG_WARM` and build the gate `/ready` reports: closed while families are warming.
-fn warm_plan(config: &ExtractionConfig) -> Result<(Vec<WarmFamily>, Arc<ExtractionConfig>, Readiness)> {
-    let families = families_from_env(config)?;
+/// Resolve the startup warm selection (`--warm` over `XBERG_WARM`) and build the gate `/ready`
+/// reports: closed while families are warming.
+fn warm_plan(
+    config: &ExtractionConfig,
+    cli_warm: Option<&str>,
+) -> Result<(Vec<WarmFamily>, Arc<ExtractionConfig>, Readiness)> {
+    let env_warm = std::env::var(super::readiness::WARM_ENV).ok();
+    let families = families_from_selection(cli_warm, env_warm.as_deref(), config)?;
     let readiness = if families.is_empty() {
         Readiness::ready()
     } else {
@@ -241,7 +246,7 @@ pub async fn serve_with_config_and_limits(
     };
 
     let addr = SocketAddr::new(ip, port);
-    let (warm_families, warm_config, readiness) = warm_plan(&config)?;
+    let (warm_families, warm_config, readiness) = warm_plan(&config, None)?;
     let app = create_router_with_readiness(config, limits, server_config, readiness.clone());
 
     extractors::ensure_initialized()?;
@@ -296,6 +301,19 @@ pub async fn serve_with_config_and_limits(
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub async fn serve_with_server_config(extraction_config: ExtractionConfig, server_config: ServerConfig) -> Result<()> {
+    serve_with_server_config_and_warm(extraction_config, server_config, None).await
+}
+
+/// Like [`serve_with_server_config`], with an explicit startup warm selection equivalent to
+/// `XBERG_WARM` and taking precedence over it. `warm` is a comma-separated family list
+/// (`layout`, `embeddings`); `Some("")` disables startup warming and `None` falls back to
+/// `XBERG_WARM`.
+#[cfg_attr(alef, alef(skip))]
+pub async fn serve_with_server_config_and_warm(
+    extraction_config: ExtractionConfig,
+    server_config: ServerConfig,
+    warm: Option<&str>,
+) -> Result<()> {
     let ip: IpAddr = server_config
         .host
         .parse()
@@ -310,7 +328,7 @@ pub async fn serve_with_server_config(extraction_config: ExtractionConfig, serve
     );
 
     let addr = SocketAddr::new(ip, server_config.port);
-    let (warm_families, warm_config, readiness) = warm_plan(&extraction_config)?;
+    let (warm_families, warm_config, readiness) = warm_plan(&extraction_config, warm)?;
     let app = create_router_with_readiness(extraction_config, limits, server_config.clone(), readiness.clone());
 
     extractors::ensure_initialized()?;

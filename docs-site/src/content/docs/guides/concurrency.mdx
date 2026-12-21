@@ -159,6 +159,11 @@ Your application can start several extractions at once with the concurrency prim
 
 For a fixed list of documents, prefer `extract_batch`. It divides the budget between document workers for you. See [Batch Processing](/guides/extraction/#batch-processing).
 
+A single process-wide document semaphore, sized to the same thread budget, bounds how many
+documents extract at once across synchronous API requests, async jobs, MCP calls and embedded
+`ExtractionService` calls. Nested extractions of embedded documents (archive members, email
+attachments and the like) reuse the slot of the document that started them.
+
 ## Forking after use
 
 `fork(2)` leaves only the forking thread in the child, so every thread pool the parent started has no worker threads there. A child forked from a process that already used xberg, as with `gunicorn --preload` or `multiprocessing` with the fork start method, still extracts:

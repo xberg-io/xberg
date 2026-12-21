@@ -119,6 +119,9 @@ pub struct XbergMcp {
     /// Whether tools may read server-local paths and `file://` URIs: always on stdio, on the
     /// HTTP transport only when the operator sets `XBERG_MCP_ALLOW_LOCAL_URI_INPUTS`.
     allow_local_paths: bool,
+    /// Most inputs one `extract_batch` call may carry (`XBERG_MAX_INPUTS_PER_REQUEST`); `None`
+    /// is unlimited. Read when the server is built, matching the API router.
+    max_inputs: Option<usize>,
 }
 
 impl Clone for XbergMcp {
@@ -137,6 +140,7 @@ impl Clone for XbergMcp {
             http_transport: self.http_transport,
             allow_caller_llm_env_credentials: self.allow_caller_llm_env_credentials,
             allow_local_paths: self.allow_local_paths,
+            max_inputs: self.max_inputs,
         }
     }
 }
@@ -188,6 +192,7 @@ impl XbergMcp {
             http_transport: false,
             allow_caller_llm_env_credentials: false,
             allow_local_paths: true,
+            max_inputs: crate::core::config::request_limits::max_inputs_from_env(),
         }
     }
 
@@ -377,6 +382,14 @@ impl XbergMcp {
         &self,
         Parameters(params): Parameters<super::params::ExtractBatchParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        if let Some(limit) = self.max_inputs
+            && params.inputs.len() > limit
+        {
+            return Err(rmcp::ErrorData::invalid_params(
+                crate::core::config::request_limits::too_many_inputs_message(params.inputs.len(), limit),
+                None,
+            ));
+        }
         let use_toon = params
             .response_format
             .as_deref()
@@ -2540,6 +2553,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn extract_batch_rejects_more_inputs_than_the_configured_cap() {
+        let mut server = XbergMcp::with_config(ExtractionConfig::default());
+        server.max_inputs = Some(1);
+        let params = crate::mcp::params::ExtractBatchParams {
+            inputs: vec![
+                serde_json::json!({"kind": "bytes", "bytes": [65], "mime_type": "text/plain"}),
+                serde_json::json!({"kind": "bytes", "bytes": [66], "mime_type": "text/plain"}),
+            ],
+            config: None,
+            pdf_password: None,
+            response_format: None,
+        };
+
+        let error = server
+            .extract_batch(rmcp::handler::server::wrapper::Parameters(params))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.message, "Too many inputs: 2 exceeds the limit of 1 per request");
+    }
+
+    #[tokio::test]
+    async fn extract_batch_allows_inputs_at_or_below_the_cap() {
+        let mut server = XbergMcp::with_config(ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        });
+        server.max_inputs = Some(1);
+        let params = crate::mcp::params::ExtractBatchParams {
+            inputs: vec![serde_json::json!({"kind": "bytes", "bytes": [65], "mime_type": "text/plain"})],
+            config: None,
+            pdf_password: None,
+            response_format: None,
+        };
+
+        let result = server
+            .extract_batch(rmcp::handler::server::wrapper::Parameters(params))
+            .await
+            .expect("one input fits the cap");
+        assert_eq!(result.structured_content.expect("structure")["summary"]["inputs"], 1);
+    }
+
+    #[tokio::test]
     async fn test_extract_batch_empty_inputs_returns_empty_envelope() {
         let server = XbergMcp::with_config(ExtractionConfig::default());
         let params = crate::mcp::params::ExtractBatchParams {
@@ -2941,5 +2997,309 @@ mod tests {
         call.abort();
 
         crate::cancellation::probe::assert_cancelled(&token).await;
+    }
+}
+
+/// Cross-path proof that the process-wide document slot bounds API sync requests, async jobs and
+/// MCP calls together. Runs in a child process because the semaphore is initialized once per
+/// process from the first extraction's thread budget.
+#[cfg(all(test, feature = "api"))]
+mod document_concurrency_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use rmcp::handler::server::wrapper::Parameters;
+    use tower::ServiceExt;
+
+    use super::XbergMcp;
+    use crate::core::config::{ConcurrencyConfig, ExtractionConfig};
+    use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+    use crate::types::ExtractedDocument;
+
+    const CASE: &str = "XBERG_DOCUMENT_CONCURRENCY_CASE";
+    const CHILD: &str = "mcp::server::document_concurrency_tests::document_slot_is_shared_across_paths_child";
+
+    struct ConcurrencyProbe {
+        calls: AtomicUsize,
+        active: AtomicUsize,
+        max: AtomicUsize,
+        release: AtomicBool,
+    }
+
+    impl ConcurrencyProbe {
+        fn new() -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                active: AtomicUsize::new(0),
+                max: AtomicUsize::new(0),
+                release: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl Plugin for ConcurrencyProbe {
+        fn name(&self) -> &str {
+            "document-concurrency-probe"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl PostProcessor for ConcurrencyProbe {
+        async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> crate::Result<()> {
+            if !result.content.contains("concurrency-probe") {
+                return Ok(());
+            }
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max.fetch_max(now, Ordering::SeqCst);
+            while !self.release.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn processing_stage(&self) -> ProcessingStage {
+            ProcessingStage::Early
+        }
+
+        fn should_process(&self, result: &ExtractedDocument, _config: &ExtractionConfig) -> bool {
+            result.content.contains("concurrency-probe")
+        }
+    }
+
+    #[test]
+    fn document_slot_is_shared_across_paths() {
+        crate::utils::test_support::run_child_test(CHILD, CASE, "document-slot", |_| {});
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "run in an isolated subprocess by document_slot_is_shared_across_paths"]
+    async fn document_slot_is_shared_across_paths_child() {
+        if crate::utils::test_support::child_test_root(CASE).is_none() {
+            return;
+        }
+        let probe = Arc::new(ConcurrencyProbe::new());
+        register_post_processor(Arc::new(ProbeHandle(Arc::clone(&probe)))).expect("register probe");
+
+        let config = ExtractionConfig {
+            use_cache: false,
+            concurrency: Some(ConcurrencyConfig {
+                max_threads: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let router = crate::api::create_router_with_auth(
+            config.clone(),
+            crate::api::ApiSizeLimits::default(),
+            crate::api::ApiAuth::new(None, false),
+        );
+        let mcp = XbergMcp::with_config(config);
+
+        let api_sync = {
+            let router = router.clone();
+            tokio::spawn(async move {
+                router
+                    .oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri("/extract")
+                            .header("content-type", "application/json")
+                            .body(Body::from(
+                                r#"{"inputs":[{"kind":"text","text":"concurrency-probe api","mime_type":"text/plain"}]}"#,
+                            ))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .status()
+            })
+        };
+        wait_until(|| probe.calls.load(Ordering::SeqCst) == 1).await;
+
+        let mcp_call = {
+            let mcp = mcp.clone();
+            tokio::spawn(async move {
+                let params = crate::mcp::params::ExtractParams {
+                    input: serde_json::json!({
+                        "kind": "bytes",
+                        "bytes": b"concurrency-probe mcp".to_vec(),
+                        "mime_type": "text/plain"
+                    }),
+                    config: None,
+                    pdf_password: None,
+                    response_format: None,
+                };
+                mcp.extract(Parameters(params)).await.map(|_| ())
+            })
+        };
+        let async_job_id = {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/extract-async")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            r#"{"inputs":[{"kind":"text","text":"concurrency-probe async","mime_type":"text/plain"}]}"#,
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            value["job_id"].as_str().expect("job_id").to_string()
+        };
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            probe.active.load(Ordering::SeqCst),
+            1,
+            "MCP and async job must wait for the one document slot the API request holds"
+        );
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+        probe.release.store(true, Ordering::SeqCst);
+
+        assert_eq!(api_sync.await.unwrap(), StatusCode::OK);
+        mcp_call.await.unwrap().expect("MCP extraction succeeds");
+        wait_for_job(&router, &async_job_id).await;
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 3, "all three paths ran");
+        assert_eq!(
+            probe.max.load(Ordering::SeqCst),
+            1,
+            "the process-wide document slot bounds all extraction paths together"
+        );
+    }
+
+    /// A thin post-processor forwarding to the shared probe so the registered plugin owns an `Arc`
+    /// without duplicating its counters.
+    struct ProbeHandle(Arc<ConcurrencyProbe>);
+
+    impl Plugin for ProbeHandle {
+        fn name(&self) -> &str {
+            "document-concurrency-probe"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl PostProcessor for ProbeHandle {
+        async fn process(&self, result: &mut ExtractedDocument, config: &ExtractionConfig) -> crate::Result<()> {
+            self.0.process(result, config).await
+        }
+
+        fn processing_stage(&self) -> ProcessingStage {
+            ProcessingStage::Early
+        }
+
+        fn should_process(&self, result: &ExtractedDocument, config: &ExtractionConfig) -> bool {
+            self.0.should_process(result, config)
+        }
+    }
+
+    async fn wait_until(mut condition: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !condition() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("condition must hold before timeout");
+    }
+
+    async fn wait_for_job(router: &axum::Router, job_id: &str) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri(format!("/jobs/{job_id}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+                let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                if value["state"] == "completed" {
+                    return;
+                }
+                assert_ne!(value["state"], "failed", "{value}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("async job must complete");
+    }
+}
+
+/// Proves the MCP server reads `XBERG_MAX_INPUTS_PER_REQUEST` when it is constructed and applies
+/// it to `extract_batch`, matching the REST policy.
+#[cfg(all(test, feature = "api"))]
+mod max_inputs_env_tests {
+    use rmcp::handler::server::wrapper::Parameters;
+
+    use super::XbergMcp;
+    use crate::ExtractionConfig;
+
+    const CASE: &str = "XBERG_MCP_MAX_INPUTS_ENV_CASE";
+    const CHILD: &str = "mcp::server::max_inputs_env_tests::max_inputs_env_child";
+
+    #[test]
+    fn mcp_batch_respects_max_inputs_per_request_env() {
+        crate::utils::test_support::run_child_test(CHILD, CASE, "max-inputs", |command| {
+            command.env("XBERG_MAX_INPUTS_PER_REQUEST", "2");
+        });
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess by mcp_batch_respects_max_inputs_per_request_env"]
+    async fn max_inputs_env_child() {
+        if crate::utils::test_support::child_test_root(CASE).is_none() {
+            return;
+        }
+        let server = XbergMcp::with_config(ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        });
+        let inputs = |count: usize| {
+            (0..count)
+                .map(|index| {
+                    serde_json::json!({
+                        "kind": "bytes",
+                        "bytes": [65 + index as u8],
+                        "mime_type": "text/plain"
+                    })
+                })
+                .collect()
+        };
+        let at_cap = crate::mcp::params::ExtractBatchParams {
+            inputs: inputs(2),
+            config: None,
+            pdf_password: None,
+            response_format: None,
+        };
+        server
+            .extract_batch(Parameters(at_cap))
+            .await
+            .expect("two inputs fit the configured cap");
+        let over_cap = crate::mcp::params::ExtractBatchParams {
+            inputs: inputs(3),
+            config: None,
+            pdf_password: None,
+            response_format: None,
+        };
+        let error = server
+            .extract_batch(Parameters(over_cap))
+            .await
+            .expect_err("three inputs exceed the configured cap");
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.message, "Too many inputs: 3 exceeds the limit of 2 per request");
     }
 }
