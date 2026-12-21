@@ -36,3 +36,23 @@ assert_model_store_contract() {
 	run assert_model_store_contract "$XBERG_WORK/Dockerfile"
 	xberg_assert_status 1
 }
+
+# The Tesseract language data the full image warms must not stay under /app/.xberg where the cache
+# volume hides it; it moves into the same read-only store as the other models.
+assert_tessdata_store_contract() {
+	local dockerfile="$1"
+	grep -Fq 'mv /app/.xberg/tessdata/fast /usr/share/xberg/models/tessdata/fast' "$dockerfile" || return 1
+	grep -Fq 'test ! -e /app/.xberg/tessdata' "$dockerfile" || return 1
+	grep -Fq "chmod 0644" "$dockerfile" || return 1
+	grep -Fq 'tessdata/fast -maxdepth 1 -name eng.traineddata' "$dockerfile" || return 1
+}
+
+@test "full Dockerfile should move Tesseract tessdata into the read-only model store" {
+	assert_tessdata_store_contract "$REPOSITORY_ROOT/docker/Dockerfile.full"
+}
+
+@test "tessdata store contract should reject leaving the packs under /app/.xberg" {
+	sed '/mv \/app\/\.xberg\/tessdata\/fast/d' "$REPOSITORY_ROOT/docker/Dockerfile.full" >"$XBERG_WORK/Dockerfile"
+	run assert_tessdata_store_contract "$XBERG_WORK/Dockerfile"
+	xberg_assert_status 1
+}
