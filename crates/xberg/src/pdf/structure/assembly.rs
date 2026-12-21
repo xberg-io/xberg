@@ -6887,6 +6887,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            hard_end: false,
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6946,6 +6947,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            hard_end: false,
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -6957,6 +6959,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            hard_end: false,
         };
         assert_eq!(
             join_line_texts_plain(&[first, second], &Default::default()),
@@ -6979,6 +6982,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: bold,
             is_monospace: false,
+            hard_end: false,
         }
     }
 
