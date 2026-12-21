@@ -565,6 +565,12 @@ pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
     ENGINES.set_limit(max_resident);
 }
 
+/// Drop every resident Whisper engine, for a changed sessions-per-model count. Returns how many
+/// engines were removed.
+pub(crate) fn clear_engine_cache() -> usize {
+    ENGINES.clear()
+}
+
 #[cfg(test)]
 pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
     ENGINES.limit()

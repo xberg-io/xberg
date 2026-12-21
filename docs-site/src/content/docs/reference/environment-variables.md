@@ -994,9 +994,9 @@ Non-CPU providers require an ONNX Runtime build that includes the provider (see 
 **Default**: `1`
 **Valid Values**: `1` to `16` (values outside the range are clamped)
 
-Number of ONNX Runtime sessions each dense-embedding (and reranker) model is served by. Concurrent requests for one model run in parallel across its sessions instead of queueing on one. The sessions of a model share one `PrepackedWeights` container, so the packed weights exist once; each session still holds its own model graph and initializers, so resident memory grows with the count. The default of `1` is the historical single session per model.
+Number of ONNX Runtime sessions each pooled model (dense embedding, reranker, sparse embedding, late interaction or Whisper transcription) is served by. Concurrent requests for one model run in parallel across its sessions instead of queueing on one. The sessions of a model share one `PrepackedWeights` container and the model initializers they can share (raw or external tensor data of the supported numeric types), so those weights exist once; each session still holds its own model graph and any remaining initializers, so resident memory grows with the count. The default of `1` is the historical single session per model.
 
-The count is read when a model is loaded. Changing it clears the engine caches, so loaded engines rebuild on next use; a caller still holding an engine keeps its old sessions. In Rust, `set_ort_sessions_per_model` overrides this variable for the rest of the process; that function has no language binding yet, so applications using a binding set this variable instead.
+The count is read when a model is loaded. Changing it clears the engine caches, so loaded engines rebuild on next use; a caller still holding an engine keeps its old sessions. In Rust and every language binding, `set_ort_sessions_per_model` overrides this variable for the rest of the process.
 
 ```bash title="Two sessions per embedding model"
 export XBERG_ORT_SESSIONS_PER_MODEL=2

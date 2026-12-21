@@ -645,131 +645,56 @@ fn intra_thread_count(options: &OrtSessionOptions) -> usize {
     }
 }
 
-/// Build an ORT session for `model_path` with the standard xberg configuration:
-/// `GraphOptimizationLevel::All`, an intra-op thread budget resolved from the
-/// concurrency config, a single inter-op thread, and the execution provider
-/// selected by `ort_discovery::apply_execution_providers`, plus the process-wide
-/// [`OrtSessionOptions`].
-///
-/// The build runs inside `catch_unwind` because ORT can panic on a missing or
-/// incompatible native library; such failures map to
-/// [`crate::XbergError::MissingDependency`].
-#[cfg(all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction")))]
-pub(crate) fn build_session(
-    model_path: &Path,
-    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
-    err: ErrCtor,
-) -> crate::Result<ort::session::Session> {
-    build_session_with(&ort_session_options(), accel, err, |b| b.commit_from_file(model_path))
-}
+/// Re-exported for the engines that hold a [`SessionPool`].
+pub(crate) use crate::ort_pool::SessionPool;
 
 /// Build [`ort_sessions_per_model`](crate::ort_sessions_per_model) sessions of the model at
-/// `model_path`, sharing one `PrepackedWeights` container so the packed weights exist once.
-/// With the default of one session no container is made and the result is exactly
-/// [`build_session`].
-#[cfg(all(onnx_retrieval, any(feature = "embeddings", feature = "reranker")))]
+/// `model_path`, sharing one `PrepackedWeights` container and the model's readable initializers
+/// so the packed and unpacked weights exist once per pool. With the default of one session no
+/// container or shared initializer is made and the result is exactly one plain session.
+#[cfg(all(
+    onnx_retrieval,
+    any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    )
+))]
 pub(crate) fn build_session_pool(
     model_path: &Path,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     err: ErrCtor,
 ) -> crate::Result<SessionPool> {
     let options = ort_session_options();
-    let count = crate::ort_sessions_per_model();
-    let weights = (count > 1).then(ort::session::builder::PrepackedWeights::new);
-    let sessions = (0..count)
-        .map(|_| {
-            build_session_with_weights(&options, accel, err, weights.as_ref(), |b| {
-                b.commit_from_file(model_path)
-            })
+    crate::ort_pool::build_pool(model_path, |weights, shared| {
+        build_session_with_weights(&options, accel, err, weights, shared, |b| {
+            b.commit_from_file(model_path)
         })
-        .collect::<crate::Result<Vec<_>>>()?;
-    Ok(SessionPool::with_weights(sessions, weights))
+    })
 }
 
-/// Sessions of one model, each behind its own lock because `Session::run` takes `&mut self`.
-///
-/// [`acquire`](Self::acquire) hands out a free session, so concurrent callers run in parallel up
-/// to the pool size; with one session it is a plain mutex.
-#[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
-pub(crate) struct SessionPool {
-    sessions: Vec<parking_lot::Mutex<ort::session::Session>>,
-    next: std::sync::atomic::AtomicUsize,
-    _weights: Option<ort::session::builder::PrepackedWeights>,
-}
-
-#[cfg(any(test, all(onnx_retrieval, any(feature = "embeddings", feature = "reranker"))))]
-impl SessionPool {
-    /// Pool over `sessions`, which must not be empty.
-    #[cfg(test)]
-    pub(crate) fn new(sessions: Vec<ort::session::Session>) -> Self {
-        Self::with_weights(sessions, None)
-    }
-
-    fn with_weights(
-        sessions: Vec<ort::session::Session>,
-        weights: Option<ort::session::builder::PrepackedWeights>,
-    ) -> Self {
-        assert!(!sessions.is_empty(), "a session pool needs at least one session");
-        Self {
-            sessions: sessions.into_iter().map(parking_lot::Mutex::new).collect(),
-            next: std::sync::atomic::AtomicUsize::new(0),
-            _weights: weights,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.sessions.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prepacked_weights(&self) -> Option<&ort::session::builder::PrepackedWeights> {
-        self._weights.as_ref()
-    }
-
-    /// Whether the model declares an input called `name`; every session of a pool shares them.
-    pub(crate) fn has_input(&self, name: &str) -> bool {
-        self.sessions[0]
-            .lock()
-            .inputs()
-            .iter()
-            .any(|input| input.name() == name)
-    }
-
-    /// Lock a session no other caller is using; when every one is busy, wait for the next in
-    /// rotation so waiters spread over the pool instead of piling on the first.
-    pub(crate) fn acquire(&self) -> parking_lot::MutexGuard<'_, ort::session::Session> {
-        let start = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.sessions.len();
-        (0..self.sessions.len())
-            .find_map(|offset| self.sessions[(start + offset) % self.sessions.len()].try_lock())
-            .unwrap_or_else(|| self.sessions[start].lock())
-    }
-}
-
-/// [`build_session`] with explicit options and a caller-supplied commit step
+/// [`build_session_with_weights`] with explicit options and a caller-supplied commit step
 /// (file or memory), so tests never touch the process-global options.
-#[cfg(any(
-    test,
-    all(onnx_retrieval, any(feature = "sparse-embeddings", feature = "late-interaction")),
-    feature = "classification-onnx",
-    feature = "captioning-onnx"
-))]
+#[cfg(any(test, feature = "classification-onnx", feature = "captioning-onnx"))]
 pub(crate) fn build_session_with(
     options: &OrtSessionOptions,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     err: ErrCtor,
     commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
 ) -> crate::Result<ort::session::Session> {
-    build_session_with_weights(options, accel, err, None, commit)
+    build_session_with_weights(options, accel, err, None, &[], commit)
 }
 
 /// [`build_session_with`] whose session also shares `weights`, ONNX Runtime's container of
-/// prepacked initializers, with every other session built against the same container.
+/// prepacked initializers, and `shared_initializers`, model initializers already loaded once as
+/// shared `OrtValue`s, with every other session built against the same pool.
 pub(crate) fn build_session_with_weights(
     options: &OrtSessionOptions,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     err: ErrCtor,
     weights: Option<&ort::session::builder::PrepackedWeights>,
+    shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
     commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
 ) -> crate::Result<ort::session::Session> {
     let thread_budget = intra_thread_count(options);
@@ -807,6 +732,7 @@ pub(crate) fn build_session_with_weights(
                 applied.borrow_mut().push(ort::AsPointer::ptr(weights) as usize);
             });
         }
+        builder = crate::ort_pool::with_shared_initializers(builder, shared_initializers)?;
         if !options.cpu_arena {
             // Only sets the session-wide CPU arena flag; it does not change which
             // execution providers run the graph.
@@ -1236,6 +1162,7 @@ mod tests {
                     Some(&cpu_accel()),
                     embed_err,
                     Some(&weights),
+                    &[],
                     |b| b.commit_from_memory(&bytes),
                 )
                 .unwrap()
@@ -1331,17 +1258,32 @@ mod tests {
         let _ = SessionPool::new(Vec::new());
     }
 
-    #[cfg(any(feature = "embeddings", feature = "reranker"))]
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
     struct RestoreSessions(usize);
 
-    #[cfg(any(feature = "embeddings", feature = "reranker"))]
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
     impl Drop for RestoreSessions {
         fn drop(&mut self) {
             crate::set_ort_sessions_per_model(self.0);
         }
     }
 
-    #[cfg(any(feature = "embeddings", feature = "reranker"))]
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
     #[test]
     #[serial_test::serial]
     fn build_session_pool_honours_sessions_per_model_and_shares_weights() {
@@ -1379,6 +1321,51 @@ mod tests {
         addresses.sort_unstable();
         addresses.dedup();
         assert_eq!(addresses.len(), 3, "three concurrent callers must get three sessions");
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    #[test]
+    #[serial_test::serial]
+    fn pooled_sessions_share_initializers_and_run_them() {
+        let name = "pooled_sessions_share_initializers_and_run_them";
+        if crate::ort_discovery::test_ort_environment(name).is_none() {
+            return;
+        }
+        let _restore = RestoreSessions(crate::ort_sessions_per_model());
+        crate::set_ort_sessions_per_model(2);
+        let directory = tempfile::tempdir().unwrap();
+        let model_path = directory.path().join("tiny-initializer.onnx");
+        std::fs::write(
+            &model_path,
+            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+        )
+        .unwrap();
+        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        let pool = build_session_pool(&model_path, Some(&cpu_accel()), embed_err).unwrap();
+        assert_eq!(pool.len(), 2);
+        assert_eq!(pool.shared_initializer_count(), 1);
+        let applied = crate::ort_pool::applied_shared_initializer_ptrs();
+        assert_eq!(applied.len(), 2, "each session must receive the shared initializer");
+        assert_eq!(applied[0], applied[1], "both sessions must share one OrtValue");
+        assert_ne!(applied[0], 0);
+
+        let mut first = pool.acquire();
+        let mut second = pool.acquire();
+        assert_eq!(run_batch(&mut first, 3, 8), 3.0, "X + W must use the shared W");
+        assert_eq!(run_batch(&mut second, 17, 8), 3.0, "X + W must use the shared W");
+
+        crate::set_ort_sessions_per_model(1);
+        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        let single = build_session_pool(&model_path, Some(&cpu_accel()), embed_err).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single.shared_initializer_count(), 0, "one session shares nothing");
+        assert!(crate::ort_pool::applied_shared_initializer_ptrs().is_empty());
+        assert_eq!(run_batch(&mut single.acquire(), 3, 8), 3.0);
     }
 
     #[test]
@@ -1511,3 +1498,14 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(
+    test,
+    any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    )
+))]
+mod pool_measure;

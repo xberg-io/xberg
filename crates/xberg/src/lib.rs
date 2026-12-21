@@ -194,6 +194,10 @@ pub mod reranking;
 #[cfg(feature = "onnx-runtime")]
 pub(crate) mod onnx;
 
+/// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
+#[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
+pub(crate) mod ort_pool;
+
 // ~keep Feature-independent: the options are a plain DTO with no ORT dependency, and a
 // binding gate on a cfg its own crate cannot observe (the `paddle_ocr` build-script cfg)
 // would drop the type from builds that still need it. A build with no ORT-backed feature

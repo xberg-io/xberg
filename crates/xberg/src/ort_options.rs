@@ -115,36 +115,36 @@ fn clamp_sessions_per_model(n: usize) -> usize {
     n.clamp(1, MAX_SESSIONS_PER_MODEL)
 }
 
-/// Set how many ONNX Runtime sessions each dense-embedding and reranker model is served by.
+/// Set how many ONNX Runtime sessions each pooled model is served by.
 ///
-/// Concurrent requests for one model run in parallel across its sessions instead of queueing on
-/// one. The sessions of a model share one `PrepackedWeights` container, so the packed copy of the
-/// weights exists once; each session still holds its own model graph and initializers, so
-/// resident memory grows with the count. The default is 1, which is the historical single
-/// session per model. Values are clamped to `1..=16`.
+/// Covers dense-embedding, reranker, sparse-embedding, late-interaction and Whisper transcription
+/// models. Concurrent requests for one model run in parallel across its sessions instead of
+/// queueing on one. The sessions of a model share one `PrepackedWeights` container and the model
+/// initializers this build can read (raw or external tensor data of the supported numeric types),
+/// so those weight buffers exist once; each session still holds its own model graph and any
+/// unsupported initializers, so resident memory grows with the count. The default is 1, which is
+/// the historical single session per model. Values are clamped to `1..=16`.
 ///
 /// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
 /// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
 /// the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default; a call overrides the
-/// variable for the rest of the process. This function has no language binding yet, so
-/// applications using a binding set `XBERG_ORT_SESSIONS_PER_MODEL` instead.
-// ~keep Not part of `OrtSessionOptions`: that DTO is mirrored field-for-field by every language
-// binding, which are generated and cannot grow a field here.
-#[cfg_attr(alef, alef(skip))]
+/// variable for the rest of the process. Available from every language binding.
+// ~keep Kept out of `OrtSessionOptions`: the DTO is mirrored field-for-field by every generated
+// language binding, while the session count is a scalar setter like the engine cache limits.
 pub fn set_ort_sessions_per_model(sessions: usize) {
     let previous = ort_sessions_per_model();
     SESSIONS_PER_MODEL.store(clamp_sessions_per_model(sessions), std::sync::atomic::Ordering::Release);
     if ort_sessions_per_model() != previous {
         #[cfg(feature = "onnx-runtime")]
         crate::clear_onnx_engine_caches();
+        #[cfg(feature = "transcription")]
+        crate::extractors::transcription::clear_engine_cache();
     }
 }
 
-/// Sessions each dense-embedding and reranker model is served by; see
-/// [`set_ort_sessions_per_model`].
+/// Sessions each pooled model is served by; see [`set_ort_sessions_per_model`].
 ///
 /// Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
-#[cfg_attr(alef, alef(skip))]
 pub fn ort_sessions_per_model() -> usize {
     match SESSIONS_PER_MODEL.load(std::sync::atomic::Ordering::Acquire) {
         0 => std::env::var(SESSIONS_PER_MODEL_ENV)
