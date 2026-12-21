@@ -270,7 +270,11 @@ fn prose_paragraph_ending_in_a_phone_number_is_not_a_table() {
         document.tables.len(),
         0,
         "no paragraph on an unruled prose page may be reconstructed as a table, got {:?}",
-        document.tables.iter().map(|table| &table.markdown).collect::<Vec<_>>()
+        document
+            .tables
+            .iter()
+            .map(|table| xberg::table_to_markdown(table))
+            .collect::<Vec<_>>()
     );
     assert!(
         document

@@ -25,7 +25,7 @@
 //!
 //! # fn example() -> xberg::Result<()> {
 //! let config = ChunkingConfig {
-//!     max_characters: 500,
+//!     max_size: 500,
 //!     overlap: 50,
 //!     trim: true,
 //!     chunker_type: ChunkerType::Text,
@@ -78,9 +78,7 @@ pub use core::{chunk_text, render_heading_breadcrumb};
 // feature combinations that enable `chunking` alone. ~keep
 #[allow(unused_imports)]
 pub(crate) use builder::resolve_token_counter;
-pub(crate) use builder::{
-    is_tokenizer_failure_warning, report_tokenizer_failure, tokenizer_failure_mark, tokenizer_failure_since,
-};
+pub(crate) use builder::{report_tokenizer_failure, tokenizer_failure_mark, tokenizer_failure_since};
 pub(crate) use core::{HeadingScope, chunk_text_lenient, chunk_text_with_heading_source};
 pub use processor::ChunkingProcessor;
 pub use rag::chunk_for_rag;

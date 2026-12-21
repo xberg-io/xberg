@@ -26,6 +26,7 @@ fn assert_page_tables(result: &ExtractedDocument) {
             .tables
             .iter()
             .filter(|t| t.page_number == page.page_number)
+            .map(|t| t.as_ref())
             .collect();
         assert_eq!(
             serde_json::to_value(page.tables.iter().map(|t| t.as_ref()).collect::<Vec<_>>()).unwrap(),

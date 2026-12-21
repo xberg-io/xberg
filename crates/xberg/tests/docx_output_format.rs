@@ -16,7 +16,7 @@ fn docx() -> OutputFormat {
 }
 
 async fn extract_one(bytes: &[u8], mime_type: &str, config: &ExtractionConfig) -> ExtractedDocument {
-    extract(ExtractInput::from_bytes(bytes, mime_type, None), config)
+    extract(ExtractInput::from_bytes(bytes.to_vec(), mime_type, None), config)
         .await
         .expect("extraction should succeed")
         .results

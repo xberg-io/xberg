@@ -470,7 +470,6 @@ fn build_hwpx_internal_document_with_furniture(
                                 cluster_id: None,
                                 caption: None,
                                 qr_codes: None,
-                                data_base64: None,
                             };
                             builder.push_image(img_ref.alt_text.as_deref(), image, None, None);
                             image_index += 1;
@@ -801,11 +800,9 @@ fn table_cell_grid(
 /// is more precise; it is still strictly more informative than never populating
 /// `columns` at all.
 fn push_table(builder: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, has_header: bool) -> u32 {
-    let markdown = crate::rendering::common::render_table_markdown(&cells);
     let columns = if has_header { cells.first().cloned() } else { None };
     let table = crate::types::Table {
         cells,
-        markdown,
         columns,
         ..Default::default()
     };

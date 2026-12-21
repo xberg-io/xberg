@@ -34,7 +34,7 @@
 //!
 //! register_tokenizer_backend(Arc::new(MyTokenizer))?;
 //! // ChunkSizing::Tokenizer { model: "my-tokenizer".into(), cache_dir: None }
-//! // now resolves to this backend, and `max_characters` becomes its token budget.
+//! // now resolves to this backend, and `max_size` becomes its token budget.
 //! # xberg::plugins::unregister_tokenizer_backend("my-tokenizer")?;
 //! # Ok::<(), xberg::XbergError>(())
 //! ```

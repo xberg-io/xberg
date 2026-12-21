@@ -350,7 +350,6 @@ fn structured_with_cell(rows: &[&str]) -> InternalDocument {
     let mut doc = structured(rows, Kind::Paragraph);
     doc.tables.push(crate::types::Table {
         cells: vec![vec!["Page 7".to_string()]],
-        markdown: "| Page 7 |".to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -861,7 +860,6 @@ fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
     let mut doc = structured(&[], Kind::Paragraph);
     doc.tables.push(crate::types::Table {
         cells: vec![vec!["Quarterly planning committee report".to_string()]],
-        markdown: row.to_string(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()

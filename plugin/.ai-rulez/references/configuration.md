@@ -247,7 +247,8 @@ inject_placeholders = true
 | `ocr_text_only`       | boolean        | `false`    | Render image OCR as plain text without the markdown placeholder |
 | `append_ocr_text`     | boolean        | `false`    | Append OCR text after the image placeholder            |
 | `output_format`       | string/table   | `"native"` | Re-encode format: `native`, `png`, `jpeg`, `webp` (tagged by `type`) |
-| `include_data_base64` | boolean        | `false`    | Populate `ExtractedImage.data_base64`                  |
+
+Image bytes in `ExtractedImage.data` are serialized as standard padded Base64 in JSON; input JSON may also use the 1.x integer-array shape.
 
 ### Chunking Configuration
 

@@ -3113,6 +3113,7 @@ mod model_store_tests {
         let file = store_file(store.path());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, payload).unwrap();
+        set_modes(store.path(), 0o755, 0o644);
         crate::model_store::seal_model_store(store.path()).unwrap();
         store
     }

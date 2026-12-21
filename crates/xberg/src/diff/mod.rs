@@ -160,7 +160,10 @@ fn apply_truncation(text: &str, limit: Option<usize>) -> Option<String> {
     })
 }
 
-fn diff_tables(a_tables: &[Table], b_tables: &[Table]) -> (Vec<Table>, Vec<Table>, Vec<TableDiff>) {
+fn diff_tables(
+    a_tables: &[std::sync::Arc<Table>],
+    b_tables: &[std::sync::Arc<Table>],
+) -> (Vec<Table>, Vec<Table>, Vec<TableDiff>) {
     let min_len = a_tables.len().min(b_tables.len());
     let mut tables_changed = Vec::new();
     let mut tables_removed = Vec::new();
@@ -180,15 +183,15 @@ fn diff_tables(a_tables: &[Table], b_tables: &[Table]) -> (Vec<Table>, Vec<Table
                 });
             }
         } else {
-            tables_removed.push(a_t.clone());
-            tables_added.push(b_t.clone());
+            tables_removed.push(Table::clone(a_t));
+            tables_added.push(Table::clone(b_t));
         }
     }
 
     if a_tables.len() > b_tables.len() {
-        tables_removed.extend(a_tables[min_len..].iter().cloned());
+        tables_removed.extend(a_tables[min_len..].iter().map(|t| Table::clone(t)));
     } else if b_tables.len() > a_tables.len() {
-        tables_added.extend(b_tables[min_len..].iter().cloned());
+        tables_added.extend(b_tables[min_len..].iter().map(|t| Table::clone(t)));
     }
 
     (tables_added, tables_removed, tables_changed)
@@ -331,7 +334,7 @@ mod tests {
 
     fn result_with_tables(tables: Vec<Table>) -> ExtractedDocument {
         ExtractedDocument {
-            tables,
+            tables: tables.into_iter().map(std::sync::Arc::new).collect(),
             ..Default::default()
         }
     }
@@ -342,7 +345,6 @@ mod tests {
                 .into_iter()
                 .map(|row| row.into_iter().map(str::to_string).collect())
                 .collect(),
-            markdown: String::new(),
             page_number: 1,
             bounding_box: None,
             ..Default::default()

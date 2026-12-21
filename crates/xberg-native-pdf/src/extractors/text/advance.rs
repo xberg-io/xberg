@@ -689,6 +689,7 @@ impl<'doc> TextExtractor<'doc> {
             },
             rtl_draw_logical: false,
             ligature_glyph: false,
+            inferred_space_offsets: vec![0],
             sheared: false,
             mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
             page_rotation_applied: 0,
@@ -1005,6 +1006,7 @@ impl<'doc> TextExtractor<'doc> {
             // heuristic only when ambiguous. ~keep
             let ligature_glyph = buffer.is_lone_ligature();
             let mut text = std::mem::take(&mut buffer.unicode);
+            let mut inferred_space_offsets = std::mem::take(&mut buffer.inferred_space_offsets);
             if text.len() > 1 {
                 let has_rtl = text.chars().any(|c| crate::text::rtl_detector::is_rtl_text(c as u32));
                 if has_rtl {
@@ -1036,6 +1038,7 @@ impl<'doc> TextExtractor<'doc> {
                     // list is the shape every consumer already tolerates. ~keep
                     if text != stream_text {
                         buffer.char_widths.clear();
+                        inferred_space_offsets.clear();
                     }
                 }
             }
@@ -1084,6 +1087,7 @@ impl<'doc> TextExtractor<'doc> {
                 text_rise: buffer.text_rise,
                 rtl_draw_logical: false,
                 ligature_glyph,
+                inferred_space_offsets,
                 sheared: buffer.sheared,
                 mirrored: buffer.mirrored,
                 page_rotation_applied: 0,

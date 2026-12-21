@@ -48,7 +48,7 @@ async fn chunked_yaml(body: &str) -> xberg::ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
         chunking: Some(ChunkingConfig {
-            max_characters: 20,
+            max_size: 20,
             overlap: 0,
             chunker_type: ChunkerType::Yaml,
             sizing: ChunkSizing::Tokenizer {

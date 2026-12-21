@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Digest check for the two layout models the pdf-regression-pages-ocr suite reads. Source this file.
+# Digest check for the two layout models the layout test suites read. Source this file.
 #
 # The setup-layout-models action verifies a digest only after a download. On an exact cache hit it
 # skips the check, and it accepts a cache that holds one model. The suite checks the copy it reads.

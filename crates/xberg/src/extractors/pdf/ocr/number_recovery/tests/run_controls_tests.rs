@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::pdf::ocr::rendering::PageSource as PageSourceTest;
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::prelude::*;
 
@@ -120,7 +121,7 @@ fn exercise_source_page<'a>(
                     document: Arc::clone(document),
                     index,
                     layer: "ប០ប",
-                    raster,
+                    raster: PageSourceTest::Png(raster),
                     dimensions,
                     metadata: &metadata
                 },
@@ -193,7 +194,7 @@ fn should_prepare_numeric_source_on_a_blocking_worker() {
                 document: Arc::clone(&document),
                 index: 0,
                 layer: "ប០ប",
-                raster,
+                raster: PageSourceTest::Png(raster),
                 dimensions: (decoded.width(), decoded.height()),
                 metadata: &metadata,
             },
@@ -250,6 +251,74 @@ fn should_bound_crop_attempts_across_one_run() {
         exhausted.is_ok_and(|numbers| numbers.is_empty()),
         "the document crop cap must stop before another engine call"
     );
+}
+
+/// A raster page keeps its RGB pixels beside the PNG the proof reads, so those pixels count against
+/// the recovery budget: the same page is admitted to the engine with none held and refused when the
+/// held pixels fill the allowance (the refusal comes before any engine call).
+#[test]
+fn should_charge_the_held_rgb_of_a_raster_page_to_the_recovery_budget() {
+    let (root, config) = invalid_auxiliary_models();
+    let (raster, proof, _) = verifier_fixture();
+    let directory = root.path().to_str().unwrap();
+    let admitted = verify_source_holding(raster.clone(), 0, &proof, directory, &config, &Run::default(), None)
+        .err()
+        .expect("an admitted attempt must reach the deliberately invalid model");
+    assert!(matches!(admitted, crate::XbergError::Ocr { .. }), "{admitted:?}");
+    let held = proof_limits(&config).max_content_size;
+    let refused = verify_source_holding(raster, held, &proof, directory, &config, &Run::default(), None)
+        .err()
+        .expect("held pixels that fill the allowance must refuse the proof");
+    assert!(!matches!(refused, crate::XbergError::Ocr { .. }), "{refused:?}");
+}
+
+/// A raster whose pixels fit the allowance but leave no room for its PNG is refused before the PNG is
+/// encoded, so the refused page is never encoded or cached.
+#[test]
+fn should_refuse_an_unencoded_raster_without_encoding_it_when_the_png_cannot_fit() {
+    let page = Arc::new(crate::plugins::OcrRaster::from_rgb8(vec![7; 64 * 64 * 3], 64, 64).unwrap());
+    let source = PageSourceTest::Raster(Arc::clone(&page));
+    let pixels = page.rgb().len();
+    assert!(
+        !crate::extractors::pdf::ocr::number_recovery::png_fits(&source, pixels),
+        "pixels alone fill the allowance"
+    );
+    assert!(!page.is_encoded(), "the refusal must not encode the page");
+    assert!(
+        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, pixels * 3),
+        "an ample allowance admits it"
+    );
+    assert!(!page.is_encoded(), "the check itself never encodes");
+}
+
+/// A one-pixel-wide raster pays a PNG filter byte per row, so the unencoded estimate must still
+/// cover its real encoding (1x100000 encodes to about 400 KB against a `held / 64 + 1024` bound).
+#[test]
+fn should_bound_the_png_of_a_narrow_raster() {
+    let height = 100_000u32;
+    let mut state = 0x9E37_79B9u32;
+    let rgb: Vec<u8> = (0..height as usize * 3)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let encoded = crate::plugins::OcrRaster::from_rgb8(rgb.clone(), 1, height).unwrap();
+    let actual = encoded.encoded_png().unwrap().len();
+    let page = Arc::new(crate::plugins::OcrRaster::from_rgb8(rgb, 1, height).unwrap());
+    let held = page.rgb().len();
+    let source = PageSourceTest::Raster(Arc::clone(&page));
+    // `png_fits` admits when `held + estimate <= allowance`, so an allowance one byte short of the real
+    // PNG must be refused: that holds exactly when the estimate is at least the real length.
+    assert!(
+        !crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held + actual - 1),
+        "the estimate must not undercount a narrow raster's {actual}-byte PNG"
+    );
+    assert!(
+        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held * 3),
+        "a conservative bound must still admit a roomy allowance"
+    );
+    assert!(!page.is_encoded());
 }
 
 #[test]
@@ -437,7 +506,7 @@ async fn should_warn_without_a_model_even_when_accepted_geometry_is_unavailable(
                 document: document.clone(),
                 index: 0,
                 layer: "ប០ប",
-                raster: raster.clone(),
+                raster: PageSourceTest::Png(raster.clone()),
                 dimensions: (decoded.width(), decoded.height()),
                 metadata: &metadata,
             }),
@@ -852,7 +921,7 @@ fn should_recover_the_second_page_after_an_early_unsupported_source_decline() {
                         document: document.clone(),
                         index: 1,
                         layer: "ប០ប",
-                        raster: raster.clone(),
+                        raster: PageSourceTest::Png(raster.clone()),
                         dimensions: (decoded.width(), decoded.height()),
                         metadata: &metadata
                     },
@@ -1272,7 +1341,7 @@ fn should_recover_the_third_page_after_two_late_source_declines() {
                         document: document.clone(),
                         index: 2,
                         layer: "ប០ប",
-                        raster: raster.clone(),
+                        raster: PageSourceTest::Png(raster.clone()),
                         dimensions: (decoded.width(), decoded.height()),
                         metadata: &metadata
                     },

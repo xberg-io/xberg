@@ -350,7 +350,7 @@ bundle or asset files.
 
 ### Concurrency and Thread Limits
 
-`ConcurrencyConfig.max_threads` caps every internal thread pool at once: the global Rayon pool, ONNX Runtime intra-op threads, and the combined document/worker budget used by batch extraction.
+`ConcurrencyConfig.max_threads` caps every internal thread pool at once: the global Rayon pool, ONNX Runtime intra-op threads, and the combined document/worker budget used by batch extraction. All ONNX Runtime sessions in the process share one intra-op thread pool sized by `OrtSessionOptions::max_threads` when it is set, or by this thread budget otherwise; the first model load creates that pool, and a later change does not resize it (it logs a warning).
 
 **When `max_threads` is left unset, the effective budget is `min(detected_cpu_cores, 8)` — not "use all available cores".** This 8-core ceiling is a deliberate serverless/shared-tenant default, not an auto-scaling target. On a host with more than 8 cores, the extra cores go unused by default:
 

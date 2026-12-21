@@ -103,7 +103,7 @@ Extract text from uploaded files via multipart form data.
 | --------------- | ---------------- | ------------------------------------------------ |
 | `files`         | Yes (repeatable) | Files to extract                                 |
 | `config`        | No               | JSON config overrides                            |
-| `output_format` | No               | `plain` (default), `markdown`, `djot`, `html`, `json`, or `doctags` |
+| `output_format` | No               | `markdown` (default), `plain`, `djot`, `html`, `json`, or `doctags` |
 
 ```bash title="Terminal"
 # Single file
@@ -193,6 +193,11 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 | `/cache/manifest` | GET    | Model manifest with checksums                                             |
 | `/cache/clear`    | DELETE | Clear all cached files                                                    |
 | `/info`           | GET    | `{"version":"...","rust_backend":true}`                                   |
+| `/process`        | PUT    | OpenWebUI External engine (raw body, returns `page_content`)              |
+| `/v1/convert/file` | POST  | OpenWebUI Docling engine synchronous conversion (multipart `files`)       |
+| `/v1/convert/file/async` | POST | Docling-compatible async conversion; returns `task_id` and `task_status` |
+| `/v1/status/poll/{task_id}` | GET | Poll a Docling conversion task status                            |
+| `/v1/result/{task_id}` | GET | Fetch a Docling result (`document.md_content`; `errors` on failure)      |
 | `/openapi.json`   | GET    | OpenAPI 3.1 schema                                                        |
 
 ### Client Examples
@@ -254,6 +259,8 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 | 501    | `MissingDependencyError`   | A required optional dependency is missing (`/process`, `/v1/convert/file`) |
 | 504    | `TimeoutError`             | Extraction exceeded its time limit (`/process`, `/v1/convert/file`) |
 
+Async Docling conversions report conversion failures in `GET /v1/status/poll/{task_id}` (`task_status: "failure"` with `error_message`) and in `GET /v1/result/{task_id}` (`status: "failure"` with `errors[].error_message`) rather than as an HTTP error status.
+
 In `message`, and in the per-input `errors` of a batch result, file I/O and cache errors get a fixed text such as `IO error: file not found` and other errors show `<path>` in place of a server path. The server logs the full error; `5xx` errors are always logged.
 
 <Tabs syncKey="lang">
@@ -306,7 +313,7 @@ The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in
 | --------------------------------- | ----------- | ---------------------------------- |
 | `XBERG_MAX_REQUEST_BODY_BYTES`    | `104857600` | Max request body size in bytes     |
 | `XBERG_MAX_MULTIPART_FIELD_BYTES` | `104857600` | Max multipart field size in bytes  |
-| `XBERG_API_TOKEN`                 | unset       | Bearer token required on every route except `GET /health` |
+| `XBERG_API_TOKEN`                 | unset       | Bearer token (or `X-Api-Key`) required on every route except `GET /health` and `GET /ready` |
 | `XBERG_ALLOW_UNAUTHENTICATED`     | `false`     | Allow binding a non-loopback host without a token          |
 | `XBERG_CORS_ORIGINS`              | unset       | Comma-separated allowed origins (`*` allows all)           |
 | `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`. `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
@@ -316,7 +323,7 @@ The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in
 
 ### Authentication and CORS
 
-Set `XBERG_API_TOKEN` and send `Authorization: Bearer <token>` with every request. `GET /health` stays unauthenticated for container and Kubernetes probes; all other routes, including `/info`, `/metrics`, `/openapi.json` and the cache routes, require the token. Requests with a missing or wrong token get `401` with a `WWW-Authenticate: Bearer` header.
+Set `XBERG_API_TOKEN` and send it with every request as `Authorization: Bearer <token>` or `X-Api-Key: <token>`. `GET /health` and `GET /ready` stay unauthenticated for container and Kubernetes probes; all other routes, including `/info`, `/metrics`, `/openapi.json`, the cache routes and the OpenWebUI/Docling endpoints, require the token. Repeated or conflicting credential headers are rejected. Requests with a missing or wrong token get `401` with a `WWW-Authenticate: Bearer` header.
 
 ```bash title="Terminal"
 export XBERG_API_TOKEN="$(openssl rand -hex 32)"

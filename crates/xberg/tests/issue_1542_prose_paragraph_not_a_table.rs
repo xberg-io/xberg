@@ -46,7 +46,11 @@ fn should_not_reconstruct_a_prose_paragraph_as_a_table_when_its_last_line_holds_
         document.tables.len(),
         0,
         "the page has no table, no ruling line and no vector path; got {:?}",
-        document.tables.iter().map(|table| &table.markdown).collect::<Vec<_>>()
+        document
+            .tables
+            .iter()
+            .map(|table| xberg::table_to_markdown(table))
+            .collect::<Vec<_>>()
     );
 
     // The defect destroyed reading order rather than losing text, so assert the

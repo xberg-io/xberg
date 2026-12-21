@@ -17,7 +17,7 @@
 //! re-joined when the row-gap splitter cuts one table into several regions; an
 //! ordinary or ruled table is never a stitching candidate.
 
-use crate::pdf::table_reconstruct::{HocrWord, table_to_markdown};
+use crate::pdf::table_reconstruct::HocrWord;
 use crate::types::Table;
 
 /// Widest definition grid this module will claim. The schedules this targets
@@ -644,7 +644,6 @@ fn stitch_stacked<T>(mut rows: Vec<(Table, T)>) -> Vec<(Table, T)> {
             previous_bounds.x0 = previous_bounds.x0.min(table_bounds.x0);
             previous_bounds.x1 = previous_bounds.x1.max(table_bounds.x1);
         }
-        previous.markdown = table_to_markdown(&previous.cells);
     }
     stitched
 }

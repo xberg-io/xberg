@@ -12,7 +12,7 @@ from xberg import (
 async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         chunking=ChunkingConfig(
-            max_characters=512,
+            max_size=512,
             overlap=50,
             embedding=EmbeddingConfig(
                 model=EmbeddingModelType.preset("balanced"), normalize=True

@@ -1,6 +1,7 @@
-//! ASCII DXF (AutoCAD Drawing Exchange Format) extractor.
+//! ASCII and binary DXF (AutoCAD Drawing Exchange Format) extractor.
 //!
-//! A DXF file is a stream of group-code and value line pairs. This reader keeps the text
+//! An ASCII DXF file is a stream of group-code and value line pairs; a binary DXF file
+//! carries the same pairs as typed binary values after a 22-byte sentinel. This reader keeps the text
 //! a drawing carries (`TEXT`, `MTEXT`, `ATTRIB`, `ATTDEF` and `DIMENSION` override text),
 //! the layer table, entity-type counts, `INSERT` block references and a few `HEADER`
 //! variables, and ignores geometry. Block references are counted, never expanded, so a
@@ -9,7 +10,8 @@
 //! The reader is bounded: input above `max_content_size` is rejected, entity records past
 //! `MAX_ENTITIES` are counted but not read, and the layer, entity-type and block-name
 //! tables and the listed text are capped. A malformed pair stops the read with a warning
-//! and keeps what was read before it. Binary DXF is not supported.
+//! and keeps what was read before it. A binary group code whose value width is unknown also
+//! stops the read, and a string or chunk that runs past the end of the data is truncated input.
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -22,6 +24,9 @@ use crate::types::metadata::Metadata;
 use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+mod binary;
+use binary::{BINARY_DXF_PREAMBLE_BYTES, BinaryNext, BinaryReader};
 
 const WARNING_SOURCE: &str = "dxf";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF";
@@ -87,7 +92,7 @@ struct PairReader<'a> {
 impl<'a> PairReader<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self {
-            data: data.strip_prefix(UTF8_BOM).unwrap_or(data),
+            data: data.strip_prefix(UTF8_BOM).unwrap_or(data).trim_ascii_start(),
             position: 0,
         }
     }
@@ -593,6 +598,14 @@ impl Parser {
         false
     }
 
+    fn handle_group(&mut self, code: i32, value: &[u8]) -> bool {
+        if code == 0 {
+            return self.handle_zero(value);
+        }
+        self.handle_pair(code, value);
+        false
+    }
+
     fn handle_pair(&mut self, code: i32, value: &[u8]) {
         if self.section == Section::Unnamed {
             if code == 2 {
@@ -687,12 +700,10 @@ fn parse_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
         )));
     }
     if content.starts_with(BINARY_DXF_SENTINEL) {
-        return Err(parse_error(
-            "Binary DXF is not supported; convert the drawing to ASCII DXF",
-        ));
+        return parse_binary_dxf(content, limits);
     }
     if !looks_like_ascii_dxf(content) {
-        return Err(parse_error("Not an ASCII DXF file: expected a `0` / `SECTION` start"));
+        return Err(parse_error("Not a DXF file: expected a `0` / `SECTION` start"));
     }
 
     let mut parser = Parser::new(*limits);
@@ -717,13 +728,52 @@ fn parse_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
                     .push("DXF data holds a group code that is not a number; reading stopped there".to_string());
                 break;
             }
-            NextPair::Pair(0, value) => {
-                if parser.handle_zero(value) {
+            NextPair::Pair(code, value) => {
+                if parser.handle_group(code, value) {
                     reached_eof = true;
                     break;
                 }
             }
-            NextPair::Pair(code, value) => parser.handle_pair(code, value),
+        }
+    }
+    Ok(parser.finish(reached_eof))
+}
+
+fn parse_binary_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
+    if content.len() < BINARY_DXF_PREAMBLE_BYTES {
+        return Err(parse_error("Binary DXF data ends inside its sentinel"));
+    }
+    if !content.starts_with(b"AutoCAD Binary DXF\r\n\x1a\0") {
+        return Err(parse_error("Not a binary DXF file: the sentinel is incomplete"));
+    }
+    let mut parser = Parser::new(*limits);
+    let mut reader = BinaryReader::new(content);
+    let mut reached_eof = false;
+    loop {
+        match reader.next_pair() {
+            BinaryNext::End => break,
+            BinaryNext::Truncated => {
+                parser
+                    .summary
+                    .warnings
+                    .push("Binary DXF data ends inside a group code or its value".to_string());
+                break;
+            }
+            BinaryNext::UnknownCode(code) => {
+                // The record before the unknown code is complete, unlike one cut inside a value.
+                parser.finish_record();
+                parser.pending = None;
+                parser.summary.warnings.push(format!(
+                    "Binary DXF holds group code {code}, whose value size is unknown; reading stopped there"
+                ));
+                break;
+            }
+            BinaryNext::Pair(code) => {
+                if parser.handle_group(code, &reader.value) {
+                    reached_eof = true;
+                    break;
+                }
+            }
         }
     }
     Ok(parser.finish(reached_eof))
@@ -857,7 +907,7 @@ fn build_document(summary: &DxfSummary) -> InternalDocument {
     builder.build()
 }
 
-/// ASCII DXF extractor.
+/// ASCII and binary DXF extractor.
 #[cfg_attr(alef, alef(skip))]
 pub struct DxfExtractor;
 
@@ -891,7 +941,7 @@ impl Plugin for DxfExtractor {
     }
 
     fn description(&self) -> &str {
-        "Extracts text, layers, block references and header metadata from ASCII DXF drawings"
+        "Extracts text, layers, block references and header metadata from ASCII and binary DXF drawings"
     }
 
     fn author(&self) -> &str {

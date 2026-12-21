@@ -6,7 +6,7 @@ Let us try the effect of repeating several times over the operation of different
 
 $$=20x^{3}.$$
 
-| Third differentiation, | 5 × 4 × 3x2 = 60x2 . |
+| Third differentiation, | 5 × 4 × 3x<sup>2</sup> = 60x<sup>2</sup> . |
 | --- | --- |
 | Fourth differentiation, 5 × 4 × 3 × 2x | = 120x. |
 | Fifth differentiation, | 5 × 4 × 3 × 2 × 1 = 120 . |

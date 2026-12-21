@@ -843,14 +843,8 @@ impl OrgModeExtractor {
     /// `#+CAPTION:`/`#+NAME:` affiliated keyword to it (see `attach_pending_caption_and_name`).
     fn push_org_table(b: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, has_header: bool) -> u32 {
         let columns = has_header.then(|| cells[0].clone());
-        let mut markdown_cells = cells.clone();
-        if !has_header {
-            let column_count = cells.iter().map(Vec::len).max().unwrap_or(0);
-            markdown_cells.insert(0, vec![String::new(); column_count]);
-        }
         let table = Table {
             cells,
-            markdown: Self::cells_to_markdown(&markdown_cells),
             columns,
             has_header,
             ..Default::default()
@@ -1192,6 +1186,7 @@ impl OrgModeExtractor {
     /// (xberg-io/xberg#220). Org cells may legitimately contain `|` (escaped as
     /// `\vert` in the source, but literal after unescaping), which this copy
     /// emitted raw and thereby split into extra columns (xberg-io/xberg#163).
+    #[cfg(test)]
     fn cells_to_markdown(cells: &[Vec<String>]) -> String {
         crate::rendering::common::render_table_markdown(cells)
     }
@@ -1481,7 +1476,10 @@ mod tests {
         );
         assert_eq!(table.columns, Some(vec!["Name".to_string(), "Age".to_string()]));
         assert!(table.has_header);
-        assert_eq!(table.markdown, "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n");
+        assert_eq!(
+            crate::table_to_markdown(table),
+            "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n"
+        );
         assert_eq!(
             crate::rendering::render_markdown(&document),
             "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n"
@@ -1523,8 +1521,10 @@ mod tests {
         );
         assert_eq!(table.columns, None);
         assert!(!table.has_header);
-        assert_eq!(crate::table_to_markdown(table), table.markdown);
-        assert_eq!(table.markdown, "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n");
+        assert_eq!(
+            crate::table_to_markdown(table),
+            "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n"
+        );
         assert_eq!(
             crate::rendering::render_markdown(&document),
             "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n"

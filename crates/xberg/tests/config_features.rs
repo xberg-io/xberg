@@ -21,7 +21,7 @@ use helpers::extract_bytes_document;
 async fn test_chunking_enabled() {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 50,
+            max_size: 50,
             overlap: 10,
             ..Default::default()
         }),
@@ -55,7 +55,7 @@ async fn test_chunking_enabled() {
 async fn test_chunking_with_overlap() {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 20,
             ..Default::default()
         }),
@@ -92,7 +92,7 @@ async fn test_chunking_with_overlap() {
 async fn test_chunking_custom_sizes() {
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 50,
             ..Default::default()
         }),
@@ -496,7 +496,7 @@ More detailed content here in the subsection.
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 80,
+            max_size: 80,
             overlap: 10,
             chunker_type: xberg::ChunkerType::Markdown,
             ..Default::default()
@@ -548,7 +548,7 @@ A brief summary of the document.
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             chunker_type: xberg::ChunkerType::Markdown,
             ..Default::default()
@@ -591,7 +591,7 @@ async fn test_chunking_with_embeddings() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 20,
             embedding: Some(EmbeddingConfig::default()),
             ..Default::default()
@@ -646,7 +646,7 @@ async fn test_chunking_with_fast_embeddings() {
 
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 20,
             embedding: Some(EmbeddingConfig {
                 model: EmbeddingModelType::Preset {

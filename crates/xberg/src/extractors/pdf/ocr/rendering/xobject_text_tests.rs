@@ -26,7 +26,9 @@ fn image_result(content: &str, elements: Vec<InternalElement>, table_count: usiz
     document.elements = elements;
     crate::types::ExtractedDocument {
         content: content.to_string(),
-        tables: vec![crate::types::Table::default(); table_count],
+        tables: (0..table_count)
+            .map(|_| std::sync::Arc::new(crate::types::Table::default()))
+            .collect(),
         ocr_internal_document: Some(document),
         ..Default::default()
     }

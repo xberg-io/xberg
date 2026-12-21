@@ -32,7 +32,7 @@ if (count($result->tables) > 0) {
     echo "Tables Found: " . count($result->tables) . "\n";
     foreach ($result->tables as $index => $table) {
         echo "\nTable " . ($index + 1) . " (Page {$table->pageNumber}):\n";
-        echo $table->markdown . "\n";
+        echo \Xberg\XbergApi::tableToMarkdown($table) . "\n";
     }
 }
 ```

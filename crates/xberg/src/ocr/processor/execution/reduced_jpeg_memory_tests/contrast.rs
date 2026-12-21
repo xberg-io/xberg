@@ -27,6 +27,7 @@ fn config() -> super::super::TesseractConfig {
             auto_rotate: false,
             invert_colors: false,
             normalize_shaded_rows: false,
+            skip_upscale: false,
         }),
         ..Default::default()
     }

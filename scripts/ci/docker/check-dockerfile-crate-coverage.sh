@@ -161,6 +161,26 @@ for dockerfile in docker/Dockerfile.*; do
   done < <(grep -oE '^COPY scripts/[^[:space:]]+' "$dockerfile" | sed 's#^COPY ##' | sort -u)
 done
 
+# Fifth direction: every crate vendored under vendored/ (a path dependency or patch that is
+# NOT a workspace member, so the crates/ passes above never see it) must be COPYd by every
+# Dockerfile and allowlisted in .dockerignore. Missing either fails the Docker build with a
+# manifest-load error, a leg no non-Docker CI job exercises.
+for vendored_manifest in vendored/*/Cargo.toml; do
+  [ -f "$vendored_manifest" ] || continue
+  vendored_name="$(basename "$(dirname "$vendored_manifest")")"
+  if ! grep -qx "!vendored/${vendored_name}/" .dockerignore; then
+    echo "::error file=.dockerignore::vendored crate 'vendored/${vendored_name}' is not allowlisted; add '!vendored/${vendored_name}/'"
+    status=1
+  fi
+  for dockerfile in docker/Dockerfile.*; do
+    [ -f "$dockerfile" ] || continue
+    if ! grep -qE "^COPY vendored/${vendored_name}/ vendored/${vendored_name}/\$" "$dockerfile"; then
+      echo "::error file=${dockerfile}::vendored crate 'vendored/${vendored_name}' is not COPYd into the build stage"
+      status=1
+    fi
+  done
+done
+
 if [ "$status" -eq 0 ]; then
   echo "Checked ${#members[@]} workspace crates across $dockerfile_count Dockerfiles."
   echo "All Cargo workspace members are covered by every docker/Dockerfile.*,"

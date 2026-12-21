@@ -677,6 +677,25 @@ fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
     }
 }
 
+/// A turned heading whose words are only the digits of a cell inside the table box is kept, while
+/// a copy of the cell's printed time is still dropped.
+#[test]
+fn should_keep_a_turned_digit_only_heading_that_matches_a_cell_time_as_digits() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 200.0, 200.0),
+        &[&["2:42", "238 St"], &["1,914", "19.14"]],
+    ))
+    .expect("box");
+    let turned = |text: &str| rotated_seg(text, 100.0, 150.0, 30.0, 90.0);
+    let filtered = filter_segments_by_table_bboxes(
+        vec![turned("242"), turned("2:42"), turned("1914"), turned("1,914")],
+        std::slice::from_ref(&table),
+    );
+    let kept: Vec<&str> = filtered.iter().map(|segment| segment.text.as_str()).collect();
+    assert_eq!(kept, ["242", "1914"]);
+}
+
 /// The TeX of `(−1+2αF)` spells a hyphen where the cell prints a minus sign: a formula's words are
 /// compared by their glyphs, so the table still carries it.
 #[test]
@@ -909,9 +928,14 @@ fn document_build_drops_an_overlapping_native_table_that_repeats_the_printed_wor
 #[test]
 fn dedup_without_cell_text_keeps_arbitrating_by_box_overlap() {
     use crate::core::config::layout::TableOverlapPreference;
+    let cell_less = |x0: f64, y0: f64, x1: f64, y1: f64| crate::types::Table {
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox { x0, y0, x1, y1 }),
+        ..Default::default()
+    };
     let mut tables = vec![
-        ov_table(1, (73.0, 649.0, 538.0, 704.0), "grid"),
-        ov_table(1, (73.0, 640.0, 296.0, 666.0), "block"),
+        cell_less(73.0, 649.0, 538.0, 704.0),
+        cell_less(73.0, 640.0, 296.0, 666.0),
     ];
     deduplicate_overlapping_tables(&mut tables, 2, TableOverlapPreference::Content, &[]);
     assert_eq!(tables.len(), 1);
@@ -945,10 +969,7 @@ fn side_by_side_layout_children_replace_content_heavy_parent() {
 
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
-    assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
-        ["left", "right"]
-    );
+    assert_eq!(emitted.iter().map(table_label).collect::<Vec<_>>(), ["left", "right"]);
 }
 
 #[test]
@@ -966,7 +987,7 @@ fn side_by_side_layout_cohort_replaces_two_content_heavy_native_parents() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["layout left", "layout right"]
     );
 }
@@ -986,7 +1007,7 @@ fn native_preference_keeps_two_parents_over_side_by_side_layout_cohort() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Native, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["native left", "native right"]
     );
 }
@@ -1003,7 +1024,7 @@ fn one_layout_child_does_not_replace_two_native_parents() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 2);
-    assert!(emitted.iter().all(|table| table.markdown.starts_with("native")));
+    assert!(emitted.iter().all(|table| table_label(table).starts_with("native")));
 }
 
 #[test]
@@ -1112,7 +1133,7 @@ fn three_native_candidates_select_one_disjoint_adjacent_cohort() {
 
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["layout left", "layout middle", &"native right".repeat(100)]
     );
 }
@@ -1131,10 +1152,7 @@ fn side_by_side_replacement_is_atomic_against_native_duplicate() {
 
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
-    assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
-        ["left", "right"]
-    );
+    assert_eq!(emitted.iter().map(table_label).collect::<Vec<_>>(), ["left", "right"]);
 }
 
 #[test]
@@ -1151,7 +1169,7 @@ fn side_by_side_replacement_is_atomic_against_earlier_layout_duplicate() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         [better_left, "right"]
     );
 }
@@ -1170,7 +1188,7 @@ fn side_by_side_replacement_is_atomic_against_later_layout_duplicate() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         [better_left, "right"]
     );
 }
@@ -1192,7 +1210,7 @@ fn overlapping_protected_replacement_groups_survive() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["upper left", "upper right", "lower left", "lower right"]
     );
 }
@@ -1273,7 +1291,7 @@ fn partially_shared_replacement_groups_keep_canonical_table_order() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["left", "shared", "right"]
     );
 }
@@ -1291,7 +1309,7 @@ fn side_by_side_replacement_orders_complete_affected_row_cohort() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["left", "right", "unrelated"]
     );
 }
@@ -1309,7 +1327,7 @@ fn side_by_side_replacement_preserves_interleaved_different_row_slot() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["left", "different row", "right"]
     );
 }
@@ -1323,7 +1341,7 @@ fn one_layout_child_does_not_replace_parent() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert!(emitted[0].markdown.starts_with("parent"));
+    assert!(table_label(&emitted[0]).starts_with("parent"));
 }
 
 #[test]
@@ -1338,7 +1356,7 @@ fn overlapping_layout_children_do_not_replace_parent() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert!(emitted[0].markdown.starts_with("parent"));
+    assert!(table_label(&emitted[0]).starts_with("parent"));
 }
 
 #[test]
@@ -1353,7 +1371,7 @@ fn stacked_layout_children_do_not_replace_parent() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert!(emitted[0].markdown.starts_with("parent"));
+    assert!(table_label(&emitted[0]).starts_with("parent"));
 }
 
 #[test]
@@ -1368,7 +1386,7 @@ fn shallow_layout_children_do_not_replace_tall_parent() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert!(emitted[0].markdown.starts_with("parent"));
+    assert!(table_label(&emitted[0]).starts_with("parent"));
 }
 
 #[test]
@@ -1383,7 +1401,7 @@ fn weakly_overlapping_layout_children_do_not_replace_parent() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert!(emitted[0].markdown.starts_with("parent"));
+    assert!(table_label(&emitted[0]).starts_with("parent"));
 }
 
 #[test]
@@ -1401,7 +1419,7 @@ fn side_by_side_replacement_preserves_unrelated_table() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Content, &[]);
 
     assert_eq!(
-        emitted.iter().map(|table| table.markdown.as_str()).collect::<Vec<_>>(),
+        emitted.iter().map(table_label).collect::<Vec<_>>(),
         ["unrelated", "left", "right"]
     );
 }
@@ -1418,7 +1436,7 @@ fn native_preference_keeps_parent_over_side_by_side_children() {
     let emitted = prepare_emitted_tables(&native, layout, TableOverlapPreference::Native, &[]);
 
     assert_eq!(emitted.len(), 1);
-    assert_eq!(emitted[0].markdown, "parent");
+    assert_eq!(table_label(&emitted[0]), "parent");
 }
 
 #[test]
@@ -1488,7 +1506,7 @@ fn empty_table_does_not_displace_valid_overlap() {
     let emitted_tables = prepare_emitted_tables(&native_tables, layout_tables, TableOverlapPreference::Native, &[]);
 
     assert_eq!(emitted_tables.len(), 1);
-    assert_eq!(emitted_tables[0].markdown, "| valid |");
+    assert_eq!(table_label(&emitted_tables[0]), "| valid |");
 }
 
 #[cfg(feature = "layout-detection")]

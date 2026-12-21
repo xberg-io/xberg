@@ -13,7 +13,7 @@ print("Tables: \(tables.count)")
 
 for (index, table) in tables.enumerated() {
     print("Table \(index) on page \(table.pageNumber())")
-    print(table.markdown().toString())
+    print(try tableToMarkdown(table: table))
 
     if let bbox = table.boundingBox() {
         print("  Bounding box: \(bbox.x0()), \(bbox.y0()), \(bbox.x1()), \(bbox.y1())")

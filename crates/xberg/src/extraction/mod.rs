@@ -156,6 +156,4 @@ pub mod markdown;
 pub use html::convert_html_to_markdown;
 
 #[cfg(any(feature = "office", feature = "xml"))]
-pub(crate) use markdown::cells_to_markdown;
-#[cfg(any(feature = "office", feature = "xml"))]
 pub(crate) use markdown::cells_to_text;

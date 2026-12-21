@@ -57,7 +57,7 @@ fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
         .map_err(|_| JsValue::from_str("failed to prepare extract input"))?;
     let mut parsed = serde_wasm_bindgen::from_value::<xberg::ExtractInput>(copy.into())
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    parsed.bytes = Some(fast_bytes.to_vec());
+    parsed.bytes = Some(fast_bytes.to_vec().into());
     Ok(parsed)
 }
 

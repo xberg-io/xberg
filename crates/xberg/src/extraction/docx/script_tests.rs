@@ -267,7 +267,11 @@ async fn should_write_issue_3505_docx_table_scripts_as_body_tags() {
         assert_eq!(result.tables.len(), 1);
         assert_eq!(result.tables[0].cells.len(), 2);
         assert_eq!(result.tables[0].cells[1], ["7,2 x 109/l; H2O"]);
-        assert_eq!(result.tables[0].markdown.trim(), expected, "escape {escape_markdown}");
+        assert_eq!(
+            crate::table_to_markdown(&result.tables[0]).trim(),
+            expected,
+            "escape {escape_markdown}"
+        );
         assert_eq!(result.content.trim(), expected, "escape {escape_markdown}");
     }
     let plain = extract_package(&table_body(&value_runs()), OutputFormat::Plain).await;
@@ -287,17 +291,23 @@ async fn should_render_issue_3541_annotated_table_markdown_with_the_configured_e
             .lines()
             .find(|line| line.contains("H<sub>"))
             .map(str::to_owned);
-        let table_row = result.tables[0]
-            .markdown
+        let table_row = crate::table_to_markdown(&result.tables[0])
             .lines()
             .find(|line| line.contains("H<sub>"))
             .map(str::to_owned);
         assert!(content_row.is_some(), "escape {escape_markdown}: {}", result.content);
-        assert_eq!(table_row, content_row, "escape {escape_markdown}");
-        rows.push(content_row);
+        rows.push((content_row, table_row));
     }
-    assert_eq!(rows[0].as_deref(), Some("| f(x) - #1 H<sub>2</sub> |"));
-    assert_ne!(rows[0], rows[1], "the fixture must render differently with escaping");
+    assert_eq!(rows[0].0.as_deref(), Some("| f(x) - #1 H<sub>2</sub> |"));
+    assert_ne!(
+        rows[0].0, rows[1].0,
+        "the fixture must render differently with escaping"
+    );
+    assert_eq!(
+        rows[0].1, rows[1].0,
+        "table_to_markdown writes the default escaping whatever the configuration"
+    );
+    assert_eq!(rows[0].1, rows[1].1);
 }
 
 #[cfg(feature = "tokio-runtime")]
@@ -504,7 +514,7 @@ async fn should_write_issue_3541_docx_table_underline_and_strikethrough_unescape
             "escape {escape_markdown}"
         );
         assert_eq!(
-            result.tables[0].markdown.lines().nth(2),
+            crate::table_to_markdown(&result.tables[0]).lines().nth(2),
             Some("| a <u>u</u> ~~s~~ <u>v</u><u><sup>2</sup></u> |"),
             "escape {escape_markdown}"
         );

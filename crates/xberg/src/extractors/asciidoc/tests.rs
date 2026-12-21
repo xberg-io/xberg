@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::security::SecurityLimits;
 use crate::types::internal::ElementKind;
 
 fn parse(source: &str) -> InternalDocument {
@@ -548,11 +549,12 @@ fn should_pad_final_row_covered_by_a_row_span() {
 /// Continuation text lengthens the last cell of the first row before its width is inferred.
 #[test]
 fn should_infer_width_after_continuation_text_is_appended() {
-    let doc = AsciiDocParser::with_table_span_budget("|===\n3*|x\nlong\n|y\n|z\n|===\n", 6)
+    let doc = AsciiDocParser::with_table_span_budget("|===\n3*|x\nlong\n|y\n|z\n|===\n", 4)
         .parse()
         .document;
-    // `3*|x long` costs 7 per extra copy against a budget of 6: one cell, three rows.
-    assert_eq!(doc.tables[0].cells, vec![vec!["x long"], vec!["y"], vec!["z"]]);
+    // Three source cells leave one extra position for the repeated first cell.
+    assert_eq!(doc.tables[0].cells, vec![vec!["x long", "x long"], vec!["y", "z"]]);
+    assert_eq!(doc.processing_warnings.len(), 1);
 }
 
 /// A span the budget rejects is rejected by width inference and layout alike.
@@ -565,7 +567,7 @@ fn should_reject_an_oversized_span_consistently_in_inference_and_layout() {
 /// A row span past the last row leaves its budget for later tables.
 #[test]
 fn should_not_charge_budget_for_row_span_rows_past_the_table_end() {
-    let doc = AsciiDocParser::with_table_span_budget("|===\n.5+|a\n|===\n\n|===\n2+|b |c\n|===\n", 4)
+    let doc = AsciiDocParser::with_table_span_budget("|===\n.5+|a\n|===\n\n|===\n2+|b |c\n|===\n", 5)
         .parse()
         .document;
     assert_eq!(doc.tables[0].cells, vec![vec!["a"]]);
@@ -656,8 +658,9 @@ fn should_bound_the_grid_a_huge_cell_span_asks_for() {
 /// Two spans in the same table share the configured budget; once spent, later spans fall back to 1x1.
 #[test]
 fn should_enforce_cumulative_span_budget_across_spans_and_tables() {
-    // Budget 4: `3+|a` spends 2 (remaining 2), then `4+|b` needs 3 > 2 so it falls back to 1x1.
-    let doc = AsciiDocParser::with_table_span_budget("[cols=4]\n|===\n3+|a |end\n4+|b |c |d |e\n|===\n", 4)
+    // Budget 10: six source cells leave 4; `3+|a` spends 2 (remaining 2), then `4+|b` needs 3
+    // > 2 so it falls back to 1x1.
+    let doc = AsciiDocParser::with_table_span_budget("[cols=4]\n|===\n3+|a |end\n4+|b |c |d |e\n|===\n", 10)
         .parse()
         .document;
     assert_eq!(
@@ -688,7 +691,7 @@ async fn should_use_configured_max_table_cells_for_asciidoc_spans() {
         ..Default::default()
     };
 
-    let input = b"|===\n999999*|x\n|===\n\n|===\n999999*|y\n|===\n";
+    let input = b"|===\n3*|x\n|===\n\n|===\n3*|y\n|===\n";
     let doc = AsciiDocExtractor::new()
         .extract_content(input, "text/asciidoc", &config)
         .await
@@ -700,4 +703,123 @@ async fn should_use_configured_max_table_cells_for_asciidoc_spans() {
             .iter()
             .any(|w| w.source == "asciidoc" && w.message.contains("security_limits.max_table_cells"))
     );
+}
+
+/// The shared document table-cell counter charges source cells too, so a table stops at
+/// `max_table_cells` and warns instead of bypassing the limit.
+#[test]
+fn should_stop_a_table_at_the_shared_max_table_cells_limit() {
+    let doc = AsciiDocParser::with_table_span_budget(
+        "[cols=3]\n|===\n|a1 |b1 |c1\n|a2 |b2 |c2\n|a3 |b3 |c3\n|a4 |b4 |c4\n3*|tail\n|===\n",
+        10,
+    )
+    .parse()
+    .document;
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![vec!["a1", "b1", "c1"], vec!["a2", "b2", "c2"], vec!["a3", "b3", "c3"],]
+    );
+    assert_eq!(doc.processing_warnings.len(), 1);
+    assert!(
+        doc.processing_warnings[0].source == "asciidoc"
+            && doc.processing_warnings[0]
+                .message
+                .contains("security_limits.max_table_cells"),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+#[tokio::test]
+async fn should_stop_a_table_that_exceeds_the_configured_max_table_cells() {
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_table_cells: 7,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = b"[cols=3]\n|===\n|a1 |b1 |c1\n|a2 |b2 |c2\n|a3 |b3 |c3\n|===\n";
+    let doc = AsciiDocExtractor::new()
+        .extract_content(input, "text/asciidoc", &config)
+        .await
+        .expect("extract");
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![vec!["a1", "b1", "c1"], vec!["a2", "b2", "c2"]]
+    );
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|w| w.source == "asciidoc" && w.message.contains("security_limits.max_table_cells")),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+/// The first-row inference sees the remaining shared budget after earlier tables spent it,
+/// not the full configured limit.
+#[test]
+fn should_infer_first_row_width_from_the_remaining_budget() {
+    let doc = AsciiDocParser::with_table_span_budget("[cols=1]\n|===\n|a\n|b\n|===\n\n|===\n3*|x\n|y\n|===\n", 4)
+        .parse()
+        .document;
+    assert_eq!(doc.tables.len(), 2);
+    assert_eq!(doc.tables[0].cells, vec![vec!["a"], vec!["b"]]);
+    assert_eq!(doc.tables[1].cells, vec![vec!["x"], vec!["y"]]);
+    assert_eq!(doc.processing_warnings.len(), 1);
+}
+
+/// First-row inference charges each span against its budget, so two spans only fit when
+/// together they stay within the remaining cells.
+#[test]
+fn should_charge_a_span_during_first_row_inference() {
+    let doc = AsciiDocParser::with_table_span_budget("|===\n3+|a 3+|b\n|x |y |z |w |v |u\n|===\n", 10)
+        .parse()
+        .document;
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![vec!["a", "", "", "b"], vec!["x", "y", "z", "w"], vec!["v", "u"],]
+    );
+    assert_eq!(doc.processing_warnings.len(), 1);
+}
+
+/// Dropped spans in two tables emit one warning per document.
+#[test]
+fn should_warn_once_when_two_tables_drop_a_span() {
+    let doc =
+        AsciiDocParser::with_table_span_budget("[cols=4]\n|===\n4+|a 4+|b\n|===\n\n[cols=2]\n|===\n3+|x\n|===\n", 6)
+            .parse()
+            .document;
+    assert_eq!(doc.tables[0].cells, vec![vec!["a", "", "", ""], vec!["b"]]);
+    assert_eq!(doc.tables[1].cells, vec![vec!["x"]]);
+    assert_eq!(doc.processing_warnings.len(), 1);
+}
+
+/// `v` is a valid cell style letter (verse).
+#[test]
+fn should_accept_the_verse_style_letter_in_a_cell_specifier() {
+    let doc = parse("|===\nv|verse h|header\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["verse", "header"]]);
+}
+
+/// A second dot after the vertical alignment separator is malformed and stays cell text.
+#[test]
+fn should_reject_a_vertical_alignment_with_a_second_dot() {
+    let doc = parse("|===\n|first\n>..|second\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["first >..|second"]]);
+}
+
+/// A repeat factor with no digits (`*|`) is not a cell specifier and stays cell text.
+#[test]
+fn should_reject_an_empty_repeat_factor() {
+    let doc = parse("|===\n|first\n*|second\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["first *|second"]]);
+}
+
+/// A repeat factor with a non-digit character (`x*|`) is not a cell specifier and stays cell text.
+#[test]
+fn should_reject_a_non_numeric_repeat_factor() {
+    let doc = parse("|===\n|first\nx*|second\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["first x*|second"]]);
 }

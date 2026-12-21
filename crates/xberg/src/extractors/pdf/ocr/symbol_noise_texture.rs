@@ -292,7 +292,7 @@ pub(in crate::extractors::pdf::ocr) fn capture(
     {
         return None;
     }
-    let limits = decoder_limits(config, raster.1.len(), px as usize)?;
+    let limits = decoder_limits(config, raster.1.retained_bytes(), px as usize)?;
     let elements = read.ocr_elements.as_deref()?;
     let lines = elements.iter().filter(|line| line.level == OcrElementLevel::Line);
     if elements.len() > MAX_LINE_BOXES * 8 || lines.clone().take(MAX_LINE_BOXES + 1).count() > MAX_LINE_BOXES {
@@ -310,7 +310,15 @@ pub(in crate::extractors::pdf::ocr) fn capture(
     // Charge the worst-case pair and registration search before decoding.
     let comparisons = boxes.len().pow(2) * 9 * SAMPLE_WIDTH * SAMPLE_HEIGHT;
     *remaining_work = remaining_work.checked_sub(px as usize * 3 + comparisons)?;
-    let image = crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(&raster.1, &limits).ok()?;
+    let image = match &raster.1 {
+        super::super::rendering::PageSource::Png(png) => {
+            crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(png, &limits).ok()?
+        }
+        // The pixels are already here; `decoder_limits` charged the held raster and this copy. ~keep
+        super::super::rendering::PageSource::Raster(page) => {
+            image::RgbImage::from_raw(page.width(), page.height(), page.rgb().to_vec())?
+        }
+    };
     if image.dimensions() != render {
         return None;
     }

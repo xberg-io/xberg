@@ -38,13 +38,6 @@ fn engine_and_its_seams() {
         .build();
 }
 
-#[cfg(feature = "presets")]
-#[test]
-fn preset_resolver_seam() {
-    names::<dyn xberg::engine::seams::PresetResolver>();
-    names::<xberg::engine::seams::CorePresetResolver>();
-}
-
 #[cfg(feature = "heuristics")]
 mod structured {
     use serde_json::json;

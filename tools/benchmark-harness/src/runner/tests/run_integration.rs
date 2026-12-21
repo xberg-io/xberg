@@ -229,6 +229,8 @@ async fn warm_adapter_lifecycle_accounts_for_probe_discarded_warmup_and_measurem
         .register(Arc::new(super::support::StatefulWarmAdapter {
             calls: Arc::clone(&calls),
             timeout_on_call: None,
+            empty_on_call: None,
+            name: "stateful-warm",
             recorded_cold_start: None,
         }))
         .unwrap();
@@ -260,6 +262,8 @@ async fn single_file_warmup_records_the_adapters_separate_cold_start() {
         .register(Arc::new(super::support::StatefulWarmAdapter {
             calls: Arc::clone(&calls),
             timeout_on_call: None,
+            empty_on_call: None,
+            name: "stateful-warm",
             recorded_cold_start: Some(recorded),
         }))
         .unwrap();
@@ -292,6 +296,8 @@ async fn warm_adapter_timeout_aborts_before_later_fixture_starts() {
         .register(Arc::new(super::support::StatefulWarmAdapter {
             calls: Arc::clone(&calls),
             timeout_on_call: Some(3),
+            empty_on_call: None,
+            name: "stateful-warm",
             recorded_cold_start: None,
         }))
         .unwrap();
@@ -308,6 +314,60 @@ async fn warm_adapter_timeout_aborts_before_later_fixture_starts() {
 
     assert!(error.to_string().contains("same-process measurement"));
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+async fn run_warm_adapter_with_empty_warmup(
+    name: &'static str,
+) -> (crate::Result<crate::types::BenchmarkResult>, usize) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let config = BenchmarkConfig {
+        warmup_iterations: 1,
+        benchmark_iterations: 1,
+        ..Default::default()
+    };
+    let adapter: Arc<dyn FrameworkAdapter> = Arc::new(super::support::StatefulWarmAdapter {
+        calls: Arc::clone(&calls),
+        timeout_on_call: None,
+        empty_on_call: Some(1),
+        name,
+        recorded_cold_start: None,
+    });
+
+    let result = BenchmarkRunner::run_iterations_static(SingleIterationTask {
+        file_path: file.path(),
+        adapter,
+        config: &config,
+        cold_start_duration: None,
+        force_ocr: false,
+        ocr_language: None,
+        output_format: OutputFormat::Markdown,
+    })
+    .await;
+    (result, calls.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn competitor_same_process_warmup_failure_proceeds_to_measured_iterations() {
+    let (result, calls) = run_warm_adapter_with_empty_warmup("docling").await;
+
+    let result = result.expect("a competitor's failed warmup must not abort the cell");
+    assert_eq!(calls, 2, "one failed warmup then one measured iteration");
+    assert!(result.success);
+    assert_eq!(result.extracted_text.as_deref(), Some("call-2"));
+}
+
+#[tokio::test]
+async fn xberg_same_process_warmup_failure_still_aborts() {
+    let (result, calls) = run_warm_adapter_with_empty_warmup("xberg-warm").await;
+
+    let error = result.expect_err("the subject under test must warm up cleanly");
+    assert!(
+        error
+            .to_string()
+            .contains("same-process warmup for 'xberg-warm' failed")
+    );
+    assert_eq!(calls, 1);
 }
 
 #[tokio::test]

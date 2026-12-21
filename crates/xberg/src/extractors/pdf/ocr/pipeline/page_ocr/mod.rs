@@ -120,10 +120,6 @@ pub(super) struct PageOcrContext<'a> {
         not(target_arch = "wasm32")
     ))]
     tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    force_khmer_retry: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-    forced_khmer_supplements: ahash::AHashMap<usize, String>,
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
     #[cfg(feature = "pdf")]
@@ -324,7 +320,7 @@ pub(super) async fn run<'a>(
 /// route's encoded PNG bytes per page.
 pub(super) struct RenderedBatch<'a> {
     pub(super) slice: Option<std::borrow::Cow<'a, [image::DynamicImage]>>,
-    pub(super) encoded: Vec<(usize, std::sync::Arc<Vec<u8>>, u32, u32)>,
+    pub(super) encoded: Vec<super::super::rendering::EncodedPage>,
 }
 
 /// What a batch's page reads produced, indexed by the page's offset within the batch.

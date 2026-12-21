@@ -8,7 +8,6 @@
 use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
 use crate::core::extractor::cacheability;
-use crate::core::extractor::has_tokenizer_failure_warning;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -168,7 +167,6 @@ async fn extract_scoped(
     match &result {
         Ok(output) => {
             if output.errors.is_empty()
-                && !output.results.iter().any(has_tokenizer_failure_warning)
                 && cacheability::can_publish_outer_result()
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
@@ -406,7 +404,6 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     match &result {
         Ok(output) => {
             if output.errors.is_empty()
-                && !output.results.iter().any(has_tokenizer_failure_warning)
                 && cacheability::can_publish_outer_result()
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
@@ -1653,18 +1650,10 @@ async fn extract_bytes_input_with_layout_pages(
     let (bytes, mime_type) = resolve_owned_bytes_mime(bytes, mime_type, filename.clone(), config).await?;
     let mut cfg = config.clone();
     cfg.source_name.clone_from(&filename);
-    let mut result = match pages {
-        Some(pages) => {
-            Box::pin(crate::core::extractor::extract_bytes_with_layout_pages(
-                &bytes,
-                &mime_type,
-                &cfg,
-                Some(pages),
-            ))
-            .await?
-        }
-        None => Box::pin(crate::core::extractor::extract_bytes(&bytes, &mime_type, &cfg)).await?,
-    };
+    let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
+        &bytes, &mime_type, &cfg, pages,
+    ))
+    .await?;
     annotate_source(
         &mut result,
         "bytes",
@@ -1736,11 +1725,11 @@ async fn extract_uri_input(input: ExtractInput, config: &ExtractionConfig, index
 }
 
 async fn resolve_owned_bytes_mime(
-    bytes: Vec<u8>,
+    bytes: impl Into<bytes::Bytes>,
     mime_type: Option<String>,
     filename: Option<String>,
     config: &ExtractionConfig,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(bytes::Bytes, String)> {
     crate::core::mime::resolve_owned_bytes_mime(bytes, filename, mime_type, config.mime_detection_policy).await
 }
 
@@ -1985,7 +1974,10 @@ async fn extract_downloaded_document(
         token.pdf_page_limit = None;
     }
     cfg.source_name = document.filename.as_deref().map(str::to_string);
-    let mut result = extract_bytes(&content, &mime_type, &cfg).await?;
+    let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
+        &content, &mime_type, &cfg, None,
+    ))
+    .await?;
     annotate_source(&mut result, "url_document", &document.url, &document.url, index);
     result
         .metadata

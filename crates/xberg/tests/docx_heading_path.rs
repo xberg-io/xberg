@@ -82,7 +82,7 @@ fn extract(bytes: &[u8], output_format: OutputFormat, chunker_type: ChunkerType)
         output_format,
         use_cache: false,
         chunking: Some(ChunkingConfig {
-            max_characters: 500,
+            max_size: 500,
             overlap: 0,
             chunker_type,
             ..Default::default()

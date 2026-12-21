@@ -274,7 +274,6 @@ fn normalize_nfc_moves_annotations_with_the_composed_element_text() {
 fn normalize_nfc_composes_public_tables_and_element_attributes() {
     let table = crate::types::tables::Table {
         cells: vec![vec!["ha\u{303}lf".to_owned()]],
-        markdown: "| ha\u{303}lf |".to_owned(),
         columns: Some(vec!["ha\u{303}lf".to_owned()]),
         ..Default::default()
     };
@@ -304,7 +303,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
         images: Some(vec![image]),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         pages: Some(vec![page]),
         internal_document: Some(document),
         ..Default::default()
@@ -314,7 +313,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
 
     for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
-        assert_eq!(table.markdown, "| h\u{e3}lf |");
+        assert_eq!(crate::table_to_markdown(table), "| h\u{e3}lf |\n| --- |\n");
         assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
         assert!(table.has_header_row());
     }
@@ -343,7 +342,7 @@ fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
     };
     let mut result = ExtractedDocument {
         content: "h\u{e3}lf".into(),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         ..Default::default()
     };
 
@@ -798,7 +797,6 @@ fn normalize_nfc_composes_a_description_attribute() {
 fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_name() {
     let table = crate::types::tables::Table {
         cells: vec![vec!["half".to_owned()]],
-        markdown: "| half |".to_owned(),
         columns: Some(vec!["ha\u{303}lf".to_owned()]),
         ..Default::default()
     };
@@ -814,6 +812,31 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
 
     let table = &result.pages.unwrap()[0].tables[0];
     assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
+}
+
+#[test]
+fn normalize_nfc_composes_a_link_title_in_a_table_whose_text_is_already_nfc() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["site".to_owned()]],
+        cell_annotations: vec![crate::types::TableCellAnnotation {
+            row: 0,
+            col: 0,
+            annotation: crate::types::builder::link(0, 4, "https://example.com", Some("Cafe\u{301}")),
+        }],
+        ..Default::default()
+    };
+    let mut result = ExtractedDocument {
+        content: "site".into(),
+        tables: vec![std::sync::Arc::new(table)],
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    match &result.tables[0].cell_annotations[0].annotation.kind {
+        crate::types::AnnotationKind::Link { title, .. } => assert_eq!(title.as_deref(), Some("Caf\u{e9}")),
+        other => panic!("unexpected annotation {other:?}"),
+    }
 }
 
 #[test]

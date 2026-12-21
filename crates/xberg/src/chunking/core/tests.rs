@@ -12,7 +12,7 @@ fn test_chunk_empty_text() {
 #[test]
 fn test_chunk_short_text_single_chunk() {
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -28,7 +28,7 @@ fn test_chunk_short_text_single_chunk() {
 #[test]
 fn test_chunk_long_text_multiple_chunks() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -44,7 +44,7 @@ fn test_chunk_long_text_multiple_chunks() {
 #[test]
 fn test_chunk_text_with_overlap() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -74,7 +74,7 @@ fn chunk_text_applies_fast_preset_and_preserves_trim_setting() {
 
     let text = format!("  {}", "abcdefghijklmnopqrstuvwxyz".repeat(100));
     let config = ChunkingConfig {
-        max_characters: MANUAL_MAX_CHARACTERS,
+        max_size: MANUAL_MAX_CHARACTERS,
         overlap: 0,
         trim: false,
         preset: Some("fast".to_string()),
@@ -102,7 +102,7 @@ fn chunk_text_applies_fast_preset_and_preserves_trim_setting() {
 #[test]
 fn test_chunk_markdown_preserves_structure() {
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -117,7 +117,7 @@ fn test_chunk_markdown_preserves_structure() {
 #[test]
 fn test_chunk_markdown_with_code_blocks() {
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -132,7 +132,7 @@ fn test_chunk_markdown_with_code_blocks() {
 #[test]
 fn test_chunk_markdown_with_links() {
     let config = ChunkingConfig {
-        max_characters: 80,
+        max_size: 80,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -147,7 +147,7 @@ fn test_chunk_markdown_with_links() {
 #[test]
 fn test_chunk_text_with_trim() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -162,7 +162,7 @@ fn test_chunk_text_with_trim() {
 #[test]
 fn test_chunk_text_without_trim() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -177,7 +177,7 @@ fn test_chunk_text_without_trim() {
 #[test]
 fn test_chunk_with_invalid_overlap() {
     let config = ChunkingConfig {
-        max_characters: 10,
+        max_size: 10,
         overlap: 20,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -215,7 +215,7 @@ fn test_chunk_texts_batch_empty() {
 #[test]
 fn test_chunk_texts_batch_multiple() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -234,7 +234,7 @@ fn test_chunk_texts_batch_multiple() {
 #[test]
 fn test_chunk_texts_batch_mixed_lengths() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -255,7 +255,7 @@ fn test_chunk_texts_batch_mixed_lengths() {
 #[test]
 fn test_chunk_texts_batch_error_propagation() {
     let config = ChunkingConfig {
-        max_characters: 10,
+        max_size: 10,
         overlap: 20,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -269,7 +269,7 @@ fn test_chunk_texts_batch_error_propagation() {
 #[test]
 fn test_chunking_config_default() {
     let config = ChunkingConfig::default();
-    assert_eq!(config.max_characters, 1000);
+    assert_eq!(config.max_size, 1000);
     assert_eq!(config.overlap, 200);
     assert!(config.trim);
     assert_eq!(config.chunker_type, ChunkerType::Text);
@@ -278,7 +278,7 @@ fn test_chunking_config_default() {
 #[test]
 fn test_chunk_very_long_text() {
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 20,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -293,7 +293,7 @@ fn test_chunk_very_long_text() {
 #[test]
 fn test_chunk_text_with_newlines() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -307,7 +307,7 @@ fn test_chunk_text_with_newlines() {
 #[test]
 fn test_chunk_markdown_with_lists() {
     let config = ChunkingConfig {
-        max_characters: 100,
+        max_size: 100,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -322,7 +322,7 @@ fn test_chunk_markdown_with_lists() {
 #[test]
 fn test_chunk_markdown_with_tables() {
     let config = ChunkingConfig {
-        max_characters: 150,
+        max_size: 150,
         overlap: 10,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -337,7 +337,7 @@ fn test_chunk_markdown_with_tables() {
 #[test]
 fn test_chunk_special_characters() {
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -352,7 +352,7 @@ fn test_chunk_special_characters() {
 #[test]
 fn test_chunk_unicode_characters() {
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -368,7 +368,7 @@ fn test_chunk_unicode_characters() {
 #[test]
 fn test_chunk_cjk_text() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -383,7 +383,7 @@ fn test_chunk_cjk_text() {
 fn markdown_chunk_content_matches_source_span_byte_for_byte() {
     let original_document = "# Title\n\nSome text\n\n## Section\n\nMore text that will not be merged back up";
     let config = ChunkingConfig {
-        max_characters: 50,
+        max_size: 50,
         overlap: 0,
         trim: true,
         chunker_type: ChunkerType::Markdown,
@@ -574,7 +574,7 @@ fn test_strip_leading_heading_unicode() {
 #[test]
 fn test_chunk_mixed_languages() {
     let config = ChunkingConfig {
-        max_characters: 40,
+        max_size: 40,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -588,7 +588,7 @@ fn test_chunk_mixed_languages() {
 #[test]
 fn test_chunk_offset_calculation_with_overlap() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 5,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -641,7 +641,7 @@ fn test_chunk_offset_calculation_with_overlap() {
 #[test]
 fn test_chunk_offset_calculation_without_overlap() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 0,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -668,7 +668,7 @@ fn test_chunk_offset_calculation_without_overlap() {
 #[test]
 fn test_chunk_offset_covers_full_text() {
     let config = ChunkingConfig {
-        max_characters: 15,
+        max_size: 15,
         overlap: 3,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -703,7 +703,7 @@ fn test_chunk_offset_covers_full_text() {
 fn test_chunk_offset_with_various_overlap_sizes() {
     for overlap in [0, 5, 10, 20] {
         let config = ChunkingConfig {
-            max_characters: 30,
+            max_size: 30,
             overlap,
             trim: false,
             chunker_type: ChunkerType::Text,
@@ -736,7 +736,7 @@ fn test_chunk_offset_with_various_overlap_sizes() {
 #[test]
 fn test_chunk_last_chunk_offset() {
     let config = ChunkingConfig {
-        max_characters: 20,
+        max_size: 20,
         overlap: 5,
         trim: false,
         chunker_type: ChunkerType::Text,
@@ -764,7 +764,7 @@ fn test_chunk_last_chunk_offset() {
 #[test]
 fn test_chunk_with_page_boundaries() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,
@@ -797,7 +797,7 @@ fn test_chunk_with_page_boundaries() {
 #[test]
 fn test_chunk_without_page_boundaries() {
     let config = ChunkingConfig {
-        max_characters: 30,
+        max_size: 30,
         overlap: 5,
         trim: true,
         chunker_type: ChunkerType::Text,

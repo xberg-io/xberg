@@ -107,7 +107,7 @@ Every candidate must pass the structure rules of the issuing authority's publish
 - **Strong** detectors fire on their own: the format and check digit rarely occur by chance.
 - **Contextual** detectors fire only when one of their keywords occurs, case-insensitively and as a whole word, within 48 bytes before the number or within 48 bytes after it on the same line. They cover formats that random text passes too often, such as a bare 11-digit run or a letter followed by nine digits with a single check digit.
 
-When two detectors validate the same span, the one whose keyword matched wins, then the country listed first in `countries`, then the built-in order.
+When two detectors validate the same span, the one whose keyword matched wins, then the detector whose country matches the language of the surrounding words (a Czech and a Slovak birth number share one shape and are told apart by words such as `příjmení` and `priezvisko`), then the country listed first in `countries`, then the built-in order.
 
 ### Germany
 
@@ -121,9 +121,20 @@ When two detectors validate the same span, the one whose keyword matched wins, t
 | `de.passport` | `passport_number` | Reisepass number, 9 characters + ICAO 9303 check digit | Contextual | Reisepass, Passnummer, passport |
 | `de.id_card` | `identity_document` | Personalausweis serial as printed, 9 characters | Contextual | Personalausweis, Ausweisnummer, Ausweis |
 | `de.passport` | `passport_number` | Reisepass serial as printed, 9 characters | Contextual | Reisepass, Passnummer, passport |
-| `de.passport_mrz` | `passport_number` | Document number in the second line of a passport machine-readable zone (ICAO 9303 TD3 and TD2), reported without its check digit | Strong | none |
+| `de.passport_mrz` | `passport_number` | Document number in the second line of a passport machine-readable zone (ICAO 9303 TD3, 44 characters), reported without its check digit | Strong | none |
 
-The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter; the printed nine-character serial has no check digit and is checked by the document-number alphabet and a keyword only. In a machine-readable zone the check digit and the nationality `D<<` follow the number directly, so the standalone forms do not apply; the zone detector reads the layout, verifies the number's check digit and reports only the nine-character number. The date fields are matched by shape, not verified, so OCR noise there does not hide the number; noise in the number itself or in the `D<<` code does. Zones of foreign passports and the identity card zone (three lines of 30 characters) are not read. Not detected: the Steuernummer, whose layout differs per Bundesland; the eight-character numbers of child passports, provisional passports and provisional identity cards (a letter plus seven digits); and identity cards issued before November 2010.
+The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter; the printed nine-character serial has no check digit and is checked by the document-number alphabet and a keyword only. In a machine-readable zone the check digit and the nationality `D<<` follow the number directly, so the standalone forms do not apply; the zone detector reads the layout, verifies the number's check digit and reports only the nine-character number. The date fields are matched by shape, not verified, so OCR noise there does not hide the number; noise in the number itself or in the `D<<` code does. Zones of other states are read by the country-independent detectors below. Not detected: the Steuernummer, whose layout differs per Bundesland; the eight-character numbers of child passports, provisional passports and provisional identity cards (a letter plus seven digits); and identity cards issued before November 2010.
+
+### Machine-readable zones and driver licences
+
+| Identifier | Category | Tier | Keywords |
+|---|---|---|---|
+| `xx.mrz_td3` | `passport_number` | Strong | none |
+| `xx.mrz_td2`, `xx.mrz_td1` | `identity_document` | Strong | none |
+| `gb.driver_license` | `driver_license` | Strong | driving licence, driver number, DVLA and others |
+| `es.driver_license`, `fr.driver_license`, `pl.driver_license`, `ie.driver_license`, `br.driver_license` | `driver_license` | Contextual | local-language licence terms |
+
+A machine-readable zone of any issuing state (passport of two lines of 44 characters, or a card of two lines of 36 or three of 30) is read when every ICAO 9303 check digit (document number, birth date, expiry date, the personal number where the layout has one, and the composite) verifies; only the document number is reported, without its check digit. Each zone line must start its own line, and the filler is `<` only. These detectors report country `XX`, run under every `countries` filter and are not a supported country. Visa zones and card numbers longer than nine characters are not read. Driver numbers are checked by structure (GB: padded surname, date with the female month offset; ES: the DNI or NIE letter; BR: the two CNH check digits); the others are matched by length and a licence keyword nearby, written in the local language (generic English words are not keywords outside GB). A 36-character card zone is an `identity_document`, never a `passport_number`. Driver numbers issued per state or province (US, CA, AU) are not detected.
 
 ### Austria, France, Italy, Spain, the Netherlands and Poland
 
@@ -198,7 +209,7 @@ The US Social Security number keeps its own `Ssn` category.
 
 `DateOfBirth` is opt-in and keyword-gated: a numeric (`12.03.1980`), written (`12 March 1980`) or CJK (`1990年1月2日`) date is reported only when a birth keyword (`born`, `geboren am`, `né le`, `nato il`, `生年月日` and others) precedes it on the same line with only filler words between. English keywords are always active; `countries` selects further languages, and an empty list activates every language.
 
-`countries` also activates extra formats for the `Phone` and `PostalCode` categories. Phone: each requested country's own shape (French `01 23 45 67 89`, German `030/12345678`), with its calling code and number length checked; a national form needs a separator. Postal code: unmistakable formats (Dutch `1234 AB`, Brazilian CEP, Irish Eircode, `〒`-prefixed Japanese codes, `CH-8001`) stand alone, while bare digit shapes (four-digit codes, Polish `00-950`, Swedish `113 52`) need a postal-code keyword directly before them. With no `countries`, nothing is added.
+`countries` also activates extra formats for the `Phone` and `PostalCode` categories. Phone: each requested country's own shape (French `01 23 45 67 89`, German `030/12345678`), with its calling code and number length checked; a national form needs a separator. Postal code: unmistakable formats (Dutch `1234 AB`, Brazilian CEP, Irish Eircode, `〒`-prefixed Japanese codes, `CH-8001`) stand alone, while bare digit shapes (four-digit codes, Polish `00-950`, Swedish `113 52`) need a postal-code keyword directly before them. With no `countries`, nothing is added. Date-of-birth keywords, phone shapes and postal codes cover the countries listed by the `supported countries` error message; Hong Kong has no postal codes.
 
 ## Strategies
 

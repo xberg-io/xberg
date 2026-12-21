@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use crate::cancellation::check_cancelled;
 use crate::core::config::OcrConfig;
+use crate::extractors::image::OcrPage;
 use crate::plugins::OcrBackend;
 use crate::types::ExtractedDocument;
 
@@ -138,21 +139,22 @@ impl Drop for FinalRead {
 pub(super) async fn read<F, Fut>(
     reuse: Option<&Arc<ProbeReads>>,
     identity: ReadIdentity<'_>,
-    bytes: Arc<Vec<u8>>,
+    page: impl Into<OcrPage>,
     cancel: Option<&crate::cancellation::CancellationToken>,
     recognize: F,
 ) -> crate::Result<ExtractedDocument>
 where
-    F: FnOnce(Arc<Vec<u8>>) -> Fut,
+    F: FnOnce(OcrPage) -> Fut,
     Fut: std::future::Future<Output = crate::Result<ExtractedDocument>>,
 {
+    let bytes: OcrPage = page.into();
     if reuse.is_none() {
         return recognize(bytes).await;
     }
     check_cancelled(cancel)?;
     let reuse = reuse.filter(|reads| reads.may_read(identity.page));
     let key = match reuse {
-        Some(reuse) => key(reuse, &identity, Arc::clone(&bytes)).await,
+        Some(reuse) => key(reuse, &identity, &bytes).await,
         None => None,
     };
     if let (Some(reuse), Some(key)) = (reuse, key.as_ref())
@@ -186,7 +188,7 @@ where
     Ok(document)
 }
 
-async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, bytes: Arc<Vec<u8>>) -> Option<ReadKey> {
+async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, page: &OcrPage) -> Option<ReadKey> {
     if identity.whole_page_raster
         || observer_active()
         || [identity.configs.0, identity.configs.1].iter().any(|config| {
@@ -227,8 +229,19 @@ async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, bytes: Arc<Ve
     for config in [identity.configs.0, identity.configs.1] {
         hash_config(&mut hash, config).ok()?;
     }
-    hash.update(&(bytes.len() as u64).to_le_bytes());
-    hash.update(blake3::hash(bytes.as_slice()).as_bytes());
+    // A raster is keyed by its pixels and shape, so reading it never forces its PNG into existence.
+    match page {
+        OcrPage::Encoded(bytes) => {
+            hash.update(&(bytes.len() as u64).to_le_bytes());
+            hash.update(blake3::hash(bytes).as_bytes());
+        }
+        OcrPage::Raster(raster) => {
+            hash.update(b"rgb8");
+            hash.update(&raster.width().to_le_bytes());
+            hash.update(&raster.height().to_le_bytes());
+            hash.update(blake3::hash(raster.rgb()).as_bytes());
+        }
+    }
     Some(ReadKey {
         digest: hash.finalize(),
         revision,

@@ -13,7 +13,7 @@ fn repeated_to_size(pattern: &str, size: usize) -> String {
 
 fn bench_markdown_chunking(criterion: &mut Criterion) {
     let config = ChunkingConfig {
-        max_characters: 1_000,
+        max_size: 1_000,
         overlap: 200,
         trim: true,
         chunker_type: ChunkerType::Markdown,

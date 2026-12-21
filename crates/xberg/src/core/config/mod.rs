@@ -30,6 +30,7 @@ pub mod processing;
 pub mod redaction;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod remote_errors;
+pub mod render_admission;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
@@ -66,7 +67,7 @@ pub use llm::{
 #[allow(deprecated)]
 pub use ocr::{
     DEFAULT_SCANNED_MIN_CONFIDENCE, DEFAULT_TESSDATA_MODEL, OcrConfig, OcrMode, OcrPipelineConfig, OcrPipelineStage,
-    OcrQualityThresholds, OcrStrategy, TessdataModel, VlmFallbackPolicy,
+    OcrQualityThresholds, OcrStrategy, TessdataBytes, TessdataModel, VlmFallbackPolicy,
 };
 // Crate-internal only: the best-effort pipeline selection policy is derived from `OcrConfig`
 // and threaded through OCR internals, deliberately not part of the public/binding-facing API (#1341).
@@ -92,6 +93,7 @@ pub use ner::{NerBackendKind, NerConfig};
 pub use redaction::{
     ExternalRedactionFinding, RedactionConfig, RedactionOffsetEncoding, RedactionPattern, RedactionTerm,
 };
+pub use render_admission::{RenderAdmissionDecision, RenderAdmissionHook, RenderAdmissionRequest};
 pub use summarization::SummarizationConfig;
 pub use translation::TranslationConfig;
 

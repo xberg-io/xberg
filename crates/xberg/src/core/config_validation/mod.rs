@@ -341,7 +341,7 @@ mod tests {
     fn test_validate_chunking_params_zero_chars() {
         let result = validate_chunking_params(0, 100);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("max_chars"));
+        assert!(result.unwrap_err().to_string().contains("max_size"));
     }
 
     #[test]

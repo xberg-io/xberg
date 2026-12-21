@@ -2,7 +2,7 @@
 //!
 //! Core inference pipeline for ONNX-based cross-encoder reranking.
 //! `rerank()` takes `&self` so one engine can be shared via `Arc`; the session
-//! sits behind a mutex because `ort::Session::run()` takes `&mut self`.
+//! sits behind a mutex (one per pooled session) because `ort::Session::run()` takes `&mut self`.
 //!
 //! Mirrors `crates/xberg/src/embeddings/engine.rs` with three changes:
 //! - Tokenizer encodes `(query, document)` pairs via `EncodeInput::Dual`.
@@ -28,9 +28,7 @@
 //!
 
 use ndarray::{ArrayView, ArrayView3, Dim, Dimension, IxDynImpl, s};
-use ort::session::Session;
 use ort::value::Value;
-use parking_lot::Mutex;
 use thiserror::Error;
 use tokenizers::{EncodeInput, InputSequence, Tokenizer};
 
@@ -77,7 +75,8 @@ const QWEN3_DOCUMENT_SUFFIX: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\
 /// Cross-encoder reranking model with thread-safe inference.
 ///
 /// The `rerank()` method takes `&self`, allowing it to be shared across threads
-/// via `Arc<RerankerEngine>`; concurrent calls serialize on the session lock.
+/// via `Arc<RerankerEngine>`; concurrent calls run on separate sessions up to the configured
+/// sessions per model (default 1, so they serialize on the one session lock).
 ///
 /// Supports two scoring heads, selected by `head`:
 /// - [`RerankerHead::CrossEncoder`] (default) — the original single-logit path.
@@ -87,7 +86,7 @@ const QWEN3_DOCUMENT_SUFFIX: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\
 #[cfg_attr(alef, alef(skip))]
 pub struct RerankerEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    sessions: crate::onnx::SessionPool,
     need_token_type_ids: bool,
     head: RerankerHead,
     /// Token id for "yes" (relevant). Only set/used for [`RerankerHead::Qwen3Generative`].
@@ -104,17 +103,35 @@ impl RerankerEngine {
     /// e.g. via `Tokenizer::token_to_id`) and are only consulted when
     /// `head == RerankerHead::Qwen3Generative`; pass `None` for the classic
     /// cross-encoder path.
+    #[cfg(test)]
     pub(crate) fn new(
         tokenizer: Tokenizer,
-        session: Session,
+        session: ort::session::Session,
         head: RerankerHead,
         true_token_id: Option<u32>,
         false_token_id: Option<u32>,
     ) -> Self {
-        let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
+        Self::pooled(
+            tokenizer,
+            crate::onnx::SessionPool::new(vec![session]),
+            head,
+            true_token_id,
+            false_token_id,
+        )
+    }
+
+    /// Create an engine served by several sessions of one model.
+    pub(crate) fn pooled(
+        tokenizer: Tokenizer,
+        sessions: crate::onnx::SessionPool,
+        head: RerankerHead,
+        true_token_id: Option<u32>,
+        false_token_id: Option<u32>,
+    ) -> Self {
+        let need_token_type_ids = sessions.has_input("token_type_ids");
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            sessions,
             need_token_type_ids,
             head,
             true_token_id,
@@ -268,7 +285,7 @@ impl RerankerEngine {
         }
 
         let output_value = {
-            let mut session = self.session.lock();
+            let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(RerankError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
             let selected = crate::onnx::select_output_name(&names, RERANK_OUTPUT_PRECEDENCE).map(str::to_owned);

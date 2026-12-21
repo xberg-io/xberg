@@ -173,19 +173,20 @@ impl crate::plugins::PostProcessor for ParisTagger {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-#[serial_test::serial]
 async fn entity_spans_of_a_post_processor_index_the_content_after_nfc() {
-    let registry = crate::plugins::registry::get_post_processor_registry();
-    registry.write().register(std::sync::Arc::new(ParisTagger)).unwrap();
-    clear_processor_cache().unwrap();
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    state.register(std::sync::Arc::new(ParisTagger)).unwrap();
+    state.ensure_cache_current().unwrap();
     let mut doc = InternalDocument::new("plain");
     doc.mime_type = "text/plain".to_string();
     doc.push_element(InternalElement::text(ElementKind::Paragraph, DECOMPOSED, 0));
 
-    let processed = run_pipeline(doc, &ExtractionConfig::default()).await;
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
+    let processed = run_pipeline_with_isolated_registry(doc, &config, state).await;
 
-    registry.write().remove("nfc-offset-paris-tagger").unwrap();
-    clear_processor_cache().unwrap();
     let processed = processed.unwrap();
     assert_eq!(processed.content, COMPOSED);
     assert_eq!(mentions(&processed), [Some("Paris"), Some("Caf\u{00e9}")]);

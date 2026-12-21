@@ -1,0 +1,37 @@
+[package]
+name = "xberg-model2vec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository = "https://github.com/xberg-io/xberg"
+homepage = "https://xberg.io"
+description = "Pure-Rust static (Model2Vec) embedding inference: a vendored, trimmed copy of model2vec-rs 0.6.0 ported to Xberg's tokenizers 0.23 and safetensors 0.8"
+readme = "README.md"
+keywords = ["embeddings", "model2vec", "nlp"]
+categories = ["science", "text-processing"]
+include = ["/src/**", "/Cargo.toml", "/LICENSE", "/README.md", "/XBERG-PATCH.md"]
+
+[features]
+default = []
+# WASM: tokenizers' pure-Rust regex backend (`unstable_wasm`).
+wasm = ["tokenizers/unstable_wasm"]
+
+[dependencies]
+anyhow = "1.0"
+half = "2.0"
+safetensors = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["raw_value"] }
+# `fancy-regex` only: no `onig`, and above all no `esaxx_fast` (esaxx-rs/cpp forces
+# `/MT` and breaks Windows MSVC linking, GH#1389). esaxx_fast only speeds BPE training.
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+unicode-normalization-alignments = "0.1"
+unicode_categories = "0.1"
+
+[dev-dependencies]
+approx = "0.5"
+tempfile = "3"
+
+[lints]
+workspace = true

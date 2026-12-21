@@ -58,6 +58,19 @@ run_coverage() {
 	xberg_assert_output_contains "COPY names 'crates/xberg', which .dockerignore excludes"
 }
 
+@test "Docker crate guard should reject a vendored crate missing from a Dockerfile or the ignore allowlist" {
+	mkdir -p vendored/demo
+	printf '[package]\nname = "demo"\n' >vendored/demo/Cargo.toml
+	run_coverage
+	xberg_assert_status 1
+	xberg_assert_output_contains "vendored crate 'vendored/demo' is not allowlisted"
+	xberg_assert_output_contains "file=docker/Dockerfile.second::vendored crate 'vendored/demo' is not COPYd"
+	printf '!vendored/demo/\n' >>.dockerignore
+	printf 'COPY vendored/demo/ vendored/demo/\n' | tee -a docker/Dockerfile.first >>docker/Dockerfile.second
+	run_coverage
+	xberg_assert_status 0
+}
+
 @test "Docker crate guard should reject a scripts COPY excluded from the build context" {
 	mkdir -p scripts/ci
 	touch scripts/ci/x265-gate.py

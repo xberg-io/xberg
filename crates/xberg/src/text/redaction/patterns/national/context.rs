@@ -48,16 +48,43 @@ fn is_unspaced_script(c: char) -> bool {
     )
 }
 
+#[derive(PartialEq)]
+enum Script {
+    Latin,
+    Greek,
+    Cyrillic,
+}
+
+fn script(c: char) -> Option<Script> {
+    match u32::from(c) {
+        0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F | 0x1E00..=0x1EFF => Some(Script::Latin),
+        0x370..=0x3FF | 0x1F00..=0x1FFF => Some(Script::Greek),
+        0x400..=0x52F => Some(Script::Cyrillic),
+        _ => None,
+    }
+}
+
+/// Whether `neighbour` is a letter of a different script than the keyword edge `edge`: a change
+/// among Latin, Greek and Cyrillic marks a word boundary (`номерIdNr`), as the alphabets share no
+/// word.
+fn script_changes(edge: Option<char>, neighbour: Option<char>) -> bool {
+    match (edge.and_then(script), neighbour.and_then(script)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
 /// Whether `text[start..end]` stands as a whole word: no letter or digit directly before or after
-/// it. A side whose keyword edge character is in an unspaced script imposes no requirement.
+/// it. A side whose keyword edge character is in an unspaced script imposes no requirement, and a
+/// neighbour in another of the Latin, Greek and Cyrillic scripts is not part of the keyword's word.
 fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
     let keyword = &text[start..end];
     let first = keyword.chars().next();
     let last = keyword.chars().next_back();
     let before = text[..start].chars().next_back();
     let after = text[end..].chars().next();
-    let open_before = first.is_some_and(is_unspaced_script);
-    let open_after = last.is_some_and(is_unspaced_script);
+    let open_before = first.is_some_and(is_unspaced_script) || script_changes(first, before);
+    let open_after = last.is_some_and(is_unspaced_script) || script_changes(last, after);
     (open_before || !before.is_some_and(char::is_alphanumeric))
         && (open_after || !after.is_some_and(char::is_alphanumeric))
 }
@@ -184,5 +211,110 @@ mod tests {
         assert!(on_word_boundaries("x1マイナンバー2y", 2, 2 + "マイナンバー".len()));
         let latin = "myNumber1";
         assert!(!on_word_boundaries(latin, 2, 8));
+    }
+
+    #[test]
+    fn a_latin_keyword_set_against_cyrillic_or_greek_text_is_a_whole_word() {
+        let cyrillic = "номерIdNr 1";
+        let start = cyrillic.find('I').unwrap();
+        assert!(on_word_boundaries(cyrillic, start, start + 4));
+        let cyrillic_after = "IdNrномер";
+        assert!(on_word_boundaries(cyrillic_after, 0, 4));
+        let greek = "αριθμόςIdNr";
+        let start = greek.find('I').unwrap();
+        assert!(on_word_boundaries(greek, start, start + 4));
+        assert!(on_word_boundaries("IdNrαριθμός", 0, 4));
+        assert_eq!(
+            tax_ids("номерIdNr 65938214002"),
+            vec![(15, 26, "65938214002".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_keyword_inside_a_word_of_its_own_script_still_needs_a_boundary() {
+        // Each side is decided on its own: a script change opens only the side it borders.
+        assert!(!on_word_boundaries("номерIdNrx", 10, 14));
+        assert!(!on_word_boundaries("xIdNrномер", 1, 5));
+        assert!(!on_word_boundaries("xIdNr", 1, 5));
+        assert!(!on_word_boundaries("IdNrx", 0, 4));
+    }
+
+    #[test]
+    fn a_digit_still_closes_a_keyword_set_against_another_script() {
+        assert!(!on_word_boundaries("номерIdNr1", 10, 14));
+        assert!(!on_word_boundaries("1IdNrномер", 1, 5));
+    }
+
+    #[test]
+    fn a_latin_extended_neighbour_is_part_of_the_latin_word() {
+        assert!(!on_word_boundaries("éIdNr", 2, 6));
+        assert!(!on_word_boundaries("IdNré", 0, 4));
+        assert!(on_word_boundaries("é IdNr é", 3, 7));
+    }
+
+    #[test]
+    fn a_greek_or_cyrillic_neighbour_opens_a_latin_keyword_on_that_side_only() {
+        assert!(on_word_boundaries("жIdNr ", 2, 6));
+        assert!(on_word_boundaries(" IdNrж", 1, 5));
+        assert!(on_word_boundaries("ωIdNr ", 2, 6));
+        assert!(on_word_boundaries(" IdNrω", 1, 5));
+        assert!(!on_word_boundaries("жIdNrx", 2, 6));
+        assert!(!on_word_boundaries("xIdNrж", 1, 5));
+    }
+
+    #[test]
+    fn a_cyrillic_keyword_set_against_latin_text_is_a_whole_word() {
+        let text = "xномер";
+        assert!(on_word_boundaries(text, 1, text.len()));
+        let text = "номерx";
+        assert!(on_word_boundaries(text, 0, text.len() - 1));
+    }
+
+    /// Each script's range edges: a neighbour at one opens the boundary of a keyword in another script.
+    #[test]
+    fn every_character_range_of_each_script_opens_a_keyword_of_another_script() {
+        let latin: &[&str] = &["A", "Z", "a", "z", "\u{C0}", "\u{24F}", "\u{1E00}", "\u{1EFF}"];
+        let greek: &[&str] = &["\u{370}", "\u{3FF}", "\u{1F00}", "\u{1FFC}"];
+        let cyrillic: &[&str] = &["\u{400}", "\u{4FF}", "\u{500}", "\u{52F}"];
+        let keywords = [
+            ("IdNr", greek, cyrillic),
+            ("\u{3B1}\u{3B2}", latin, cyrillic),
+            ("\u{43D}\u{43E}", latin, greek),
+        ];
+        for (keyword, first, second) in keywords {
+            for neighbour in first.iter().chain(second.iter()) {
+                let after = format!("{keyword}{neighbour}");
+                assert!(
+                    on_word_boundaries(&after, 0, keyword.len()),
+                    "{keyword} then U+{:X}",
+                    neighbour.chars().next().unwrap() as u32
+                );
+                let before = format!("{neighbour}{keyword}");
+                assert!(
+                    on_word_boundaries(&before, neighbour.len(), before.len()),
+                    "U+{:X} then {keyword}",
+                    neighbour.chars().next().unwrap() as u32
+                );
+            }
+        }
+    }
+
+    /// Letters just past a script's range belong to none of the three: they stay part of the word.
+    #[test]
+    fn letters_outside_the_three_scripts_still_close_a_keyword() {
+        for neighbour in ["\u{250}", "\u{531}", "\u{2071}"] {
+            for keyword in ["IdNr", "\u{3B1}\u{3B2}", "\u{43D}\u{43E}"] {
+                let after = format!("{keyword}{neighbour}");
+                assert!(
+                    !on_word_boundaries(&after, 0, keyword.len()),
+                    "{keyword} then {neighbour}"
+                );
+                let before = format!("{neighbour}{keyword}");
+                assert!(
+                    !on_word_boundaries(&before, neighbour.len(), before.len()),
+                    "{neighbour} then {keyword}"
+                );
+            }
+        }
     }
 }

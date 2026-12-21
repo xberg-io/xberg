@@ -25,7 +25,7 @@ use xberg::types::{ExtractedDocument, LlmUsage, ProcessingWarning, Table};
 
 const BACKEND_NAME: &str = "issue55_stub";
 const OCR_TEXT: &str = "stub ocr text";
-const TABLE_MARKDOWN: &str = "| a | b |\n| - | - |";
+const TABLE_MARKDOWN: &str = "| a | b |\n| --- | --- |\n";
 const WARNING_MESSAGE: &str = "stub backend warning";
 
 /// 1x1 transparent PNG, base64-encoded.
@@ -61,10 +61,10 @@ impl OcrBackend for RichOcrBackend {
         let mut document = ExtractedDocument::default();
         document.content = OCR_TEXT.to_string();
         document.mime_type = Cow::Borrowed("text/plain");
-        document.tables = vec![Table {
-            markdown: TABLE_MARKDOWN.to_string(),
+        document.tables = vec![std::sync::Arc::new(Table {
+            cells: vec![vec!["a".to_string(), "b".to_string()]],
             ..Default::default()
-        }];
+        })];
         document.detected_languages = Some(vec!["eng".to_string()]);
         document.llm_usage = Some(vec![LlmUsage {
             model: "stub/vlm".to_string(),
@@ -139,7 +139,7 @@ async fn embedded_image_ocr_result_keeps_every_backend_field() {
     assert_eq!(ocr.mime_type.as_ref(), "text/plain");
 
     assert_eq!(ocr.tables.len(), 1, "OCR tables must survive the merge");
-    assert_eq!(ocr.tables[0].markdown, TABLE_MARKDOWN);
+    assert_eq!(xberg::table_to_markdown(&ocr.tables[0]), TABLE_MARKDOWN);
 
     assert_eq!(
         ocr.metadata

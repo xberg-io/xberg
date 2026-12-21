@@ -154,7 +154,6 @@ fn should_certify_a_page_of_text_and_tables_only_when_it_holds_exactly_the_read_
             vec!["Value".into(), "Type".into()],
             vec!["00H".into(), "General".into()],
         ],
-        markdown: read.into(),
         page_number: 1,
         ..Default::default()
     });
