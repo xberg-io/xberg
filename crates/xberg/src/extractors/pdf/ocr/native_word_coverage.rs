@@ -750,11 +750,13 @@ pub(super) fn redrawn_rows_of_read(
     redrawn_row_keys(pdf, page_index, lines, max_working_bytes, cancelled)
 }
 
-/// The keys of the OCR rows of a page that read only ink its text layer drew, from the words of each row of
-/// the read with their boxes as fractions of the page (see [`rows_on_glyph_ink_alone`]). A page that is
-/// rotated, cropped or offset, or whose two renders fail, gives none. The caller guarantees that the boxes are
-/// fractions of the whole page raster of the read: a read that was turned or cut up has none (the lines of
-/// the document are empty then). ~keep
+/// The keys of the OCR rows of a page that are a second reading of its text layer, from the words of each row
+/// of the read with their boxes as fractions of the page. Each word of such a row reads the layer words under
+/// it, one of them with letters where the layer drew marks alone (see [`layer_reading`]), and lies on glyph ink
+/// (see [`rows_on_glyph_ink_alone`]). The ink proof costs two renders, so a page with no row that passes the
+/// first test is not rendered. A page that is rotated, cropped or offset, or whose two renders fail, gives
+/// none. The caller guarantees that the boxes are fractions of the whole page raster of the read: a read that
+/// was turned or cut up has none (the lines of the document are empty then). ~keep
 pub(super) fn redrawn_row_keys(
     pdf: &PdfDocument,
     page_index: usize,
@@ -762,12 +764,42 @@ pub(super) fn redrawn_row_keys(
     max_working_bytes: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> ahash::AHashSet<String> {
-    if lines.iter().all(Vec::is_empty) {
-        return ahash::AHashSet::new();
-    }
     let Some(media) = upright_media_box(pdf, page_index) else {
         return ahash::AHashSet::new();
     };
+    let Ok(text_lines) = pdf.extract_text_lines(page_index) else {
+        return ahash::AHashSet::new();
+    };
+    let layer = native_words_with_boxes(&text_lines);
+    // A word with no box holds zeros, and a box of no area owns no layer word. ~keep
+    let placed = |[left, top, right, bottom]: [f32; 4]| LineBox {
+        left: left * media.width,
+        right: right * media.width,
+        top: (1.0 - bottom) * media.height,
+        bottom: (1.0 - top) * media.height,
+    };
+    // A row that does not read the layer holds no box: it is no redrawn row, and it keeps its key out. ~keep
+    let rows: Vec<(String, Vec<LineBox>)> = lines
+        .iter()
+        .map(|line| {
+            let text = line.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
+            let mut on_marks = false;
+            let boxes = line
+                .iter()
+                .map(|word| {
+                    let at = placed(word.bounds);
+                    on_marks |= layer_reading(&word.text, &at, &layer)? == LayerReading::OnMarks;
+                    Some(at)
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|_| on_marks)
+                .unwrap_or_default();
+            (text, boxes)
+        })
+        .collect();
+    if rows.iter().all(|(_, boxes)| boxes.is_empty()) {
+        return ahash::AHashSet::new();
+    }
     let Ok(Some(rasters)) = xberg_native_pdf::rendering::render_text_ink_rasters(
         pdf,
         page_index,
@@ -777,26 +809,63 @@ pub(super) fn redrawn_row_keys(
     ) else {
         return ahash::AHashSet::new();
     };
-    // A word with no box holds zeros and cannot be placed. ~keep
-    let placed = |[left, top, right, bottom]: [f32; 4]| {
-        (right > left && bottom > top).then_some(LineBox {
-            left: left * media.width,
-            right: right * media.width,
-            top: (1.0 - bottom) * media.height,
-            bottom: (1.0 - top) * media.height,
-        })
-    };
-    // A row with a word that cannot be placed holds no box at all: it is no redrawn row. ~keep
-    let rows = lines.iter().map(|line| {
-        let text = line.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
-        let boxes = line
-            .iter()
-            .map(|word| placed(word.bounds))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        (text, boxes)
-    });
     rows_on_glyph_ink_alone(&rasters, media, rows)
+}
+
+/// How a read word reads the layer words under it.
+#[derive(Debug, PartialEq)]
+enum LayerReading {
+    /// Its letters and digits are those of the layer words.
+    Spelled,
+    /// It holds the letters and digits of the layer words in order, and more where the layer drew marks alone.
+    OnMarks,
+}
+
+/// How a read word at `at` reads the layer words it owns (see [`LineBox::owns`]), taken left to right, or
+/// `None` when it holds letters that the layer does not. A layer word with a character that spells nothing
+/// gives `None`: the layer does not hold what the read saw there. A layer word of spaces is no word, so glyphs
+/// mapped to spaces are never marks. ~keep
+fn layer_reading(read: &str, at: &LineBox, layer: &[(String, LineBox)]) -> Option<LayerReading> {
+    let mut under: Vec<&(String, LineBox)> = layer
+        .iter()
+        .filter(|(text, place)| !text.trim().is_empty() && at.owns(place))
+        .collect();
+    if under.iter().any(|(text, _)| text.chars().any(is_unspelled)) {
+        return None;
+    }
+    under.sort_by(|a, b| a.1.left.total_cmp(&b.1.left));
+    let words: Vec<String> = under.iter().map(|(text, _)| alnum_key(text)).collect();
+    let read = alnum_key(read);
+    if read == words.concat() {
+        return Some(LayerReading::Spelled);
+    }
+    holds_words_around_marks(&read, &words).then_some(LayerReading::OnMarks)
+}
+
+/// Whether `read` is `words` in order with any letters in place of each empty word (a layer word of marks
+/// alone): the run before the first marks opens the read, the run after the last marks ends it, and the runs
+/// between stand in order. With no marks nothing may be added. ~keep
+fn holds_words_around_marks(read: &str, words: &[String]) -> bool {
+    let runs: Vec<String> = words.split(String::is_empty).map(<[String]>::concat).collect();
+    let [first, between @ .., last] = runs.as_slice() else {
+        return false;
+    };
+    let Some(mut rest) = read
+        .strip_prefix(first.as_str())
+        .and_then(|rest| rest.strip_suffix(last.as_str()))
+    else {
+        return false;
+    };
+    between
+        .iter()
+        .all(|run| rest.split_once(run.as_str()).map(|(_, after)| rest = after).is_some())
+}
+
+/// Whether `c` stands for no letter or mark that the layer can spell: a control character, a private-use code
+/// point, or the replacement character of a lost glyph. ~keep
+fn is_unspelled(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{FFFD}' | '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
 }
 
 /// The keys of the rows whose every word lies on glyph ink of the text layer, over a ground that varies by no

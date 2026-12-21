@@ -258,9 +258,10 @@ enum RowPairing {
     Table,
     /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
     Lacking,
-    /// The OCR row is a second reading of the native row: every word of it lies on glyph ink of the text layer
-    /// over a flat ground (`BandPage::redrawn`), and its letters and digits hold those of the native row as one
-    /// run. It leaves as a lacking row does. ~keep
+    /// The OCR row is a second reading of the native row: every word of it reads the layer words under it, one
+    /// with letters where the layer drew marks alone, and lies on glyph ink of the text layer over a flat ground
+    /// (`BandPage::redrawn`), and its letters and digits hold those of the native row as one run. It leaves as a
+    /// lacking row does. ~keep
     Redrawn,
     /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
     Misread,
@@ -290,11 +291,11 @@ impl PairedRows<'_> {
 /// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
 /// row at most: equal rows first, then marked rows, then (on a band page) the Markdown, lacking and redrawn
 /// passes, then misreads. `band` is `None` off the band rule. On a band page it holds `structured` and the
-/// redrawn OCR rows of the page: a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in
-/// its cell text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
-/// content; and when `structured` is true, a table row of the OCR text (a
-/// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
-/// and only the table pass lets it cover a native row. ~keep
+/// redrawn OCR rows of the page. There a native row with a literal pipe pairs by key only with an OCR row that
+/// holds a pipe in its cell text (the outer pipes of a table row are delimiters), since a pipe the OCR row
+/// lacks is native content; and when `structured` is true, a table row of the OCR text (a row that opens and
+/// ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it, and only the table pass
+/// lets it cover a native row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>>) -> PairedRows<'a> {
     let raw: Vec<&str> = ocr_text.lines().collect();
@@ -378,8 +379,8 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
             |_| true,
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
         );
-        // A read of glyph ink alone holds only what the layer drew there, so its extra letters are the marks of
-        // the native row read as letters, whatever letters the engine chose. ~keep
+        // The letters of a redrawn row beyond the layer words lie where the layer drew marks alone: they are
+        // those marks read as letters, whatever letters the engine chose. ~keep
         pair_free_rows(
             &mut pairs,
             &mut used,
@@ -2009,12 +2010,9 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
         false
     })
 }
-/// Whether `read` is the redrawn twin of `native`: the letters and digits of `read` hold those of `native` as
-/// one unbroken run, and the rest of `read` is what a mark of `native` reads as. A layer whose characters are
-/// not what its glyphs draw fails the first test, so the read of the drawn glyphs stays. A native row with no
-/// mark has nothing that a read could take for extra letters, so the read must hold no letter more than the
-/// row: extra letters are words the layer lacks, and the read keeps them. A native row with a lost glyph
-/// (U+FFFD) is no row to compare. ~keep
+/// Whether the letters and digits of `read` hold those of `native` as one unbroken run. This picks the native
+/// row of a redrawn OCR row and does not judge the other letters of the read: `redrawn_row_keys` has proved
+/// that each of them lies on a mark of the layer. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn holds_native_run(read: &str, native: &str) -> bool {
     let fold = |text: &str| -> String {
@@ -2023,14 +2021,8 @@ fn holds_native_run(read: &str, native: &str) -> bool {
             .flat_map(char::to_lowercase)
             .collect()
     };
-    if native.contains('\u{FFFD}') {
-        return false;
-    }
-    let (read, native_run) = (fold(read), fold(native));
-    let has_mark = native
-        .chars()
-        .any(|c| !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control());
-    !native_run.is_empty() && read.contains(&native_run) && (has_mark || read == native_run)
+    let native_run = fold(native);
+    !native_run.is_empty() && fold(read).contains(&native_run)
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and

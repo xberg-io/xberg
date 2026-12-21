@@ -513,6 +513,7 @@ fn parse_hocr_document_with_policy(
 
     let mut element_index: u32 = 0;
     let mut last_page: Option<u32> = None;
+    let mut page_opened = false;
     let mut page_box: Option<(u32, u32, u32, u32)> = None;
     let mut dictionary_filtered_line_count = 0usize;
     let mut dictionary_kept_numeral_line_count = 0usize;
@@ -541,7 +542,9 @@ fn parse_hocr_document_with_policy(
             let title = extract_title_attr(tag_content);
             let props = parse_title_properties(&title);
             let page_number = props.ppageno.map(|p| p + page_offset);
-            page_box = props.bbox;
+            // The word boxes are read against one page image, so only the first page of a read keeps them. ~keep
+            page_box = if page_opened { None } else { props.bbox };
+            page_opened = true;
 
             if let Some(prev) = last_page
                 && page_number != Some(prev)
@@ -1452,8 +1455,7 @@ fn parse_paragraph(
     )
 }
 
-/// The words of each line with their boxes in pixels. A word with
-/// no box holds zeros. ~keep
+/// The words of each line with their boxes in pixels. A word with no box holds zeros. ~keep
 fn word_lines_of(lines: &[HocrLineInfo]) -> Vec<Vec<OcrWordBox>> {
     lines
         .iter()
@@ -1474,7 +1476,7 @@ fn word_lines_of(lines: &[HocrLineInfo]) -> Vec<Vec<OcrWordBox>> {
 }
 
 /// Turns the pixel boxes of `lines` into fractions of the page box of the read: a fraction holds for the page
-/// at any raster size. A read with no page box keeps no word box. ~keep
+/// at any raster size. Lines with no page box to count from keep no word box. ~keep
 fn words_as_page_fractions(lines: &mut Vec<Vec<OcrWordBox>>, page_box: Option<(u32, u32, u32, u32)>) {
     let Some((left, top, right, bottom)) = page_box.filter(|(left, top, right, bottom)| right > left && bottom > top)
     else {
@@ -3585,23 +3587,39 @@ mod word_box_tests {
         }
     }
 
-    /// Each page of a read has its own page box: the fractions of a later page count from its own box.
+    /// The word boxes are read against the image of one page. A read of more pages keeps those of its first
+    /// page alone, so that no box of a later page is taken for a place on that image.
     #[test]
-    fn a_later_page_of_a_read_counts_its_word_boxes_from_its_own_page_box() {
+    fn a_read_of_two_pages_keeps_the_word_boxes_of_its_first_page() {
         let hocr = format!(
             "{}{}",
             page("bbox 0 0 1000 1000; ppageno 0", "bbox 200 150 300 250; x_wconf 95"),
             page("bbox 0 0 2000 2000; ppageno 1", "bbox 200 150 300 250; x_wconf 95"),
         );
         let doc = parse_hocr_to_internal_document(&hocr);
-        assert_eq!(doc.ocr_word_lines.len(), 2);
-        let bounds: Vec<[f32; 4]> = doc.ocr_word_lines.iter().map(|line| line[0].bounds).collect();
-        for (got, want) in bounds[0].iter().zip([0.2, 0.15, 0.3, 0.25]) {
-            assert!((got - want).abs() < 1e-6, "page 1: {got} against {want}");
+        let texts = doc.elements.iter().filter(|element| element.text == "Title").count();
+        assert_eq!(texts, 2, "the control: the text of both pages is read");
+        assert_eq!(doc.ocr_word_lines.len(), 1);
+        for (got, want) in bounds_of(&doc)[0].iter().zip([0.2, 0.15, 0.3, 0.25]) {
+            assert!((got - want).abs() < 1e-6, "{got} against {want}");
         }
-        for (got, want) in bounds[1].iter().zip([0.1, 0.075, 0.15, 0.125]) {
-            assert!((got - want).abs() < 1e-6, "page 2: {got} against {want}");
-        }
+    }
+
+    /// A first page with no page box is still the first page: the read keeps no word box, not those of page 2.
+    #[test]
+    fn a_first_page_with_no_page_box_does_not_give_its_place_to_the_second() {
+        let hocr = format!(
+            "{}{}",
+            page("ppageno 0", "bbox 200 150 300 250; x_wconf 95"),
+            page("bbox 0 0 2000 2000; ppageno 1", "bbox 200 150 300 250; x_wconf 95"),
+        );
+        let doc = parse_hocr_to_internal_document(&hocr);
+        assert_eq!(
+            doc.elements.iter().filter(|element| element.text == "Title").count(),
+            2,
+            "the control"
+        );
+        assert!(doc.ocr_word_lines.is_empty(), "{:?}", doc.ocr_word_lines);
     }
 
     /// A word whose box has no area gets no bounds, so that no rule reads a position from it. The page box

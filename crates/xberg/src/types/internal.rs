@@ -317,9 +317,10 @@ pub struct InternalDocument {
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub ocr_text_claimed_by_tables: bool,
 
-    /// The words of each line of the hOCR read this document comes from, with their boxes. A reader keys a
-    /// line by its words, so a line that a later edit changed matches no read. Empty for every other
-    /// document. Never crosses the plugin-bridge JSON wire format.
+    /// The words of each line of the hOCR read this document comes from, with their boxes. All lines are of
+    /// one page: a read of more pages holds those of its first page. A reader keys a line by its words, so a
+    /// line that a later edit changed matches no read. Empty for every other document. Never crosses the
+    /// plugin-bridge JSON wire format.
     #[serde(skip)]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub ocr_word_lines: Vec<Vec<OcrWordBox>>,

@@ -298,40 +298,6 @@ fn a_read_without_the_dot_of_a_dotted_capital_i_does_not_hold_the_band_line() {
     assert!(!super::holds_native_run("Istanbul", "İstanbul"));
 }
 
-/// A native row with no mark has nothing that a read could take for extra letters: a read that holds more
-/// letters than the row reads words the layer lacks, and a row that leaves with them loses those words.
-#[test]
-fn a_read_with_more_letters_than_a_band_line_without_marks_does_not_hold_it() {
-    assert!(!super::holds_native_run("aaaaaa 2025", "2025"));
-    assert!(super::holds_native_run("2025", "2025"));
-    assert!(super::holds_native_run(
-        "Quarterly-Review 2025",
-        "Quarterly Review 2025"
-    ));
-    assert!(
-        super::holds_native_run("AERIS 2025 FAIR", "** 2025 **"),
-        "the marks of the row read as letters"
-    );
-    assert!(
-        !super::holds_native_run("AERIS 2025 FAIR", "2025 \u{FFFD}"),
-        "a lost glyph is no mark"
-    );
-}
-
-#[test]
-fn a_redrawn_read_with_words_the_band_line_lacks_keeps_them() {
-    let read = "aaaaaa 2025";
-    let redrawn: ahash::AHashSet<String> = [super::line_key(read)].into();
-    let layer_read = format!("{read}\n{BODY}");
-    let first = band_lines_to_put_first("2025", &layer_read, PlainOcrRows::every(), &redrawn);
-    let text = first.map_or_else(
-        || layer_read.clone(),
-        |first| text_with_layer_first(&layer_read, &first),
-    );
-    assert!(text.contains("aaaaaa"), "{text:?}");
-    assert!(text.contains("committee met"), "{text:?}");
-}
-
 /// A table row of the read is no plain row, so no pass that lets an OCR row leave takes it, the redrawn
 /// pass included: the row stays beside the band line.
 #[test]

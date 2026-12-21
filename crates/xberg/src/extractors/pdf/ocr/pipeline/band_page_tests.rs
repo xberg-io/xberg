@@ -465,6 +465,29 @@ fn the_macos_header_line_of_the_scan_is_a_redrawn_row_and_its_body_line_is_not()
     );
 }
 
+/// The boxes of a later page of the read lie on another image. The same header there, off the glyphs of page 1,
+/// says nothing about page 1: its header line stays a redrawn row.
+#[test]
+fn a_later_page_of_the_read_does_not_judge_the_header_line_of_the_first() {
+    let pdf = xberg_native_pdf::PdfDocument::from_bytes(SCAN).expect("the scan opens");
+    let later = MACOS_HOCR
+        .replace("ppageno 0", "ppageno 1")
+        .replace("bbox 0 0 2550 3300", "bbox 0 0 5100 6600");
+    assert_ne!(later, MACOS_HOCR);
+    let doc = crate::ocr::hocr_parser::parse_hocr_to_internal_document(&format!("{MACOS_HOCR}{later}"));
+    let headers = doc
+        .elements
+        .iter()
+        .filter(|element| element.text.contains("Running header"))
+        .count();
+    assert_eq!(headers, 2, "the control: both pages are read");
+    let rows = super::super::native_word_coverage::redrawn_row_keys(&pdf, 0, &doc.ocr_word_lines, 64 << 20, &|| false);
+    assert!(
+        rows.iter().any(|row| row.contains("running header")),
+        "the header line of page 1 is redrawn: {rows:?}"
+    );
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_page_route() {
