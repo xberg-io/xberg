@@ -125,7 +125,8 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
-        feature = "late-interaction"
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     pub(crate) fn clear(&self) -> usize {
         let mut cache = self.write();
@@ -460,7 +461,8 @@ mod tests {
         feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
-        feature = "late-interaction"
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     fn clear_reports_the_count_and_empties_the_cache() {
         let cache = cache();

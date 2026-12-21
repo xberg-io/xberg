@@ -375,6 +375,30 @@ Future<String> tableToMarkdown({required Table table}) =>
 Future<void> setOrtSessionOptions({required OrtSessionOptions options}) =>
     RustLib.instance.api.crateSetOrtSessionOptions(options: options);
 
+/// Set how many ONNX Runtime sessions each pooled model is served by.
+///
+/// Covers dense-embedding, reranker, sparse-embedding, late-interaction and Whisper transcription
+/// models. Concurrent requests for one model run in parallel across its sessions instead of
+/// queueing on one. The sessions of a model share one `PrepackedWeights` container and the model
+/// initializers this build can read (raw or external tensor data of the supported numeric types),
+/// so those weight buffers exist once; each session still holds its own model graph and any
+/// unsupported initializers, so resident memory grows with the count. The default is 1, which is
+/// the historical single session per model. Values are clamped to `1..=16`: values below 1,
+/// negative ones included, are raised to 1.
+///
+/// Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
+/// rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
+/// the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default; a call overrides the
+/// variable for the rest of the process. Available from every language binding.
+Future<void> setOrtSessionsPerModel({required PlatformInt64 sessions}) =>
+    RustLib.instance.api.crateSetOrtSessionsPerModel(sessions: sessions);
+
+/// Sessions each pooled model is served by; see `set_ort_sessions_per_model`.
+///
+/// Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
+Future<PlatformInt64> ortSessionsPerModel() =>
+    RustLib.instance.api.crateOrtSessionsPerModel();
+
 /// The `OrtSessionOptions` currently in effect.
 Future<OrtSessionOptions> ortSessionOptions() =>
     RustLib.instance.api.crateOrtSessionOptions();

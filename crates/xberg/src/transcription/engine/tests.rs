@@ -6,6 +6,41 @@ fn whisper_engine_is_send_and_sync() {
     assert_send_sync::<WhisperEngine>();
 }
 
+struct RestoreSessions(usize);
+impl Drop for RestoreSessions {
+    fn drop(&mut self) {
+        crate::set_ort_sessions_per_model(i32::try_from(self.0).unwrap_or(1));
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn transcription_sessions_pool_with_shared_weights_and_initializers() {
+    let name = "transcription_sessions_pool_with_shared_weights_and_initializers";
+    if crate::ort_discovery::test_ort_environment(name).is_none() {
+        return;
+    }
+    let _restore = RestoreSessions(crate::ort_sessions_per_model());
+    crate::set_ort_sessions_per_model(2);
+    let directory = tempfile::tempdir().unwrap();
+    let model_path = directory.path().join("tiny.onnx");
+    std::fs::write(
+        &model_path,
+        crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+    )
+    .unwrap();
+    let pool = build_session_pool(&model_path).expect("a two-session pool must build");
+    assert_eq!(pool.len(), 2);
+    assert!(pool.prepacked_weights().is_some());
+    assert_eq!(pool.shared_initializer_count(), 1);
+    let first = pool.acquire();
+    let second = pool.acquire();
+    assert!(
+        !std::ptr::eq(&*first, &*second),
+        "two concurrent callers must get two pooled sessions"
+    );
+}
+
 #[test]
 fn greedy_argmax_last_picks_highest() {
     let data = Array3::from_shape_vec((1, 2, 4), vec![0.1_f32, 0.9, 0.2, 0.0, 0.1, 0.2, 0.3, 0.8]).unwrap();

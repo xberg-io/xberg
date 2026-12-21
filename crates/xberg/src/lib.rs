@@ -194,6 +194,10 @@ pub mod reranking;
 #[cfg(feature = "onnx-runtime")]
 pub(crate) mod onnx;
 
+/// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
+#[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
+pub(crate) mod ort_pool;
+
 // ~keep Feature-independent: the options are a plain DTO with no ORT dependency, and a
 // binding gate on a cfg its own crate cannot observe (the `paddle_ocr` build-script cfg)
 // would drop the type from builds that still need it. A build with no ORT-backed feature
@@ -655,7 +659,8 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
 }
 
 /// Drop every resident model engine: dense, static, sparse and late-interaction
-/// embeddings, rerankers and PaddleOCR engines. Returns the number of engines removed.
+/// embeddings, rerankers, Whisper transcription engines and PaddleOCR engines. Returns the
+/// number of engines removed.
 ///
 /// A caller that still holds an engine keeps it alive until it drops its
 /// handle. The next call that needs a model loads it again. A build without
@@ -671,6 +676,8 @@ pub fn clear_engine_caches() -> usize {
     let removed = removed + sparse_embeddings::clear_engine_cache();
     #[cfg(feature = "late-interaction")]
     let removed = removed + late_interaction::clear_engine_cache();
+    #[cfg(feature = "transcription")]
+    let removed = removed + extractors::transcription::clear_engine_cache();
     #[cfg(feature = "paddle-ocr-ort")]
     let removed = removed + paddle_ocr::clear_paddle_engine_caches();
     removed

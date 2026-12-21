@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1256635351; // alef:dart-schema-salt original=-1491899840
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 896694868; // alef:dart-schema-salt original=-662197309
 
 // Section: executor
 
@@ -13166,6 +13166,33 @@ fn wire__crate__ort_session_options_impl(
         },
     )
 }
+fn wire__crate__ort_sessions_per_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ort_sessions_per_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::ort_sessions_per_model())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 #[cfg(feature = "pdf")]
 fn wire__crate__pdf_page_count_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -13486,6 +13513,36 @@ fn wire__crate__set_ort_session_options_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
                         crate::set_ort_session_options(api_options);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__set_ort_sessions_per_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_ort_sessions_per_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_sessions = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::set_ort_sessions_per_model(api_sessions);
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -29665,30 +29722,32 @@ fn pde_ffi_dispatcher_primary_impl(
         446 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
         447 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
         448 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        449 => wire__crate__ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        449 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
+        450 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        450 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
-        451 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        452 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        453 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        454 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        455 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
-        456 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        457 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        458 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
-        459 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
-        460 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
-        461 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        462 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        463 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        464 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        465 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
-        466 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        467 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        468 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
+        451 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
+        452 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        453 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        454 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        455 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        456 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
+        457 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        458 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        459 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
+        460 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        461 => wire__crate__set_ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
+        462 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
+        463 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        464 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        465 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        466 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        467 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
+        468 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        469 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        470 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        469 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
+        471 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

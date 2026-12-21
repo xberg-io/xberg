@@ -5090,24 +5090,26 @@ set_ort_session_options(&OrtSessionOptions::default());
 
 #### set_ort_sessions_per_model()
 
-Set how many ONNX Runtime sessions each dense-embedding and reranker model is served by.
+Set how many ONNX Runtime sessions each pooled model is served by.
 
-Concurrent requests for one model run in parallel across its sessions instead of queueing on
-one. The sessions of a model share one `PrepackedWeights` container, so the packed copy of the
-weights exists once; each session still holds its own model graph and initializers, so
-resident memory grows with the count. The default is 1, which is the historical single
-session per model. Values are clamped to `1..=16`.
+Covers dense-embedding, reranker, sparse-embedding, late-interaction and Whisper transcription
+models. Concurrent requests for one model run in parallel across its sessions instead of
+queueing on one. The sessions of a model share one `PrepackedWeights` container and the model
+initializers this build can read (raw or external tensor data of the supported numeric types),
+so those weight buffers exist once; each session still holds its own model graph and any
+unsupported initializers, so resident memory grows with the count. The default is 1, which is
+the historical single session per model. Values are clamped to `1..=16`: values below 1,
+negative ones included, are raised to 1.
 
 Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
 rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
 the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default; a call overrides the
-variable for the rest of the process. This function has no language binding yet, so
-applications using a binding set `XBERG_ORT_SESSIONS_PER_MODEL` instead.
+variable for the rest of the process. Available from every language binding.
 
 **Signature:**
 
 ```rust
-pub fn set_ort_sessions_per_model(sessions: usize)
+pub fn set_ort_sessions_per_model(sessions: i32)
 ```
 
 **Example:**
@@ -5128,8 +5130,7 @@ set_ort_sessions_per_model(42);
 
 #### ort_sessions_per_model()
 
-Sessions each dense-embedding and reranker model is served by; see
-`set_ort_sessions_per_model`.
+Sessions each pooled model is served by; see `set_ort_sessions_per_model`.
 
 Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
 
@@ -6083,7 +6084,8 @@ set_engine_cache_limits(Some(todo!()));
 #### clear_engine_caches()
 
 Drop every resident model engine: dense, static, sparse and late-interaction
-embeddings, rerankers and PaddleOCR engines. Returns the number of engines removed.
+embeddings, rerankers, Whisper transcription engines and PaddleOCR engines. Returns the
+number of engines removed.
 
 A caller that still holds an engine keeps it alive until it drops its
 handle. The next call that needs a model loads it again. A build without

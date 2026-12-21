@@ -35384,6 +35384,15 @@ int32_t xberg_ocr_backend_supports_language_for(const char *backend, const char 
  */
 XBERGAlefHandle xberg_ort_session_options(void);
 
+/**
+ * Sessions each pooled model is served by; see `set_ort_sessions_per_model`.
+ *
+ * Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+uintptr_t xberg_ort_sessions_per_model(void);
+
 #if defined(XBERG_FEATURE_PDF)
 /**
  * Count the pages in a PDF without rendering any of them.
@@ -35456,6 +35465,27 @@ XBERGAlefHandle xberg_redact_external_cancellable(XBERGAlefHandle document, XBER
  * be freed with the appropriate free function.
  */
 void xberg_set_ort_session_options(XBERGAlefHandle options);
+
+/**
+ * Set how many ONNX Runtime sessions each pooled model is served by.
+ *
+ * Covers dense-embedding, reranker, sparse-embedding, late-interaction and Whisper transcription
+ * models. Concurrent requests for one model run in parallel across its sessions instead of
+ * queueing on one. The sessions of a model share one `PrepackedWeights` container and the model
+ * initializers this build can read (raw or external tensor data of the supported numeric types),
+ * so those weight buffers exist once; each session still holds its own model graph and any
+ * unsupported initializers, so resident memory grows with the count. The default is 1, which is
+ * the historical single session per model. Values are clamped to `1..=16`: values below 1,
+ * negative ones included, are raised to 1.
+ *
+ * Read when a model is loaded. A changed value clears the engine caches, so loaded engines are
+ * rebuilt on next use; a caller still holding an engine keeps its old sessions. Without a call,
+ * the `XBERG_ORT_SESSIONS_PER_MODEL` environment variable sets the default; a call overrides the
+ * variable for the rest of the process. Available from every language binding.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+void xberg_set_ort_sessions_per_model(int32_t sessions);
 
 /**
  * Render a table as a GitHub-flavoured Markdown pipe table.
