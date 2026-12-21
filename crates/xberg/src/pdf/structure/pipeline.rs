@@ -7068,7 +7068,7 @@ fn normalize_annotated_element_text(elem: &mut crate::types::internal::InternalE
 /// Put each colour and font annotation of an element back on its first and last letter. The repair
 /// of the text moves the ends of an annotation by the size of each replacement, and an end can then
 /// fall inside a run of white space.
-fn trim_style_annotations(elem: &mut crate::types::internal::InternalElement) {
+pub(crate) fn trim_style_annotations(elem: &mut crate::types::internal::InternalElement) {
     let text = elem.text.as_str();
     elem.annotations.retain_mut(|annotation| {
         !super::assembly::is_style_kind(&annotation.kind) || super::assembly::trim_to_text(text, annotation)
