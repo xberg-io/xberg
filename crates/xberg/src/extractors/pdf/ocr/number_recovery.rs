@@ -384,7 +384,10 @@ fn png_fits(source: &super::rendering::PageSource, allowance: usize) -> bool {
             let png = if page.is_encoded() {
                 page.encoded_len()
             } else {
-                held.saturating_add(held / 64).saturating_add(1024)
+                // Each scanline carries a filter byte, so a narrow raster costs `height` more than `held / 64`.
+                held.saturating_add(page.height() as usize)
+                    .saturating_add(held / 64)
+                    .saturating_add(1024)
             };
             held.saturating_add(png) <= allowance
         }

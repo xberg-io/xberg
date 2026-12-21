@@ -991,6 +991,102 @@ mod tests {
         assert_eq!(streamed_pages.ranges.len(), 2);
     }
 
+    /// The streamed and node-path renderings of `doc`, each with its page ranges.
+    fn paged_both_ways(
+        doc: &InternalDocument,
+    ) -> (
+        (String, Option<crate::rendering::paged::PageSegments>),
+        (String, Option<crate::rendering::paged::PageSegments>),
+    ) {
+        let pages: Vec<Option<u32>> = doc.elements.iter().map(|element| element.page).collect();
+        let streamed = render_markdown_paged(doc, &pages);
+        let arena = Arena::new();
+        let root = build_comrak_ast(doc, &arena);
+        prepare_ast(root, &arena, doc, &mut None, None);
+        let runs = crate::rendering::comrak_bridge::insert_page_markers(&arena, root, doc, &pages)
+            .expect("table nodes accept page markers");
+        let marked = finish_markdown(write_ast(root, &write_options()), doc);
+        (streamed, crate::rendering::paged::strip_markers(&marked, &runs))
+    }
+
+    fn big_table() -> crate::types::Table {
+        crate::types::Table {
+            cells: (0..1100)
+                .map(|row| (0..4).map(|col| format!("r{row}c{col}")).collect())
+                .collect(),
+            has_header: true,
+            ..Default::default()
+        }
+    }
+
+    /// A streamed table that ends a page run owns its last row's line end, as the node path's does.
+    #[test]
+    fn should_give_a_streamed_table_the_page_ranges_of_the_node_path() {
+        // 't' is the large table, 'p' a paragraph; each is (kind, page).
+        let layouts: &[&[(char, Option<u32>)]] = &[
+            &[('t', Some(1)), ('p', Some(2)), ('p', Some(1))],
+            &[('t', Some(1)), ('p', Some(2)), ('t', Some(1))],
+            &[('p', Some(1)), ('t', Some(2)), ('p', Some(1))],
+            &[('t', Some(1)), ('p', None), ('p', Some(1))],
+            &[('p', Some(1)), ('t', Some(1))],
+            &[('t', Some(1))],
+        ];
+        for layout in layouts {
+            let mut builder = InternalDocumentBuilder::new("pdf");
+            for &(kind, page) in *layout {
+                if kind == 't' {
+                    builder.push_table(big_table(), page, None);
+                } else {
+                    builder.push_paragraph("Some text.", vec![], page, None);
+                }
+            }
+            let doc = builder.build();
+            assert!(!has_table_nodes(&doc, true), "the table must be streamed: {layout:?}");
+            let ((streamed, streamed_pages), (whole, whole_pages)) = paged_both_ways(&doc);
+            assert!(streamed == whole, "{layout:?}");
+            assert_eq!(
+                streamed_pages.expect("streamed segments").ranges,
+                whole_pages.expect("node segments").ranges,
+                "{layout:?}"
+            );
+        }
+    }
+
+    /// A control character the writer drops can sit inside "arXiv"; the stamp guard must see the
+    /// word as written, so the streamed and node renderings still agree.
+    #[test]
+    fn should_see_an_arxiv_stamp_split_by_a_control_character() {
+        let stamp = "ar\u{1}Xiv:2401.12345v2 [cs.CL] 9 Jan 2024";
+        let cells: Vec<Vec<String>> = (0..2048).map(|_| vec!["xx".to_string(), "xx".to_string()]).collect();
+        for variant in 0..3 {
+            let mut builder = InternalDocumentBuilder::new("pdf");
+            let mut cells = cells.clone();
+            if variant == 2 {
+                cells[100][1] = stamp.to_string();
+            }
+            builder.push_table(
+                crate::types::Table {
+                    cells,
+                    has_header: true,
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            match variant {
+                0 => drop(builder.push_paragraph(&format!("Body text. {stamp}"), vec![], None, None)),
+                1 => drop(builder.push_heading(2, &format!("Head {stamp}"), None, None)),
+                _ => drop(builder.push_paragraph("Body text.", vec![], None, None)),
+            }
+            let doc = builder.build();
+            assert_eq!(
+                render_with_streaming(&doc, false),
+                render_with_streaming(&doc, true),
+                "variant {variant}"
+            );
+        }
+    }
+
     #[test]
     fn should_keep_small_and_annotated_tables_on_the_node_path() {
         let cells = hostile_cells(7, 20, 4, false);

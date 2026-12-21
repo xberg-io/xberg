@@ -291,6 +291,30 @@ fn should_refuse_an_unencoded_raster_without_encoding_it_when_the_png_cannot_fit
     assert!(!page.is_encoded(), "the check itself never encodes");
 }
 
+/// A one-pixel-wide raster pays a PNG filter byte per row, so the unencoded estimate must still
+/// cover its real encoding (1x100000 encodes to about 400 KB against a `held / 64 + 1024` bound).
+#[test]
+fn should_bound_the_png_of_a_narrow_raster() {
+    let height = 100_000u32;
+    let mut state = 0x9E37_79B9u32;
+    let rgb: Vec<u8> = (0..height as usize * 3)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let encoded = crate::plugins::OcrRaster::from_rgb8(rgb.clone(), 1, height).unwrap();
+    let actual = encoded.encoded_png().unwrap().len();
+    let page = Arc::new(crate::plugins::OcrRaster::from_rgb8(rgb, 1, height).unwrap());
+    let held = page.rgb().len();
+    let source = PageSourceTest::Raster(Arc::clone(&page));
+    assert!(
+        crate::extractors::pdf::ocr::number_recovery::png_fits(&source, held + actual),
+        "the estimate must not undercount a narrow raster's {actual}-byte PNG"
+    );
+    assert!(!page.is_encoded());
+}
+
 #[test]
 fn should_allow_async_heartbeat_while_native_source_preparation_waits() {
     let (_root, config) = invalid_auxiliary_models();

@@ -1345,8 +1345,7 @@ fn streamed_table_markdown(
     // `strip_arxiv_watermark_noise` counts the text it has searched from the document's start, and
     // the backtick pass counts per block, so both read a chunk differently from the whole table.
     let cell_blocks_chunking = |cell: &String| {
-        (!doc.include_watermarks && contains_ignore_ascii_case(cell, "arxiv"))
-            || (!doc.escape_markdown && cell.contains('`'))
+        (!doc.include_watermarks && mentions_arxiv(cell)) || (!doc.escape_markdown && cell.contains('`'))
     };
     if cells.iter().any(|row| row.iter().any(cell_blocks_chunking)) {
         return None;
@@ -1403,7 +1402,7 @@ fn streamed_table_markdown(
 /// text and attribute values (titles, entries, labels), table cells, anchors, and each
 /// image's description and OCR text.
 fn document_mentions_arxiv(doc: &InternalDocument) -> bool {
-    let mentions = |text: &str| contains_ignore_ascii_case(text, "arxiv");
+    let mentions = mentions_arxiv;
     doc.elements.iter().any(|element| {
         mentions(&element.text)
             || element
@@ -1416,6 +1415,16 @@ fn document_mentions_arxiv(doc: &InternalDocument) -> bool {
         image.description.as_deref().is_some_and(mentions)
             || image.ocr_result.as_ref().is_some_and(|ocr| mentions(&ocr.content))
     })
+}
+
+/// Whether `text` reads as holding "arxiv" once `normalize_text` has dropped the control characters
+/// that `mk_text` and `append_text` drop (`ar\u{1}Xiv` is written as `arXiv`).
+fn mentions_arxiv(text: &str) -> bool {
+    if text.chars().any(|ch| ch < '\u{20}' && !matches!(ch, '\t' | '\n')) {
+        contains_ignore_ascii_case(&normalize_text(text), "arxiv")
+    } else {
+        contains_ignore_ascii_case(text, "arxiv")
+    }
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -2560,6 +2569,9 @@ pub(super) fn insert_page_markers<'a>(
         let kind = match &node.data().value {
             NodeValue::TableCell => 'T',
             NodeValue::CodeBlock(_) => 'C',
+            // A streamed table ends in its last row's `|`; like a table cell's marker, its token
+            // owns the row's line end so the page range equals the node path's.
+            NodeValue::Paragraph if is_streamed_table_paragraph(node) => 'S',
             _ => 'N',
         };
         let token = super::paged::marker_token(kind, run_id);
@@ -2600,6 +2612,14 @@ fn document_holds_marker_delimiters(doc: &InternalDocument) -> bool {
         })
 }
 
+/// A paragraph holding only the written rows of a streamed table.
+fn is_streamed_table_paragraph(node: &AstNode<'_>) -> bool {
+    let (Some(first), Some(last)) = (node.first_child(), node.last_child()) else {
+        return false;
+    };
+    std::ptr::eq(first, last) && matches!(&first.data().value, NodeValue::Raw(rows) if rows.starts_with('|'))
+}
+
 fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) -> bool {
     match &node.data().value {
         NodeValue::Paragraph | NodeValue::Heading(_) => {
@@ -2618,7 +2638,7 @@ fn marker_target_safe(node: &AstNode<'_>, doc: &InternalDocument, index: usize) 
                 // A streamed table is one Paragraph holding its written rows as a single Raw node; the
                 // token follows the last row, which is where a table's final row ends.
                 NodeValue::Raw(rows) => {
-                    node.first_child().is_some_and(|first| std::ptr::eq(first, last))
+                    is_streamed_table_paragraph(node)
                         && !rows.is_empty()
                         && !rows.chars().last().is_some_and(char::is_whitespace)
                         && !super::paged::holds_marker_delimiters(rows)
