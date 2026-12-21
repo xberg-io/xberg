@@ -193,6 +193,9 @@ struct Staged {
     staging: PathBuf,
     destination: PathBuf,
     identity: Option<(u64, u64)>,
+    /// The open handle of a staged image, kept so commit can refresh its permissions through the
+    /// file itself rather than a pathname another writer could have swapped for a symlink.
+    handle: Option<std::fs::File>,
 }
 
 impl Staged {
@@ -260,6 +263,7 @@ fn create_staging(dir: &Path, destination: &Path) -> Result<(Staged, std::fs::Fi
                     staging,
                     destination: destination.to_path_buf(),
                     identity,
+                    handle: None,
                 };
                 return Ok((staged, file));
             }
@@ -330,6 +334,9 @@ impl ContentFiles {
             }
             file.write_all(&image.data)
                 .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
+            if let Some(staged) = self.staged_images.last_mut() {
+                staged.handle = Some(file);
+            }
         }
         Ok(())
     }
@@ -434,7 +441,12 @@ impl ContentFiles {
             // The destination's mode may have changed since the image was staged; carry its current
             // mode over so the rename does not restore a stale one.
             let published = match std::fs::metadata(&item.destination) {
-                Ok(existing) => std::fs::set_permissions(&item.staging, existing.permissions()),
+                // Through the staged file's own handle: a pathname could have been swapped for a
+                // symlink since the ownership check, redirecting the change to another file.
+                Ok(existing) => match &item.handle {
+                    Some(handle) => handle.set_permissions(existing.permissions()),
+                    None => Err(std::io::Error::other("staged image handle was not kept")),
+                },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error),
             }
@@ -737,6 +749,7 @@ mod binary_output_tests {
             staging: staged.staging.clone(),
             destination,
             identity: None,
+            handle: None,
         };
         assert!(unrecorded.staging.exists());
         assert!(!unrecorded.is_ours());
