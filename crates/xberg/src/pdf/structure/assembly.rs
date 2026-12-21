@@ -2154,12 +2154,6 @@ fn push_text_with_inline_math(
     if spans.is_empty() {
         return builder.push_paragraph(text, annotations, page, bbox);
     }
-    // A colour or font run that starts or ends inside a formula would partly overlap the math
-    // annotation, and the renderers then set the formula as plain text.
-    cut_styles_at(
-        &mut annotations,
-        spans.iter().flat_map(|&(start, end)| [start as u32, end as u32]),
-    );
     let mut marked = String::with_capacity(text.len() + 2 * spans.len());
     let mut start_map = vec![0usize; text.len() + 1];
     let mut end_map = vec![0usize; text.len() + 1];
@@ -2193,6 +2187,12 @@ fn push_text_with_inline_math(
     start_map[text.len()] = marked.len();
     end_map[text.len()] = marked.len();
     annotations.retain(|annotation| !converted.contains(&(annotation.start, annotation.end)));
+    // A colour or font run that starts or ends inside a formula would partly overlap the math
+    // annotation, and the renderers then set the formula as plain text.
+    cut_styles_at(
+        &mut annotations,
+        spans.iter().flat_map(|&(start, end)| [start as u32, end as u32]),
+    );
     for annotation in annotations.iter_mut() {
         annotation.start = start_map[annotation.start as usize] as u32;
         annotation.end = end_map[annotation.end as usize] as u32;
