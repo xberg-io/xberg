@@ -2075,6 +2075,51 @@ mod tests {
     /// (`core/mod.rs:31`), so without this cfg the whole lib test target fails to COMPILE
     /// under `--no-default-features --features office` with E0433, not merely fail at run
     /// time.
+    /// The page copy of a table is built only for a config that reads it (pages, chunking,
+    /// element output, redaction); a page without it still knows it holds a table, so a table-only
+    /// page is not blank.
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn should_build_page_tables_only_for_a_config_that_reads_them() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#;
+        let data = build_test_docx(xml);
+        let mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let pages = |config: ExtractionConfig| {
+            let data = data.clone();
+            async move {
+                let doc = DocxExtractor::new()
+                    .extract_content(&data, mime_type, &config)
+                    .await
+                    .unwrap();
+                assert_eq!(doc.tables.len(), 1);
+                doc.prebuilt_pages.expect("pages are always prebuilt")
+            }
+        };
+        let requested = |config: ExtractionConfig| ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..config
+        };
+
+        let unrequested = pages(ExtractionConfig::default()).await;
+        assert!(unrequested[0].tables.is_empty());
+        assert_eq!(unrequested[0].is_blank, Some(false), "a table-only page is not blank");
+        for config in [
+            requested(ExtractionConfig::default()),
+            ExtractionConfig {
+                result_format: crate::types::ResultFormat::ElementBased,
+                ..Default::default()
+            },
+        ] {
+            let built = pages(config).await;
+            assert_eq!(built[0].tables.len(), 1);
+            assert_eq!(built[0].tables[0].cells[0][0], "A");
+        }
+    }
+
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]
     async fn should_match_single_extraction_in_batch_mode() {
