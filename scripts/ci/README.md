@@ -183,10 +183,16 @@ The reading is the first of these that exists:
    share their truth. A file under `ground_truth/` is a truth file, never a second document with the same name.
 2. The text layer of a PDF, read with `pdftotext` (at least 10 words).
 3. The source text of a text format (`rst`, `tex`, `latex`, `md`, `html`, `txt`, `json`, `xml`, `csv`, `tsv`, `org`).
-   The source of `html`, `htm` and `xml` is read with the markup removed, as an epub page is, so a tag name or an
-   attribute is no word of the reading.
-4. For an epub, the text of its XHTML members, read with the `zipfile` module and the markup removed. An epub that
-   lists one of its XHTML members as encrypted has no reading.
+   Markup is read through a parser of the Python standard library, and the reading holds what the extractor prints:
+   - `html` and `htm`: the text, and the values of `alt` and `src` of an `img` and of `aria-label` of an `svg`. A tag
+     name, an attribute name, any other value (a link address, a class), a comment and the body of a `script` or a
+     `style` are no words of the reading. The body of a `math/tex` script is read, because it is an equation.
+     A tag inside a word (`<span>W</span>ord`) does not part it.
+   - `xml`: the text, the CDATA sections, the element names, and the names and values of the attributes. The extractor
+     prints an element as `name (attribute: value)`. A comment and a namespace declaration are no words of the
+     reading. A file that is not well-formed has no reading.
+4. For an epub, the text of its XHTML members and the `alt` of each `img`, read with the `zipfile` module and the same
+   HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes
    (`text/plain` at the plain output format; else the first of `text/latex`, `text/html`, `text/markdown` and
    `text/plain` that holds text). Image data and attachments are not read.
@@ -213,8 +219,9 @@ the same bytes as equally clean text but turns `Ø` into `Ř` and `ñ` into `ń`
 encoding for has no reading.
 
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
-document with no reading counts none. The run prints `UNCONFIRMED <path> reading=none: <n> lost tokens, none counted`
-and goes on. An `UNCONFIRMED` document never fails the run and files no issue.
+document with no reading counts none. When a document lost words and none of them counts, the run prints
+`UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
+`text-layer`, `source` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
 
 A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
 document has no reading, and the two rules above apply. A text format that writes a character as an escape (`html`,

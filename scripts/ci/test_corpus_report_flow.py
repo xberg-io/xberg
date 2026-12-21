@@ -51,10 +51,19 @@ FIXTURE = load_module("test_corpus_baseline_flow_fixture", Path(__file__).with_n
 CORPUS = load_module("corpus_baseline_flow_script", SCRIPT)
 
 
-def row(path: str, mime: str | None = EPUB, kind: str = "lost", words: tuple = (("alpha", 2),)) -> dict:
-    """A finding row, built by the script's own row builder: the words given are the words that count."""
+def row(
+    path: str,
+    mime: str | None = EPUB,
+    kind: str = "lost",
+    words: tuple = (("alpha", 2),),
+    held: dict[str, int] | None = None,
+) -> dict:
+    """A finding row, built by the script's own row builder: `words` are the words that count, and `held` the words
+    that the document still reads.
+    """
     lost = dict(words) if kind == "lost" else {}
-    built = CORPUS.regression_row(path, {path: {"mime": mime, "words": 120}}, {"mime": mime}, kind, lost)
+    ref = {path: {"mime": mime, "words": 120}}
+    built = CORPUS.regression_row(path, ref, {"mime": mime}, kind, lost, Counter(held or {}))
     return {**built, "reference_commit": REF}
 
 
@@ -284,17 +293,52 @@ class FilingTests(Base):
         assert self.patches(n, at) == []
         assert self.issue(n) == before
 
+    @staticmethod
+    def rows_that_do_not_fit() -> list[dict]:
+        """100 documents whose word lists do not all fit in the state of one body."""
+
+        def words(k: int) -> tuple:
+            return tuple((hashlib.sha256(f"{k}-{j}".encode()).hexdigest()[:12], 1 + j % 3) for j in range(45))
+
+        return [row(f"books/document-{k:03d}.epub", words=words(k)) for k in range(100)]
+
+    def cut_of(self, number: int) -> list[str]:
+        return CORPUS.decode_state(self.issue(number)["body"])["cut"]
+
+    def test_should_drop_a_recovered_document_from_the_list_of_the_word_lists_left_out(self) -> None:
+        many = self.rows_that_do_not_fit()
+        self.ok(part(many))
+        n = self.group_of()
+        gone = self.cut_of(n)[0]
+        self.ok(part([r for r in many if r["path"] != gone], ok=[gone]), commit=H2)
+        docs_left = CORPUS.decode_state(self.issue(n)["body"])["docs"]
+        assert gone not in docs_left, "the control: the document left the group"
+        assert self.cut_of(n), "the control: the state still leaves lists out"
+        assert set(self.cut_of(n)) <= set(docs_left)
+
+    def test_should_remember_a_word_list_left_out_when_a_run_does_not_read_the_document(self) -> None:
+        """The second run rewrites the body for another document; the third reads all with the loss of the second."""
+        many = self.rows_that_do_not_fit()
+        self.ok(part(many))
+        n = self.group_of()
+        unread = self.cut_of(n)[0]
+        changed = next(k for k, r in enumerate(many) if r["path"] not in self.cut_of(n))
+        many[changed] = row(many[changed]["path"], words=(("omega", 4),))
+        at = self.mark()
+        self.ok(part([r for r in many if r["path"] != unread]), commit=H2)
+        assert len(self.patches(n, at)) == 1, "the control: the second run wrote the body"
+        assert unread in self.cut_of(n)
+        at = self.mark()
+        self.ok(part(many), commit=H3)
+        assert self.patches(n, at) == []
+
     def test_should_change_nothing_for_the_same_loss_when_the_body_leaves_word_lists_out(self) -> None:
         """A body that leaves the word lists of its largest documents out to fit is no change on the next run.
 
         Each document lists all its lost words (fewer than a row holds), and the words do not compress, so the state
         must leave lists out.
         """
-
-        def words(k: int) -> tuple:
-            return tuple((hashlib.sha256(f"{k}-{j}".encode()).hexdigest()[:12], 1 + j % 3) for j in range(45))
-
-        many = [row(f"books/document-{k:03d}.epub", words=words(k)) for k in range(100)]
+        many = self.rows_that_do_not_fit()
         self.ok(part(many))
         n, before = self.group_of(), self.issue(self.group_of())
         state = CORPUS.decode_state(before["body"])
@@ -863,6 +907,18 @@ class ReferenceTests(Base):
         self.ok(part([], ok=paths, ref=NEWER_REF, _words={p: {"alpha": 2, "beta": 1} for p in paths}), commit=H3)
         assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
         assert NEWER_REF[:7] in self.issue(n)["comment_list"][-1]
+
+    def test_should_close_a_group_after_a_rebaseline_only_when_the_copies_beside_the_lost_ones_are_there_too(
+        self,
+    ) -> None:
+        """The document lost 2 of its 3 copies of a word, so 2 copies are one short."""
+        path = "books/b0.epub"
+        self.ok(part([row(path, words=(("alpha", 2),), held={"alpha": 1})]))
+        n = self.group_of()
+        self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: {"alpha": 2}}), commit=H2)
+        assert self.issue(n)["state"] == "open"
+        self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: {"alpha": 3}}), commit=H3)
+        assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
 
     def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
         many = row("books/many.epub", words=tuple((f"word{k:02d}", 1) for k in range(CORPUS.WORDS_PER_ROW + 1)))

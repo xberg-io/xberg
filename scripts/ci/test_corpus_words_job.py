@@ -176,6 +176,9 @@ if os.environ.get("STUB_FAIL") == "baseline":
 # The run reads the pinned Tesseract data only when an earlier step exported the folder that it staged.
 if os.environ.get("TESSDATA_PREFIX") != os.environ["RUNNER_TEMP"] + "/tessdata":
     sys.exit(3)
+# The encoding detector is installed in the venv, so the run must start with the python3 of the venv.
+if os.environ.get("STUB_VENV") != "1":
+    sys.exit(4)
 """
 MAP_TEST_STUB = """import os, pathlib, unittest
 
@@ -188,14 +191,16 @@ class MapTest(unittest.TestCase):
 TESSDATA_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = tessdata && exit 1\necho "$1"\n'
 CARGO_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = cargo && exit 1\necho "$@" >> cargo.log\n'
 # The install of the readers: `sudo apt-get <verb>` installs nothing, and `python3 -m venv DIR` makes a venv whose
-# `python -m pip` installs nothing. Each call fails alone by its key; any other python3 call runs the real one.
+# `python -m pip` installs nothing and whose `python3` is the real one with a mark (`STUB_VENV`). Each call fails alone
+# by its key; any other python3 call runs the real one.
 SUDO_STUB = '#!/bin/sh\ntest "$1" = apt-get && test "$STUB_FAIL" = "apt-get:$2" && exit 1\necho "$@" >> sudo.log\n'
 VENV_STUB = """#!/bin/sh
 if [ "$1 $2" = "-m venv" ]; then
   test "$STUB_FAIL" = venv && exit 1
   mkdir -p "$3/bin"
   printf '#!/bin/sh\\ntest "$STUB_FAIL" = pip && exit 1\\necho "$@" >> pip.log\\n' > "$3/bin/python"
-  chmod +x "$3/bin/python"
+  printf '#!/bin/sh\\nSTUB_VENV=1 exec "%s" "$@"\\n' {real} > "$3/bin/python3"
+  chmod +x "$3/bin/python" "$3/bin/python3"
   exit 0
 fi
 exec {real} "$@"
@@ -532,7 +537,8 @@ class Sandbox(unittest.TestCase):
             "DL_MANIFEST": "a.txt\tok\t1\t0\t0\t1\ttext/plain\n",
             "DL_COMMIT": commit,
         }
-        (self.tmp / "github-env").write_text("", encoding="utf-8")
+        for file in ("github-env", "github-path"):
+            (self.tmp / file).write_text("", encoding="utf-8")
         for number, step in enumerate(job["steps"]):
             label = step.get("name") or step.get("uses")
             if not condition(step.get("if"), context, failed=outcome.failed is not None):
@@ -548,6 +554,8 @@ class Sandbox(unittest.TestCase):
                 for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
                     key, _, value = line.partition("=")
                     env[key] = value
+                for folder in (self.tmp / "github-path").read_text(encoding="utf-8").splitlines():
+                    env["PATH"] = f"{folder}{os.pathsep}{env['PATH']}"
                 passed = bash(step["run"], self.repo, env, step_shell(job, step)).returncode == 0
                 if "id" in step:
                     context["steps"][step["id"]] = {"outputs": self.outputs(out)}

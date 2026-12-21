@@ -71,9 +71,11 @@ import zipfile
 import zlib
 from collections import Counter
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
+from xml.parsers import expat
 
 # `\w` stops at the combining vowel and tone marks of Thai, Indic, Arabic and Hebrew text and at the Japanese prolonged
 # sound mark, which would cut a word into fragments. Those marks stay inside the token, and only the marks: the Hebrew
@@ -173,7 +175,6 @@ LAYER_TIMEOUT = 120
 SOURCE_EXT = frozenset(
     {"rst", "tex", "latex", "md", "markdown", "html", "htm", "txt", "json", "xml", "csv", "tsv", "org"}
 )
-MARKUP = re.compile(r"<[^>]*>")
 MARKUP_EXT = frozenset({"html", "htm", "xml"})
 # The word lists of a reference name how their words were counted. Format 2 joins a word that a hyphen at a line end
 # splits. A list with no format line was written before that join and holds the two halves as two words. ~keep
@@ -293,9 +294,85 @@ def decode_text(raw: bytes, *, markup: bool = False) -> str:
     return "" if best is None else str(best)
 
 
-def plain_text(markup: str) -> str:
-    """The text of a markup string: each tag becomes a space, and each character reference becomes its character."""
-    return html.unescape(MARKUP.sub(" ", markup))
+# The attribute values that the extractor prints at the config of the run, as (element, attribute). Read from its output
+# for every HTML element with every attribute; no other value is in the content of a page. ~keep
+PAGE_VALUES = frozenset({("img", "alt"), ("img", "src"), ("svg", "aria-label")})
+EPUB_VALUES = frozenset({("img", "alt")})
+# The elements that stand inside a word: `<span>W</span>ord` is one word on the page and in the content. ~keep
+INLINE = frozenset(
+    "a abbr acronym b bdi bdo big cite code data del dfn em font i ins kbd label mark nobr q rp rt ruby s samp small"
+    " span strike strong sub sup time tt u var wbr".split()
+)
+
+
+class PageText(HTMLParser):
+    """The text of an HTML page and the values of the attributes in `printed`. A tag that is not `INLINE` parts the
+    words around it. A comment, a name, any other value and the body of a script or a style sheet are no text. The
+    body of a `math/tex` script is: it holds the source of an equation, which the extractor prints.
+    """
+
+    def __init__(self, printed: frozenset[tuple[str, str]]) -> None:
+        super().__init__()
+        self.printed = printed
+        self.parts: list[str] = []
+        self.body = ""  # the kind of script or style sheet that the parser is in, `code` or `math`
+
+    def part(self, tag: str) -> None:
+        if tag not in INLINE:
+            self.parts.append(" ")
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.part(tag)
+        self.parts += [f"{value} " for name, value in attrs if value and (tag, name) in self.printed]
+        if tag in ("script", "style"):
+            kind = (dict(attrs).get("type") or "").strip().lower()
+            self.body = "math" if kind.startswith("math/tex") else "code"
+
+    def handle_endtag(self, tag: str) -> None:
+        self.part(tag)
+        self.body = ""
+
+    def handle_data(self, data: str) -> None:
+        if self.body != "code":
+            self.parts.append(html.unescape(data) if self.body == "math" else data)
+
+
+def html_text(markup: str, printed: frozenset[tuple[str, str]] = PAGE_VALUES) -> str:
+    """The text of an HTML page, with each character reference decoded."""
+    page = PageText(printed)
+    page.feed(markup)
+    page.close()
+    return "".join(page.parts)
+
+
+def xml_text(markup: str) -> str:
+    """The text of an XML file as the extractor prints it: the name of each element, the name and the value of each
+    attribute that is not blank and declares no namespace, the text and the CDATA sections. The extractor starts a new
+    line at each tag, comment, instruction and border of a CDATA section, so each of them parts a word.
+
+    A file that is not well-formed has no text, because a reading that ends at the error would hide each later loss.
+    """
+    parts: list[str] = []
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        shown = [f"{key} {value}" for key, value in attrs.items() if value.strip() and not key.startswith("xmlns")]
+        parts.append(f"\n{' '.join([name, *shown])}\n")
+
+    def part(*_: object) -> None:
+        parts.append("\n")
+
+    parser = expat.ParserCreate()
+    parser.UseForeignDTD(True)  # a reference that the file does not declare (`&nbsp;`) is then no error ~keep
+    parser.StartElementHandler = start
+    parser.EndElementHandler = parser.CommentHandler = parser.ProcessingInstructionHandler = part
+    parser.StartCdataSectionHandler = parser.EndCdataSectionHandler = part
+    parser.CharacterDataHandler = parts.append
+    parser.SkippedEntityHandler = lambda name, _: parts.append(html.unescape(f"&{name};"))
+    try:
+        parser.Parse(markup, True)
+    except expat.ExpatError:
+        return ""
+    return "".join(parts)
 
 
 def layer_text(pdf: Path) -> str:
@@ -329,7 +406,7 @@ def encrypted_members(book: zipfile.ZipFile) -> set[str]:
 
 
 def epub_text(epub: Path) -> str:
-    """The text of the XHTML members of an epub, markup removed, read by the zipfile module and no extractor.
+    """The text of the XHTML members of an epub (`html_text`), read by the zipfile module and no extractor.
 
     A member is read at the encoding that it declares. An epub that encrypts one of those members, or that the module
     cannot read, has no text: the cipher is no reading, and no word of it is a word of the book.
@@ -342,7 +419,7 @@ def epub_text(epub: Path) -> str:
                 if name.lower().endswith((".xhtml", ".html", ".htm")):
                     if name in sealed:
                         return ""
-                    parts.append(plain_text(decode_text(book.read(name), markup=True)))
+                    parts.append(html_text(decode_text(book.read(name), markup=True), EPUB_VALUES))
     except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):  # RuntimeError holds NotImplementedError
         return ""
     return "\n".join(parts)
@@ -362,7 +439,7 @@ def output_text(out: dict[str, Any], plain: bool) -> list[str]:
 
     At the plain output format the extractor prints `text/plain`. At any other it prints the first of the forms in
     `OUTPUT_FORMS` that holds text (a `text/latex` form of blanks does not), and a second form of the same output is
-    never in the content, so it is never a word of the reading. HTML is read without its markup.
+    never in the content, so it is never a word of the reading. The extractor prints an HTML form with its tags.
     """
     parts = [text_of(out.get("text"))]
     data = out.get("data")
@@ -370,7 +447,7 @@ def output_text(out: dict[str, Any], plain: bool) -> list[str]:
         for mime in ("text/plain",) if plain else OUTPUT_FORMS:
             part = text_of(data.get(mime))
             if part.strip() if mime == "text/latex" else part:
-                parts.append(plain_text(part) if mime == "text/html" else part)
+                parts.append(part)
                 break
     return parts
 
@@ -415,13 +492,13 @@ def json_text(raw: str) -> str:
 
 
 # A text format that writes a character as an escape is read through its decoder, so the reading holds the character
-# that an extractor prints. Markup is read without its tags, as an epub page is, so a tag or an attribute is no word of
-# the reading. A format with no decoder is read as it is. ~keep
-SOURCE_DECODERS = {"html": plain_text, "htm": plain_text, "xml": plain_text, "json": json_text}
+# that an extractor prints. Markup is read through a parser, so the reading holds what the extractor prints of it and no
+# other word of a tag. A format with no decoder is read as it is. ~keep
+SOURCE_DECODERS = {"html": html_text, "htm": html_text, "xml": xml_text, "json": json_text}
 
 
 def source_text(path: Path, ext: str) -> str:
-    """The source text of a text format, at its encoding, with its markup removed and its escapes decoded."""
+    """The source text of a text format, at its encoding, with its markup parsed and its escapes decoded."""
     return SOURCE_DECODERS.get(ext, str)(decode_text(path.read_bytes(), markup=ext in MARKUP_EXT))
 
 

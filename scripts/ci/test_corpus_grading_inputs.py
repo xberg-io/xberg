@@ -135,6 +135,14 @@ class HyphenTests(GRADING.Grading):
         _, _, data = self.night()
         assert sorted(self.rows(data)["p/hy.dat"]["real_words"]) == [["known", 1], ["well", 1]]
 
+    def test_should_count_no_more_copies_than_the_words_lost_when_the_other_reading_lost_some_too(self) -> None:
+        """The reference holds `well` once as a word and once in the other reading of a joined word; both are gone."""
+        words = vocab("latin", 14)
+        truth = " ".join(words) + " well known well-known"
+        self.stage({"p/hy.dat": (" ".join(words) + " well known well-\nknown", " ".join(words), truth)})
+        _, text, data = self.night()
+        assert sorted(self.rows(data)["p/hy.dat"]["real_words"]) == [["known", 1], ["well", 1]], text
+
     def test_should_file_a_word_lost_whole_beside_a_hyphenated_copy_of_it_that_both_builds_print(self) -> None:
         words = vocab("latin", 14)
         self.stage({"p/hy.dat": (" ".join(words) + " nonlinear non-linear", " ".join(words) + " non-linear", None)})
@@ -226,20 +234,139 @@ class SourceExtensionTests(Readings):
         for rel in sources:
             assert rows[rel]["real_words"] == [[words[0], 1]], f"{rel}: the junk word is not in the source"
 
-    def test_should_count_no_word_of_a_tag_or_an_attribute_of_a_html_htm_or_xml_source(self) -> None:
-        """The markup of a page is no word of its text, as in an epub page and the HTML output of a notebook."""
+    def counts_of_places(self, ext: str, places: dict[str, str]) -> dict[str, bool]:
+        """Whether the loss of one word counts, for each place of the word `quillon` in a source.
+
+        Each document loses `quillon` and one word of its text, so a document whose reading is broken stands out.
+        """
         words = vocab("latin", 14)
-        tag, name, value = JUNK[0], JUNK[2], JUNK[3]
-        page = f'<{tag} {name}="{value}"><!-- {JUNK[1]} -->{" ".join(words)} caf&eacute;</{tag}>'
-        sources = {f"p/doc.{ext}": page for ext in ("html", "htm", "xml")}
-        before, after = " ".join([*words, "caf\u00e9", *JUNK]), " ".join(words[1:])
-        self.stage_files({rel: (text.encode(), before, after, None) for rel, text in sources.items()})
-        code, _, data = self.night()
-        rows = self.rows(data)
-        assert code == 1
+        before, after = " ".join([*words, "quillon"]), " ".join(words[1:])
+        files = {f"p/{name}.{ext}": source.replace("TEXT", " ".join(words)) for name, source in places.items()}
+        self.stage_files({rel: (source.encode(), before, after, None) for rel, source in files.items()})
+        code, text, data = self.night()
+        assert code == 1, text
+        counted = {name: self.counted(data, f"p/{name}.{ext}") for name in places}
+        for name, found in counted.items():
+            assert words[0] in found, f"{name}: the word of the text must count, got {found}"
+        return {name: "quillon" in found for name, found in counted.items()}
+
+    def test_should_count_a_lost_word_of_each_place_of_a_page_that_the_extractor_prints(self) -> None:
+        places = {
+            "text": "<p>TEXT quillon</p>",
+            "split-by-an-inline-tag": "<p>TEXT <span>q</span>uil<b>lon</b></p>",
+            "split-by-a-comment": "<p>TEXT quil<!-- note -->lon</p>",
+            "alt": '<p>TEXT</p><img src="a.png" alt="quillon chart">',
+            "alt-after-gt": '<p>TEXT</p><img src="a.png" alt="a > quillon">',
+            "alt-reference": '<p>TEXT</p><img src="a.png" alt="quill&#111;n">',
+            "src": '<p>TEXT</p><img src="quillon.png">',
+            "svg-label": '<p>TEXT</p><svg aria-label="quillon"><path d="M0"/></svg>',
+            "bare-less-than": "<p>TEXT</p><p>when a < b the quillon holds and c > d</p>",
+            "equation": '<p>TEXT</p><p><script type="math/tex">a < b \\text{quillon}</script></p>',
+            "display-equation": "<p>TEXT</p><p><script type='math/tex; mode=display'>quil&#108;on</script></p>",
+            "after-script": "<script>var a = 1;</script><p>TEXT quillon</p>",
+            "after-empty-style": "<style/><p>TEXT quillon</p>",
+        }
+        for ext in ("html", "htm"):
+            assert self.counts_of_places(ext, places) == dict.fromkeys(places, True), ext
+
+    def test_should_count_no_lost_word_of_a_place_of_a_page_that_the_extractor_never_prints(self) -> None:
+        places = {
+            "tag": "<p>TEXT <quillon>there</quillon></p>",
+            "attribute-name": '<p quillon="1">TEXT</p>',
+            "class": '<p class="quillon">TEXT</p>',
+            "title-after-gt": '<p title="a > quillon">TEXT</p>',
+            "link-address": '<p>TEXT <a href="https://example.com/quillon">there</a></p>',
+            "alt-of-an-area": '<p>TEXT</p><map><area alt="quillon"></map>',
+            "title-of-a-picture": '<p>TEXT</p><img src="a.png" title="quillon">',
+            "label-of-a-button": '<p>TEXT</p><button aria-label="quillon">go</button>',
+            "source-of-a-frame": '<p>TEXT</p><iframe src="quillon.html"></iframe>',
+            "script": "<p>TEXT</p><script>if (a < b) { quillon(); }</script>",
+            "style": "<style>.quillon { color: red }</style><p>TEXT</p>",
+            "comment": "<p>TEXT</p><!-- a > quillon -->",
+        }
+        for ext in ("html", "htm"):
+            assert self.counts_of_places(ext, places) == dict.fromkeys(places, False), ext
+
+    def test_should_read_no_word_of_an_attribute_that_has_no_value(self) -> None:
+        words = vocab("latin", 14)
+        page = f"<p>{' '.join(words)}</p><img src alt>"
+        self.stage_file("p/bare.html", page.encode(), " ".join([*words, "None"]), " ".join(words[1:]))
+        _, text, data = self.night()
+        assert self.counted(data, "p/bare.html") == [words[0]], text
+
+    def test_should_count_a_lost_word_of_each_place_of_an_xml_file_that_the_extractor_prints(self) -> None:
+        """The extractor writes an XML element as `name (attribute: value)`, then its text."""
+        printed = {
+            "text": "<d><t>TEXT</t><t>quillon</t></d>",
+            "cdata": "<d><t>TEXT</t><t><![CDATA[a < b, quillon > c]]></t></d>",
+            "attribute-value": '<d><t name="quillon">TEXT</t></d>',
+            "attribute-name": '<d><t quillon="1">TEXT</t></d>',
+            "element-name": "<d><quillon>TEXT</quillon></d>",
+            "empty-element": "<d><t>TEXT</t><quillon/></d>",
+            "prefixed-name": '<d xmlns:p="urn:x"><p:quillon>TEXT</p:quillon></d>',
+            "element-named-script": "<d><t>TEXT</t><script>quillon</script></d>",
+            "after-an-undeclared-reference": "<d><t>TEXT</t><t>caf&eacute; quillon</t></d>",
+            "declared-in-another-encoding": "<?xml version='1.0' encoding='us-ascii'?><d><t>TEXT quillon</t></d>",
+        }
+        unprinted = {
+            "comment": "<d><!-- a > quillon --><t>TEXT</t></d>",
+            "namespace": '<d xmlns="urn:quillon"><t>TEXT</t></d>',
+            "namespace-prefix": '<d xmlns:quillon="urn:x"><t>TEXT</t></d>',
+            "name-of-an-empty-attribute": '<d><t quillon=" ">TEXT</t></d>',
+            "instruction": "<?quillon quillon?><d><t>TEXT</t></d>",
+        }
+        expected = {**dict.fromkeys(printed, True), **dict.fromkeys(unprinted, False)}
+        assert self.counts_of_places("xml", {**printed, **unprinted}) == expected
+
+    def test_should_keep_the_case_of_the_names_of_an_xml_file_and_decode_its_references(self) -> None:
+        words = vocab("latin", 14)
+        source = f'<Doc><partNo unitName="A&amp;B">{" ".join(words)} caf&eacute; &lt;</partNo></Doc>'
+        lost = ["partNo", "unitName", "Doc", "caf\u00e9"]
+        self.stage_file("p/case.xml", source.encode(), " ".join([*words, *lost, JUNK[0]]), " ".join(words))
+        _, text, data = self.night()
+        assert self.counted(data, "p/case.xml") == sorted(lost), text  # the file has a reading, so the junk is out
+
+    def test_should_count_every_lost_word_of_an_xml_file_that_is_not_well_formed(self) -> None:
+        """The file has no reading, so the earlier build is the witness and no loss after the error hides."""
+        words = vocab("latin", 14)
+        sources = {
+            "p/reference.xml": f"<d><t>{words[1]} & b</t><t>{' '.join(words)}</t></d>",
+            "p/end-tag.xml": f"<d><t>{words[1]}</u><t>{' '.join(words)}</t></d>",
+        }
+        before, after = " ".join([*words, JUNK[0]]), " ".join(words[1:])
+        self.stage_files({rel: (source.encode(), before, after, None) for rel, source in sources.items()})
+        _, text, data = self.night()
         for rel in sources:
-            real = sorted(map(tuple, rows[rel]["real_words"]))
-            assert real == sorted([("caf\u00e9", 1), (words[0], 1)]), f"{rel}: {real}"
+            assert self.counted(data, rel) == sorted([words[0], JUNK[0]]), text
+
+    def test_should_part_a_word_of_an_xml_file_where_the_extractor_does(self) -> None:
+        words = vocab("latin", 14)
+        borders = {
+            "tag": "quil<b>lon</b>",
+            "end-tag": "<b>quil</b>lon",
+            "comment": "quil<!-- note -->lon",
+            "instruction": "quil<?note x?>lon",
+            "cdata": "quil<![CDATA[lon]]>",
+            "after-cdata": "<![CDATA[quil]]>lon",
+        }
+        before, after = " ".join([*words, "quil", "lon"]), " ".join(words)
+        text = " ".join(words)
+        self.stage_files(
+            {f"p/{k}.xml": (f"<d>{text} {inner}</d>".encode(), before, after, None) for k, inner in borders.items()}
+        )
+        _, out, data = self.night()
+        for name in borders:
+            assert self.counted(data, f"p/{name}.xml") == ["lon", "quil"], out
+
+    def test_should_not_join_the_words_that_a_tag_parts(self) -> None:
+        words = vocab("latin", 14)
+        page = f"<ul><li>{'</li><li>'.join(words)}</li></ul>"
+        tree = f"<d><t>{'</t><t>'.join(words)}</t></d>"
+        before, after = " ".join(words), " ".join(words[2:])
+        self.stage_files({f"p/a.{e}": (s.encode(), before, after, None) for e, s in (("html", page), ("xml", tree))})
+        _, text, data = self.night()
+        for ext in ("html", "xml"):
+            assert self.counted(data, f"p/a.{ext}") == sorted(words[:2]), text
 
 
 class ReadingDecidesTests(GRADING.Grading):
@@ -566,6 +693,23 @@ class EncryptedEpubTests(Readings):
         _, text, data = self.night()
         assert self.counted(data, "p/tight.epub") == sorted(words[:3]), text
 
+    def test_should_read_a_word_of_an_epub_whose_first_letter_has_a_tag_of_its_own(self) -> None:
+        words = vocab("latin", 14)
+        page = f'<html><body><p><span class="cap">q</span>uillon {" ".join(words)}</p></body></html>'
+        book = self.zip_of({"OEBPS/a.xhtml": page})
+        self.stage_file("p/cap.epub", book, " ".join([*words, "quillon"]), " ".join(words))
+        _, text, data = self.night()
+        assert self.counted(data, "p/cap.epub") == ["quillon"], text
+
+    def test_should_read_the_alt_text_of_a_picture_of_an_epub_and_not_its_address(self) -> None:
+        """The extractor prints the picture of an epub as `[Image: <alt>]`, so its address is no word of the book."""
+        words = vocab("latin", 14)
+        page = f'<p>{" ".join(words)}</p><img alt="quil&#108;on" src="zephyr.png"/><style>ghost</style>'
+        book = self.zip_of({"OEBPS/a.xhtml": f"<html><body>{page}</body></html>"})
+        self.stage_file("p/alt.epub", book, " ".join([*words, "quillon", "zephyr", "ghost"]), " ".join(words))
+        _, text, data = self.night()
+        assert self.counted(data, "p/alt.epub") == ["quillon"], text
+
 
 class FloorTests(Readings):
     def test_should_take_a_text_layer_of_ten_words_that_are_one_word_ten_times_as_a_reading(self) -> None:
@@ -612,7 +756,7 @@ class NotebookFormTests(GRADING.Grading):
             },
             {
                 "text/latex": ["  "],
-                "text/html": ["<i>htmltwo</i>"],
+                "text/html": ['<i title="titletwo">htmltwo</i>'],  # printed with its tags
                 "text/markdown": ["decoydd"],
                 "text/plain": ["decoyee"],
             },
@@ -620,7 +764,8 @@ class NotebookFormTests(GRADING.Grading):
             {"text/plain": ["plainfour"]},
         ]
         held = ["latexone", "htmltwo", "mdthree", "plainfour", *[f"decoy{c * 2}" for c in "abcdef"]]
-        assert self.lose_every_word(outputs, held) == sorted(["latexone", "htmltwo", "mdthree", "plainfour"])
+        shown = ["latexone", "htmltwo", "titletwo", "mdthree", "plainfour"]
+        assert self.lose_every_word(outputs, [*held, "titletwo"]) == sorted(shown)
 
     def test_should_read_a_notebook_whose_output_has_no_data(self) -> None:
         words = vocab("latin", 14)

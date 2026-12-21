@@ -42,10 +42,10 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 
 | line | fails the run | meaning |
 |---|---|---|
-| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and the independent reading holds `n` of the missing copies |
+| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and `n` of the missing copies count: the independent reading holds them, or the document has no reading and no OCR read it |
 | `FORMAT ...` | yes | the reference names another output format than `config.json`, or none: no word is graded |
 | `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |
-| `UNCONFIRMED <path> reading=none: ...` | no | an OCR document has no independent reading, so none of its lost words counts |
+| `UNCONFIRMED <path> reading=<source>: ...` | no | the document lost words and none of them counts: the reading holds none of them, or an OCR document has no reading (`none`) |
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
