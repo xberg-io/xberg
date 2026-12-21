@@ -409,9 +409,9 @@ mod tests {
 
     fn two_table_candidate() -> (ExtractedDocument, ExtractedDocument) {
         let mut candidate = super::super::tests::table_candidate();
-        candidate.tables[0].page_number = 1;
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).page_number = 1;
         let mut second = candidate.tables[0].clone();
-        let bounds = second.bounding_box.as_mut().unwrap();
+        let bounds = std::sync::Arc::make_mut(&mut second).bounding_box.as_mut().unwrap();
         bounds.y0 += 180.;
         bounds.y1 += 180.;
         candidate.tables.push(second);
@@ -687,7 +687,11 @@ mod tests {
                 .map(|[first, second]| (first.y1, second.y0))
         };
         assert_eq!(boxes(&candidate), Some((160.0, 220.0)));
-        candidate.tables[1].bounding_box.as_mut().unwrap().y0 = 160.0;
+        std::sync::Arc::make_mut(&mut candidate.tables[1])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y0 = 160.0;
         assert_eq!(boxes(&candidate), None);
     }
 
@@ -700,7 +704,11 @@ mod tests {
         assert!(prove(&candidate, &Default::default()).is_some());
 
         let mut overlap = candidate.clone();
-        overlap.tables[1].bounding_box.as_mut().unwrap().y0 = 150.;
+        std::sync::Arc::make_mut(&mut overlap.tables[1])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y0 = 150.;
         assert_eq!(prove(&overlap, &Default::default()), None);
         let mut foreign_word = candidate.clone();
         foreign_word.ocr_elements.as_mut().unwrap()[0].page_number = 2;
@@ -713,7 +721,7 @@ mod tests {
         *top += 180;
         assert_eq!(prove(&displaced, &Default::default()), None);
         let mut forged_markdown = candidate.clone();
-        forged_markdown.tables[0].has_header = false;
+        std::sync::Arc::make_mut(&mut forged_markdown.tables[0]).has_header = false;
         forged_markdown.content = format!(
             "{}\n\n{}",
             crate::table_to_markdown(&forged_markdown.tables[0]),

@@ -4503,7 +4503,11 @@ fn process_source_resolved(
     request: ModelRequest,
 ) -> Result<OcrExtractionResult, OcrError> {
     // Hashing a page reads every byte of it, so it is done only when a result can be cached. ~keep
-    let image_hash = config.use_cache.then(|| image_bytes.cache_hash()).unwrap_or_default();
+    let image_hash = if config.use_cache {
+        image_bytes.cache_hash()
+    } else {
+        Default::default()
+    };
 
     // Share one resolved model revision between cached output and its native handle. ~keep
     let models = if policy.requires_provisioned_models() {

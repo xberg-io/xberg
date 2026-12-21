@@ -76,14 +76,14 @@ pub(crate) fn strip_markers(marked: &str, runs: &[Option<u32>]) -> (String, Opti
     }
     clean.push_str(rest);
     let segments = (valid && runs.iter().enumerate().all(|(id, _)| seen[id]))
-        .then(|| PageSegments { ranges })
+        .then_some(PageSegments { ranges })
         .filter(|segments| !segments.is_empty());
     (clean, segments)
 }
 
 /// Text that closes the element whose marker precedes it and belongs to that element's
 /// page: a table row's closing pipe and row end, or a code fence's closing line.
-fn marker_suffix<'a>(kind: Option<char>, rest: &'a str) -> (&'a str, &'a str) {
+fn marker_suffix(kind: Option<char>, rest: &str) -> (&str, &str) {
     match kind {
         Some('T') => {
             let mut end = rest.find('\n').map_or(rest.len(), |i| i + 1);

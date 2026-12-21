@@ -154,7 +154,7 @@ pub(crate) fn build_ocr_document(
         formulas,
         mime_type,
         metadata,
-        tables,
+        tables: tables.into_iter().map(std::sync::Arc::new).collect(),
         detected_languages: Some(effective_languages(config)),
         processing_warnings,
         ocr_internal_document,

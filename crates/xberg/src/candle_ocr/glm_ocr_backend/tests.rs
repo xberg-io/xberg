@@ -529,7 +529,7 @@ fn test_merge_table_bounding_boxes_attaches_bbox_matching_detection_order() {
 
     // Simulates two Table-class GFM tables parsed out of `content` by
     // `extract_gfm_tables`, in the same order the source detections appeared.
-    let mut tables = vec![
+    let mut tables = [
         Table {
             cells: vec![vec!["A".to_string()]],
             page_number: 1,
@@ -557,7 +557,7 @@ fn test_merge_table_bounding_boxes_attaches_bbox_matching_detection_order() {
         },
     ];
 
-    merge_table_bounding_boxes(&mut tables, &bboxes);
+    merge_table_bounding_boxes(tables.iter_mut(), &bboxes);
 
     assert_eq!(tables.len(), 2, "table count must be unchanged by the merge");
     assert_eq!(
