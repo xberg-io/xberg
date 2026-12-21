@@ -161,7 +161,7 @@ Xberg exposes MCP tools for extraction, cache operations, and metadata. All extr
 **Cache:** `cache_stats`, `cache_clear`, `cache_manifest`, `cache_warm`
 **Metadata:** `list_formats`, `get_version`
 
-`extract` takes a unified `input` object — `{"kind": "uri", "uri": "<path-or-url>"}` for a local path, `file://` URI, or HTTP(S) URL, or `{"kind": "bytes", "bytes": [...], "mime_type": "<mime>"}` for raw bytes. `extract_batch` takes an `inputs` array of the same objects. Both also accept optional `pdf_password` and `response_format` (`"json"` default, or `"toon"`). `detect_mime_type` takes a `path` string.
+`extract` takes a unified `input` object — `{"kind": "uri", "uri": "<path-or-url>"}` for a local path, `file://` URI, or HTTP(S) URL, or `{"kind": "bytes", "bytes": [...], "mime_type": "<mime>"}` for raw bytes. `extract_batch` takes an `inputs` array of the same objects; `XBERG_MAX_INPUTS_PER_REQUEST` caps how many, matching the REST API. Both also accept optional `pdf_password` and `response_format` (`"json"` default, or `"toon"`). `detect_mime_type` takes a `path` string.
 
 Full parameter schemas are discoverable at runtime via the MCP client's `list_tools` call.
 

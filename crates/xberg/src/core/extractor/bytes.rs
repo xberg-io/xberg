@@ -112,6 +112,16 @@ async fn extract_bytes_impl(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
+    super::document_slot::scoped(config, extract_bytes_ungated(content, shared, mime_type, config, pages)).await
+}
+
+async fn extract_bytes_ungated(
+    content: &[u8],
+    shared: Option<&bytes::Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+    pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+) -> Result<ExtractedDocument> {
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
 

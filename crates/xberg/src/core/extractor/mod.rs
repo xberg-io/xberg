@@ -8,6 +8,7 @@
 mod bytes;
 pub(crate) mod cache_context;
 pub(crate) mod cacheability;
+mod document_slot;
 mod file;
 mod helpers;
 mod lenient;

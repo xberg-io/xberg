@@ -169,7 +169,14 @@ pub(crate) async fn extract_file(
     config: &ExtractionConfig,
 ) -> Result<ExtractedDocument> {
     let path = path.as_ref();
+    super::document_slot::scoped(config, extract_file_ungated(path, mime_type, config)).await
+}
 
+async fn extract_file_ungated(
+    path: &Path,
+    mime_type: Option<&str>,
+    config: &ExtractionConfig,
+) -> Result<ExtractedDocument> {
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
 
