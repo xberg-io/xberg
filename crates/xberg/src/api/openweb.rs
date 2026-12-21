@@ -91,8 +91,8 @@ async fn resolve_openweb_bytes(
         (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
         (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
-        (status = 503, description = "Server busy - no extraction slot was free before the request deadline", body = crate::api::types::ErrorResponse),
-        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -229,8 +229,8 @@ fn docling_failure(message: String) -> DoclingCompatResponse {
         (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
         (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
-        (status = 503, description = "Server busy - no extraction slot was free before the request deadline", body = crate::api::types::ErrorResponse),
-        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -278,8 +278,8 @@ pub(crate) async fn openweb_docling_handler(
         (status = 422, description = "Unprocessable entity - the document was refused by a security limit", body = crate::api::types::ErrorResponse),
         (status = 429, description = "Too many active jobs or queued inputs at the byte limit", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
-        (status = 503, description = "Server busy - no extraction slot was free before the request deadline", body = crate::api::types::ErrorResponse),
-        (status = 504, description = "Gateway timeout - the request exceeded its deadline", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(

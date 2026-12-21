@@ -81,6 +81,23 @@ mod runtime {
         }
     }
 
+    /// Carry the current task's held-slot state into a future spawned as a new task.
+    ///
+    /// Engine entry points and batch items spawn onto the shared large-stack runtime. Without
+    /// this, a plugin that calls `crate::extract` or `crate::extract_batch` from inside an
+    /// extraction would lose `SLOT_HELD` on the spawned task and wait for a second permit on a
+    /// one-permit semaphore that its own outer document still holds.
+    pub(crate) fn inherit_slot<F: std::future::Future>(future: F) -> impl std::future::Future<Output = F::Output> {
+        let held = SLOT_HELD.try_with(|()| ()).is_ok();
+        async move {
+            if held {
+                SLOT_HELD.scope((), future).await
+            } else {
+                future.await
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) async fn scoped_with<F, T>(slots: Arc<Semaphore>, token: Option<CancellationToken>, work: F) -> Result<T>
     where
@@ -100,6 +117,8 @@ mod runtime {
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) use runtime::inherit_slot;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) use runtime::scoped;
 
 #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
@@ -108,6 +127,11 @@ where
     F: std::future::Future<Output = Result<T>>,
 {
     work.await
+}
+
+#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+pub(crate) fn inherit_slot<F: std::future::Future>(future: F) -> impl std::future::Future<Output = F::Output> {
+    future
 }
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]

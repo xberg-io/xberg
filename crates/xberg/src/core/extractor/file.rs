@@ -169,25 +169,8 @@ pub(crate) async fn extract_file(
     config: &ExtractionConfig,
 ) -> Result<ExtractedDocument> {
     let path = path.as_ref();
-    super::document_slot::scoped(config, extract_file_ungated(path, mime_type, config)).await
-}
-
-async fn extract_file_ungated(
-    path: &Path,
-    mime_type: Option<&str>,
-    config: &ExtractionConfig,
-) -> Result<ExtractedDocument> {
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
-
-    #[cfg(feature = "otel")]
-    {
-        let span = tracing::Span::current();
-        span.record(
-            crate::telemetry::conventions::DOCUMENT_FILENAME,
-            crate::telemetry::spans::sanitize_path(path),
-        );
-    }
 
     // `token.cancel()` below needs a token to signal, but `config.cancel_token` is
     // `None` on every binding-driven and CLI-driven call (see
@@ -198,27 +181,75 @@ async fn extract_file_ungated(
     // wasm32 / without `tokio-runtime` there is no timeout to enforce, so no token
     // is ever needed.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let owned_config_with_cancel_token;
+    let owned_config_with_cancel_token = super::time_limit::for_entry_point(config);
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let config: &ExtractionConfig = if config.extraction_timeout_secs.is_some() {
-        // ~keep Boxed: held across the awaits below, it would put ~10 KiB in this future, which `instrument` copies.
-        let mut owned = Box::new(config.clone());
-        owned.ensure_cancel_token();
-        // Each timed extraction gets its own soft-stop state, so a caller's token that is
-        // reused for another extraction never starts out stopped.
-        owned.cancel_token = owned
-            .cancel_token
-            .as_ref()
-            .map(crate::cancellation::CancellationToken::scoped);
-        super::time_limit::arm(
-            owned.cancel_token.as_ref(),
-            owned.extraction_timeout_secs.unwrap_or_default(),
-        );
-        owned_config_with_cancel_token = owned;
-        &owned_config_with_cancel_token
+    let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
+
+    let work = super::document_slot::scoped(config, extract_file_ungated(path, mime_type, config));
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>> =
+        Box::pin(work);
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let result = if let Some(secs) = config.extraction_timeout_secs {
+        let started = web_time::Instant::now();
+        let mut work = work;
+        match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut work).await {
+            Ok(inner) => {
+                if let Some(token) = config.cancel_token.as_ref().filter(|token| token.time_limit_reached()) {
+                    super::time_limit::finish_grace(Ok(inner), token, secs, started)
+                } else {
+                    inner
+                }
+            }
+            Err(_elapsed) => match super::time_limit::begin_grace(config.cancel_token.as_ref(), secs, started) {
+                Ok(token) => {
+                    let outcome = tokio::time::timeout(super::time_limit::PARTIAL_RESULT_GRACE, &mut work).await;
+                    super::time_limit::finish_grace(outcome, token, secs, started)
+                }
+                Err(timeout) => Err(timeout),
+            },
+        }
     } else {
-        config
+        work.await
     };
+
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    let result = {
+        // Without a usable tokio timer (no 'tokio-runtime' feature, or the WASM build,
+        // where `std::time::Instant::now()` panics) there is no timer to enforce a
+        // timeout, but the default ExtractionConfig sets extraction_timeout_secs, so
+        // erroring here would reject every default call. Ignore the unenforceable
+        // limit and run the extraction instead. ~keep
+        if config.extraction_timeout_secs.is_some() {
+            tracing::debug!(
+                "extraction_timeout_secs is ignored on this target (no usable tokio timer); running without a timeout"
+            );
+        }
+        work.await
+    };
+
+    #[cfg(feature = "otel")]
+    if let Err(ref e) = result {
+        crate::telemetry::spans::record_error_on_current_span(e);
+    }
+
+    result
+}
+
+async fn extract_file_ungated(
+    path: &Path,
+    mime_type: Option<&str>,
+    config: &ExtractionConfig,
+) -> Result<ExtractedDocument> {
+    #[cfg(feature = "otel")]
+    {
+        let span = tracing::Span::current();
+        span.record(
+            crate::telemetry::conventions::DOCUMENT_FILENAME,
+            crate::telemetry::spans::sanitize_path(path),
+        );
+    }
 
     let extraction_future = Box::pin(async {
         let ocr_disabled = config.effective_disable_ocr();
@@ -260,56 +291,7 @@ async fn extract_file_ungated(
         extraction_future,
     ));
 
-    // without a JS/WASI shim), which aborts the whole module with an uncatchable
-    // `unreachable` trap. `tokio-runtime` can be enabled transitively on that target
-    // (e.g. by `layout-tract` inside `wasm-target`), so gating on the feature alone is
-    // not enough — explicitly exclude wasm32 here, matching `run_timed_extraction` in
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let result = if let Some(secs) = config.extraction_timeout_secs {
-        let started = web_time::Instant::now();
-        let mut extraction_future = extraction_future;
-        match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut extraction_future).await {
-            Ok(inner) => {
-                if let Some(token) = config.cancel_token.as_ref().filter(|token| token.time_limit_reached()) {
-                    super::time_limit::finish_grace(Ok(inner), token, secs, started)
-                } else {
-                    inner
-                }
-            }
-            Err(_elapsed) => match super::time_limit::begin_grace(config.cancel_token.as_ref(), secs, started) {
-                Ok(token) => {
-                    let outcome =
-                        tokio::time::timeout(super::time_limit::PARTIAL_RESULT_GRACE, &mut extraction_future).await;
-                    super::time_limit::finish_grace(outcome, token, secs, started)
-                }
-                Err(timeout) => Err(timeout),
-            },
-        }
-    } else {
-        extraction_future.await
-    };
-
-    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-    let result = {
-        // Without a usable tokio timer (no 'tokio-runtime' feature, or the WASM build,
-        // where `std::time::Instant::now()` panics) there is no timer to enforce a
-        // timeout, but the default ExtractionConfig sets extraction_timeout_secs, so
-        // erroring here would reject every default call. Ignore the unenforceable
-        // limit and run the extraction instead. ~keep
-        if config.extraction_timeout_secs.is_some() {
-            tracing::debug!(
-                "extraction_timeout_secs is ignored on this target (no usable tokio timer); running without a timeout"
-            );
-        }
-        extraction_future.await
-    };
-
-    #[cfg(feature = "otel")]
-    if let Err(ref e) = result {
-        crate::telemetry::spans::record_error_on_current_span(e);
-    }
-
-    result
+    extraction_future.await
 }
 
 pub(in crate::core::extractor) async fn extract_file_with_extractor(

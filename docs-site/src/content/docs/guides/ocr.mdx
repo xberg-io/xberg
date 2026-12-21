@@ -195,8 +195,10 @@ xberg looks for every requested language in one directory, in this order:
    whichever model set they hold. With `best`, xberg logs a warning once per directory, and
    `xberg doctor` warns when `TESSDATA_PREFIX`, or a `tessdata_path` naming a system package
    directory, serves a `best` request.
-2. Each read-only model store root in `XBERG_MODEL_PATH` (for example
-   `/usr/share/xberg/models/tessdata/fast`), searched before the writable cache.
+2. Each read-only model store root in `XBERG_MODEL_PATH`: `<root>/tessdata/<set>` (for example
+   `/usr/share/xberg/models/tessdata/fast`), searched before the writable cache. Both sets are
+   held to their SHA-256 pins there, so a wrong or damaged pack in the store is skipped and the
+   next directory is tried.
 3. For `fast`: the flat `XBERG_CACHE_DIR/tessdata/` that earlier releases downloaded into, then
    `XBERG_CACHE_DIR/tessdata/fast/`, then the system directories (Homebrew, `apt`). For `best`:
    `XBERG_CACHE_DIR/tessdata/best/`, then, on Unix, the read-only `/usr/share/xberg/tessdata/best/`
@@ -207,8 +209,9 @@ xberg looks for every requested language in one directory, in this order:
    the requested languages (so a pack you placed there keeps being used), else
    `XBERG_CACHE_DIR/tessdata/fast/`; for `best`, `XBERG_CACHE_DIR/tessdata/best/`. It copies a pack
    from a local directory when the file matches the set's SHA-256 pin (the flat and `fast` caches,
-   and for `best` also the image directory and the system paths, which serves `osd` and `equ`,
-   identical in both sets), and downloads the rest, pinned to one upstream revision per set.
+   the model store's set directory and, for `best`, its `fast` directory for the shared `osd` and
+   `equ` packs, identical in both sets, plus the image directory and the system paths), and
+   downloads the rest, pinned to one upstream revision per set.
 
 Each set keeps its own files, so a request never mixes sets, and `best` results get their own OCR
 cache entries. With `best`, orientation detection and the Han, Khmer and vertical Japanese retries

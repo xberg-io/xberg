@@ -110,9 +110,11 @@ where
 
 /// Wait for a slot and run the request, both within the deadline.
 ///
-/// A request still queued at the deadline is shed with 503 before its body is read. One still
-/// running is answered with 504 and its handler future is dropped, which cancels the extraction;
-/// the slot stays taken until that work stops (see [`run_holding_admission`]).
+/// A request still queued on request admission at the deadline is shed with 503 before its body is
+/// read. An admitted request that hits the deadline — running, or waiting for the process-wide
+/// document slot inside its handler — is answered with 504 and its handler future is dropped,
+/// which cancels the extraction; the admission slot stays taken until that work stops (see
+/// [`run_holding_admission`]).
 pub(super) async fn admit(
     axum::extract::State(admission): axum::extract::State<Admission>,
     mut request: axum::extract::Request,
