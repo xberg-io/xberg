@@ -48,6 +48,24 @@ use std::borrow::Cow;
 #[cfg(feature = "office")]
 const RST_WARNING_SOURCE: &str = "rst";
 
+/// Directives whose line holds class names, a language, a format or a source, not text of the document.
+/// The line of every other directive shows: docutils prints it, and a garbled word of a directive that
+/// is not known is better than a missing one.
+#[cfg(feature = "office")]
+const DIRECTIVES_WITHOUT_TEXT_ON_THEIR_LINE: [&str; 11] = [
+    "class",
+    "container",
+    "default-role",
+    "index",
+    "literalinclude",
+    "only",
+    "raw",
+    "role",
+    "sourcecode",
+    "title",
+    "toctree",
+];
+
 /// Native Rust reStructuredText extractor.
 ///
 /// Parses RST documents using document tree parsing and extracts:
@@ -106,6 +124,33 @@ impl RstReferences<'_> {
         }
     }
 
+    /// The column of the first character of `line` that is not white space. A tab reaches to the next
+    /// multiple of eight columns.
+    fn column(line: &str) -> usize {
+        line.chars()
+            .take_while(|c| c.is_whitespace())
+            .fold(0, |column, c| if c == '\t' { (column / 8 + 1) * 8 } else { column + 1 })
+    }
+
+    /// The name and the argument of `trimmed`, if it starts a directive: `.. name:: argument`. The name
+    /// is one word, one space may stand before the `::`, and white space or the end of the line follows it.
+    fn directive(trimmed: &str) -> Option<(&str, &str)> {
+        let (name, argument) = trimmed.strip_prefix(".. ")?.trim_start().split_once("::")?;
+        let name = name.strip_suffix(' ').unwrap_or(name);
+        let is_directive = name.starts_with(char::is_alphanumeric)
+            && !name.contains(char::is_whitespace)
+            && (argument.is_empty() || argument.starts_with(char::is_whitespace));
+        is_directive.then(|| (name, argument.trim()))
+    }
+
+    /// Whether `lines[index]` starts a comment that holds the indented lines below it. A `..` alone above
+    /// a blank line is an empty comment: the indented paragraph below it is text.
+    fn opens_comment(lines: &[&str], index: usize) -> bool {
+        let trimmed = lines[index].trim();
+        let is_empty = trimmed == ".." && lines.get(index + 1).is_none_or(|next| next.trim().is_empty());
+        Self::is_comment(trimmed) && !is_empty
+    }
+
     /// Whether `trimmed` (a line without its indentation) starts an RST comment: `..` alone, or
     /// followed by text that is not a directive, target, substitution, footnote or citation.
     fn is_comment(trimmed: &str) -> bool {
@@ -118,21 +163,18 @@ impl RstReferences<'_> {
         let Some(rest) = rest.strip_prefix(' ') else {
             return false;
         };
-        let rest = rest.trim_start();
-        let is_directive = rest
-            .split_once("::")
-            .is_some_and(|(name, _)| !name.is_empty() && !name.contains(char::is_whitespace));
-        !(is_directive || rest.starts_with(['_', '|', '[']))
+        Self::directive(trimmed).is_none() && !rest.trim_start().starts_with(['_', '|', '['])
     }
 
     /// Whether the indented block after `trimmed` is not RST markup: the literal block after a
-    /// paragraph ending in `::`, the body of a code or raw directive, or a comment.
+    /// paragraph ending in `::` or the body of a code or raw directive. A comment is one too: see
+    /// `opens_comment`.
     fn opens_inactive_block(trimmed: &str) -> bool {
         let is_literal_intro = trimmed.ends_with("::") && !trimmed.starts_with("..");
         let is_code_directive = ["code", "code-block", "sourcecode", "raw", "math"]
             .iter()
             .any(|name| trimmed.starts_with(&format!(".. {name}::")));
-        is_literal_intro || is_code_directive || Self::is_comment(trimmed)
+        is_literal_intro || is_code_directive
     }
 
     fn collect(lines: &[&str]) -> Self {
@@ -147,18 +189,19 @@ impl RstReferences<'_> {
                 continue;
             }
             let trimmed = line.trim();
-            let indent = line.len() - line.trim_start().len();
+            let indent = Self::column(line);
             if let Some(block_indent) = inactive_indent {
                 if trimmed.is_empty() || indent > block_indent {
                     continue;
                 }
                 inactive_indent = None;
             }
+            if Self::opens_comment(lines, index) {
+                inactive_indent = Some(indent);
+                continue;
+            }
             if Self::opens_inactive_block(trimmed) {
                 inactive_indent = Some(indent);
-                if Self::is_comment(trimmed) {
-                    continue;
-                }
             }
             if let Some(rest) = trimmed.strip_prefix(".. _") {
                 // `.. _name: url`, or `` .. _`name: with a colon`: url `` ~keep
@@ -183,8 +226,7 @@ impl RstReferences<'_> {
                 // The definition continues on lines indented deeper than it is; the next ~keep
                 // definition at the same indentation is its own ~keep
                 for (offset, next) in lines[index + 1..].iter().enumerate() {
-                    let next_indent = next.len() - next.trim_start().len();
-                    if next.trim().is_empty() || next_indent <= indent {
+                    if next.trim().is_empty() || Self::column(next) <= indent {
                         break;
                     }
                     text.push(' ');
@@ -829,7 +871,71 @@ impl RstExtractor {
         refs
     }
 
-    /// Parse image directive options (`:alt:`, `:width:`, `:height:`) from indented lines.
+    /// Where the explicit markup block that starts at `lines[start]` ends: the first line with text that
+    /// is not indented deeper than its `..`. Comments and directives end by this one rule.
+    fn explicit_block_end(lines: &[&str], start: usize) -> usize {
+        let marker = RstReferences::column(lines[start]);
+        lines[start + 1..]
+            .iter()
+            .position(|line| !line.trim().is_empty() && RstReferences::column(line) <= marker)
+            .map_or(lines.len(), |offset| start + 1 + offset)
+    }
+
+    /// Where the body lines that are read with their directive stop: the first line at or after `from`
+    /// that has text and does not start with three spaces or a tab. The main loop reads what follows, so
+    /// a body indented by less keeps its tables and its paragraphs.
+    fn body_end(lines: &[&str], from: usize) -> usize {
+        lines[from..]
+            .iter()
+            .position(|line| !(line.trim().is_empty() || line.starts_with("   ") || line.starts_with('\t')))
+            .map_or(lines.len(), |offset| from + offset)
+    }
+
+    /// The first blank line at or after `from`, or the end of `lines`.
+    fn next_blank(lines: &[&str], from: usize) -> usize {
+        lines[from..]
+            .iter()
+            .position(|line| line.trim().is_empty())
+            .map_or(lines.len(), |offset| from + offset)
+    }
+
+    /// Whether `line` is a directive option, `:name:` or `:name: value`. A role (``:ref:`x` ``) is not.
+    fn is_option_line(line: &str) -> bool {
+        line.trim().strip_prefix(':').is_some_and(|rest| {
+            rest.match_indices(':')
+                .any(|(colon, _)| colon > 0 && rest[colon + 1..].chars().next().is_none_or(char::is_whitespace))
+        })
+    }
+
+    /// The number of lines at the start of `lines` that continue the line of a directive: they run to
+    /// the first blank line or option line.
+    fn continuation_len(lines: &[&str]) -> usize {
+        lines
+            .iter()
+            .take_while(|line| !line.trim().is_empty() && !Self::is_option_line(line))
+            .count()
+    }
+
+    /// Push the text on the line of a directive and the lines that continue it, as one paragraph.
+    fn push_directive_text(
+        b: &mut InternalDocumentBuilder,
+        argument: &str,
+        continuation: &[&str],
+        references: &RstReferences,
+    ) {
+        let text = std::iter::once(argument)
+            .chain(continuation.iter().copied())
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !text.is_empty() {
+            let (stripped, annotations) = Self::parse_inline_markup(&text, references);
+            b.push_paragraph(&stripped, annotations, None, None);
+        }
+    }
+
+    /// Parse image directive options (`:alt:`, `:width:`, `:height:`) from the lines of its block.
     fn parse_image_options(lines: &[&str], start: &mut usize) -> AHashMap<String, String> {
         let mut opts = AHashMap::new();
         while *start < lines.len() {
@@ -1065,17 +1171,23 @@ impl RstExtractor {
                 } else {
                     None
                 };
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                while i < lines.len() && lines[i].trim().is_empty() {
+                if i < end && Self::is_option_line(lines[i]) {
+                    i = Self::next_blank(&lines[..end], i);
+                }
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
                 let mut code_content = String::new();
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
+                let stop = Self::body_end(&lines[..end], i);
+                while i < stop {
                     if !code_content.is_empty() {
                         code_content.push('\n');
                     }
-                    if lines[i].starts_with("   ") {
-                        code_content.push_str(&lines[i][3..]);
+                    match lines[i].strip_prefix("   ") {
+                        Some(code) => code_content.push_str(code),
+                        None => code_content.push_str(lines[i].trim_start()),
                     }
                     i += 1;
                 }
@@ -1094,17 +1206,19 @@ impl RstExtractor {
                 let directive = trimmed.strip_prefix(".. ").unwrap_or("");
                 let (kind, inline_body) = directive.split_once("::").unwrap_or((directive, ""));
                 let idx = b.push_admonition(kind, None, None);
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                let mut admonition_text = inline_body.trim().to_string();
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    if !lines[i].is_empty() {
-                        if !admonition_text.is_empty() {
-                            admonition_text.push(' ');
-                        }
-                        admonition_text.push_str(lines[i].trim());
-                    }
-                    i += 1;
-                }
+                let continued = i + Self::continuation_len(&lines[i..end]);
+                let after_options = Self::next_blank(&lines[..end], continued);
+                let stop = Self::body_end(&lines[..end], after_options);
+                let admonition_text = std::iter::once(inline_body)
+                    .chain(lines[i..continued].iter().copied())
+                    .chain(lines[after_options..stop].iter().copied())
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                i = stop;
                 if !admonition_text.is_empty() {
                     b.set_admonition_body(idx, &admonition_text);
                 }
@@ -1113,31 +1227,33 @@ impl RstExtractor {
 
             if trimmed.starts_with(".. image::") {
                 let uri = trimmed.strip_prefix(".. image::").unwrap_or("").trim();
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 Self::push_image_directive(&mut b, uri, &opts, inject_placeholders);
                 continue;
             }
 
             if trimmed.starts_with(".. figure::") {
                 let uri = trimmed.strip_prefix(".. figure::").unwrap_or("").trim().to_string();
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 Self::push_image_directive(&mut b, &uri, &opts, inject_placeholders);
 
                 // The figure body (an indented paragraph following the option block) is the
                 // figure's caption. Collect it and emit it as a regular paragraph so the
                 // caption text is preserved instead of being dropped.
                 let mut caption_text = String::new();
-                while i < lines.len() {
-                    if lines[i].is_empty() {
+                while i < end {
+                    if lines[i].trim().is_empty() {
                         if !caption_text.is_empty() {
                             break;
                         }
                         i += 1;
                         continue;
                     }
-                    if !(lines[i].starts_with("   ") || lines[i].starts_with("\t")) {
+                    if !(lines[i].starts_with("   ") || lines[i].starts_with('\t')) {
                         break;
                     }
                     if !caption_text.is_empty() {
@@ -1153,34 +1269,42 @@ impl RstExtractor {
                 continue;
             }
 
-            if trimmed.starts_with(".. list-table::") {
+            if let Some(argument) = trimmed.strip_prefix(".. list-table::") {
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let title = i..i + Self::continuation_len(&lines[i..end]);
+                i = title.end;
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 let _header_rows: usize = opts.get("header-rows").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
                 // `parse_image_options` only consumes the blank line that separates the option
                 // block from the body when options were actually present; skip any that remain
                 // so the row parser doesn't see a leading blank line and bail out immediately.
-                while i < lines.len() && lines[i].trim().is_empty() {
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
-                let cells = Self::parse_list_table_rows(&lines, &mut i);
+                let cells = Self::parse_list_table_rows(&lines[..end], &mut i);
                 if !cells.is_empty() {
                     b.push_table_from_cells(&cells, None, None);
                 }
                 continue;
             }
 
-            if trimmed.starts_with(".. csv-table::") {
+            if let Some(argument) = trimmed.strip_prefix(".. csv-table::") {
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
-                while i < lines.len() && lines[i].trim().is_empty() {
+                let title = i..i + Self::continuation_len(&lines[i..end]);
+                i = title.end;
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
                 let mut cells: Vec<Vec<String>> = Vec::new();
                 if let Some(header_line) = opts.get("header") {
                     cells.push(Self::parse_csv_line(header_line));
                 }
-                while i < lines.len() {
+                while i < end {
                     let l = lines[i];
                     if l.trim().is_empty() || !(l.starts_with("   ") || l.starts_with("\t")) {
                         break;
@@ -1196,8 +1320,9 @@ impl RstExtractor {
 
             if trimmed.starts_with(".. math::") {
                 let inline_math = trimmed.strip_prefix(".. math::").unwrap_or("").trim();
+                let end = Self::explicit_block_end(&lines, i);
                 i += 1;
-                while i < lines.len() {
+                while i < end {
                     let l = lines[i].trim();
                     if (l.starts_with(':') && l.ends_with(':') || (l.starts_with(':') && l.contains(": ")))
                         && (lines[i].starts_with("   ") || lines[i].starts_with("\t"))
@@ -1212,8 +1337,9 @@ impl RstExtractor {
                 } else {
                     inline_math.to_string()
                 };
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    if lines[i].is_empty() {
+                let stop = Self::body_end(&lines[..end], i);
+                while i < stop {
+                    if lines[i].trim().is_empty() {
                         if !math_content.is_empty() {
                             b.push_formula(&wrap_aligned_math(&math_content), None, None);
                             math_content = String::new();
@@ -1286,10 +1412,7 @@ impl RstExtractor {
             if trimmed.starts_with(".. highlight::") {
                 let lang = trimmed.strip_prefix(".. highlight::").unwrap_or("").trim();
                 highlight_lang = if lang.is_empty() { None } else { Some(lang.to_string()) };
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+                i = Self::explicit_block_end(&lines, i);
                 continue;
             }
 
@@ -1308,63 +1431,50 @@ impl RstExtractor {
                          its content is missing from the extracted text"
                     ),
                 ));
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+                i = Self::explicit_block_end(&lines, i);
                 continue;
             }
 
-            if trimmed.starts_with(".. contents::") {
-                let title = trimmed.strip_prefix(".. contents::").unwrap_or("").trim();
-                if !title.is_empty() {
-                    b.push_paragraph(title, vec![], None, None);
-                }
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+            if let Some(argument) = trimmed.strip_prefix(".. contents::") {
+                let end = Self::explicit_block_end(&lines, i);
+                let title = i + 1..i + 1 + Self::continuation_len(&lines[i + 1..end]);
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                i = end;
                 continue;
             }
 
             if trimmed.starts_with(".. ") || trimmed == ".." {
-                // Distinguish an actual (but otherwise unhandled) directive, `.. name:: args`,
-                // from a plain RST comment, `.. some comment text`. Directive names are a single
-                // word (no whitespace) immediately followed by `::`; comments are not, and their
-                // body must stay dropped rather than surfacing as document text. ~keep
-                let after_dots = trimmed.strip_prefix(".. ").unwrap_or("");
-                let is_directive = trimmed != ".."
-                    && after_dots
-                        .find("::")
-                        .map(|pos| {
-                            let name = &after_dots[..pos];
-                            !name.is_empty() && !name.contains(' ') && !name.contains('\t')
-                        })
-                        .unwrap_or(false);
+                let end = Self::explicit_block_end(&lines, i);
+                let Some((name, argument)) = RstReferences::directive(trimmed) else {
+                    // A comment is dropped whole. A target, a substitution definition and an empty ~keep
+                    // comment hold no line below a blank one, so what follows it is text. ~keep
+                    i = if RstReferences::opens_comment(&lines, i) {
+                        end
+                    } else {
+                        Self::next_blank(&lines[..end], i + 1)
+                    };
+                    continue;
+                };
 
                 i += 1;
-                let mut body_text = String::new();
-                while i < lines.len() {
-                    let l = lines[i];
-                    if l.is_empty() {
-                        if !body_text.is_empty() {
-                            break;
-                        }
-                        i += 1;
-                        continue;
-                    }
-                    if !(l.starts_with("   ") || l.starts_with("\t")) {
-                        break;
-                    }
-                    if !body_text.is_empty() {
-                        body_text.push(' ');
-                    }
-                    body_text.push_str(l.trim());
+                // The first paragraph of the body is read here when a blank line follows the directive ~keep
+                // line. Else the loop reads the body, so a table under an option keeps its cells. ~keep
+                let body_follows_a_blank = i < end && lines[i].trim().is_empty();
+                let shows_line = !DIRECTIVES_WITHOUT_TEXT_ON_THEIR_LINE
+                    .iter()
+                    .any(|hidden| name.eq_ignore_ascii_case(hidden));
+                let continued = i + Self::continuation_len(&lines[i..end]);
+                let argument = if shows_line { argument } else { "" };
+                Self::push_directive_text(&mut b, argument, &lines[i..continued], &references);
+                i = Self::next_blank(&lines[..end], continued);
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
-                if is_directive && !body_text.is_empty() {
-                    let (stripped, annotations) = Self::parse_inline_markup(&body_text, &references);
-                    b.push_paragraph(&stripped, annotations, None, None);
+                // A comment or a directive that starts the body is left to the loop too ~keep
+                if body_follows_a_blank && i < end && !lines[i].trim().starts_with("..") {
+                    let paragraph = i..Self::next_blank(&lines[..Self::body_end(&lines[..end], i)], i);
+                    i = paragraph.end;
+                    Self::push_directive_text(&mut b, "", &lines[paragraph], &references);
                 }
                 continue;
             }
@@ -2411,5 +2521,257 @@ Second paragraph.
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "rst").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_leave_a_body_indented_by_two_spaces_to_the_loop() {
+        let table = "\n\n  ====  ====\n  a     b\n  ====  ====\n  c     d\n  ====  ====\n";
+        for directive in [
+            "table:: titlew",
+            "tip::",
+            "warning::",
+            "code-block:: c",
+            "math::",
+            "doctest:: titlew",
+        ] {
+            let doc = RstExtractor::build_internal_document(&format!(".. {directive}{table}"), false);
+            assert_eq!(doc.tables.len(), 1, "{directive}");
+        }
+    }
+
+    /// The whole plain text of a document, one entry for each line that has text.
+    fn plain_lines(rst: &str) -> Vec<String> {
+        crate::rendering::render_plain(&RstExtractor::build_internal_document(rst, false))
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn assert_plain(rst: &str, expected: &[&str]) {
+        assert_eq!(plain_lines(rst), expected, "{rst:?}");
+    }
+
+    /// The text on the line of a directive shows where docutils (or, for its own directives, Sphinx) shows it.
+    #[test]
+    fn should_show_the_text_on_the_line_of_a_directive() {
+        const NAMES: [&str; 20] = [
+            "topic",
+            "sidebar",
+            "attention",
+            "danger",
+            "error",
+            "epigraph",
+            "highlights",
+            "pull-quote",
+            "compound",
+            "parsed-literal",
+            "table",
+            "seealso",
+            "centered",
+            "versionadded",
+            "versionchanged",
+            "deprecated",
+            "rubric",
+            "Rubric",
+            "unknown-name",
+            "py:function",
+        ];
+        for name in NAMES {
+            for option in ["", "\n   :class: hidden\n   :name: hidden"] {
+                for (argument, shown) in [
+                    ("titlew", "titlew"),
+                    ("titlew firstw\n   secondw", "titlew firstw secondw"),
+                ] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   bodyw\n   morew\n\nAfter.\n");
+                    // Under an option or a second title line the body is read line by line, as before ~keep
+                    let body: &[&str] = if option.is_empty() && !argument.contains('\n') {
+                        &["bodyw morew"]
+                    } else {
+                        &["bodyw", "morew"]
+                    };
+                    assert_plain(&rst, &[&["Start.", shown][..], body, &["After."]].concat());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_show_the_title_of_a_table_and_of_a_table_of_contents() {
+        for option in ["", "\n   :widths: 1, 1"] {
+            for (argument, shown) in [("titlew", "titlew"), ("titlew\n   secondw", "titlew secondw")] {
+                for (name, body) in [("csv-table", "bodyw,cellw"), ("list-table", "* - bodyw\n     - cellw")] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   {body}\n\nAfter.\n");
+                    assert_plain(&rst, &["Start.", shown, "bodyw cellw", "After."]);
+                }
+                let rst = format!("Start.\n\n.. contents:: {argument}{option}\n\nAfter.\n");
+                assert_plain(&rst, &["Start.", shown, "After."]);
+            }
+        }
+        assert_plain(
+            "Start.\n\n.. table:: titlew\n   :widths: auto\n\n   =====  =====\n   bodyw  cellw\n   =====  =====\n\nAfter.\n",
+            &["Start.", "titlew", "bodyw cellw", "After."],
+        );
+        // One space may stand before the `::` ~keep
+        assert_plain(
+            "Start.\n\n.. topic :: titlew\n\n   bodyw\n\nAfter.\n",
+            &["Start.", "titlew", "bodyw", "After."],
+        );
+        // Without an argument, the lines under the directive are its title, as in docutils ~keep
+        assert_plain(
+            "Start.\n\n.. csv-table::\n   titlew\n\nAfter.\n",
+            &["Start.", "titlew", "After."],
+        );
+    }
+
+    #[test]
+    fn should_show_the_text_on_the_line_of_an_admonition_and_hide_its_options() {
+        for name in ["note", "warning", "important", "caution", "hint", "tip"] {
+            for option in ["", "\n   :class: hidden"] {
+                for (argument, shown) in [("titlew", "titlew"), ("titlew\n   secondw", "titlew secondw")] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   bodyw\n\nAfter.\n");
+                    assert_plain(&rst, &["Start.", name, &format!("{shown} bodyw"), "After."]);
+                }
+            }
+        }
+        // A line that starts with a role is text, not an option ~keep
+        assert_plain(
+            "Start.\n\n.. seealso::\n   :ref:`linkw`\n\nAfter.\n",
+            &["Start.", ":ref:linkw", "After."],
+        );
+    }
+
+    #[test]
+    fn should_hide_the_line_of_a_directive_that_holds_no_text() {
+        for name in [
+            "container",
+            "class",
+            "Class",
+            "default-role",
+            "title",
+            "literalinclude",
+            "only",
+            "index",
+            "toctree",
+            "raw",
+            "role",
+            "sourcecode",
+        ] {
+            for option in ["", "\n   :name: hidden"] {
+                let rst = format!("Start.\n\n.. {name}:: hidden{option}\n\n   bodyw\n\nAfter.\n");
+                assert_plain(&rst, &["Start.", "bodyw", "After."]);
+            }
+        }
+        for name in ["code", "code-block"] {
+            for option in ["", "\n   :name: hidden"] {
+                let rst = format!("Start.\n\n.. {name}:: python{option}\n\n   bodyw\n\nAfter.\n");
+                assert_plain(&rst, &["Start.", "bodyw", "After."]);
+            }
+        }
+        for name in ["include", "highlight"] {
+            let rst = format!("Start.\n\n.. {name}:: hidden\n   :name: hidden\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "After."]);
+        }
+    }
+
+    /// A comment holds every line indented deeper than its marker, across blank lines.
+    #[test]
+    fn should_end_a_comment_at_the_first_line_that_is_not_indented_deeper() {
+        for (rst, expected) in [
+            (
+                "Start.\n\n.. hidden\n   hidden\n\n   hidden\n\nOne.\n",
+                &["Start.", "One."][..],
+            ),
+            (
+                "Start.\n\n.. hidden\n\n   hidden\n\n\n   hidden\n\nOne.\n",
+                &["Start.", "One."],
+            ),
+            (
+                "Start.\n\n   .. hidden\n\n   One.\n\n   Two.\n",
+                &["Start.", "One.", "Two."],
+            ),
+            ("Start.\n\n   .. hidden\n   \n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n.. hidden\n   \n   hidden\n\nOne.\n", &["Start.", "One."]),
+            (
+                "Start.\n\n   One.\n\n      .. hidden\n         hidden\n\n      Two.\n\n   Three.\n",
+                &["Start.", "One.", "Two.", "Three."],
+            ),
+            (
+                "Start.\n\n   .. hidden\n        hidden\n      hidden\n\n   One.\n",
+                &["Start.", "One."],
+            ),
+            ("Start.\n\n.. hidden\n hidden\n\nOne.\n", &["Start.", "One."]),
+            ("Start.\n\n   .. hidden\n\thidden\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n\t.. hidden\n\n\tOne.\n", &["Start.", "One."]),
+            ("Start.\n\n  \t.. hidden\n\n\tOne.\n", &["Start.", "One."]),
+            ("Start.\n\n..\n   hidden\n\n   hidden\n\nOne.\n", &["Start.", "One."]),
+            // `..` above a blank line is an empty comment ~keep
+            ("Start.\n\n..\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n..\n   \n   One.\n", &["Start.", "One."]),
+            // `::` with no space after it does not make a directive ~keep
+            ("Start.\n\n.. std::hidden\n\n   hidden\n\nOne.\n", &["Start.", "One."]),
+            // A target ends at a blank line: the quotation under it shows ~keep
+            ("Start.\n\n.. _here:\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n   .. _here:\n\n   One.\n", &["Start.", "One."]),
+            (
+                "Start.\n\n.. |here| image:: a.png\n   :alt: hidden\n\n   One.\n",
+                &["Start.", "One."],
+            ),
+        ] {
+            assert_plain(rst, expected);
+        }
+    }
+
+    #[test]
+    fn should_keep_definitions_below_an_empty_comment_in_effect() {
+        let linked = paragraph_links("See name_.\n\n..\n\n   .. _name: https://example.com\n");
+        assert_eq!(linked[0].1, ["name=https://example.com"]);
+        for hidden in [
+            "See name_.\n\n.. hidden\n\n   .. _name: https://example.com\n",
+            "See name_.\n\n..\n   .. _name: https://example.com\n",
+            "See name_.\n\n  \t.. hidden\n\n\t   .. _name: https://example.com\n",
+        ] {
+            assert!(paragraph_links(hidden)[0].1.is_empty(), "{hidden:?}");
+        }
+    }
+
+    /// A directive ends where a comment does, so the paragraph at its indentation is not part of it.
+    #[test]
+    fn should_keep_the_paragraph_after_an_indented_directive() {
+        for (directive, shown) in [
+            (".. note:: titlew", &["note", "titlew"][..]),
+            // A code body loses three spaces of indentation, as before ~keep
+            (".. code:: python\n\n      bodyw", &["   bodyw"]),
+            (".. math::\n\n      bodyw", &["bodyw"]),
+            (".. image:: a.png", &[]),
+            (".. figure:: a.png\n\n      bodyw", &["bodyw"]),
+            (".. csv-table:: titlew\n\n      bodyw,cellw", &["titlew", "bodyw cellw"]),
+            (".. csv-table:: titlew", &["titlew"]),
+            (
+                ".. list-table:: titlew\n\n      * - bodyw\n        - cellw",
+                &["titlew", "bodyw cellw"],
+            ),
+            (".. list-table:: titlew", &["titlew"]),
+            (".. contents:: titlew", &["titlew"]),
+            (".. highlight:: rust", &[]),
+            (".. include:: part.txt", &[]),
+            (".. topic:: titlew", &["titlew"]),
+            (".. topic:: titlew\n\n      bodyw", &["titlew", "bodyw"]),
+            (".. container::", &[]),
+        ] {
+            // The blank line is inside the block quote, so it has its indentation ~keep
+            let rst = format!("Start.\n\n   Before.\n\n   {directive}\n\n   Last.\n\nEnd.\n");
+            let expected = [&["Start.", "Before."][..], shown, &["Last.", "End."]].concat();
+            assert_plain(&rst, &expected);
+        }
+    }
+
+    /// The body of a directive is read as one paragraph only when it is not markup of its own.
+    #[test]
+    fn should_read_a_block_that_starts_the_body_of_a_directive_as_markup() {
+        assert_plain(
+            "Start.\n\n.. topic:: titlew\n\n   .. hidden\n\n   .. note:: bodyw\n\nAfter.\n",
+            &["Start.", "titlew", "note", "bodyw", "After."],
+        );
     }
 }
