@@ -489,7 +489,7 @@ impl PageOcrContext<'_> {
                     && detached_page.is_none()
                     && lazy_pdf_render_state.is_some()
                     && config.pages.as_ref().is_none_or(|pages| !pages.insert_page_markers))
-                .then_some((*width, *height, image_data.retained_bytes()));
+                .then_some((*width, *height, image_data.retained_encoded_bytes()));
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let observe_detached_frame = detached_page
                     .is_some_and(|source| detached_mixed_frame::supports(config, source.document.page_count().ok()))
