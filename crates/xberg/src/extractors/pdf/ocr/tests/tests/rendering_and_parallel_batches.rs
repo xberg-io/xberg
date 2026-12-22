@@ -1120,6 +1120,19 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
     struct InFlightProbeBackend {
         in_flight: Arc<AtomicUsize>,
         peak: Arc<AtomicUsize>,
+        barrier: tokio::sync::Barrier,
+    }
+
+    impl InFlightProbeBackend {
+        async fn probe_read(&self) -> crate::Result<crate::types::ExtractedDocument> {
+            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
+            // The batch is wide enough only if every page of it reaches the read before any
+            // leaves. A shorter sleep lets one slow raster conversion hide a narrowed batch.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.barrier.wait()).await;
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok(crate::types::ExtractedDocument::default())
+        }
     }
 
     impl crate::plugins::Plugin for InFlightProbeBackend {
@@ -1147,11 +1160,15 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
             _image_bytes: &[u8],
             _config: &crate::core::config::OcrConfig,
         ) -> crate::Result<crate::types::ExtractedDocument> {
-            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-            self.peak.fetch_max(now, Ordering::SeqCst);
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            Ok(crate::types::ExtractedDocument::default())
+            self.probe_read().await
+        }
+
+        async fn process_rgb_pixels(
+            &self,
+            _raster: std::sync::Arc<crate::plugins::OcrRaster>,
+            _config: &crate::core::config::OcrConfig,
+        ) -> crate::Result<crate::types::ExtractedDocument> {
+            self.probe_read().await
         }
 
         fn supports_language(&self, _lang: &str) -> bool {
@@ -1168,6 +1185,7 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
     crate::plugins::register_ocr_backend(Arc::new(InFlightProbeBackend {
         in_flight: Arc::clone(&in_flight),
         peak: Arc::clone(&peak),
+        barrier: tokio::sync::Barrier::new(BUDGET),
     }))
     .expect("registering the in-flight probe backend must succeed");
     struct Unregister;

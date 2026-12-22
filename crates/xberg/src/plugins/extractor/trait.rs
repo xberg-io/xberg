@@ -297,4 +297,21 @@ mod tests {
             .unwrap();
         assert_eq!(*probe.seen.lock().unwrap(), Some((pointer, true)));
     }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn default_extract_path_hands_the_file_bytes_to_extract_shared() {
+        let probe = Probe { seen: Mutex::new(None) };
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"file payload").unwrap();
+        InternalDocumentExtractor::extract_path(&probe, file.path(), "text/plain", &ExtractionConfig::default())
+            .await
+            .unwrap();
+        let seen = *probe.seen.lock().unwrap();
+        assert_eq!(
+            seen.map(|(_, shared)| shared),
+            Some(true),
+            "the default path route must enter extract_shared, not borrow the buffer through extract_content"
+        );
+    }
 }

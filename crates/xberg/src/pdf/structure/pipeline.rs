@@ -2965,9 +2965,11 @@ const PARAGRAPH_FULL_WIDTH_FURNITURE_FRACTION: f32 = 0.55;
 /// break vote's absence, never force one -- so a corridor found here that later turns out
 /// not to be a real column gutter can only leave two segments un-merged, never wrongly
 /// merge or reorder anything. ~keep
-fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
+pub(super) fn page_column_corridor_segments<'a>(
+    lines: impl IntoIterator<Item = &'a SegmentData>,
+) -> Option<(f32, f32)> {
     let mut extents: Vec<(f32, f32)> = lines
-        .iter()
+        .into_iter()
         .filter(|line| !line.text.trim().is_empty())
         .map(SegmentData::upright_advance_extent)
         .filter(|&(left, right)| left.is_finite() && right.is_finite() && right > left)
@@ -3009,6 +3011,10 @@ fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
         .filter(|&(left, right)| right - left <= max_gutter);
     let first = qualifying.next()?;
     qualifying.next().is_none().then_some(first)
+}
+
+fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
+    page_column_corridor_segments(lines)
 }
 
 // A late script may follow more spans than the glyph-attachment lookback. Keep only the current

@@ -44,7 +44,7 @@ pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2039696059; //
 
 // Section: executor
 
-flutter_rust_bridge::frb_generated_default_handler!();
+pub use crate::FLUTTER_RUST_BRIDGE_HANDLER;
 
 // Section: wire_funcs
 
@@ -3781,12 +3781,20 @@ fn wire__crate__create_document_extractor_dart_impl_impl(
             let api_supported_mime_types = decode_DartFn_Inputs__Output_list_String_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_can_handle = decode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_can_handle = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -7430,43 +7438,80 @@ fn wire__crate__create_ocr_backend_dart_impl_impl(
                 decode_DartFn_Inputs_list_prim_u_8_strict_ocr_config_Output_extracted_document_AnyhowException(
                     <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
                 );
-            let api_process_image_file =
-                decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
+            let api_process_image_file = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             let api_supports_language = decode_DartFn_Inputs_String_Output_bool_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
             let api_backend_type = decode_DartFn_Inputs__Output_ocr_backend_type_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_supported_languages = decode_DartFn_Inputs__Output_list_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supported_languages_for = decode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_language_for = decode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_table_detection = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_document_processing = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_emits_structured_markdown = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_confidence_semantics = decode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_page_orientation_handling = decode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_process_document = decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_supported_languages = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_list_String_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_supported_languages_for = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_supports_language_for = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_supports_table_detection = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_supports_document_processing = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_emits_structured_markdown = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_confidence_semantics = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_page_orientation_handling = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_process_document = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -9295,16 +9340,30 @@ fn wire__crate__create_post_processor_dart_impl_impl(
             let api_processing_stage = decode_DartFn_Inputs__Output_processing_stage_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_should_process =
-                decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
-            let api_estimated_duration_ms = decode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_should_process = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(
+                    decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+                        __alef_opaque,
+                    ),
+                )
+            } else {
+                None
+            };
+            let api_estimated_duration_ms = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -10218,12 +10277,22 @@ fn wire__crate__create_renderer_dart_impl_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_plugin_name = <String>::sse_decode(&mut deserializer);
             let api_plugin_version = <String>::sse_decode(&mut deserializer);
-            let api_render_result = decode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_capabilities = decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_render_result = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_capabilities = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -11948,13 +12017,22 @@ fn wire__crate__create_validator_dart_impl_impl(
             let api_validate = decode_DartFn_Inputs_extracted_document_extraction_config_Output_unit_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_should_validate =
-                decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_should_validate = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(
+                    decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+                        __alef_opaque,
+                    ),
+                )
+            } else {
+                None
+            };
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -13993,6 +14071,7 @@ const _: fn() = || {
         let _: bool = BrowserConfig.scroll_containers;
         let _: i64 = BrowserConfig.dom_quiet_window;
         let _: i64 = BrowserConfig.dom_quiet_cap;
+        let _: Option<bool> = BrowserConfig.__alef_carried_private_pipe;
     }
     {
         let CacheStats = None::<crate::CacheStats>.unwrap();
@@ -14788,6 +14867,7 @@ const _: fn() = || {
         let _: Vec<crate::Formula> = ExtractedDocument.formulas;
         let _: Vec<crate::PdfFormField> = ExtractedDocument.form_fields;
         let _: Option<Vec<crate::OcrPageFailure>> = ExtractedDocument.ocr_page_failures;
+        let _: Option<Vec<String>> = ExtractedDocument.__alef_carried_formatted_content;
     }
     {
         let ExtractedImage = None::<crate::ExtractedImage>.unwrap();
@@ -14882,6 +14962,7 @@ const _: fn() = || {
         let _: Option<crate::ImageClassificationConfig> = ExtractionConfig.image_classification;
         let _: Option<bool> = ExtractionConfig.qr_codes;
         let _: Option<crate::SpreadsheetConfig> = ExtractionConfig.spreadsheet_options;
+        let _: Option<Vec<String>> = ExtractionConfig.__alef_carried_source_name;
     }
     {
         let ExtractionDiff = None::<crate::ExtractionDiff>.unwrap();
@@ -18420,6 +18501,7 @@ impl SseDecode for crate::BrowserConfig {
         let mut var_scrollContainers = <bool>::sse_decode(deserializer);
         let mut var_domQuietWindow = <i64>::sse_decode(deserializer);
         let mut var_domQuietCap = <i64>::sse_decode(deserializer);
+        let mut var_alefCarriedPrivatePipe = <Option<bool>>::sse_decode(deserializer);
         return crate::BrowserConfig {
             mode: var_mode,
             backend: var_backend,
@@ -18441,6 +18523,7 @@ impl SseDecode for crate::BrowserConfig {
             scroll_containers: var_scrollContainers,
             dom_quiet_window: var_domQuietWindow,
             dom_quiet_cap: var_domQuietCap,
+            __alef_carried_private_pipe: var_alefCarriedPrivatePipe,
         };
     }
 }
@@ -20459,6 +20542,7 @@ impl SseDecode for crate::ExtractedDocument {
         let mut var_formulas = <Vec<crate::Formula>>::sse_decode(deserializer);
         let mut var_formFields = <Vec<crate::PdfFormField>>::sse_decode(deserializer);
         let mut var_ocrPageFailures = <Option<Vec<crate::OcrPageFailure>>>::sse_decode(deserializer);
+        let mut var_alefCarriedFormattedContent = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::ExtractedDocument {
             content: var_content,
             mime_type: var_mimeType,
@@ -20496,6 +20580,7 @@ impl SseDecode for crate::ExtractedDocument {
             formulas: var_formulas,
             form_fields: var_formFields,
             ocr_page_failures: var_ocrPageFailures,
+            __alef_carried_formatted_content: var_alefCarriedFormattedContent,
         };
     }
 }
@@ -20635,6 +20720,7 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_imageClassification = <Option<crate::ImageClassificationConfig>>::sse_decode(deserializer);
         let mut var_qrCodes = <Option<bool>>::sse_decode(deserializer);
         let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
+        let mut var_alefCarriedSourceName = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::ExtractionConfig {
             mime_detection_policy: var_mimeDetectionPolicy,
             use_cache: var_useCache,
@@ -20692,6 +20778,7 @@ impl SseDecode for crate::ExtractionConfig {
             image_classification: var_imageClassification,
             qr_codes: var_qrCodes,
             spreadsheet_options: var_spreadsheetOptions,
+            __alef_carried_source_name: var_alefCarriedSourceName,
         };
     }
 }
@@ -30545,6 +30632,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::BrowserConfig> {
             self.0.scroll_containers.into_into_dart().into_dart(),
             self.0.dom_quiet_window.into_into_dart().into_dart(),
             self.0.dom_quiet_cap.into_into_dart().into_dart(),
+            self.0.__alef_carried_private_pipe.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -32600,6 +32688,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractedDocument> {
             self.0.formulas.into_into_dart().into_dart(),
             self.0.form_fields.into_into_dart().into_dart(),
             self.0.ocr_page_failures.into_into_dart().into_dart(),
+            self.0.__alef_carried_formatted_content.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -32738,6 +32827,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractionConfig> {
             self.0.image_classification.into_into_dart().into_dart(),
             self.0.qr_codes.into_into_dart().into_dart(),
             self.0.spreadsheet_options.into_into_dart().into_dart(),
+            self.0.__alef_carried_source_name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -39060,6 +39150,7 @@ impl SseEncode for crate::BrowserConfig {
         <bool>::sse_encode(self.scroll_containers, serializer);
         <i64>::sse_encode(self.dom_quiet_window, serializer);
         <i64>::sse_encode(self.dom_quiet_cap, serializer);
+        <Option<bool>>::sse_encode(self.__alef_carried_private_pipe, serializer);
     }
 }
 
@@ -40564,6 +40655,7 @@ impl SseEncode for crate::ExtractedDocument {
         <Vec<crate::Formula>>::sse_encode(self.formulas, serializer);
         <Vec<crate::PdfFormField>>::sse_encode(self.form_fields, serializer);
         <Option<Vec<crate::OcrPageFailure>>>::sse_encode(self.ocr_page_failures, serializer);
+        <Option<Vec<String>>>::sse_encode(self.__alef_carried_formatted_content, serializer);
     }
 }
 
@@ -40670,6 +40762,7 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::ImageClassificationConfig>>::sse_encode(self.image_classification, serializer);
         <Option<bool>>::sse_encode(self.qr_codes, serializer);
         <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
+        <Option<Vec<String>>>::sse_encode(self.__alef_carried_source_name, serializer);
     }
 }
 

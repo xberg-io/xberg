@@ -165,6 +165,11 @@ struct Call<'a> {
 }
 
 async fn run(reuse: &Arc<ProbeReads>, call: Call<'_>) -> crate::Result<ExtractedDocument> {
+    let page = OcrPage::from(Arc::clone(call.bytes));
+    run_page(reuse, call, page).await
+}
+
+async fn run_page(reuse: &Arc<ProbeReads>, call: Call<'_>, page: OcrPage) -> crate::Result<ExtractedDocument> {
     let identity = ReadIdentity {
         page: call.page,
         backend: call.backend,
@@ -175,7 +180,7 @@ async fn run(reuse: &Arc<ProbeReads>, call: Call<'_>) -> crate::Result<Extracted
     let engine = Arc::clone(call.reader);
     let config = call.effective.clone();
     let recognize = move |page: OcrPage| async move { engine.process_image(page.encoded()?.as_ref(), &config).await };
-    read(Some(reuse), identity, Arc::clone(call.bytes), call.cancel, recognize).await
+    read(Some(reuse), identity, page, call.cancel, recognize).await
 }
 
 fn reuse() -> Arc<ProbeReads> {
@@ -226,6 +231,39 @@ async fn same_pixels_on_another_page_are_not_reused() {
     assert_eq!(fixture.fake.calls(), 2, "page 2 must not receive page 1's read");
     fixture.read(&reuse, 1).await.unwrap();
     assert_eq!(fixture.fake.calls(), 2, "page 1's read survives the page 2 miss");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn rasters_of_one_shape_on_one_page_hash_their_pixels() {
+    let fixture = Fixture::new();
+    let reuse = reuse();
+    let raster = |top_left: u8| {
+        let mut pixels = vec![255u8; 2 * 2 * 3];
+        pixels[..3].fill(top_left);
+        Arc::new(crate::plugins::OcrRaster::from_rgb8(pixels, 2, 2).unwrap())
+    };
+    let probe = run_page(&reuse, fixture.call(1), OcrPage::from(raster(0)))
+        .await
+        .unwrap();
+    assert_eq!(fixture.fake.calls(), 1);
+    assert!(reuse.finish(&[1]));
+
+    let changed = run_page(&reuse, fixture.call(1), OcrPage::from(raster(200)))
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.fake.calls(),
+        2,
+        "two rasters of one shape on one page must not share a read when their pixels differ"
+    );
+    assert_ne!(changed.content, probe.content);
+
+    let reused = run_page(&reuse, fixture.call(1), OcrPage::from(raster(0)))
+        .await
+        .unwrap();
+    assert_eq!(fixture.fake.calls(), 2, "the matching raster's read stays available");
+    assert_eq!(reused.content, probe.content);
 }
 
 #[tokio::test]
@@ -558,12 +596,9 @@ async fn stock_read(
         identity,
         Arc::clone(&fixture.pixels),
         None,
-        |bytes| async move {
+        |page| async move {
             calls.fetch_add(1, SeqCst);
-            fixture
-                .backend
-                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), config)
-                .await
+            page.read(fixture.backend.as_ref(), config).await
         },
     )
     .await
