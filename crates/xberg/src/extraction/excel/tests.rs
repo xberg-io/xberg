@@ -1529,8 +1529,87 @@ fn three_sheet_workbook() -> Vec<u8> {
     )
 }
 
+fn inline_string_grid(rows: &[&[&str]]) -> Vec<u8> {
+    let mut xml = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+    );
+    for (row_index, row) in rows.iter().enumerate() {
+        xml.push_str(&format!(r#"<row r="{}">"#, row_index + 1));
+        for (col_index, text) in row.iter().enumerate() {
+            let column = (b'A' + col_index as u8) as char;
+            xml.push_str(&format!(
+                r#"<c r="{column}{}" t="inlineStr"><is><t>{text}</t></is></c>"#,
+                row_index + 1
+            ));
+        }
+        xml.push_str("</row>");
+    }
+    xml.push_str("</sheetData></worksheet>");
+    xml.into_bytes()
+}
+
+fn issue_4808_workbook(order: [&str; 3], readings_rows: usize) -> Vec<u8> {
+    const WORKSHEET_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    let parts = [
+        ("Readings", inline_string_sheet(readings_rows, 10, "n")),
+        (
+            "Stations",
+            inline_string_grid(&[
+                &["Station", "Keeper"],
+                &["North pier", "Lighthouse crew"],
+                &["South quay", "Ferry office"],
+            ]),
+        ),
+        (
+            "Notes",
+            inline_string_grid(&[
+                &["Note"],
+                &["Replace the tide gauge before winter"],
+                &["Calibrate the barometer every quarter"],
+            ]),
+        ),
+    ];
+    let mut sheets = String::from("<sheets>");
+    let mut relationships = String::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (position, name) in order.iter().copied().enumerate() {
+        let number = position + 1;
+        sheets.push_str(&format!(
+            r#"<sheet name="{name}" sheetId="{number}" r:id="rId{number}"/>"#
+        ));
+        relationships.push_str(&format!(
+            r#"<Relationship Id="rId{number}" Type="{WORKSHEET_REL}" Target="worksheets/sheet{number}.xml"/>"#
+        ));
+        let xml = parts.iter().find(|(part, _)| *part == name).unwrap().1.clone();
+        files.push((format!("xl/worksheets/sheet{number}.xml"), xml));
+    }
+    sheets.push_str("</sheets>");
+    let file_refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(path, xml)| (path.as_str(), xml.clone())).collect();
+    make_xlsx(&sheets, &relationships, &file_refs)
+}
+
+fn workbook_from_sheet_parts(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    const WORKSHEET_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    let mut sheets = String::from("<sheets>");
+    let mut relationships = String::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (position, (name, xml)) in parts.iter().enumerate() {
+        let number = position + 1;
+        sheets.push_str(&format!(
+            r#"<sheet name="{name}" sheetId="{number}" r:id="rId{number}"/>"#
+        ));
+        relationships.push_str(&format!(
+            r#"<Relationship Id="rId{number}" Type="{WORKSHEET_REL}" Target="worksheets/sheet{number}.xml"/>"#
+        ));
+        files.push((format!("xl/worksheets/sheet{number}.xml"), xml.clone()));
+    }
+    sheets.push_str("</sheets>");
+    let file_refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(path, xml)| (path.as_str(), xml.clone())).collect();
+    make_xlsx(&sheets, &relationships, &file_refs)
+}
+
 #[test]
-fn should_truncate_then_skip_the_sheets_over_the_table_budget_gh3417() {
+fn should_keep_whole_sheets_that_fit_before_truncating_a_large_sheet_gh3417_gh4808() {
     let limits = SecurityLimits {
         max_table_cells: 10,
         ..Default::default()
@@ -1547,21 +1626,224 @@ fn should_truncate_then_skip_the_sheets_over_the_table_budget_gh3417() {
             vec!["s10".to_string(), "s11".to_string()]
         ]
     );
-    let big_first_row: Vec<String> = (0..5).map(|col| format!("b0{col}")).collect();
-    assert_eq!(workbook.sheets[1].table_cells.as_ref().unwrap(), &[big_first_row]);
-    assert!(workbook.sheets[2].table_cells.is_none());
+    // Small (4) and Tail (2) fit whole, leaving 4 cells; Big's first row needs 5, so it is skipped.
+    assert!(workbook.sheets[1].table_cells.is_none());
+    assert_eq!(
+        workbook.sheets[2].table_cells.as_ref().unwrap(),
+        &[vec!["t00".to_string(), "t01".to_string()]]
+    );
     let budget: Vec<&str> = warnings
         .iter()
         .filter(|warning| warning.message.contains("`security_limits.max_table_cells` is 10"))
         .map(|warning| warning.message.as_ref())
         .collect();
-    assert_eq!(budget.len(), 2, "{warnings:?}");
+    assert_eq!(budget.len(), 1, "{warnings:?}");
+    assert!(budget[0].contains("Sheet 'Big' was skipped"), "{}", budget[0]);
+}
+
+#[test]
+fn should_keep_short_sheets_when_a_long_sheet_comes_first_gh4808() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        ..Default::default()
+    };
+    for order in [["Readings", "Stations", "Notes"], ["Stations", "Notes", "Readings"]] {
+        let (workbook, warnings) = read_excel_bytes(&issue_4808_workbook(order, 12), ".xlsx", &limits)
+            .expect("a long sheet over the cell limit must degrade, not fail");
+        let names: Vec<&str> = workbook.sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+        assert_eq!(names, order);
+        for phrase in ["Lighthouse crew", "Ferry office", "tide gauge", "barometer"] {
+            assert!(
+                workbook.sheets.iter().any(|sheet| sheet.markdown.contains(phrase)),
+                "{order:?}: missing {phrase}: {warnings:?}"
+            );
+        }
+        let readings = workbook.sheets.iter().find(|sheet| sheet.name == "Readings").unwrap();
+        assert_eq!(readings.table_cells.as_ref().unwrap().len(), 9, "{order:?}");
+        let used_cells: usize = workbook
+            .sheets
+            .iter()
+            .filter_map(|sheet| sheet.table_cells.as_ref())
+            .map(|cells| cells.len() * cells.first().map_or(0, Vec::len))
+            .sum();
+        assert_eq!(used_cells, 99, "{order:?}");
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|warning| warning
+                    .message
+                    .contains("Sheet 'Readings' was truncated to its first 9 rows"))
+                .count(),
+            1,
+            "{order:?}: {warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|warning| warning.message.contains("was skipped")),
+            "{order:?}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_the_whole_workbook_under_the_table_budget_gh4808() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(
+        &issue_4808_workbook(["Readings", "Stations", "Notes"], 9),
+        ".xlsx",
+        &limits,
+    )
+    .expect("a workbook under the cell limit must extract whole");
+    let names: Vec<&str> = workbook.sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+    assert_eq!(names, ["Readings", "Stations", "Notes"]);
+    assert_eq!(workbook.sheets[0].table_cells.as_ref().unwrap().len(), 9);
+    for phrase in ["Lighthouse crew", "Ferry office", "tide gauge", "barometer"] {
+        assert!(
+            workbook.sheets.iter().any(|sheet| sheet.markdown.contains(phrase)),
+            "missing {phrase}: {warnings:?}"
+        );
+    }
     assert!(
-        budget[0].contains("Sheet 'Big' was truncated to its first 1 row:"),
-        "{}",
-        budget[0]
+        !warnings
+            .iter()
+            .any(|warning| warning.message.contains("max_table_cells") || warning.message.contains("was truncated")),
+        "{warnings:?}"
     );
-    assert!(budget[1].contains("Sheet 'Tail' was skipped"), "{}", budget[1]);
+}
+
+#[test]
+fn should_fall_back_to_sequential_order_when_measurement_exceeds_max_iterations_gh4808() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        max_iterations: 110,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(
+        &issue_4808_workbook(["Readings", "Stations", "Notes"], 12),
+        ".xlsx",
+        &limits,
+    )
+    .expect("a measurement that does not fit max_iterations must fall back, not fail");
+    assert_eq!(workbook.sheets[0].table_cells.as_ref().unwrap().len(), 10);
+    assert!(workbook.sheets[1].table_cells.is_none());
+    assert!(workbook.sheets[2].table_cells.is_none());
+    for expected in [
+        "Sheet 'Readings' was truncated to its first 10 rows",
+        "Sheet 'Stations' was skipped",
+        "Sheet 'Notes' was skipped",
+    ] {
+        assert!(
+            warnings.iter().any(|warning| warning.message.contains(expected)),
+            "{expected}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn should_stop_measuring_an_oversized_sheet_within_the_iteration_budget_gh4808() {
+    let bytes = workbook_from_sheet_parts(&[
+        ("Long", inline_string_sheet(10, 10, "n")),
+        ("Short", inline_string_grid(&[&["kept text"]])),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 10,
+        max_iterations: 30,
+        ..Default::default()
+    };
+    let (workbook, warnings) =
+        read_excel_bytes(&bytes, ".xlsx", &limits).expect("measurement must stop at the cell budget");
+    assert!(workbook.sheets[0].table_cells.is_none(), "{warnings:?}");
+    assert_eq!(
+        workbook.sheets[1].table_cells.as_ref().unwrap(),
+        &[vec!["kept text".to_string()]]
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Long' was skipped")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn should_share_iteration_budget_between_measurement_and_fair_preflight_gh4808() {
+    let bytes = workbook_from_sheet_parts(&[
+        ("Long", inline_string_sheet(10, 10, "n")),
+        ("Short", inline_string_grid(&[&["kept text"]])),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 10,
+        max_iterations: 18,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(&bytes, ".xlsx", &limits)
+        .expect("a fair preflight without iterations left must fall back to the sequential result");
+    let first_row: Vec<String> = (0..10).map(|col| format!("n0{col}")).collect();
+    assert_eq!(workbook.sheets[0].table_cells.as_ref().unwrap(), &[first_row]);
+    assert!(workbook.sheets[1].table_cells.is_none());
+    for expected in [
+        "Sheet 'Long' was truncated to its first 1 row",
+        "Sheet 'Short' was skipped",
+    ] {
+        assert!(
+            warnings.iter().any(|warning| warning.message.contains(expected)),
+            "{expected}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn should_measure_suppressed_formula_sheets_with_the_shared_formula_budget_gh4808() {
+    let anchor_formula = format!("{}1", "1+".repeat(2500));
+    let later_formula = format!("{}1", "1+".repeat(2000));
+    let anchor = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>{anchor_formula}</f></c></row>
+        </sheetData></worksheet>"#
+    );
+    let later = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>{later_formula}</f></c></row>
+        <row r="2"><c r="B2"><f>{later_formula}</f></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>kept</t></is></c></row>
+        </sheetData></worksheet>"#
+    );
+    let bytes = workbook_from_sheet_parts(&[
+        ("Anchor", anchor.into_bytes()),
+        ("Middle", inline_string_sheet(4, 2, "m")),
+        ("Later", later.into_bytes()),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 5,
+        max_content_size: 8192,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(&bytes, ".xlsx", &limits).unwrap();
+
+    let later_sheet = &workbook.sheets[2];
+    assert_eq!(later_sheet.name, "Later");
+    assert!(
+        later_sheet
+            .table_cells
+            .as_ref()
+            .is_some_and(|rows| rows.iter().flatten().any(|cell| cell == "kept")),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings.iter().any(|warning| {
+            warning.message.contains("Sheet 'Later' was skipped")
+                || warning.message.contains("Sheet 'Later' was truncated")
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Later'") && warning.message.contains("left empty")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -2311,18 +2593,22 @@ async fn should_extract_the_sheets_within_budget_through_the_extractor_gh2820() 
     let pages = doc.prebuilt_pages.expect("one page per sheet");
     assert_eq!(pages.len(), 3);
     assert!(pages[0].content.contains("s11"), "{}", pages[0].content);
-    assert!(pages[1].content.contains("b04"), "{}", pages[1].content);
-    assert!(!pages[1].content.contains("b10"), "{}", pages[1].content);
-    assert!(!pages[2].content.contains("t01"), "{}", pages[2].content);
-    for expected in ["Sheet 'Big' was truncated", "Sheet 'Tail' was skipped"] {
-        assert!(
-            doc.processing_warnings
-                .iter()
-                .any(|warning| warning.message.contains(expected)),
-            "{expected}: {:?}",
-            doc.processing_warnings
-        );
-    }
+    assert!(!pages[1].content.contains("b04"), "{}", pages[1].content);
+    assert!(pages[2].content.contains("t01"), "{}", pages[2].content);
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Big' was skipped")),
+        "{:?}",
+        doc.processing_warnings
+    );
+    assert!(
+        !doc.processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Tail' was skipped")),
+        "{:?}",
+        doc.processing_warnings
+    );
 }
 
 #[test]
