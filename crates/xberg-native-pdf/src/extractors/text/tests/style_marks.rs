@@ -61,3 +61,15 @@ fn a_change_between_two_blacks_of_different_colour_spaces_starts_a_run() {
         assert_eq!(spans[0].1, Some(runs), "{first} then {second}");
     }
 }
+
+/// A wide offset in a `TJ` array puts a space in the text. The space takes the fill of the text round it.
+#[test]
+fn the_space_of_a_wide_offset_keeps_the_run_of_the_text_round_it() {
+    let red = Some([255, 0, 0]);
+    let spans = styled_spans("BT /F1 12 Tf 1 0 0 1 72 700 Tm 1 0 0 rg [(ab) -400 (cd)] TJ ET");
+    let text: String = spans.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(text, "ab cd", "the premise: {spans:?}");
+    for (text, runs) in &spans {
+        assert_eq!(*runs, Some(vec![(0..text.chars().count(), red)]), "{spans:?}");
+    }
+}
