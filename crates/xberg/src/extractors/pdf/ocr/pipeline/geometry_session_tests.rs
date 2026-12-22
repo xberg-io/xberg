@@ -127,6 +127,7 @@ fn run_merge(config: &ExtractionConfig, verdicts: &[OcrPageNoiseVerdict], empty_
             content: Some(&bytes::Bytes::copy_from_slice(&bytes)),
             raw_page_paragraphs: &pages,
             band_kept: &[],
+            band_redrawn: &Default::default(),
         },
         read.join("\n\n"),
         read,
