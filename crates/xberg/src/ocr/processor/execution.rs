@@ -3070,6 +3070,11 @@ pub(super) fn perform_ocr_source(
         tsv_data_for_tables,
         &mut metadata,
     );
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    let ocr_elements = match merge_inputs.as_ref() {
+        Some(inputs) => ocr_elements.map(|first| inputs.page_elements(first, &inputs.lines)),
+        None => ocr_elements,
+    };
     let mut page = PageAssembly {
         content,
         mime_type,
@@ -4158,12 +4163,17 @@ fn rebuild_merged_page(
     if table.is_none() && protected.is_empty() {
         return false;
     }
-    let Some((text, mut document)) = segmentation_retry::rebuild_with_table(
+    let Some(segmentation_retry::Merged {
+        text,
+        mut document,
+        lines,
+    }) = segmentation_retry::rebuild_with_table(
         inputs,
         dictionary_filter,
         table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice())),
         (!protected.is_empty()).then_some(&protected),
-    ) else {
+    )
+    else {
         return false;
     };
     // A single table claimed its lines when the merge was parsed. A claim on its box here would take
@@ -4173,6 +4183,8 @@ fn rebuild_merged_page(
         filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
     page.hocr_document = Some(document);
+    // The words of a rejected table region can bring lines back that the filter took off the page. ~keep
+    page.ocr_elements = page.ocr_elements.take().map(|held| inputs.page_elements(held, &lines));
     true
 }
 
