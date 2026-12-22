@@ -262,6 +262,7 @@ ocr = [
     "dep:hayro-jpeg2000",
     "dep:hayro-jbig2",
     "dep:jpeg-decoder",
+    "dep:zune-jpeg",
     "dep:ureq",
     "dep:sha2",
     "html",
@@ -1403,6 +1404,7 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
+zune-jpeg = { version = "0.5.15", optional = true }
 jsonschema = { version = "0.66", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
