@@ -557,9 +557,16 @@ mod tests {
     }
 
     /// The first read holds one label. The second read is unsure of that label or sure of it, and
-    /// reads the same word at a second place: only a sure word at the second place is new.
+    /// reads the same word at a second place: only a sure word at the second place is new. The second
+    /// place is away from the first on both axes, below it, or beside it.
     #[test]
     fn a_word_at_a_place_the_first_read_lacks_joins_only_when_the_engine_is_sure_of_it() {
+        for second_place in [(2000, 2000), (404, 2000), (2000, 390)] {
+            assert_only_a_sure_word_at_the_second_place_joins(second_place);
+        }
+    }
+
+    fn assert_only_a_sure_word_at_the_second_place_joins(second_place: (u32, u32)) {
         for (at_first_place, at_second_place, expected) in [
             (0.1, 0.9, "START\nSTART"),
             (0.9, 0.9, "START\nSTART"),
@@ -569,7 +576,7 @@ mod tests {
             let mut first = read("START", vec![placed("START", 0.9, (100, 100))], &sized(1000, 1000));
             let mut words = vec![
                 placed("START", at_first_place, (404, 390)),
-                placed("START", at_second_place, (2000, 2000)),
+                placed("START", at_second_place, second_place),
             ];
             for reversed in [false, true] {
                 let mut joined = first.clone();
@@ -577,7 +584,7 @@ mod tests {
                 join_second_read(&mut joined, &second);
                 assert_eq!(
                     joined.content, expected,
-                    "{at_first_place} {at_second_place} {reversed}"
+                    "{at_first_place} {at_second_place} {second_place:?} {reversed}"
                 );
                 words.reverse();
             }
@@ -591,6 +598,15 @@ mod tests {
                 "without places the count decides"
             );
         }
+    }
+
+    /// Two sure words lie over one word of the first read: one of them is that word, the other is new.
+    #[test]
+    fn a_place_of_the_first_read_holds_one_word() {
+        let mut first = read("START", vec![placed("START", 0.9, (100, 100))], &sized(1000, 1000));
+        let words = vec![placed("START", 0.9, (404, 390)), placed("START", 0.9, (600, 390))];
+        join_second_read(&mut first, &read("START\nSTART", words, &sized(4000, 4000)));
+        assert_eq!(first.content, "START\nSTART");
     }
 
     /// The first read reports `START` as an element and its text lacks it: the second read adds it.
