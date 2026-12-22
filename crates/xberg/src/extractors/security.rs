@@ -682,6 +682,11 @@ impl TableValidator {
         self.max_cells
     }
 
+    /// Temporarily lower or raise the ceiling while preserving the running total.
+    pub(crate) fn set_max_cells(&mut self, max_cells: usize) {
+        self.max_cells = max_cells;
+    }
+
     /// Cells still available before the configured ceiling is reached.
     pub(crate) fn remaining_cells(&self) -> usize {
         self.max_cells.saturating_sub(self.current_cells)
