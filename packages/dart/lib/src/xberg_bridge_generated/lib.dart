@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'lib.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `alef_dart_runtime`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_coordinate_origin_from_core`, `try_convert_coordinate_unit_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_text_layer_image_policy_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacks`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacks`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `capabilities`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
+// These functions are ignored because they are not marked as `pub`: `alef_dart_block_on`, `alef_dart_runtime`, `alef_dart_wait_on_widened_stack`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_coordinate_origin_from_core`, `try_convert_coordinate_unit_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_text_layer_image_policy_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AlefAsyncRuntime`, `DocumentExtractorDartCallbacksDefaultCanHandle`, `DocumentExtractorDartCallbacksDefaultPriority`, `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `FLUTTER_RUST_BRIDGE_HANDLER`, `OcrBackendDartCallbacksDefaultConfidenceSemantics`, `OcrBackendDartCallbacksDefaultEmitsStructuredMarkdown`, `OcrBackendDartCallbacksDefaultPageOrientationHandling`, `OcrBackendDartCallbacksDefaultProcessDocument`, `OcrBackendDartCallbacksDefaultProcessImageFile`, `OcrBackendDartCallbacksDefaultSupportedLanguagesFor`, `OcrBackendDartCallbacksDefaultSupportedLanguages`, `OcrBackendDartCallbacksDefaultSupportsDocumentProcessing`, `OcrBackendDartCallbacksDefaultSupportsLanguageFor`, `OcrBackendDartCallbacksDefaultSupportsTableDetection`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacksDefaultEstimatedDurationMs`, `PostProcessorDartCallbacksDefaultPriority`, `PostProcessorDartCallbacksDefaultShouldProcess`, `PostProcessorDartCallbacks`, `RendererDartCallbacksDefaultCapabilities`, `RendererDartCallbacksDefaultRenderResult`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacksDefaultPriority`, `ValidatorDartCallbacksDefaultShouldValidate`, `ValidatorDartCallbacks`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `can_handle`, `can_handle`, `capabilities`, `capabilities`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `count_tokens`, `deref`, `dimensions`, `embed`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `estimated_duration_ms`, `estimated_duration_ms`, `estimated_duration_ms`, `extract`, `extract`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `priority`, `priority`, `priority`, `priority`, `priority`, `priority`, `priority`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process`, `process`, `process`, `process`, `processing_stage`, `processing_stage`, `processing_stage`, `processing_stage`, `render_result`, `render_result`, `rerank`, `should_process`, `should_process`, `should_process`, `should_validate`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `spawn`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_mime_types`, `supported_mime_types`, `supported_mime_types`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `validate`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
 /// Extract content from a single bytes or URI input.
 Future<ExtractionResult> extract({
@@ -1774,20 +1774,18 @@ Future<OcrBackendDartImpl> createOcrBackendDartImpl({
   required String pluginVersion,
   required FutureOr<ExtractedDocument> Function(Uint8List, OcrConfig)
   processImage,
-  required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-  processImageFile,
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)? processImageFile,
   required FutureOr<bool> Function(String) supportsLanguage,
   required FutureOr<OcrBackendType> Function() backendType,
-  required FutureOr<List<String>> Function() supportedLanguages,
-  required FutureOr<List<String>> Function(OcrConfig) supportedLanguagesFor,
-  required FutureOr<bool> Function(OcrConfig, String) supportsLanguageFor,
-  required FutureOr<bool> Function() supportsTableDetection,
-  required FutureOr<bool> Function() supportsDocumentProcessing,
-  required FutureOr<bool> Function() emitsStructuredMarkdown,
-  required FutureOr<ConfidenceSemantics> Function() confidenceSemantics,
-  required FutureOr<PageOrientationHandling> Function() pageOrientationHandling,
-  required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-  processDocument,
+  FutureOr<List<String>> Function()? supportedLanguages,
+  FutureOr<List<String>> Function(OcrConfig)? supportedLanguagesFor,
+  FutureOr<bool> Function(OcrConfig, String)? supportsLanguageFor,
+  FutureOr<bool> Function()? supportsTableDetection,
+  FutureOr<bool> Function()? supportsDocumentProcessing,
+  FutureOr<bool> Function()? emitsStructuredMarkdown,
+  FutureOr<ConfidenceSemantics> Function()? confidenceSemantics,
+  FutureOr<PageOrientationHandling> Function()? pageOrientationHandling,
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)? processDocument,
 }) => RustLib.instance.api.crateCreateOcrBackendDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -1836,10 +1834,9 @@ Future<PostProcessorDartImpl> createPostProcessorDartImpl({
   required String pluginVersion,
   required FutureOr<void> Function(ExtractedDocument, ExtractionConfig) process,
   required FutureOr<ProcessingStage> Function() processingStage,
-  required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
-  shouldProcess,
-  required FutureOr<BigInt> Function(ExtractedDocument) estimatedDurationMs,
-  required FutureOr<PlatformInt64> Function() priority,
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? shouldProcess,
+  FutureOr<BigInt> Function(ExtractedDocument)? estimatedDurationMs,
+  FutureOr<PlatformInt64> Function()? priority,
 }) => RustLib.instance.api.crateCreatePostProcessorDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -1881,9 +1878,8 @@ Future<ValidatorDartImpl> createValidatorDartImpl({
   required String pluginVersion,
   required FutureOr<void> Function(ExtractedDocument, ExtractionConfig)
   validate,
-  required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
-  shouldValidate,
-  required FutureOr<PlatformInt64> Function() priority,
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? shouldValidate,
+  FutureOr<PlatformInt64> Function()? priority,
 }) => RustLib.instance.api.crateCreateValidatorDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -1923,8 +1919,8 @@ Future<DocumentExtractorDartImpl> createDocumentExtractorDartImpl({
   required FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig)
   extract,
   required FutureOr<List<String>> Function() supportedMimeTypes,
-  required FutureOr<PlatformInt64> Function() priority,
-  required FutureOr<bool> Function(String, String) canHandle,
+  FutureOr<PlatformInt64> Function()? priority,
+  FutureOr<bool> Function(String, String)? canHandle,
 }) => RustLib.instance.api.crateCreateDocumentExtractorDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -2003,8 +1999,8 @@ Future<void> clearEmbeddingBackends() =>
 Future<RendererDartImpl> createRendererDartImpl({
   required String pluginName,
   required String pluginVersion,
-  required FutureOr<String> Function(ExtractedDocument) renderResult,
-  required FutureOr<RendererCapabilities> Function() capabilities,
+  FutureOr<String> Function(ExtractedDocument)? renderResult,
+  FutureOr<RendererCapabilities> Function()? capabilities,
 }) => RustLib.instance.api.crateCreateRendererDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -2998,6 +2994,7 @@ class BrowserConfig {
   /// The remaining navigation timeout also bounds this wait, independently of the quiet window.
   /// Chromiumoxide backend only.
   final PlatformInt64 domQuietCap;
+  final bool? alefCarriedPrivatePipe;
 
   const BrowserConfig({
     required this.mode,
@@ -3020,6 +3017,7 @@ class BrowserConfig {
     this.scrollContainers = false,
     this.domQuietWindow = 150,
     this.domQuietCap = 4000,
+    this.alefCarriedPrivatePipe,
   });
 
   @override
@@ -3043,7 +3041,8 @@ class BrowserConfig {
       chromeArgs.hashCode ^
       scrollContainers.hashCode ^
       domQuietWindow.hashCode ^
-      domQuietCap.hashCode;
+      domQuietCap.hashCode ^
+      alefCarriedPrivatePipe.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3069,7 +3068,8 @@ class BrowserConfig {
           chromeArgs == other.chromeArgs &&
           scrollContainers == other.scrollContainers &&
           domQuietWindow == other.domQuietWindow &&
-          domQuietCap == other.domQuietCap;
+          domQuietCap == other.domQuietCap &&
+          alefCarriedPrivatePipe == other.alefCarriedPrivatePipe;
 }
 
 /// When to use the headless browser fallback.
@@ -8412,6 +8412,7 @@ class ExtractedDocument {
   /// from native text or from embedded images. Xberg-produced results use `None` when
   /// no page failed.
   final List<OcrPageFailure>? ocrPageFailures;
+  final List<String>? alefCarriedFormattedContent;
 
   const ExtractedDocument({
     required this.content,
@@ -8450,6 +8451,7 @@ class ExtractedDocument {
     required this.formulas,
     required this.formFields,
     this.ocrPageFailures,
+    this.alefCarriedFormattedContent,
   });
 
   @override
@@ -8489,7 +8491,8 @@ class ExtractedDocument {
       redactionReport.hashCode ^
       formulas.hashCode ^
       formFields.hashCode ^
-      ocrPageFailures.hashCode;
+      ocrPageFailures.hashCode ^
+      alefCarriedFormattedContent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -8531,7 +8534,8 @@ class ExtractedDocument {
           redactionReport == other.redactionReport &&
           formulas == other.formulas &&
           formFields == other.formFields &&
-          ocrPageFailures == other.ocrPageFailures;
+          ocrPageFailures == other.ocrPageFailures &&
+          alefCarriedFormattedContent == other.alefCarriedFormattedContent;
 }
 
 /// Extracted image from a document.
@@ -9196,6 +9200,7 @@ class ExtractionConfig {
   /// `final_view` renders what a reader sees in the saved workbook instead of
   /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
   final SpreadsheetConfig? spreadsheetOptions;
+  final List<String>? alefCarriedSourceName;
 
   const ExtractionConfig({
     required this.mimeDetectionPolicy,
@@ -9254,6 +9259,7 @@ class ExtractionConfig {
     this.imageClassification,
     this.qrCodes,
     this.spreadsheetOptions,
+    this.alefCarriedSourceName,
   });
 
   @override
@@ -9313,7 +9319,8 @@ class ExtractionConfig {
       captioning.hashCode ^
       imageClassification.hashCode ^
       qrCodes.hashCode ^
-      spreadsheetOptions.hashCode;
+      spreadsheetOptions.hashCode ^
+      alefCarriedSourceName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -9375,7 +9382,8 @@ class ExtractionConfig {
           captioning == other.captioning &&
           imageClassification == other.imageClassification &&
           qrCodes == other.qrCodes &&
-          spreadsheetOptions == other.spreadsheetOptions;
+          spreadsheetOptions == other.spreadsheetOptions &&
+          alefCarriedSourceName == other.alefCarriedSourceName;
 }
 
 /// The complete diff between two `ExtractedDocument` values.
