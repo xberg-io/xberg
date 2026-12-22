@@ -697,7 +697,8 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 /// Writes the separator of one seam of the fragmented rebuild. Each span of an OCR layer is a word, so
 /// the seam gets a space, whatever the gap between the boxes, with these exceptions. Beside a CJK
 /// character the space needs a gap wider than the line's test. In a script written without spaces, and
-/// before a combining mark, it needs a gap wider than the right span's own test. A space glyph at the
+/// before a combining mark, and at a punctuation mark that attaches to its word, it needs a gap wider than
+/// the right span's own test. A space glyph at the
 /// seam already marks the gap. ~keep
 fn push_rebuild_seam(
     result: &mut String,
@@ -714,7 +715,7 @@ fn push_rebuild_seam(
             result.push(' ');
         }
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
-        if continues_a_word(prev, span) {
+        if continues_a_word(prev, span) || attaches_punctuation(prev, span) {
             append_visual_word_gap(result, gap, span.font_size);
         } else {
             result.push(' ');
@@ -727,6 +728,14 @@ fn push_rebuild_seam(
 fn is_beside_cjk(prev: &TextSpan, span: &TextSpan) -> bool {
     prev.text.chars().next_back().is_some_and(is_cjk_seam_char)
         || span.text.chars().next().is_some_and(is_cjk_seam_char)
+}
+
+/// Whether a seam has a closing mark on its right or an opening mark on its left. An OCR layer can hold such
+/// a mark as a string of its own, which stays on its word unless the gap is wide. ~keep
+fn attaches_punctuation(prev: &TextSpan, span: &TextSpan) -> bool {
+    span.text.starts_with([
+        ',', '.', ';', ':', '!', '?', ')', ']', '}', '\u{201D}', '\u{2019}', '\u{BB}',
+    ]) || prev.text.ends_with(['(', '[', '{', '\u{201C}', '\u{2018}', '\u{AB}'])
 }
 
 /// Whether the right span of a seam can continue the word of the left one: either side of the seam
@@ -3922,7 +3931,7 @@ fn extract_page_text_column_aware(
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
         repaired
     } else if is_fragmented_span_list(&page_text_data.spans)
-        && doc.invisible_text_ratio(page_index) >= INVISIBLE_TEXT_MIN
+        && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN
     {
         tracing::debug!(
             span_count = page_text_data.spans.len(),

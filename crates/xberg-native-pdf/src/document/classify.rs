@@ -3,7 +3,6 @@
 //! Split out of `open.rs`; the `impl` is the same inherent `impl PdfDocument`. ~keep
 
 use super::*;
-use crate::content::{Operator, TextElement};
 use crate::extractors::auto::{ImageCodecClass, PageSignals, ProducerPrior, ReasonCode};
 
 impl PdfDocument {
@@ -103,7 +102,7 @@ impl PdfDocument {
         Ok(crate::extractors::auto::ScanTextSignals {
             text_glyph_count,
             text_area_ratio,
-            invisible_text_ratio: self.invisible_text_ratio(page),
+            invisible_text_ratio: self.compute_invisible_text_ratio(page),
             producer_prior: self.classify_producer_prior(),
         })
     }
@@ -192,56 +191,6 @@ impl PdfDocument {
         (image_area_ratio, Self::image_codec_class(&images), images.len())
     }
 
-    /// The share of the text bytes of a page's content stream that render mode 3 (invisible) shows, 0.0 for a page
-    /// that shows none. A share of a half or more marks the text layer of a scan. ~keep
-    pub fn invisible_text_ratio(&self, page: usize) -> f32 {
-        let _warnings = self.warning_scope();
-        let mut invisible = 0usize;
-        let mut glyph_bytes = 0usize;
-        if let Ok(data) = self.get_page_content_shared(page)
-            && let Ok(ops) = crate::content::parse_content_stream(&data)
-        {
-            let mut rm: u8 = 0;
-            let mut stack: Vec<u8> = Vec::new();
-            for op in &ops {
-                match op {
-                    Operator::SaveState => stack.push(rm),
-                    Operator::RestoreState => {
-                        if let Some(p) = stack.pop() {
-                            rm = p;
-                        }
-                    }
-                    Operator::Tr { render } => rm = *render,
-                    Operator::Tj { text } => {
-                        glyph_bytes += text.len();
-                        if rm == 3 {
-                            invisible += text.len();
-                        }
-                    }
-                    Operator::TJ { array } => {
-                        let g: usize = array
-                            .iter()
-                            .map(|e| match e {
-                                TextElement::String(b) => b.len(),
-                                TextElement::Offset(_) => 0,
-                            })
-                            .sum();
-                        glyph_bytes += g;
-                        if rm == 3 {
-                            invisible += g;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if glyph_bytes == 0 {
-            0.0
-        } else {
-            invisible as f32 / glyph_bytes as f32
-        }
-    }
-
     fn classify_producer_prior(&self) -> ProducerPrior {
         let p = format!(
             "{} {}",
@@ -303,7 +252,7 @@ impl PdfDocument {
         let (glyphs, text_area_ratio, garbled_ratio, fragmented_word_ratio, consecutive_repeat_ratio, word_text) =
             self.accumulate_text_signals(page, bbox, page_area);
         let (image_area_ratio, codec, images_len) = self.classify_page_images(page, bbox, page_area);
-        let invisible_text_ratio = self.invisible_text_ratio(page);
+        let invisible_text_ratio = self.compute_invisible_text_ratio(page);
         let path_count = self.extract_paths(page).map(|p| p.len()).unwrap_or(0);
         let vector_path_density = {
             let denom = (path_count + glyphs + images_len).max(1) as f32;
