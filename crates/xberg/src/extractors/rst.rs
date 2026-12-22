@@ -1675,9 +1675,12 @@ impl RstExtractor {
         trimmed.contains('=')
     }
 
-    /// The number of lines from the top border `lines[0]` through the closing border, found as
-    /// docutils finds it: the second border under the top one, or the first that a blank line or
-    /// the end of the text follows. `None` when the lines cannot be a table with a closing border.
+    /// The number of lines from the top border `lines[0]` through the closing border: the second
+    /// border under the top one, or the first that a blank line or the end of the text follows.
+    ///
+    /// `None` when these lines have no closing border: a border or a `---` line does not line up
+    /// with the columns, or text sits left of the first column or between two columns.
+    /// Only the row right above a `---` line may cross the columns which that line joins.
     fn simple_table_closing_border(lines: &[&str]) -> Option<usize> {
         let top = lines.first()?;
         let columns = Self::simple_table_column_ranges(top);
@@ -1685,33 +1688,59 @@ impl RstExtractor {
         if columns.len() < 2 {
             return None;
         }
-        let indent = columns[0].0;
+        let fits = |row: &[&str], columns: &[(usize, usize)]| {
+            row.iter()
+                .all(|line| Self::last_column_with_text(line, columns).is_some())
+        };
         let mut borders = 0;
-        let mut text_in_a_gap = false;
+        let mut row_start = 1;
         for (n, line) in lines.iter().enumerate().skip(1) {
             let text = line.trim();
-            if text.is_empty() {
-                continue;
-            }
-            if line.len() - line.trim_start().len() < indent {
-                return None;
-            }
-            if Self::is_simple_table_separator(text) {
-                if text_in_a_gap || text.len() != top.trim().len() {
+            let indent = Self::indentation(line);
+            let is_border = Self::is_simple_table_border(line, top);
+            let is_span_line = !text.is_empty() && indent == columns[0].0 && text.chars().all(|c| c == '-' || c == ' ');
+            if is_border || is_span_line {
+                let spans = Self::simple_table_column_ranges(&line.replace('-', "="));
+                let row_columns = if is_span_line { &spans } else { &columns };
+                if !Self::spans_line_up(&spans, &columns) || !fits(&lines[row_start..n], row_columns) {
                     return None;
                 }
+                row_start = n + 1;
+            } else if text.is_empty() || indent < columns[0].1 {
+                // A blank line or text in the first column ends the row above ~keep
+                if !fits(&lines[row_start..n], &columns) {
+                    return None;
+                }
+                row_start = n;
+            }
+            if is_border {
                 borders += 1;
                 if borders == 2 || lines.get(n + 1).is_none_or(|next| next.trim().is_empty()) {
                     return Some(n + 1);
                 }
-            } else if text.chars().all(|c| c == '-' || c == ' ') {
-                // A span line lets the text above it cross the gaps ~keep
-                text_in_a_gap = false;
-            } else {
-                text_in_a_gap |= Self::last_column_with_text(line, &columns).is_none();
             }
         }
         None
+    }
+
+    /// Whether `line` is a border of the simple table with the top border `top`. An indented line of
+    /// `=` is the text of a cell or of a block below the table.
+    fn is_simple_table_border(line: &str, top: &str) -> bool {
+        Self::is_simple_table_separator(line) && Self::indentation(line) == Self::indentation(top)
+    }
+
+    /// Whether each span starts at a column, ends at the end of that column or a later one, and all
+    /// columns are covered in order.
+    fn spans_line_up(spans: &[(usize, usize)], columns: &[(usize, usize)]) -> bool {
+        let mut rest = columns.iter();
+        spans.iter().all(|&(start, end)| {
+            rest.next()
+                .is_some_and(|column| column.0 == start && (column.1 == end || rest.any(|column| column.1 == end)))
+        }) && rest.next().is_none()
+    }
+
+    fn indentation(line: &str) -> usize {
+        line.len() - line.trim_start().len()
     }
 
     /// The index of the last column of `line` that holds text, or `None` when text sits between two columns.
@@ -1745,7 +1774,7 @@ impl RstExtractor {
     /// first cell. A line above the last border is a row, whatever it starts with.
     fn simple_table_end(block: &[&str]) -> usize {
         let borders: Vec<usize> = (0..block.len())
-            .filter(|&n| Self::is_simple_table_separator(block[n].trim()))
+            .filter(|&n| Self::is_simple_table_border(block[n], block[0]))
             .collect();
         let after_last_border = borders.last().map_or(0, |&last| last + 1);
         if borders.len() >= 3 {
@@ -2756,6 +2785,7 @@ Second paragraph.
             "\u{6771}\u{4eac}     bravo\n",
             "charlie  delta and more words\n",
             "charlie delta echo\n----------------\n",
+            "         -------\n",
         ] {
             let cells = table_cells(&format!("{HEADER}{body}\ngolf     hotel\n{BORDER}\nOutro.\n")).await;
             assert_eq!(cells.len(), 1, "{body:?} {cells:?}");
@@ -2779,6 +2809,76 @@ Second paragraph.
             let doc = RstExtractor::build_internal_document(&rst, false);
             assert_eq!(doc.tables.len(), 2, "{rst:?} {:?}", doc.tables);
         }
+    }
+
+    /// A table with no closing border leaves the text after it as it reads on its own, whatever
+    /// borders stand further down.
+    #[test]
+    fn should_keep_the_text_after_a_simple_table_with_no_closing_border() {
+        const PROSE: &str = "This paragraph crosses every column boundary.\n";
+        const THREE: &str = "====  ====  ====\nab    cd    ef\n====  ====  ====\ngh    ij    kl\n";
+        let second = format!("{BORDER}papa     romeo\n{BORDER}sierra   tango\n{BORDER}");
+        let other_columns = "=====  =========\npapa   romeo\n=====  =========\nsierra tango\n=====  =========\n";
+        let indented = format!("   {BORDER}   aa       bb\n   {BORDER}");
+        for (table, after) in [
+            // The line of dashes does not line up with the columns ~keep
+            (HEADER, format!("{PROSE}\n----------\n\n{second}")),
+            (HEADER, format!("Details\n-------\n\n{second}")),
+            (HEADER, format!("{PROSE}\nDetails\n-------\n\n{PROSE}\n{second}")),
+            (HEADER, format!("Details   abcdef\n-------   ------\n\n{second}")),
+            (HEADER, format!("Detail   abcdefg\n------   -------\n\n{second}")),
+            // It lines up, but the text that crosses the columns is not the row right above it ~keep
+            (HEADER, format!("{PROSE}\n----------------\n\n{second}")),
+            (HEADER, format!("{PROSE}          \n----------------\n\n{second}")),
+            (HEADER, format!("{PROSE}alfa\n----------------\n\n{second}")),
+            (THREE, format!("Details of it\n----------  ----\n\n{THREE}")),
+            // An indented border belongs to a block, not to the table ~keep
+            (HEADER, format!("Code::\n\n{indented}")),
+            (HEADER, format!("{PROSE}\nCode::\n\n{indented}\n{PROSE}")),
+            // A border of the same length with other columns starts another table ~keep
+            (HEADER, format!("Details\n\n{other_columns}")),
+            // Text that crosses the columns above a line of `=` is a heading ~keep
+            (HEADER, "A heading here..\n================\n\nMore.\n".to_string()),
+        ] {
+            let read = |rst: &str| element_text(&RstExtractor::build_internal_document(rst, false));
+
+            let text = read(&format!("{table}\n{after}"));
+
+            assert_eq!(
+                text.trim(),
+                format!("{}\n\n{}", read(table).trim(), read(&after).trim()),
+                "{after}"
+            );
+        }
+    }
+
+    /// The closing border is found when it is the last line of the text.
+    #[tokio::test]
+    async fn should_close_a_headerless_simple_table_at_the_end_of_the_text() {
+        let cells = table_cells(&format!("{BORDER}ab       cd\n\n..       41\n{BORDER}")).await;
+
+        assert_eq!(cells, vec![rows(&[["ab", "cd"], ["..", "41"]])]);
+    }
+
+    /// An indented table reads past a blank line like one at the margin.
+    #[tokio::test]
+    async fn should_read_an_indented_simple_table_past_a_blank_line() {
+        let rst = format!("   {BORDER}   ab       cd\n\n   golf     hotel\n   {BORDER}\nOutro.\n");
+
+        let cells = table_cells(&rst).await;
+
+        assert_eq!(cells, vec![rows(&[["ab", "cd"], ["golf", "hotel"]])]);
+    }
+
+    /// A cell that holds a line of `=` is not a border, so the rows under it stay in the table.
+    #[tokio::test]
+    async fn should_keep_the_rows_under_a_cell_that_looks_like_a_border() {
+        let cells = table_cells(&format!("{HEADER}         =======\ngolf     hotel\n\nOutro.\n")).await;
+
+        assert_eq!(
+            cells,
+            vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]])]
+        );
     }
 
     /// A lone line of `=` is a transition, not the top of a table that the next heading closes.
