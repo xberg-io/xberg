@@ -106,7 +106,10 @@ fn hard_end_keeps_a_sentence_that_goes_on_with_a_digit() {
 #[test]
 fn hard_end_keeps_a_sentence_that_goes_on_with_inline_math() {
     for math in ["M = 1.10, the data", "$M = 1.10$, the data"] {
-        let mut page = three_lines("no data exist at speeds beyond", text_line(math, 90.0, Some((10.0, 5.0))));
+        let mut page = three_lines(
+            "no data exist at speeds beyond",
+            text_line(math, 90.0, Some((10.0, 5.0))),
+        );
         mark_hard_ends(&mut page);
         assert_eq!(marks(&page), [false, false, false], "{math:?}");
     }
@@ -128,10 +131,7 @@ fn hard_end_keeps_pair_when_line_has_no_end_mark() {
 fn hard_end_splits_after_each_end_mark_whatever_the_next_line_starts_with() {
     for mark in [".", "?", "!", ":", ";", "\u{3002}", "\u{ff1f}", "\u{ff01}"] {
         for next in ["gamma delta", "Gamma delta", "6, and 8"] {
-            let mut page = three_lines(
-                &format!("Alpha beta{mark}"),
-                text_line(next, 55.0, Some((25.0, 5.0))),
-            );
+            let mut page = three_lines(&format!("Alpha beta{mark}"), text_line(next, 55.0, Some((25.0, 5.0))));
             mark_hard_ends(&mut page);
             assert_eq!(marks(&page), [false, true, false], "{mark:?} before {next:?}");
         }
