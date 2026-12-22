@@ -536,6 +536,7 @@ struct Row<'a> {
     line: &'a Line,
     word_height: f64,
     spans_rows: bool,
+    right_to_left: bool,
     words: Vec<WordReading>,
     /// The words that joined the row, or took the box of a skeleton word.
     joined: Vec<WordReading>,
@@ -545,14 +546,34 @@ struct Row<'a> {
 
 impl<'a> Row<'a> {
     fn new(line: &'a Line) -> Self {
+        let steps = |back: bool| {
+            let pairs = line.words.windows(2);
+            pairs.filter(|pair| (pair[1].bbox[0] < pair[0].bbox[0]) == back).count()
+        };
         Self {
             line,
             word_height: line.word_height(),
             spans_rows: line.spans_rows(),
+            right_to_left: steps(true) > steps(false),
             words: line.words.clone(),
             joined: Vec::new(),
             displaced: Vec::new(),
         }
+    }
+
+    /// Puts the word before the first word that follows it in the direction of the line. The words of
+    /// the line keep their order.
+    fn join(&mut self, word: &WordReading) {
+        let follows = |held: &WordReading| {
+            if self.right_to_left {
+                held.bbox[0] < word.bbox[0]
+            } else {
+                held.bbox[0] > word.bbox[0]
+            }
+        };
+        let position = self.words.iter().position(follows).unwrap_or(self.words.len());
+        self.words.insert(position, word.clone());
+        self.joined.push(word.clone());
     }
 }
 
@@ -600,19 +621,14 @@ fn place_word(word: &WordReading, skeleton: Reading, rows: &mut [Row<'_>], given
     let Some(slot) = hosting_row(word, rows) else {
         return false;
     };
-    rows[slot].words.push(word.clone());
-    rows[slot].joined.push(word.clone());
+    rows[slot].join(word);
     true
 }
 
-/// Puts a row in reading order once every word has joined it. A row that now reads as symbol noise,
-/// where its line did not, goes back to the words of its line. The words that lose their place are
-/// given up in the read they come from.
+/// Settles a row once every word has joined it. A row that now reads as symbol noise, where its line
+/// did not, goes back to the words of its line. The words that lose their place are given up in the
+/// read they come from.
 fn settle_row(row: &mut Row<'_>, host_given_up: &mut Vec<String>, guest_given_up: &mut Vec<String>) {
-    if row.joined.is_empty() {
-        return;
-    }
-    row.words.sort_by_key(|word| word.bbox[0]);
     if is_symbol_noise_line(&texts(&row.words).join(" ")) && !is_symbol_noise_line(&row.line.text) {
         guest_given_up.extend(texts(&row.joined));
         row.words.clone_from(&row.line.words);
@@ -1772,6 +1788,26 @@ mod tests {
         let merged =
             merge_reads(&line(&[], 90), &second, None, 0, "W hen rain falls").expect("the second read adds a word");
         assert_eq!(merged.text, "W hen rain heavy falls");
+    }
+
+    #[test]
+    fn a_line_read_right_to_left_keeps_its_order_when_a_word_joins_it() {
+        let words = [
+            ("\u{5e9}\u{5dc}\u{5d5}\u{5dd}", [520, 100, 620, 130], 90),
+            ("\u{5e2}\u{5d5}\u{5dc}\u{5dd}", [400, 100, 500, 130], 90),
+            ("\u{5d8}\u{5d5}\u{5d1}", [280, 100, 380, 130], 90),
+            ("\u{5de}\u{5d0}\u{5d5}\u{5d3}", [160, 100, 260, 130], 90),
+        ];
+        let text = |words: &[BoxedWord<'_>]| words.iter().map(|word| word.0).collect::<Vec<_>>().join(" ");
+        // The first read is worth more, so it gives the line and the missing word joins it.
+        let all = hocr_boxes(&[([160, 100, 620, 130], &words.map(|(text, bbox, _)| (text, bbox, 40)))]);
+        for missing in 0..4 {
+            let mut held = words.to_vec();
+            held.remove(missing);
+            let first = hocr_boxes(&[([held[2].1[0], 100, 620, 130], &held)]);
+            let merged = merge_reads(&first, &all, None, 0, &text(&held)).expect("the second read adds a word");
+            assert_eq!(merged.text, text(&words), "word {missing} joined");
+        }
     }
 
     fn line_elements(elements: &[OcrElement]) -> Vec<&str> {
