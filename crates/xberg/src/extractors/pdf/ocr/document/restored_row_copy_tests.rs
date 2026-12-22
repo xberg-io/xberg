@@ -740,7 +740,7 @@ fn n16_a_run_of_two_rule_signs_is_a_leader_that_takes_a_foreign_word() {
 #[test]
 fn n17_one_dot_or_bullet_between_two_words_is_a_leader_that_takes_a_foreign_word() {
     for d in domains() {
-        for mark in [".", "·", "…", "•", "▪", "●", "■", "□", "◦", "○"] {
+        for mark in [".", "·", "…", "•", "▪", "●", "■", "□", "◦", "○", "\u{f0a7}"] {
             let row = format!("{} {mark} {}", d.left, d.right);
             let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
             check(&d, &format!("N17 {mark}"), &[&row], None, &ocr, &[]);
