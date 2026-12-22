@@ -1,6 +1,6 @@
 #![cfg(all(feature = "tree-sitter", feature = "office"))]
 
-use xberg::{ExtractInput, ExtractInputKind, ExtractionConfig, TreeSitterConfig, extract};
+use xberg::{ExtractInput, ExtractInputKind, ExtractionConfig, OutputFormat, TreeSitterConfig, extract};
 
 const GRAPHVIZ: &str = "digraph example { first -> second; }\n";
 const PLANTUML: &str = "@startuml\nAlice -> Bob: Hello\n@enduml\n";
@@ -8,6 +8,7 @@ const PLANTUML: &str = "@startuml\nAlice -> Bob: Hello\n@enduml\n";
 fn config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         tree_sitter: Some(TreeSitterConfig {
             enabled: false,
             ..Default::default()
