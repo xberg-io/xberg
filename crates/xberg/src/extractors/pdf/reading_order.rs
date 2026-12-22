@@ -187,6 +187,26 @@ fn has_sequence_interruption(blocks: &[OrderBlock], i: usize, j: usize) -> bool 
     })
 }
 
+/// Whether `upper` must be read before `lower` although they share no column:
+/// a block between them spans both, so they sit in successive bands of the page.
+///
+/// Port of docling `_is_separated_above`.
+#[cfg(feature = "layout-detection")]
+fn is_separated_above(blocks: &[OrderBlock], upper: usize, lower: usize) -> bool {
+    let top = &blocks[upper];
+    let bottom = &blocks[lower];
+    !top.overlaps_horizontally(bottom)
+        && top.is_strictly_above(bottom)
+        && blocks.iter().enumerate().any(|(w, bw)| {
+            w != upper
+                && w != lower
+                && top.is_strictly_above(bw)
+                && bw.is_strictly_above(bottom)
+                && bw.overlaps_horizontally(top)
+                && bw.overlaps_horizontally(bottom)
+        })
+}
+
 /// Build the up/down predecessor maps over `blocks`.
 ///
 /// Port of docling `_init_ud_maps`: an edge `i → j` exists when `i` is strictly
@@ -367,7 +387,15 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
     }
 
     let mut heads: Vec<usize> = (0..n).filter(|&k| up[k].is_empty()).collect();
-    insertion_sort_by(&mut heads, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
+    insertion_sort_by(&mut heads, |a, b| {
+        if is_separated_above(blocks, a, b) {
+            std::cmp::Ordering::Less
+        } else if is_separated_above(blocks, b, a) {
+            std::cmp::Ordering::Greater
+        } else {
+            reading_order_cmp(&blocks[a], &blocks[b])
+        }
+    });
 
     let mut visited = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -1729,6 +1757,21 @@ mod tests {
         ];
 
         assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [2, 1, 0, 3]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn heads_split_by_a_spanning_block_read_top_down() {
+        let blocks = vec![
+            order_block(250.0, 750.0, 350.0, 770.0), // centred title
+            order_block(50.0, 650.0, 550.0, 730.0),  // full-width paragraph
+            order_block(250.0, 600.0, 350.0, 620.0), // centred heading
+            order_block(50.0, 540.0, 150.0, 560.0),  // short left line under it
+            order_block(50.0, 100.0, 290.0, 200.0),
+            order_block(310.0, 100.0, 550.0, 200.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 5, 3, 4]);
     }
 
     #[cfg(feature = "layout-detection")]
