@@ -595,6 +595,17 @@ class DigestTests(Base):
         self.ok(part([after]), commit=H2)
         return len(self.comments(n, at))
 
+    def test_should_write_the_comment_of_a_change_in_the_next_run_when_it_failed_in_this_one(self) -> None:
+        self.ok(part(docs(2)))
+        n = self.group_of()
+        after = part(docs(1), ok=[docs(2)[1]["path"]])
+        self.seed(fail_next={f"POST /issues/{n}/comments": 1})
+        assert self.report(after, commit=H2).returncode != 0
+        assert self.issue(n)["comment_list"] == [], "the control: the comment failed"
+        self.ok(after, commit=H2)
+        (note,) = self.issue(n)["comment_list"]
+        assert "1 document has no lost word left" in note
+
     def test_should_comment_when_only_the_lost_words_change(self) -> None:
         before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
         assert self.comments_for(before, {**before, "real_words": [["alpha", 2], ["gamma", 1]]}) == 1
@@ -904,6 +915,20 @@ class ReferenceTests(Base):
         self.ok(part([], ok=paths, ref=NEWER_REF, _words=still), commit=H3)
         assert [w for w in self.writes(at) if re.fullmatch(rf"/issues/{n}(/comments)?", w["path"])] == []
         assert self.issue(n)["state"] == "open"
+
+    def test_should_write_the_comment_of_a_rebaseline_in_the_next_run_when_it_failed_in_this_one(self) -> None:
+        self.ok(part(docs(1)))
+        n = self.group_of()
+        path = docs(1)[0]["path"]
+        after = part([], ok=[path], ref=NEWER_REF, _words={path: {"beta": 4}})
+        self.seed(fail_next={f"POST /issues/{n}/comments": 1})
+        assert self.report(after, commit=H2).returncode != 0
+        assert self.issue(n)["comment_list"] == [], "the control: the comment failed"
+        self.ok(after, commit=H2)
+        (note,) = self.issue(n)["comment_list"]
+        assert "1 document still loses words" in note
+        self.ok(after, commit=H3)
+        assert self.issue(n)["comment_list"] == [note], "the same result again writes nothing"
 
     def test_should_close_a_group_after_a_rebaseline_when_every_lost_word_is_back(self) -> None:
         self.ok(part(docs(3)))

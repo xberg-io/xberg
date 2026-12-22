@@ -155,6 +155,32 @@ class HyphenTests(GRADING.Grading):
         code, _, data = self.night()
         assert (code, sorted(w for w, _ in self.rows(data)["p/hy.dat"]["real_words"])) == (1, ["known", "well"])
 
+    def test_should_compare_the_other_reading_of_the_reference_with_the_words_of_the_later_build(self) -> None:
+        """Each row: the text of the reference, the text of the later build, and the words that count as lost."""
+        pair = [["known", 1], ["well", 1]]
+        cases = {
+            "a pair in a line, joined": ("well-known", "wellknown", []),
+            "a pair at a line end, parted": ("well-\nknown", "well known", []),
+            "two pairs that share a half": ("well-known well-being", "wellknown wellbeing", []),
+            "two equal halves, joined": ("bora-bora", "borabora", []),
+            "two equal halves, parted": ("bora-\nbora", "bora bora", []),
+            "one of two equal halves": ("bora-\nbora", "bora", [["borabora", 1]]),
+            "one half of a parted pair": ("well-\nknown", "well", [["wellknown", 1]]),
+            "one of three pairs is gone": ("well-known " * 3, "wellknown well-known", pair),
+            "a new pair counts once": ("well-known " * 3, "well-\nknown wellknown", pair),
+            "a joined copy of before": ("wellknown well-known", "wellknown", pair),
+            "more joined copies than pairs": ("well well well-known", "wellknown " * 3, [["well", 2]]),
+            "a word that is no half": ("re red-o", "redo", [["re", 1]]),
+        }
+        words = " ".join(vocab("latin", 14))
+        docs = {f"p/h{k}.dat": (f"{words} {a}", f"{words} {b}", None) for k, (a, b, _) in enumerate(cases.values())}
+        self.stage(docs)
+        _, _, data = self.night()
+        rows = self.rows(data)
+        for k, (name, (_, _, lost)) in enumerate(cases.items()):
+            with self.subTest(name):
+                assert sorted(rows.get(f"p/h{k}.dat", {"real_words": []})["real_words"]) == lost
+
 
 class OwnerTests(GRADING.Grading):
     def test_should_keep_an_issue_open_when_a_person_reopened_it_after_its_first_hundred_events(self) -> None:

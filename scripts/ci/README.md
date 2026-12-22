@@ -210,7 +210,9 @@ letter is a capital. The join applies to every reading and to the text of both b
 neither lost nor gained. A word that a hyphen joins in one build and splits in the other is not lost either: the run
 also holds the other reading of each hyphen between two words (the two halves, or the two words as one word). The
 reference keeps the other readings of its build in `other/`, beside `words/`. A copy that the new build holds only in
-the other reading is not missing, unless the reference held it in its other reading too.
+the other reading is not missing, unless the reference held it in its other reading too. The rule holds in both
+directions: `well-known` in the reference and `wellknown` in the new build is no loss either. Only the copies of
+`wellknown` that the reference did not have stand for the pair.
 
 The words of a build are the words of its content. The config sets `content_filter` to keep headers, footers and
 footnotes in the content, so a word that a build moves from the body to a header is not lost. The config does not set
@@ -243,9 +245,11 @@ line was written before the line-end join, so its words cannot be compared with 
 `NOTCOMPARED` line, grades no word and still checks the status of every document. It writes its own lists in the
 current format, and the next green run publishes them as the reference.
 
-A run that grades no word (`NOTCOMPARED`, `FORMAT`) sets `words_graded` to false in `findings.json`. Its report
-leaves each document that lost words as it is, and closes no issue for it. A document that did not read before and
-reads now still recovers.
+A run that grades no word (`NOTCOMPARED`, `FORMAT`) sets `words_graded` to false in `findings.json`. A `FORMAT` run
+fails as a whole, so its report changes no group. The report of a `NOTCOMPARED` run leaves each document that lost
+words as it is, and closes no issue for it. A document that did not read before and reads now still recovers, except in
+a group filed before the grading. The old report wrote a failed read over the lost words, so such a group can still owe
+a word, and the run leaves it as it is.
 
 A document that lost words and then fails to read keeps its lost words, with the copies that bring them back. The issue
 shows the failure until the document reads again. Only a run that grades the words can close the issue.
@@ -253,8 +257,8 @@ shows the failure until the document reads again. Only a run that grades the wor
 The config file `corpus-baseline/config.json` sets `output_format`. The reference run and the nightly run read it, so
 both read the content at the same format and a change of the default of the extractor moves neither. `run` stops when
 the config names no format. The manifest of a reference records the format in a `# output-format <name>` line. If the
-reference names another format, or none, the run prints one `FORMAT` finding, grades no word and fails. `merge` refuses
-parts of two formats.
+reference names another format, or none, the run prints one `FORMAT` finding, grades no word and fails. The report
+names the finding in the run issue, and that issue stays open. `merge` refuses parts of two formats.
 
 `pdftotext` is part of poppler. Run `apt-get install poppler-utils` or `brew install poppler` before `corpus-baseline.py run`.
 Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. The run stops
@@ -283,16 +287,16 @@ complete report grades each open group of the old reference against the words of
 
 A document cannot be graded when the run did not read it, or when its group recorded no word list for it: a group filed
 before this rule, or a document that lost more words than its row lists. Such a group stays open until a person closes
-it with a reason. The findings artifact of each shard holds the word lists of the run for this grading.
+it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot be graded
+either, and the comment says why. The findings artifact of each shard holds the word lists of the run for this grading.
 
 #### Tokenizer version
 
 A reference records the tokenizer that built it (`# tokenizer N` in `manifest.tsv`, `TOKENIZER_VERSION` in the script).
 `run` refuses a reference with another number, or with none, and fails with a message to rebaseline, so a changed
 tokenizer, a rollback included, never reports its token differences as lost words. A reference written before the line
-existed is refused too: there is no safe migration, because the old tokens cannot be told from the new ones. The first
-run after this change fails until one manual run with `rebaseline` replaces the reference. Raise `TOKENIZER_VERSION`
-whenever a change alters what a token is.
+existed is refused too: there is no safe migration, because the old tokens cannot be told from the new ones. Raise
+`TOKENIZER_VERSION` whenever a change alters what a token is.
 
 ## Features
 

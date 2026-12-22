@@ -115,7 +115,7 @@ MIN_PERCENT = 90
 NO_MIME = "-"
 MANIFEST_WIDTHS = (6, 7)
 # The findings that fail a whole run, named by the first word of their line. ~keep
-RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "MISSING", "INCOMPLETE")
+RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "MISSING", "INCOMPLETE", "FORMAT")
 # The lost words that a row of findings.json lists for one document. ~keep
 WORDS_PER_ROW = 50
 
@@ -970,7 +970,7 @@ def regression_row(
     now: Record | None,
     kind: str,
     lost: dict[str, int],
-    back_at: dict[str, tuple[int, int]] | None = None,
+    back_at: dict[str, tuple[Any, ...]] | None = None,
 ) -> Record:
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
 
@@ -994,20 +994,63 @@ def regression_row(
     }
 
 
-def missing_copies(want: int, was: int, core: int, other: int) -> int:
-    """The copies of a word that are missing: `want` and `was` count it in the reference, as a word and in the other
-    reading of a hyphen (`other_readings`), and `core` and `other` count it in the document now. Zero or less is none.
+Halves = dict[str, list[str]]
+
+
+def halves_of(want: Counter[str], was: Counter[str]) -> Halves:
+    """For each word of the reference, the other readings (`was`) that it makes with another word of the reference."""
+    found: Halves = {}
+    for joined in was:
+        for cut in range(1, len(joined)):
+            left, right = joined[:cut], joined[cut:]
+            if want[left] and want[right]:
+                for half in {left, right}:
+                    if joined not in found.setdefault(half, []):
+                        found[half].append(joined)
+    return found
+
+
+def turned_pairs(w: str, want: Counter[str], was: Counter[str], halves: Halves) -> list[list[Any]]:
+    """The hyphen pairs of the reference that hold `w` and that a later build can print in their other reading.
+
+    `want` counts the words of the reference, `was` its other readings (`other_readings`), and `halves` is their
+    `halves_of`. A half of `well-known` turns into `wellknown`, and a `wellknown` that a line end broke turns into its
+    two halves. Each entry holds the copies of `w` in one pair, the count of such pairs, and for each word that the
+    turned pair prints: the word, its copies in the reference and its copies in one pair.
     """
-    return min(want - core, want + was - core - other)
+    found: list[list[Any]] = [
+        [2 if joined == w + w else 1, was[joined], [[joined, want[joined], 1]]] for joined in halves.get(w, [])
+    ]
+    for cut in range(1, len(w)):
+        parts = Counter([w[:cut], w[cut:]])
+        if pairs := min(was[p] // n for p, n in parts.items()):
+            found.append([1, pairs, [[p, want[p], n] for p, n in parts.items()]])
+    return found
+
+
+def missing_copies(w: str, target: Any, now: tuple[Counter[str], Counter[str]]) -> int:
+    """The copies of `w` that the document now lacks; zero or less is none.
+
+    `target` holds the copies of the reference, as a word and in the other reading of a hyphen (`other_readings`), then
+    its `turned_pairs`. `now` holds the words of the document and their other readings. A turned pair counts only by
+    the copies that the reference did not have. One new pair can show in both rules, so the rule that finds more wins.
+    """
+    want, was, *pairs = target
+    core, other = now
+    turned = sum(
+        copies * max(0, min(most, *((core[p] - held) // n for p, held, n in words))) for copies, most, words in pairs
+    )
+    return min(want - core[w] - turned, want + was - core[w] - other[w])
 
 
 def copies_back(
     want: Counter[str], was: Counter[str], lost: dict[str, int], counted: dict[str, int]
-) -> dict[str, tuple[int, int]]:
-    """For each counted word, the `want` and `was` with which `missing_copies` finds none once the loss is back: the
-    counts of the reference, less the lost copies that do not count.
+) -> dict[str, tuple[Any, ...]]:
+    """For each counted word, the target with which `missing_copies` finds none once the loss is back: the counts of
+    the reference, less the lost copies that do not count.
     """
-    return {w: (want[w] - lost[w] + n, was[w]) for w, n in counted.items()}
+    halves = halves_of(want, was)
+    return {w: (want[w] - lost[w] + n, was[w], *turned_pairs(w, want, was, halves)) for w, n in counted.items()}
 
 
 def lost_words(
@@ -1026,9 +1069,12 @@ def lost_words(
     both counts, is accepted and listed in `accepted`.
     """
     was, other = readings
+    halves = halves_of(want, was)
     lost: dict[str, int] = {}
     for w in sorted(want):
-        missing = missing_copies(want[w], was[w], core[w], other[w])
+        missing = missing_copies(w, (want[w], was[w]), (core, other))
+        if missing > 0:
+            missing = missing_copies(w, (want[w], was[w], *turned_pairs(w, want, was, halves)), (core, other))
         if missing > 0:
             if (f, w, want[w], core[w]) in ledger:
                 accepted.append(f"ACCEPTED {f} {w} {want[w]}->{core[w]} (ledger line)")
@@ -1905,18 +1951,23 @@ class Reporter:
         mark, so its body is written again in the new form with no comparison and no comment, unless a document
         recovered. A run that graded no word says nothing about a lost word, so it recovers only a document that did
         not read before. A failed read grades no word either: it goes into `unread`, and the lost words, their counts
-        and their targets stay as the last graded read left them.
+        and their targets stay as the last graded read left them. The report before the grading wrote the failure over
+        the lost words, so without the mark such a run recovers no document.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
         failed = {r["path"]: r["kind"] for r in mine if r["kind"] != "lost" and state["docs"][r["path"]] == "lost"}
         mine = [r for r in mine if r["path"] not in failed]
-        graded = {p for p, kind in state["docs"].items() if p in self.ok and (self.words_graded or kind != "lost")}
+        legacy = "oracle" not in state
+        graded = {
+            p
+            for p, kind in state["docs"].items()
+            if p in self.ok and (self.words_graded or (kind != "lost" and not legacy))
+        }
         gone = sorted(graded - by_path.keys())
         kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p not in by_path))
         was_unread = state.get("unread", {})
         unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok} | failed
-        legacy = "oracle" not in state
         before = {} if legacy else state["counts"]
         changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         moved = set() if legacy else {p for p, _ in was_unread.items() ^ unread.items()} - set(gone)
@@ -1960,13 +2011,14 @@ class Reporter:
             new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
             title = group_title(state["mime"], shown_kinds(new))
+            # The comment comes first: a body that holds the change stops the next comment about it. ~keep
+            if gone or changed or moved:
+                self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
             self.call(
                 "PATCH",
                 f"issues/{issue['number']}",
                 {"title": title, "body": group_body(self.a, state["mime"], listed, new)},
             )
-            if gone or changed or moved:
-                self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
 
     def change_note(
         self, state: Record, gone: list[str], worse: list[str], better: list[str], other: list[str], *, compared: bool
@@ -2090,16 +2142,19 @@ class Reporter:
 
     def grade_back(self, state: Record) -> tuple[list[str], list[str], list[str]]:
         """The documents of a group whose lost words are all back in this run, those that still lose one, and those
-        that this run cannot grade: not read, or a group that recorded no lost word list for the document.
+        that this run cannot grade: not read, or a group that recorded no lost word list for the document. In a group
+        filed before the grading, a failed read may have replaced the lost words, so a read alone brings nothing back.
         """
         back, still, unknown = [], [], []
         for path, kind in sorted(state["docs"].items()):
             targets = state.get("back", {}).get(path)
-            if kind != "lost":
-                (back if path in self.ok else still).append(path)
+            if kind != "lost" and path not in self.ok:
+                still.append(path)
+            elif kind != "lost":
+                (back if "oracle" in state else unknown).append(path)
             elif targets is None or (now := self.run_words(path)) is None:
                 unknown.append(path)
-            elif all(missing_copies(n, was, now[0][w], now[1][w]) <= 0 for w, n, was in targets):
+            elif all(missing_copies(w, target, now) <= 0 for w, *target in targets):
                 back.append(path)
             else:
                 still.append(path)
@@ -2110,7 +2165,8 @@ class Reporter:
 
         The new reference holds the words of a later build, so it no longer shows the loss. The group closes only
         when every document holds each of its lost words again in this run, as many times as the group recorded. Else
-        a comment gives the result, once for each result, and the group stays open for a person to close.
+        a comment gives the result, once for each result, and the group stays open for a person to close. A group
+        filed before the grading recorded no such counts, so its comment says that only a person closes it.
         """
         back, still, unknown = self.grade_back(state)
         short, old = self.a.commit[:7], str(state.get("ref"))[:7]
@@ -2127,15 +2183,21 @@ class Reporter:
             parts.append(f"{names(still)}.")
         if unknown:
             parts.append(f"{plural(len(unknown), 'document')} cannot be graded: {names(unknown)}.")
-        parts.append("The issue stays open until every lost word is back, or until a person closes it.")
+        if "oracle" in state:
+            parts.append("The issue stays open until every lost word is back, or until a person closes it.")
+        else:
+            parts.append("An earlier version of the check filed this issue and did not record how many copies of each")
+            parts.append("word were lost, so no run can show that every lost word is back.")
+            parts.append("The issue stays open until a person closes it.")
         digest = hashlib.sha256(json.dumps([ref, back, still, unknown]).encode()).hexdigest()[:16]
         if state.get("regraded") == digest:
             return
         new = {**state, "regraded": digest}
         mark = f"<!-- corpus-regression-state: {encode_state(new)} -->"
         body = STATE_MARK.sub(lambda _: mark, issue["body"])
-        self.call("PATCH", f"issues/{issue['number']}", {"body": body})
+        # The comment comes first: the digest stops the next one, so it must not stand for a comment that failed. ~keep
         self.comment(issue, " ".join(parts))
+        self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
@@ -2244,7 +2306,7 @@ def cmd_report(a: argparse.Namespace) -> int:
     files = part_files(a.parts, FINDINGS)
     data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
     refs = {d["reference"]["commit"] for d in data}
-    failures = [f["text"] for d in data for f in d["run"]]
+    failures = list(dict.fromkeys(f["text"] for d in data for f in d["run"]))  # shards can share a finding
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
         # The workflow reports how the test job, the build step and the read step ended. A run that stopped before

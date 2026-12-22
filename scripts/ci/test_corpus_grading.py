@@ -556,6 +556,18 @@ class ClosingTests(Grading):
     def test_should_keep_a_group_open_when_a_hyphenated_copy_new_at_the_loss_stands_for_one_of_two(self) -> None:
         assert self.restored("wellknown wellknown", "well-known", "well-known again") == "open"
 
+    def test_should_close_a_group_after_a_rebaseline_when_a_hyphenated_word_is_back_joined(self) -> None:
+        assert self.restored("well-known", "", "wellknown") == "closed"
+
+    def test_should_close_a_group_after_a_rebaseline_when_a_word_that_a_line_end_broke_is_back_parted(self) -> None:
+        assert self.restored("well-\nknown", "", "well known") == "closed"
+
+    def test_should_keep_a_group_open_after_a_rebaseline_when_one_of_two_hyphenated_words_is_back_joined(self) -> None:
+        assert self.restored("well-known well-known", "", "wellknown") == "open"
+
+    def test_should_keep_a_group_open_after_a_rebaseline_when_only_a_joined_copy_of_before_is_there(self) -> None:
+        assert self.restored("wellknown well-known", "wellknown", "wellknown again") == "open"
+
     def test_should_close_a_group_after_a_rebaseline_when_the_copies_that_count_are_back(self) -> None:
         """Three copies are lost and the truth holds one, so one copy is enough and none is not."""
         assert self.restored("zorb zorb zorb", "", "zorb", truth="zorb") == "closed"
@@ -857,6 +869,64 @@ class FailedReadTests(Grading):
         self.night(commit=FLOW.H2, env=self.FAIL)
         self.night(commit=FLOW.H3)
         assert self.issue(n) == before
+
+    def failed_before_the_grading(self, *others: dict) -> int:
+        """An issue as the report before the grading left it: a failed read of `a` replaced the kind `lost`."""
+        self.ok(FLOW.part([FLOW.row("x/a.epub", kind="fails"), *others]))
+        n = self.one_group()
+        self.drop_grading_mark(n)
+        return n
+
+    def test_should_keep_an_issue_filed_before_the_grading_when_its_failed_document_reads_and_no_word_is_graded(
+        self,
+    ) -> None:
+        n = self.failed_before_the_grading()
+        before = self.issue(n)
+        self.ok(FLOW.part(ok=["x/a.epub"], words_graded=False), commit=FLOW.H2)
+        assert self.issue(n) == before
+        self.ok(FLOW.part([FLOW.row("x/a.epub")], ok=["x/a.epub"]), commit=FLOW.H3)
+        assert self.group_state_of(n)["docs"] == {"x/a.epub": "lost"}, "a graded run finds the lost word"
+        self.ok(FLOW.part(ok=["x/a.epub"]), commit=FLOW.H4)
+        assert self.issue(n)["state"] == "closed", "the control: a run that grades the word closes the issue"
+
+    def test_should_keep_the_failed_document_of_a_group_filed_before_the_grading_when_no_word_is_graded(self) -> None:
+        b = FLOW.row("x/b.epub")
+        n = self.failed_before_the_grading(b)
+        before = self.issue(n)
+        self.ok(FLOW.part(ok=["x/a.epub", "x/b.epub"], words_graded=False), commit=FLOW.H2)
+        assert self.issue(n) == before
+        self.ok(FLOW.part([b], ok=["x/a.epub", "x/b.epub"]), commit=FLOW.H3)
+        assert self.group_state_of(n)["docs"] == {"x/b.epub": "lost"}, "the control: a graded run drops it"
+
+    def test_should_leave_an_issue_filed_before_the_grading_to_a_person_when_the_reference_changes(self) -> None:
+        n = self.failed_before_the_grading()
+        failed = FLOW.row("x/a.epub", kind="fails")
+        self.ok(FLOW.part([failed], ref=FLOW.NEWER_REF), commit=FLOW.H2)
+        assert "1 document still loses words: a." in self.issue(n)["comment_list"][-1], "it still fails to read"
+        self.ok(FLOW.part(ok=["x/a.epub"], ref=FLOW.NEWER_REF), commit=FLOW.H3)
+        issue = self.issue(n)
+        assert issue["state"] == "open"
+        note = issue["comment_list"][-1]
+        assert "1 document cannot be graded: a." in note
+        assert "An earlier version of the check filed this issue" in note
+        assert note.endswith("every lost word is back. The issue stays open until a person closes it.")
+        at = self.mark()
+        self.ok(FLOW.part(ok=["x/a.epub"], ref=FLOW.NEWER_REF), commit=FLOW.H4)
+        assert self.comments(n, since=at) == self.patches(n, since=at) == [], "the same result again writes nothing"
+
+    def test_should_call_no_document_of_a_group_filed_before_the_grading_back_when_the_reference_changes(self) -> None:
+        n = self.failed_before_the_grading(FLOW.row("x/b.epub"))
+        self.ok(FLOW.part(ok=["x/a.epub", "x/b.epub"], ref=FLOW.NEWER_REF), commit=FLOW.H2)
+        issue = self.issue(n)
+        assert issue["state"] == "open"
+        assert "2 documents cannot be graded: a and b." in issue["comment_list"][-1]
+        assert "every lost word back" not in issue["comment_list"][-1]
+
+    def test_should_close_a_graded_issue_when_its_failed_document_reads_after_the_reference_changes(self) -> None:
+        self.ok(FLOW.part([FLOW.row("x/a.epub", kind="fails")]))
+        n = self.one_group()
+        self.ok(FLOW.part(ok=["x/a.epub"], ref=FLOW.NEWER_REF), commit=FLOW.H2)
+        assert self.issue(n)["state"] == "closed"
 
 
 class RewriteTests(Grading):
@@ -1323,6 +1393,23 @@ class OutputFormatTests(Grading):
         code, out, data = self.night()
         assert code == 1 and "FORMAT the reference names the output format plain, this run reads markdown" in out
         assert data["rows"] == [], "a difference of format is no lost word"
+        assert [f["kind"] for f in data["run"]] == ["FORMAT"], "the run fails as a whole"
+
+    def test_should_keep_the_run_issue_open_while_the_reference_has_another_output_format(self) -> None:
+        text = " ".join(vocab("latin", 14))
+        self.stage({"p/a.dat": (text, text, None)})
+        self.ok(FLOW.part([], run=FLOW.UNREAD))
+        (n,) = self.by_title(FLOW.RUN_TITLE)
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        code, _, data = self.night(commit=FLOW.H2)
+        assert (code, self.issue(n)["state"]) == (1, "open")
+        assert "FORMAT the reference names the output format plain" in self.issue(n)["comment_list"][-1]
+        shards = [{**data, "shard": f"{k}/2"} for k in range(2)]
+        self.ok(*shards, commit=FLOW.H3)
+        assert self.issue(n)["comment_list"][-1].count("FORMAT the reference") == 1, "two shards, one finding"
+        self.config.write_text(json.dumps({"output_format": "plain"}))
+        self.night(commit=FLOW.H4)
+        assert self.issue(n)["state"] == "closed", "the control: a run that is whole closes the issue"
 
     def test_should_grade_the_word_when_the_reference_and_the_run_read_one_output_format(self) -> None:
         words = vocab("latin", 14)
