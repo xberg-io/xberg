@@ -1395,14 +1395,20 @@ mod tests {
 
     #[test]
     fn a_proved_heading_outside_the_table_region_keeps_the_confident_primary_word() {
-        let candidate = rotate_candidate_to_raster(&upright_heading_candidate(), 90);
-        let original = primary_in_raster(&candidate, "Ledger");
-        let table_bbox = candidate.tables[0].bounding_box.unwrap();
-        assert!(
-            !region_contains(&original.ocr_elements.as_ref().unwrap()[0], table_bbox),
-            "the heading lies outside the table alone"
-        );
-        assert!(accepted(&original, &candidate));
+        let upright = upright_heading_candidate();
+        for angle in [90, 180, 270] {
+            let candidate = rotate_candidate_to_raster(&upright, angle);
+            let original = primary_in_raster(&candidate, "Ledger");
+            let table_bbox = candidate.tables[0].bounding_box.unwrap();
+            assert!(
+                !region_contains(&original.ocr_elements.as_ref().unwrap()[0], table_bbox),
+                "{angle}-degree heading lies outside the table alone"
+            );
+            assert!(
+                accepted(&original, &candidate),
+                "{angle}-degree candidate keeps the confident primary heading"
+            );
+        }
     }
 
     #[test]
