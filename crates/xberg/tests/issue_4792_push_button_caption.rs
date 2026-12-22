@@ -193,7 +193,7 @@ fn the_appearance_decides_the_caption_and_the_mk_dictionary_does_not() {
         extra: dictionary.clone(),
         ..Default::default()
     };
-    assert_eq!(reads(&[differ.clone()], CAPTION), 1);
+    assert_eq!(reads(std::slice::from_ref(&differ), CAPTION), 1);
     assert_eq!(reads(&[differ], "dictionary"), 0);
     for appearance in [None, Some("")] {
         let button = Button {
