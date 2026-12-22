@@ -9,6 +9,8 @@
 //! type, and returns them as `ArchiveEntry` values for recursive processing.
 
 #[cfg(feature = "tokio-runtime")]
+use crate::extractors::security::SecurityLimits;
+#[cfg(feature = "tokio-runtime")]
 use crate::types::{ArchiveEntry, ProcessingWarning};
 #[cfg(feature = "tokio-runtime")]
 use lopdf::{Document, Object};
@@ -74,21 +76,109 @@ struct AttachmentLimits {
     max_embedded_file_bytes: Option<u64>,
 }
 
+/// Bounds on the attachment collection walk before any stream content is cloned.
+#[cfg(feature = "tokio-runtime")]
+#[derive(Clone, Copy)]
+struct AttachmentCollectionLimits {
+    max_entries: usize,
+    max_encoded_bytes: usize,
+}
+
+#[cfg(feature = "tokio-runtime")]
+impl AttachmentCollectionLimits {
+    fn from_config(config: &crate::core::config::ExtractionConfig) -> Self {
+        let default = SecurityLimits::default();
+        let limits = config.security_limits.as_ref().unwrap_or(&default);
+        Self {
+            max_entries: limits.max_files_in_archive,
+            max_encoded_bytes: limits.max_archive_size,
+        }
+    }
+}
+
+/// Running accounting for the name-tree walk, carrying the one warning a limit hit produces.
+#[cfg(feature = "tokio-runtime")]
+struct CollectionBudget {
+    limits: AttachmentCollectionLimits,
+    entries_seen: usize,
+    encoded_bytes: usize,
+    stopped: bool,
+    warning: Option<ProcessingWarning>,
+}
+
+#[cfg(feature = "tokio-runtime")]
+impl CollectionBudget {
+    fn new(limits: AttachmentCollectionLimits) -> Self {
+        Self {
+            limits,
+            entries_seen: 0,
+            encoded_bytes: 0,
+            stopped: false,
+            warning: None,
+        }
+    }
+
+    fn stop_with_warning(&mut self, message: String) {
+        if self.warning.is_none() {
+            self.warning = Some(ProcessingWarning {
+                source: Cow::Borrowed("pdf_embedded_files"),
+                message: Cow::Owned(message),
+            });
+        }
+        self.stopped = true;
+    }
+
+    fn reserve_entry(&mut self) -> bool {
+        if self.entries_seen >= self.limits.max_entries {
+            self.stop_with_warning(format!(
+                "Skipped remaining embedded files: max_files_in_archive ({}) reached",
+                self.limits.max_entries
+            ));
+            return false;
+        }
+        self.entries_seen += 1;
+        true
+    }
+
+    fn reserve_encoded_bytes(&mut self, bytes: usize) -> bool {
+        let Some(total) = self.encoded_bytes.checked_add(bytes) else {
+            self.stop_with_warning(format!(
+                "Skipped remaining embedded files: aggregate encoded size exceeds max_archive_size ({} bytes)",
+                self.limits.max_encoded_bytes
+            ));
+            return false;
+        };
+        if total > self.limits.max_encoded_bytes {
+            self.stop_with_warning(format!(
+                "Skipped remaining embedded files: aggregate encoded size exceeds max_archive_size ({} bytes)",
+                self.limits.max_encoded_bytes
+            ));
+            return false;
+        }
+        self.encoded_bytes = total;
+        true
+    }
+}
+
 /// List the attachment streams of a PDF document loaded via lopdf, without decoding them.
 ///
 /// Walks the `/Names` → `/EmbeddedFiles` name tree in the catalog.
 /// Returns an empty `Vec` if the document has no embedded files.
 #[cfg(feature = "tokio-runtime")]
-fn collect_attachment_sources(document: &Document) -> Vec<AttachmentSource> {
+fn collect_attachment_sources(
+    document: &Document,
+    limits: AttachmentCollectionLimits,
+) -> (Vec<AttachmentSource>, Option<ProcessingWarning>) {
     let mut files = Vec::new();
     let Some(ef_dict) = embedded_files_name_tree(document) else {
-        return files;
+        return (files, None);
     };
 
     let mut visited_nodes = 0usize;
-    collect_from_name_tree(document, &ef_dict, &mut files, &mut visited_nodes, 0);
+    let mut budget = CollectionBudget::new(limits);
+    collect_from_name_tree(document, &ef_dict, &mut files, &mut visited_nodes, 0, &mut budget);
 
-    files
+    (files, budget.warning)
 }
 
 #[cfg(feature = "tokio-runtime")]
@@ -116,8 +206,9 @@ fn collect_from_name_tree(
     files: &mut Vec<AttachmentSource>,
     visited_nodes: &mut usize,
     depth: usize,
+    budget: &mut CollectionBudget,
 ) {
-    if depth > MAX_EMBEDDED_NAME_TREE_DEPTH || *visited_nodes >= MAX_EMBEDDED_NAME_TREE_NODES {
+    if budget.stopped || depth > MAX_EMBEDDED_NAME_TREE_DEPTH || *visited_nodes >= MAX_EMBEDDED_NAME_TREE_NODES {
         return;
     }
     *visited_nodes += 1;
@@ -125,6 +216,9 @@ fn collect_from_name_tree(
     if let Ok(Object::Array(names_arr)) = dict.get(b"Names") {
         let mut i = 0;
         while i + 1 < names_arr.len() {
+            if !budget.reserve_entry() {
+                return;
+            }
             let name = match &names_arr[i] {
                 Object::String(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
                 _ => {
@@ -135,9 +229,12 @@ fn collect_from_name_tree(
 
             let filespec = resolve_object(document, &names_arr[i + 1]);
             if let Some(Object::Dictionary(fs_dict)) = filespec
-                && let Some(ef) = attachment_from_filespec(document, &name, &fs_dict)
+                && let Some(ef) = attachment_from_filespec(document, &name, &fs_dict, budget)
             {
                 files.push(ef);
+            }
+            if budget.stopped {
+                return;
             }
 
             i += 2;
@@ -146,12 +243,12 @@ fn collect_from_name_tree(
 
     if let Ok(Object::Array(kids)) = dict.get(b"Kids") {
         for kid in kids {
-            if *visited_nodes >= MAX_EMBEDDED_NAME_TREE_NODES {
+            if budget.stopped || *visited_nodes >= MAX_EMBEDDED_NAME_TREE_NODES {
                 break;
             }
             let kid_obj = resolve_object(document, kid);
             if let Some(Object::Dictionary(kid_dict)) = kid_obj {
-                collect_from_name_tree(document, &kid_dict, files, visited_nodes, depth + 1);
+                collect_from_name_tree(document, &kid_dict, files, visited_nodes, depth + 1, budget);
             }
         }
     }
@@ -168,6 +265,7 @@ fn attachment_from_filespec(
     document: &Document,
     tree_name: &str,
     fs_dict: &lopdf::Dictionary,
+    budget: &mut CollectionBudget,
 ) -> Option<AttachmentSource> {
     let display_name = fs_dict
         .get(b"UF")
@@ -192,6 +290,9 @@ fn attachment_from_filespec(
         Ok(Object::Stream(s)) => s,
         _ => return None,
     };
+    if !budget.reserve_encoded_bytes(stream.content.len()) {
+        return None;
+    }
 
     let encoding = stream_encoding(&stream.dict);
 
@@ -434,21 +535,23 @@ pub(crate) async fn extract_and_process_embedded_files(
         return (children, warnings);
     }
 
+    let collection_limits = AttachmentCollectionLimits::from_config(config);
     let passwords = crate::extractors::pdf::configured_passwords(config).to_vec();
     let owned = pdf_bytes.to_vec();
-    let sources = match run_blocking_work(move || {
+    let (sources, collection_warning) = match run_blocking_work(move || {
         load_document_with_passwords(&owned, &passwords)
-            .map(|document| collect_attachment_sources(&document))
+            .map(|document| collect_attachment_sources(&document, collection_limits))
             .unwrap_or_default()
     })
     .await
     {
-        Ok(sources) => sources,
+        Ok(collected) => collected,
         Err(error) => {
             warnings.push(embedded_scan_failure(&error));
             return (children, warnings);
         }
     };
+    warnings.extend(collection_warning);
     if sources.is_empty() {
         return (children, warnings);
     }

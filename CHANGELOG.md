@@ -335,6 +335,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **security:** caller extraction config may no longer set LLM transport or credential fields under `redaction.ner.llm` (`api_key`, `base_url`, `load_env`, `headers`, `providers`, `bedrock`, `credential_provider`), and a remote REST or MCP caller may not add, change or wake that stage unless the server operator defines it unchanged or sets `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`.
 - **extract:** plain-text extraction runs its decode and paragraph build on the blocking pool for inputs at or above `OFFLOAD_MIN_TEXT_BYTES` and checks cancellation while it builds, so `extraction_timeout_secs` returns `Timeout` near the limit on bytes, file and batch routes instead of running synchronously past it; large plain-text inputs now stop promptly when the deadline arrives (GHSA-gf6x-xfm2-phfc).
 - **structured:** a batch whose only validation errors are explicit null values on object fields (type, enum or const mismatch) keeps its valid fields and blank nulls with a partial-success outcome when no batch validates strictly; missing required fields, wrong non-null values and cross-field or other schema violations still reject the batch. `per_batch_errors` now records one entry per validation error for the batch instead of one per failed batch, keeping the `batch {idx}: schema validation failed: ...` prefix and appending the JSON pointer as `(at {pointer})`. Core-only follow-up: callers that strip schema-rejected nulls before validation, such as the enterprise structured post-processor tracked by xberg-io/xberg-enterprise#3537, must preserve explicit nulls or use recovery for this behavior to apply (#4771).
 - **bindings:** regenerated with alef 1.0.0. `bytes::Bytes` conversions are now generator output across Python, Node, Swift, WebAssembly, Elixir, Dart, Ruby, PHP and the other bindings, replacing the hand patches (alef#1178); the C FFI emits `xberg_extract_input_alef_take_factory_bytes` again and C# `FromBytes` uses it (#4730, alef#1220). `crates/xberg-wasm/build.rs` stays user-owned to keep its `--allow-multiple-definition` link arg.
@@ -648,6 +649,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a short line set below two columns, such as a note under the first column, is read after both columns, not between the two halves of the column set. This holds on a dense two-column page and on a page read with the column-aware reading order. In Markdown, HTML and Djot output, a paragraph that stops short of the end of a sentence at the foot of one column and carries on in lowercase at the top of the next column stays one paragraph. (#4153)
 - **pdf:** plain text output no longer starts a new paragraph where a sentence runs from the foot of one column to the top of the next. A column change keeps the paragraph break when the last line before it ends a sentence or the first line after it is set larger or bolder than the body text of the page. With neither sign, a new paragraph at the top of a column reads as a continuation of the column before. Markdown, HTML and Djot output do not change. (#4205)
 - **ocr:** `OcrRaster::from_rgb8_with_png` rejects a PNG whose header declares other dimensions than the raster.
+
+### Security
+
+- **pdf:** embedded-file collection now bounds the `/EmbeddedFiles` name-tree walk by `security_limits.max_files_in_archive` entries and `security_limits.max_archive_size` aggregate encoded stream bytes before cloning stream content, stopping with one processing warning instead of cloning a stream for every `/Names` entry.
 
 ## [1.5.5] - 2026-11-30
 
