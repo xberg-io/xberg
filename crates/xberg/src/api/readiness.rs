@@ -1,9 +1,9 @@
 //! Readiness gate and opt-in startup model warming.
 //!
-//! `XBERG_WARM` names model families (`layout`, `embeddings`) whose sessions are built before
-//! the server reports ready. `GET /ready` answers 503 until the warm-up finishes and 200
-//! afterwards; `GET /health` stays a cheap liveness probe. Without `XBERG_WARM` the gate
-//! starts open.
+//! `XBERG_WARM` (or `serve --warm`) names model families (`layout`, `embeddings`) whose
+//! sessions are built before the server reports ready. `GET /ready` answers 503 until the
+//! warm-up finishes and 200 afterwards; `GET /health` stays a cheap liveness probe. Without a
+//! selection the gate starts open.
 
 use std::sync::{
     Arc,
@@ -17,6 +17,8 @@ use crate::{ExtractionConfig, Result, error::XbergError};
 
 /// Environment variable listing the model families to warm at startup.
 pub(crate) const WARM_ENV: &str = "XBERG_WARM";
+/// Label used for the `serve --warm` flag in validation messages.
+const WARM_FLAG: &str = "--warm";
 
 /// Shared readiness flag behind `GET /ready`.
 #[derive(Debug, Clone)]
@@ -92,7 +94,12 @@ pub(crate) enum WarmFamily {
 
 /// Parse a comma-separated family list. Empty entries are ignored; an unknown name is an error
 /// so a typo does not silently leave the pod cold.
+#[cfg(test)]
 pub(crate) fn parse_families(raw: &str) -> Result<Vec<WarmFamily>> {
+    parse_families_from(raw, WARM_ENV)
+}
+
+fn parse_families_from(raw: &str, source: &str) -> Result<Vec<WarmFamily>> {
     let mut families = Vec::new();
     for name in raw.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let family = match name.to_ascii_lowercase().as_str() {
@@ -100,7 +107,7 @@ pub(crate) fn parse_families(raw: &str) -> Result<Vec<WarmFamily>> {
             "embeddings" => WarmFamily::Embeddings,
             other => {
                 return Err(XbergError::validation(format!(
-                    "{WARM_ENV}: unknown model family '{other}'. Supported: layout, embeddings"
+                    "{source}: unknown model family '{other}'. Supported: layout, embeddings"
                 )));
             }
         };
@@ -111,19 +118,31 @@ pub(crate) fn parse_families(raw: &str) -> Result<Vec<WarmFamily>> {
     Ok(families)
 }
 
-/// Read and validate `XBERG_WARM` against what this build and config can warm.
-pub(crate) fn families_from_env(config: &ExtractionConfig) -> Result<Vec<WarmFamily>> {
-    let Ok(raw) = std::env::var(WARM_ENV) else {
+/// Read and validate the startup warm selection against what this build and config can warm.
+///
+/// `cli_warm` is the explicit `serve --warm` value; `env_warm` is `XBERG_WARM`. The CLI value
+/// wins outright when present (including an empty string, which disables warming), matching
+/// the host/port CLI-over-env precedence.
+pub(crate) fn families_from_selection(
+    cli_warm: Option<&str>,
+    env_warm: Option<&str>,
+    config: &ExtractionConfig,
+) -> Result<Vec<WarmFamily>> {
+    let (raw, source) = match cli_warm {
+        Some(value) => (Some(value), WARM_FLAG),
+        None => (env_warm, WARM_ENV),
+    };
+    let Some(raw) = raw else {
         return Ok(Vec::new());
     };
-    let families = parse_families(&raw)?;
+    let families = parse_families_from(raw, source)?;
     for family in &families {
-        check_available(*family, config)?;
+        check_available(*family, source, config)?;
     }
     Ok(families)
 }
 
-fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
+fn check_available(family: WarmFamily, source: &str, config: &ExtractionConfig) -> Result<()> {
     let _ = config;
     match family {
         WarmFamily::Layout => {
@@ -132,7 +151,7 @@ fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> 
                 any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
             )))]
             return Err(XbergError::validation(format!(
-                "{WARM_ENV}=layout requires a build with the 'layout-detection' feature"
+                "{source}=layout requires a build with the 'layout-detection' feature"
             )));
             #[cfg(all(
                 feature = "layout-detection",
@@ -143,17 +162,17 @@ fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> 
         WarmFamily::Embeddings => {
             #[cfg(not(feature = "embeddings"))]
             return Err(XbergError::validation(format!(
-                "{WARM_ENV}=embeddings requires a build with the 'embeddings' feature"
+                "{source}=embeddings requires a build with the 'embeddings' feature"
             )));
             #[cfg(feature = "embeddings")]
             {
                 let Some(embedding) = config.chunking.as_ref().and_then(|c| c.embedding.as_ref()) else {
                     return Err(XbergError::validation(format!(
-                        "{WARM_ENV}=embeddings requires chunking.embedding in the extraction config"
+                        "{source}=embeddings requires chunking.embedding in the extraction config"
                     )));
                 };
                 crate::embeddings::warmable_backend(embedding)
-                    .map_err(|e| XbergError::validation(format!("{WARM_ENV}=embeddings: {e}")))?;
+                    .map_err(|e| XbergError::validation(format!("{source}=embeddings: {e}")))?;
                 Ok(())
             }
         }
@@ -369,5 +388,26 @@ mod tests {
     fn parse_families_rejects_unknown_names() {
         let err = parse_families("layout,ocr").unwrap_err().to_string();
         assert!(err.contains("unknown model family 'ocr'"), "{err}");
+    }
+
+    #[test]
+    fn cli_warm_overrides_env_and_an_empty_cli_value_disables_warming() {
+        let config = ExtractionConfig::default();
+        let err = families_from_selection(Some("ocr"), Some("layout"), &config)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--warm: unknown model family 'ocr'"), "{err}");
+        assert!(
+            families_from_selection(None, Some("ocr"), &config)
+                .unwrap_err()
+                .to_string()
+                .contains("XBERG_WARM: unknown model family 'ocr'")
+        );
+        assert!(
+            families_from_selection(Some(""), Some("layout"), &config)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(families_from_selection(None, None, &config).unwrap().is_empty());
     }
 }

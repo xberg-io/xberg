@@ -74,9 +74,7 @@ enum ModelSource {
 /// constructed from bytes supplied by the caller (see [`Self::from_bytes`]).
 #[cfg_attr(alef, alef(skip))]
 pub struct DocOrientationDetector {
-    session: once_cell::sync::OnceCell<Box<dyn InferenceSession>>,
-    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-    initialization: parking_lot::Mutex<()>,
+    session: crate::fork_safety::PidLazy<Box<dyn InferenceSession>>,
     source: ModelSource,
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
@@ -103,9 +101,7 @@ impl DocOrientationDetector {
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> Self {
         Self {
-            session: once_cell::sync::OnceCell::new(),
-            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-            initialization: parking_lot::Mutex::new(()),
+            session: crate::fork_safety::PidLazy::new(),
             source: ModelSource::CacheDir(cache_dir),
             acceleration: accel,
         }
@@ -122,9 +118,7 @@ impl DocOrientationDetector {
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> Self {
         Self {
-            session: once_cell::sync::OnceCell::new(),
-            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-            initialization: parking_lot::Mutex::new(()),
+            session: crate::fork_safety::PidLazy::new(),
             source: ModelSource::Bytes(model_bytes),
             acceleration: accel,
         }
@@ -230,18 +224,13 @@ impl DocOrientationDetector {
         })
     }
 
-    /// Get or initialize the inference session (lazy, thread-safe via OnceCell).
+    /// Get or initialize the inference session.
     ///
     /// The session (optimization level, thread budget, execution-provider
-    /// selection, and CPU fallback) is built by the [`crate::inference`] seam.
+    /// selection, and CPU fallback) is built by the [`crate::inference`] seam. A pid-aware
+    /// build gate keeps the lock off an inherited parent thread and stamps the session owner when
+    /// initialization actually runs.
     fn get_or_init_session(&self) -> Result<&dyn InferenceSession> {
-        #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-        let _initialization = {
-            if let Some(session) = self.session.get() {
-                return Ok(session.as_ref());
-            }
-            self.initialization.lock()
-        };
         let session = self
             .session
             .get_or_try_init(|| -> crate::Result<Box<dyn InferenceSession>> {
@@ -258,6 +247,15 @@ impl DocOrientationDetector {
                 Ok(session)
             })?;
         Ok(session.as_ref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_session_for_test(owner_pid: u32, session: Box<dyn InferenceSession>) -> Self {
+        Self {
+            session: crate::fork_safety::PidLazy::with_value_for_test(owner_pid, session),
+            source: ModelSource::Bytes(Vec::new()),
+            acceleration: None,
+        }
     }
 }
 
@@ -497,6 +495,74 @@ mod tests {
         let hit = DocOrientationDetector::ensure_model(&cache).unwrap_err().to_string();
         assert!(hit.contains("failed checksum verification"), "{hit}");
         assert!(hit.contains(&format!("@{revision}")), "{hit}");
+    }
+
+    struct CountingSession {
+        drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl InferenceSession for CountingSession {
+        fn run(
+            &self,
+            _inputs: Vec<(String, InferenceTensor)>,
+        ) -> std::result::Result<Vec<(String, InferenceTensor)>, crate::inference::InferenceError> {
+            Err(crate::inference::InferenceError::Run("counting stub".to_string()))
+        }
+
+        fn input_names(&self) -> &[String] {
+            &[]
+        }
+    }
+
+    impl Drop for CountingSession {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn detector_leaks_a_session_initialized_by_another_process_and_drops_its_own() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let foreign = crate::fork_safety::current_pid().wrapping_add(1);
+        let before = crate::fork_safety::leaked_drop_count();
+        let detector =
+            DocOrientationDetector::with_session_for_test(foreign, Box::new(CountingSession { drops: drops.clone() }));
+        drop(detector);
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+
+        let own = DocOrientationDetector::with_session_for_test(
+            crate::fork_safety::current_pid(),
+            Box::new(CountingSession { drops: drops.clone() }),
+        );
+        drop(own);
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[test]
+    fn a_real_fork_child_drops_an_inherited_detector_without_destroying_its_session() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut detector = Some(DocOrientationDetector::with_session_for_test(
+            crate::fork_safety::current_pid(),
+            Box::new(CountingSession { drops: drops.clone() }),
+        ));
+        let code = crate::fork_safety::run_forked(|| {
+            drop(detector.take());
+            if drops.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                0
+            } else {
+                1
+            }
+        });
+        assert_eq!(code, 0, "child must leak the inherited detector session");
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(detector);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "parent-owned detector session still drops"
+        );
     }
 
     #[test]

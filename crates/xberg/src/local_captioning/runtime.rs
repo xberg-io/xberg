@@ -245,9 +245,9 @@ fn prepare_model(config: &LocalCaptioningConfig, control: &WorkerControl) -> cra
         LocalCaptioningFormat::Florence2 => -1,
     };
     control.check()?;
-    let vision = build_session(&artifacts.vision, "vision encoder")?;
-    let embed = build_session(&artifacts.embed, "embedding")?;
-    let decoder = build_session(&artifacts.decoder, "decoder")?;
+    let vision = crate::fork_safety::PidSession::new(build_session(&artifacts.vision, "vision encoder")?);
+    let embed = crate::fork_safety::PidSession::new(build_session(&artifacts.embed, "embedding")?);
+    let decoder = crate::fork_safety::PidSession::new(build_session(&artifacts.decoder, "decoder")?);
     control.check()?;
     let past_suffixes: Vec<String> = decoder
         .inputs()

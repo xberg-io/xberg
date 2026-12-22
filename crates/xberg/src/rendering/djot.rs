@@ -85,7 +85,7 @@ fn render_djot_inner(
                 }
                 ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
                 ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
-                _ => push_block(&mut out, elem, bq_depth),
+                _ => push_block(&mut out, elem, bq_depth, doc.source_format == "xml"),
             }
 
             if matches!(elem.kind, ElementKind::ListItem { .. }) {
@@ -148,7 +148,7 @@ fn render_djot_inner(
 
 /// Write an element whose markup depends on nothing but the element itself. Ends of containers,
 /// definitions written after the body and page breaks write nothing.
-fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize) {
+fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, xml: bool) {
     let block = match elem.kind {
         ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
         ElementKind::Heading { level } => {
@@ -156,6 +156,14 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize) {
             let mut text = render_djot_heading_text(&elem.text, &elem.annotations);
             if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
                 text = format!("{} {text}", escape_djot_label(label));
+            }
+            if xml {
+                for value in crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref()) {
+                    if !text.is_empty() && !text.ends_with(' ') {
+                        text.push(' ');
+                    }
+                    text.push_str(&escape_djot_label(&value));
+                }
             }
             format!("{} {}\n\n", hashes, text)
         }

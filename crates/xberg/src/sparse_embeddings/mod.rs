@@ -299,9 +299,9 @@ fn get_or_init_engine(
             sparse_err,
         )?;
         let tokenizer = crate::onnx::load_tokenizer(&files, max_length, sparse_err)?;
-        let session = crate::onnx::build_session(&files.model, accel.as_ref(), sparse_err)?;
+        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), sparse_err)?;
 
-        Ok(SparseEmbeddingEngine::new(tokenizer, session))
+        Ok(SparseEmbeddingEngine::pooled(tokenizer, sessions))
     })
 }
 

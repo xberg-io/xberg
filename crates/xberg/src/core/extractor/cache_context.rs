@@ -1491,6 +1491,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: TessdataModel::Best,
+            model_store_roots: Vec::new(),
         };
         let key = || {
             let mut hash = blake3::Hasher::new();
@@ -1532,6 +1533,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: TessdataModel::Best,
+            model_store_roots: Vec::new(),
         };
         let key = || {
             let mut hash = blake3::Hasher::new();
@@ -1567,6 +1569,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let context = || {
             let mut hash = blake3::Hasher::new();
@@ -1600,6 +1603,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
 
         cacheability::scope(async {
@@ -1655,6 +1659,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: tessdata_model,
+            model_store_roots: Vec::new(),
         };
         let context = |prefix: Option<String>, tessdata_model| {
             let mut hash = blake3::Hasher::new();
@@ -1725,6 +1730,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model: TessdataModel::Best,
+            model_store_roots: Vec::new(),
         };
         assert!(
             crate::ocr::processor::validation::existing_tessdata_dir_for(&["eng".to_owned()], None, &env).is_none(),

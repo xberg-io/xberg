@@ -1229,6 +1229,7 @@ impl PageOcrContext<'_> {
                 tatr_model,
             },
             BatchReads {
+                band_redrawn_rows: ahash::AHashMap::new(),
                 upright_correction: batch_upright_correction,
                 results: batch_ocr_results,
                 errors: batch_page_errors,
