@@ -11,6 +11,7 @@ Emulated, for the repository o/r:
   GET    /repos/o/r/issues?state&labels&per_page&page   open pull requests included, newest number first
   POST   /repos/o/r/issues                              title, body, labels
   GET    /repos/o/r/issues/N
+  GET    /repos/o/r/issues/N/events                     the events named by the state key `events` of the issue
   PATCH  /repos/o/r/issues/N                            title, body, state, state_reason, labels
   POST   /repos/o/r/issues/N/comments                   body
   GET    /repos/o/r/issues/N/sub_issues                 every state
@@ -23,6 +24,7 @@ An issue that has a parent carries `parent_issue_url`. An issue with no parent o
 GitHub does.
 `--paginate --slurp` returns a list of pages, as `gh` 2.48 and later do. `--paginate` without `--slurp` is refused,
 because its output (several JSON arrays in a row) is not one JSON document.
+An issue lists its `assignees` (logins) and its `events` (names such as `reopened`) when a test sets them.
 State keys a test may set: `fail_next` {"POST /issues/N/sub_issues": count} makes that call fail with HTTP 500 count
 times; `sub_cap` is the most sub-issues of one parent (GitHub: 100).
 `lineage` is the list of commits of one branch, oldest first: a compare of two of them answers `ahead`, `behind` or
@@ -116,6 +118,7 @@ def issue_view(state: dict, n: int) -> dict:
         "labels": [{"name": name} for name in i["labels"]],
         "user": {"login": i.get("user", "github-actions[bot]"), "type": i.get("user_type", "Bot")},
         "comments": len(i.get("comment_list", [])),
+        "assignees": [{"login": x} for x in i.get("assignees", [])],
         "html_url": f"https://github.com/{REPO}/issues/{n}",
         **(
             {"parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/{state['parents'][str(n)]}"}
@@ -213,6 +216,12 @@ def handle(args: dict, body: dict) -> object:
                 die(1, "gh: Validation Failed (HTTP 422): state_reason")
             save(state)
             return issue_view(state, n)
+    m = re.fullmatch(r"issues/(\d+)/events", rest)
+    if m and method == "GET":
+        n = int(m[1])
+        if str(n) not in state["issues"]:
+            die(1, "gh: Not Found (HTTP 404)")
+        return page_of([{"event": e} for e in state["issues"][str(n)].get("events", [])], query, args)
     m = re.fullmatch(r"issues/(\d+)/comments", rest)
     if m and method == "POST":
         n = int(m[1])
