@@ -525,10 +525,24 @@ fn each_row_reads_its_own_region() {
 
 #[test]
 fn a_run_may_not_cross_from_the_region_into_a_line_outside_it() {
-    let first = layer_in("Gamma 12 Unit", vec![Some(vec![1])]);
+    let first = layer_in("Gamma 12 Unit", vec![Some(vec![0])]);
     let written =
         super::restored_row_budget::without_covered_words(&first, "Gamma 12\nUnit 495", &ahash::AHashSet::new()).lines;
     assert_eq!(written, "Gamma 12 Unit");
+}
+
+#[test]
+fn a_run_may_not_start_on_a_line_outside_the_region_and_end_inside_it() {
+    let first = layer_in("Unit 495", vec![Some(vec![1])]);
+    let written = super::restored_row_budget::without_covered_words(&first, "Unit\n495", &ahash::AHashSet::new()).lines;
+    assert_eq!(written, "Unit 495");
+}
+
+#[test]
+fn a_run_on_the_lines_of_the_region_covers_the_row() {
+    let first = layer_in("Unit 495", vec![Some(vec![0, 1])]);
+    let written = super::restored_row_budget::without_covered_words(&first, "Unit\n495", &ahash::AHashSet::new()).lines;
+    assert_eq!(written, "");
 }
 
 /// The restore of a page whose layer rows and OCR rows have the boxes given, from the OCR text `ocr_text`. ~keep
@@ -598,4 +612,31 @@ fn a_row_whose_owning_line_has_no_line_in_the_ocr_text_has_no_region() {
     let mut flat = ocr_text.to_owned();
     finish_mixed_layer_prepend(&mut flat, None, &first);
     assert_eq!(count(&flat, "Unit"), 1, "{flat:?}");
+}
+
+#[test]
+fn a_copy_in_the_band_of_the_row_that_the_row_does_not_own_is_not_in_its_region() {
+    // The copy sits half a row lower: its centre is in the band of the layer row, but it shares less than
+    // half of the height of the row.
+    let layer = ["Unit 495", "Gamma 12", "Delta 60", "Epsilon 81", "Zeta 93"];
+    let ocr_text = "Unlt 495x\nGamma 12\nDelta 60\nEpsilon 81\nZeta 93\nUnit 495";
+    let mut boxes = boxed_page(
+        &layer,
+        &[
+            ("Unlt 495x", 0),
+            ("Gamma 12", 1),
+            ("Delta 60", 2),
+            ("Epsilon 81", 3),
+            ("Zeta 93", 4),
+        ],
+    );
+    let mut shifted = row_box(0);
+    shifted.top += 6.0;
+    shifted.bottom += 6.0;
+    boxes.ocr.push(super::LineAt::new("Unit 495", shifted));
+    let first = first_on_boxes(&layer, ocr_text, &boxes);
+    assert_eq!(first.lines, "Unit 495");
+    let mut flat = ocr_text.to_owned();
+    finish_mixed_layer_prepend(&mut flat, None, &first);
+    assert_eq!(count(&flat, "Unit"), 2, "{flat:?}");
 }
