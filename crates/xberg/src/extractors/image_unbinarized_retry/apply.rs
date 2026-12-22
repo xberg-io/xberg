@@ -7,18 +7,16 @@ use std::collections::HashMap;
 pub(super) fn apply_changes(
     primary: &mut ExtractedDocument,
     primary_lines: &[TextLine],
-    matches: &[Option<usize>],
     changes: &[LineChange],
     new_lines: &[NewLine],
 ) {
-    apply_element_changes(primary, primary_lines, matches, changes, new_lines);
-    apply_internal_changes(primary, changes, new_lines);
+    apply_element_changes(primary, primary_lines, changes, new_lines);
+    apply_internal_changes(primary, primary_lines, changes, new_lines);
 }
 
 fn apply_element_changes(
     primary: &mut ExtractedDocument,
     primary_lines: &[TextLine],
-    matches: &[Option<usize>],
     changes: &[LineChange],
     new_lines: &[NewLine],
 ) {
@@ -54,7 +52,7 @@ fn apply_element_changes(
             }
         }
     }
-    queue_new_line_elements(primary_lines, matches, new_lines, &mut before, &mut after);
+    queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after);
     let elements = primary.ocr_elements.take().unwrap_or_default();
     let mut rebuilt = Vec::with_capacity(elements.len() + changes.len());
     for (index, mut element) in elements.into_iter().enumerate() {
@@ -78,7 +76,6 @@ fn apply_element_changes(
 
 fn queue_new_line_elements(
     primary_lines: &[TextLine],
-    matches: &[Option<usize>],
     new_lines: &[NewLine],
     before: &mut HashMap<usize, Vec<OcrElement>>,
     after: &mut HashMap<usize, Vec<OcrElement>>,
@@ -86,21 +83,17 @@ fn queue_new_line_elements(
     for new_line in new_lines {
         let words: Vec<OcrElement> = new_line.words.iter().map(AddedWord::to_ocr_element).collect();
         let line_element = line_ocr_element(new_line);
-        let after_line = matches[..new_line.candidate_index]
-            .iter()
-            .rev()
-            .find_map(|matched| matched.map(|index| primary_lines[index].line_element_index))
-            .flatten();
+        let after_line = new_line
+            .after_line
+            .and_then(|line_index| primary_lines[line_index].line_element_index);
         if let Some(index) = after_line {
             after.entry(index).or_default().push(line_element);
         } else {
             before.entry(0).or_default().push(line_element);
         }
-        let after_words = matches[..new_line.candidate_index]
-            .iter()
-            .rev()
-            .find_map(|matched| matched.map(|index| last_word_index(&primary_lines[index])))
-            .flatten();
+        let after_words = new_line
+            .after_line
+            .and_then(|line_index| last_word_index(&primary_lines[line_index]));
         if let Some(index) = after_words {
             after.entry(index).or_default().extend(words);
         } else {
@@ -147,32 +140,42 @@ fn line_ocr_element(new_line: &NewLine) -> OcrElement {
     element
 }
 
-fn apply_internal_changes(primary: &mut ExtractedDocument, changes: &[LineChange], new_lines: &[NewLine]) {
+fn apply_internal_changes(
+    primary: &mut ExtractedDocument,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_lines: &[NewLine],
+) {
     let original_content = primary.content.clone();
     let render_matches = primary
         .ocr_internal_document
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, changes, new_lines);
+        update_content_text(&mut primary.content, primary_lines, changes, new_lines);
     }
 }
 
-fn update_internal_document(doc: &mut InternalDocument, changes: &[LineChange], new_lines: &[NewLine]) {
+fn update_internal_document(
+    doc: &mut InternalDocument,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_lines: &[NewLine],
+) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
         if remaining.is_empty() {
@@ -237,23 +240,83 @@ fn update_internal_document(doc: &mut InternalDocument, changes: &[LineChange], 
             }
         }
     }
-    insert_internal_new_lines(doc, new_lines);
+    insert_internal_new_lines(doc, primary_lines, changes, new_lines);
 }
 
-fn insert_internal_new_lines(doc: &mut InternalDocument, new_lines: &[NewLine]) {
+fn updated_line_text<'a>(line_index: usize, primary_lines: &'a [TextLine], changes: &'a [LineChange]) -> &'a str {
+    changes
+        .iter()
+        .find(|change| change.line_index == line_index)
+        .map_or(primary_lines[line_index].original_text.as_str(), |change| {
+            change.new_text.as_str()
+        })
+}
+
+/// Locate the document element holding the primary line at `line_index`, using the line's text
+/// and geometry so a repeated line resolves to its own occurrence rather than the first match.
+fn element_index_for_line(
+    doc: &InternalDocument,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    line_index: usize,
+) -> Option<usize> {
+    let line = &primary_lines[line_index];
+    let expected = updated_line_text(line_index, primary_lines, changes).trim_end();
+    if expected.is_empty() {
+        return None;
+    }
+    let mut best_overlap: Option<(usize, f64)> = None;
+    for (element_index, element) in doc.elements.iter().enumerate() {
+        if !element.text.lines().any(|text| text.trim_end() == expected) {
+            continue;
+        }
+        let overlap = element.bbox.map_or(0.0, |bbox| {
+            let bounds = BoxBounds {
+                left: bbox.x0,
+                top: bbox.y0,
+                right: bbox.x1,
+                bottom: bbox.y1,
+            };
+            bounds.intersection_area(&line.bounds)
+        });
+        if overlap > 0.0 && best_overlap.is_none_or(|(_, best)| overlap > best) {
+            best_overlap = Some((element_index, overlap));
+        }
+    }
+    if let Some((element_index, _)) = best_overlap {
+        return Some(element_index);
+    }
+    let occurrence = (0..=line_index)
+        .filter(|index| updated_line_text(*index, primary_lines, changes).trim_end() == expected)
+        .count();
+    let mut seen = 0;
+    for (element_index, element) in doc.elements.iter().enumerate() {
+        for text in element.text.lines() {
+            if text.trim_end() == expected {
+                seen += 1;
+                if seen == occurrence {
+                    return Some(element_index);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn insert_internal_new_lines(
+    doc: &mut InternalDocument,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_lines: &[NewLine],
+) {
     let mut insertions: Vec<(usize, NewLine)> = Vec::new();
     for new_line in new_lines {
-        let after = new_line.after_text.as_ref().and_then(|text| {
-            doc.elements
-                .iter()
-                .position(|element| element.text.lines().any(|line| line.trim_end() == text.trim_end()))
-                .map(|index| index + 1)
+        let after = new_line.after_line.and_then(|line_index| {
+            element_index_for_line(doc, primary_lines, changes, line_index).map(|index| index + 1)
         });
-        let before = new_line.before_text.as_ref().and_then(|text| {
-            doc.elements
-                .iter()
-                .position(|element| element.text.lines().any(|line| line.trim_end() == text.trim_end()))
-        });
+        let before = new_line
+            .before_line
+            .and_then(|line_index| element_index_for_line(doc, primary_lines, changes, line_index));
         let position = after.or(before).unwrap_or(doc.elements.len());
         insertions.push((position, new_line.clone()));
     }
@@ -284,33 +347,68 @@ fn insert_internal_new_lines(doc: &mut InternalDocument, new_lines: &[NewLine]) 
     }
 }
 
-fn update_content_text(content: &mut String, changes: &[LineChange], new_lines: &[NewLine]) {
+fn content_line_positions(lines: &[String], primary_lines: &[TextLine]) -> Vec<Option<usize>> {
+    let mut positions = vec![None; primary_lines.len()];
+    let mut cursor = 0;
+    for (line_index, primary_line) in primary_lines.iter().enumerate() {
+        let expected = primary_line.original_text.trim_end();
+        if expected.is_empty() {
+            continue;
+        }
+        if let Some(offset) = lines[cursor..].iter().position(|line| line.trim_end() == expected) {
+            let position = cursor + offset;
+            positions[line_index] = Some(position);
+            cursor = position + 1;
+        }
+    }
+    positions
+}
+
+fn update_content_text(
+    content: &mut String,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_lines: &[NewLine],
+) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
+    let positions = content_line_positions(&lines, primary_lines);
     for change in changes {
-        if let Some(index) = lines
+        if let Some(index) = positions.get(change.line_index).copied().flatten() {
+            lines[index] = change.new_text.clone();
+        } else if let Some(index) = lines
             .iter()
             .position(|line| line.trim_end() == change.old_text.trim_end())
         {
             lines[index] = change.new_text.clone();
         }
     }
+    let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
     for new_line in new_lines {
-        let position = new_line
-            .after_text
-            .as_ref()
-            .and_then(|text| {
-                lines
-                    .iter()
-                    .rposition(|line| line.trim_end() == text.trim_end())
-                    .map(|index| index + 1)
+        let after = new_line.after_line.and_then(|line_index| {
+            positions
+                .get(line_index)
+                .copied()
+                .flatten()
+                .map(|index| index + 1)
+                .or_else(|| {
+                    let expected = updated_line_text(line_index, primary_lines, changes).trim_end();
+                    lines
+                        .iter()
+                        .rposition(|line| line.trim_end() == expected)
+                        .map(|index| index + 1)
+                })
+        });
+        let before = new_line.before_line.and_then(|line_index| {
+            positions.get(line_index).copied().flatten().or_else(|| {
+                let expected = updated_line_text(line_index, primary_lines, changes).trim_end();
+                lines.iter().position(|line| line.trim_end() == expected)
             })
-            .or_else(|| {
-                new_line
-                    .before_text
-                    .as_ref()
-                    .and_then(|text| lines.iter().position(|line| line.trim_end() == text.trim_end()))
-            })
-            .unwrap_or(lines.len());
+        });
+        let position = after.or(before).unwrap_or(lines.len());
+        insertions.push((position, new_line));
+    }
+    for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
+        let position = (position + offset).min(lines.len());
         lines.insert(position, new_line.text.clone());
     }
     *content = lines.join("\n");

@@ -252,23 +252,33 @@ const REPEATED_PROSE: [&str; 4] = [
 ];
 
 /// Repeated paragraphs like a page of repeated minutes, optionally missing one word from
-/// `primary` to model a word only the unbinarized read recovered.
-fn repeated_prose_document(repeats: usize, missing: Option<(usize, usize)>) -> ExtractedDocument {
+/// `primary` to model a word only the unbinarized read recovered, or missing one whole line to
+/// model a line only that read holds.
+fn repeated_prose_document(
+    repeats: usize,
+    missing_word: Option<(usize, usize)>,
+    missing_line: Option<usize>,
+) -> ExtractedDocument {
     let mut lines = Vec::new();
     let mut top = 40u32;
     for repeat in 0..repeats {
         for (line_in_paragraph, text) in REPEATED_PROSE.iter().enumerate() {
             let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
+            let line_top = top;
+            top += 50;
+            if missing_line == Some(line_index) {
+                continue;
+            }
             let all_words: Vec<&str> = text.split_whitespace().collect();
             let weights: Vec<u32> = all_words.iter().map(|word| word.len() as u32 + 1).collect();
             let words: Vec<(String, [u32; 4])> = all_words
                 .iter()
                 .enumerate()
-                .filter(|(word_index, _)| missing != Some((line_index, *word_index)))
+                .filter(|(word_index, _)| missing_word != Some((line_index, *word_index)))
                 .map(|(word_index, word)| {
                     let left = 40 + weights[..word_index].iter().sum::<u32>() * 8;
                     let right = left + weights[word_index] * 8;
-                    ((*word).to_owned(), [left, top, right, top + 28])
+                    ((*word).to_owned(), [left, line_top, right, line_top + 28])
                 })
                 .collect();
             let line_text = words
@@ -277,8 +287,7 @@ fn repeated_prose_document(repeats: usize, missing: Option<(usize, usize)>) -> E
                 .collect::<Vec<_>>()
                 .join(" ");
             let width: u32 = weights.iter().sum::<u32>() * 8;
-            lines.push((line_text, [40, top, 40 + width, top + 28], words));
-            top += 50;
+            lines.push((line_text, [40, line_top, 40 + width, line_top + 28], words));
         }
         top += 30;
     }
@@ -298,8 +307,8 @@ fn coordinate_fit_ignores_a_mismatched_anchor() {
 
 #[test]
 fn identical_reads_of_repeated_paragraphs_add_no_words() {
-    let mut primary = repeated_prose_document(6, None);
-    let candidate = repeated_prose_document(6, None);
+    let mut primary = repeated_prose_document(6, None, None);
+    let candidate = repeated_prose_document(6, None, None);
     let original_content = primary.content.clone();
     let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
     assert!(!merge(&mut primary, &candidate));
@@ -309,13 +318,71 @@ fn identical_reads_of_repeated_paragraphs_add_no_words() {
 
 #[test]
 fn repeated_paragraphs_add_a_word_only_the_second_read_holds_once() {
-    let mut primary = repeated_prose_document(6, Some((9, 1)));
-    let candidate = repeated_prose_document(6, None);
+    let mut primary = repeated_prose_document(6, Some((9, 1)), None);
+    let candidate = repeated_prose_document(6, None, None);
     let expected_content = candidate.content.clone();
     let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
     assert!(merge(&mut primary, &candidate));
     assert_eq!(primary.content, expected_content);
     assert_eq!(words_of(&primary), expected_words);
+}
+
+#[test]
+fn repeated_paragraphs_add_a_middle_line_only_the_second_read_holds_at_its_own_paragraph() {
+    let missing_line = 3 * REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_document(6, None, Some(missing_line));
+    let candidate = repeated_prose_document(6, None, None);
+    let expected_content = candidate.content.clone();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    let expected_elements: Vec<String> = candidate
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, expected_content, "the line lands in its own paragraph");
+    assert_eq!(words_of(&primary), expected_words);
+    let elements: Vec<String> = primary
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    assert_eq!(
+        elements, expected_elements,
+        "the structured content agrees with the text"
+    );
+}
+
+#[test]
+fn repeated_paragraphs_content_fallback_inserts_a_middle_line_in_its_own_paragraph() {
+    let missing_line = 3 * REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_document(6, None, Some(missing_line));
+    let compact: Vec<String> = primary
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    primary.content = compact.join("\n");
+    let candidate = repeated_prose_document(6, None, None);
+    let expected: Vec<String> = candidate
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    assert!(merge(&mut primary, &candidate));
+    let lines: Vec<String> = primary.content.lines().map(str::to_owned).collect();
+    assert_eq!(
+        lines, expected,
+        "the plain text fallback inserts the line in its own paragraph"
+    );
 }
 
 #[test]

@@ -708,8 +708,8 @@ struct NewLine {
     text: String,
     bounds: BoxBounds,
     words: Vec<AddedWord>,
-    after_text: Option<String>,
-    before_text: Option<String>,
+    after_line: Option<usize>,
+    before_line: Option<usize>,
 }
 
 fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
@@ -770,8 +770,8 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
     if changes.is_empty() && new_lines.is_empty() {
         return false;
     }
-    annotate_new_line_anchors(&mut new_lines, &matches, &primary_lines, &changes);
-    apply::apply_changes(primary, &primary_lines, &matches, &changes, &new_lines);
+    annotate_new_line_anchors(&mut new_lines, &matches);
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
     true
 }
 
@@ -891,34 +891,20 @@ fn merge_new_line(
         text,
         bounds,
         words,
-        after_text: None,
-        before_text: None,
+        after_line: None,
+        before_line: None,
     })
 }
 
-fn annotate_new_line_anchors(
-    new_lines: &mut [NewLine],
-    matches: &[Option<usize>],
-    primary_lines: &[TextLine],
-    changes: &[LineChange],
-) {
-    let line_text = |primary_index: usize| -> String {
-        changes
-            .iter()
-            .find(|change| change.line_index == primary_index)
-            .map_or_else(
-                || primary_lines[primary_index].original_text.clone(),
-                |change| change.new_text.clone(),
-            )
-    };
+fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>]) {
     for new_line in new_lines {
-        new_line.after_text = matches[..new_line.candidate_index]
+        new_line.after_line = matches[..new_line.candidate_index]
             .iter()
             .rev()
-            .find_map(|matched| matched.map(line_text));
-        new_line.before_text = matches[new_line.candidate_index + 1..]
+            .find_map(|matched| *matched);
+        new_line.before_line = matches[new_line.candidate_index + 1..]
             .iter()
-            .find_map(|matched| matched.map(line_text));
+            .find_map(|matched| *matched);
     }
 }
 

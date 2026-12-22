@@ -8,9 +8,19 @@
 ))]
 
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
+/// The body prose `scan_only.py` paints into every scanned page, repeated six times per page.
+const PROSE: [&str; 4] = [
+    "The committee reviewed the quarterly figures and agreed to publish the summary tables",
+    "in the appendix. Each table lists the account, the period and the amount reported.",
+    "Members asked for a short note on each change since the last report was released,",
+    "and the treasurer said the notes would be ready before the next regular meeting.",
+];
+const PROSE_REPEATS_PER_PAGE: usize = 6;
+const PDF_PAGES: usize = 3;
 
 fn config(tessdata_path: &std::path::Path) -> ExtractionConfig {
     ExtractionConfig {
@@ -48,6 +58,36 @@ fn adjacent_duplicates(words: &[String]) -> Vec<&str> {
         .collect()
 }
 
+fn prose_vocabulary() -> BTreeSet<String> {
+    PROSE
+        .iter()
+        .flat_map(|line| words(line))
+        .filter(|word| word.len() > 1)
+        .collect()
+}
+
+/// The prose words of `text` in order, ignoring header, footer, page numbers and the
+/// single-letter words that also occur in the header.
+fn prose_words_in(text: &str) -> Vec<String> {
+    let vocabulary = prose_vocabulary();
+    words(text)
+        .into_iter()
+        .filter(|word| word.len() > 1 && vocabulary.contains(word))
+        .collect()
+}
+
+fn expected_prose_words(pages: usize) -> Vec<String> {
+    let mut expected = Vec::new();
+    for _ in 0..pages {
+        for _ in 0..PROSE_REPEATS_PER_PAGE {
+            for line in PROSE {
+                expected.extend(words(line).into_iter().filter(|word| word.len() > 1));
+            }
+        }
+    }
+    expected
+}
+
 #[tokio::test]
 async fn scanned_pdf_and_its_png_each_print_every_word_once() {
     let tessdata = tempfile::tempdir().unwrap();
@@ -73,6 +113,13 @@ async fn scanned_pdf_and_its_png_each_print_every_word_once() {
         pdf.content
     );
     assert_eq!(adjacent_duplicates(&pdf_words), Vec::<&str>::new());
+    let pdf_prose = prose_words_in(&pdf.content);
+    assert_eq!(
+        pdf_prose,
+        expected_prose_words(PDF_PAGES),
+        "every prose word of every scanned page appears once in order: {}",
+        pdf.content
+    );
 
     let png = xberg::render_pdf_page_to_png(SCAN_ONLY, 0, Some(200), None).expect("render the scanned page");
     let png = extract(ExtractInput::from_bytes(png, "image/png", None), &config).await;
@@ -85,4 +132,16 @@ async fn scanned_pdf_and_its_png_each_print_every_word_once() {
         png.content
     );
     assert_eq!(adjacent_duplicates(&png_words), Vec::<&str>::new());
+    let png_prose = prose_words_in(&png.content);
+    assert_eq!(
+        png_prose,
+        expected_prose_words(1),
+        "the rendered page prints every prose word once in order: {}",
+        png.content
+    );
+    let repeated_png_prose: Vec<String> = (0..PDF_PAGES).flat_map(|_| png_prose.iter().cloned()).collect();
+    assert_eq!(
+        pdf_prose, repeated_png_prose,
+        "the scanned PDF prints the same prose words as the rendered page"
+    );
 }
