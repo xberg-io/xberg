@@ -1229,6 +1229,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_empty_rebuilt_page_whose_table_took_no_line_does_not_say_that_the_table_claims_its_text() {
+        let first_lines = [([300, 105, 320, 125], 20, "~")];
+        // The second read has two words far to the left and right of the first read's one mark, so no
+        // line of the first read takes them and the merged page is empty.
+        let second = hocr(&[([10, 100, 610, 130], 95, "alpha bravo charlie delta")])
+            .replace(&word(1, [160, 100, 308, 130], 95, "bravo"), "")
+            .replace(&word(2, [310, 100, 458, 130], 95, "charlie"), "");
+        assert!(!second.contains("bravo") && !second.contains("charlie"));
+        let cells = vec![vec!["zulu".to_owned()]];
+        let page = rebuilt_page(
+            &hocr(&first_lines),
+            &second,
+            &text_of(&first_lines),
+            cells,
+            (0, 0, 700, 200),
+        );
+        assert_eq!(element_texts(&page), Vec::<&str>::new(), "no line is on the page");
+        assert!(
+            !page.hocr_document.as_ref().expect("merged").ocr_text_claimed_by_tables,
+            "the table holds no word of the page, so it does not claim the text"
+        );
+    }
+
     /// One line of a read: its box, its confidence and its words.
     type ReadLine<'a> = ([u32; 4], u32, &'a str);
 
