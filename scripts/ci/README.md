@@ -196,7 +196,8 @@ The reading is the first of these that exists:
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes
    (`text/plain` at the plain output format; else the first of `text/latex`, `text/html`, `text/markdown` and
    `text/plain` that holds text). An error output gives its name, its message and its traceback. The codes that
-   colour a terminal text are removed. Image data and attachments are not read.
+   colour a terminal text are removed, and the text after a carriage return overwrites the start of its line, as a
+   terminal shows it. Image data and attachments are not read.
 
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
@@ -241,6 +242,9 @@ current format, and the next green run publishes them as the reference.
 A run that grades no word (`NOTCOMPARED`, `FORMAT`) sets `words_graded` to false in `findings.json`. Its report
 leaves each document that lost words as it is, and closes no issue for it. A document that did not read before and
 reads now still recovers.
+
+A document that lost words and then fails to read keeps its lost words, with the copies that bring them back. The issue
+shows the failure until the document reads again. Only a run that grades the words can close the issue.
 
 The config file `corpus-baseline/config.json` sets `output_format`. The reference run and the nightly run read it, so
 both read the content at the same format and a change of the default of the extractor moves neither. `run` stops when

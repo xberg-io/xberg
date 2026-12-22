@@ -579,6 +579,10 @@ class DecodeTests(Readings):
         assert "caf\u00e9" in CORPUS.decode_text(late, CORPUS.page_encoding)
         early = page.format("x").encode("utf-8")
         assert "caf\u00e9" not in CORPUS.decode_text(early, CORPUS.page_encoding), "the control: it is a declaration"
+        declared = "<meta charset=koi8-r>"
+        for end, taken in ((1024, True), (1025, False)):  # the last byte of the declaration
+            raw = f"{' ' * (end - len(declared))}{declared}<p>caf\u00e9 na\u00efve</p>".encode()
+            assert ("caf\u00e9" not in CORPUS.decode_text(raw, CORPUS.page_encoding)) is taken, end
 
     def words_of_file(self, ext: str, raw: bytes) -> Any:
         path = self.tmp / f"page.{ext}"
@@ -626,7 +630,13 @@ class DecodeTests(Readings):
             "quoted label": ("html", "<meta http-equiv=content-type content=\"text/html; charset='latin1'\">"),
             "after a comment": ("html", "<!DOCTYPE html><!-- x --><title>t</title><meta charset=latin1>"),
             "after another meta": ("html", "<meta name=a content=b><meta charset=latin1><meta charset=utf-8>"),
+            "after a blank charset": ("html", '<meta charset=" "><meta charset=latin1>'),
+            "after a content type with none": (
+                "html",
+                "<meta http-equiv=content-type content=text/html><meta charset=latin1>",
+            ),
             "declaration of xhtml": ("html", '<?xml version="1.0" encoding="latin1"?>'),
+            "declaration before another meta": ("html", '<?xml version="1.0" encoding="latin1"?><meta charset=utf-8>'),
             "declaration": ("xml", '<?xml version="1.0" encoding="latin1"?>'),
             "declaration with blanks": ("xml", "<?xml version='1.0' encoding = 'latin1' ?>"),
         }
@@ -744,6 +754,12 @@ class EncryptedEpubTests(Readings):
         )
         assert CORPUS.epub_text(book) == "", "the open page is only part of the book"
 
+    def test_should_read_the_list_of_encrypted_pages_at_the_encoding_that_it_declares(self) -> None:
+        book = self.tmp / "named.epub"
+        enc = self.ENC.format("OEBPS/caf\u00e9.xhtml").replace("?>", " encoding='cp850'?>", 1).encode("cp850")
+        book.write_bytes(self.zip_of({CORPUS.EPUB_ENCRYPTION: enc, "OEBPS/caf\u00e9.xhtml": "cipher"}))
+        assert CORPUS.epub_text(book) == ""
+
     def test_should_read_the_text_of_the_pages_of_an_epub_apart(self) -> None:
         words = vocab("latin", 4)
         book = self.zip_of({"OEBPS/a.xhtml": words[0], "OEBPS/b.xhtml": f"{words[1]}<br/>{words[2]}</p>"})
@@ -858,6 +874,7 @@ class NotebookFormTests(GRADING.Grading):
             "link that a bell ends": "\x1b]8;;http://zz.example\x07caf\u00e9 bar",
             "link that a string end ends": "\x1b]8;;http://zz.example\x1b\\caf\u00e9 bar",
             "two characters": "\x1bMcaf\u00e9 bar",
+            "code that no letter ends": "\x1b[3~caf\u00e9 bar",
             "code inside a word": "ca\x1b[1mf\u00e9 bar",
             "code cut at the end": "caf\u00e9 bar \x1b[31",
             "link cut at the end": "caf\u00e9 bar \x1b]8;;zz",
@@ -869,6 +886,37 @@ class NotebookFormTests(GRADING.Grading):
                 {"output_type": "error", "evalue": text},
             ):
                 assert self.read_output(output) == {"caf\u00e9": 1, "bar": 1}, (name, output["output_type"])
+
+    def test_should_keep_the_codes_of_a_form_that_the_extractor_prints_as_it_is(self) -> None:
+        for mime in ("text/latex", "text/html", "text/markdown"):
+            assert CORPUS.output_text({"data": {mime: "\x1b[31mquux"}}, plain=False) == ["", "\x1b[31mquux"], mime
+        assert CORPUS.output_text({"data": {"text/plain": "\x1b[31mquux"}}, plain=False) == ["", "quux"]
+
+    def test_should_read_a_line_that_a_carriage_return_writes_again_as_the_terminal_shows_it(self) -> None:
+        """Each expected text is what the extractor prints (`terminal_text` in `jupyter.rs`)."""
+        texts = {
+            "xxrld\rwo": "world",
+            " 33%|###  | 1/3\r100%|#####| 3/3\ndone\r\n": "100%|#####| 3/3\ndone\n",
+            "one\nabc\rX\nlast": "one\nXbc\nlast",
+            "abc\r\x1b[1mXY\x1b[0m": "XYc",
+            "abc\rde\rf": "fec",
+            "\u4e2d\u6587\u5b57\rAB": "AB\u6587\u5b57",
+            "\u4e2d\u6587\rA": "A \u6587",
+            "ab\r\u4e2d": "\u4e2d",
+            "e\u0301x\rAB": "AB",
+            "ab\u0301\rX": "Xb\u0301",
+            "\u4e2d\u0301\rA": "A ",
+            "\u0301x\rA": "Ax",
+        }
+        for text, shown in texts.items():
+            assert CORPUS.terminal_text(text) == shown, repr(text)
+        for output in (
+            {"output_type": "stream", "text": ["xxrld\r", "wo\n"]},
+            {"output_type": "execute_result", "data": {"text/plain": "xxrld\rwo"}},
+            {"output_type": "error", "evalue": "xxrld\rwo"},
+            {"output_type": "error", "traceback": ["xxrld\rwo"]},
+        ):
+            assert self.read_output(output) == {"world": 1}, output
 
     def test_should_read_a_notebook_whose_output_has_no_data(self) -> None:
         words = vocab("latin", 14)

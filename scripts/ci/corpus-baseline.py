@@ -474,9 +474,39 @@ def text_of(value: Any) -> str:
 TERMINAL_CODE = re.compile(r"(?:\x1b\[|\x9b)[^@-~]*[@-~]?|\x1b\][\s\S]*?(?:\x07|\x1b\\|\Z)|\x1b[@-_]?")
 
 
+def columns_of(text: str) -> list[str]:
+    """One entry for each terminal column: a wide character takes its entry and an empty one, and a mark that has no
+    width joins the character before it.
+    """
+    columns: list[str] = []
+    for ch in text:
+        if columns and unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            columns[-1 if columns[-1] else -2] += ch
+        else:
+            columns += [ch, ""] if unicodedata.east_asian_width(ch) in "WF" else [ch]
+    return columns
+
+
+def shown_line(line: str) -> str:
+    """The line as a terminal shows it: the text after a carriage return overwrites the columns that it reaches."""
+    first, *later = line.split("\r")
+    if not any(later):
+        return first
+    shown = columns_of(first)
+    for part in later:
+        over = columns_of(part)
+        rest = shown[len(over) :]
+        if rest and not rest[0]:
+            rest[0] = " "  # the first half of this wide character is overwritten
+        shown = over + rest
+    return "".join(shown)
+
+
 def terminal_text(value: Any) -> str:
-    """A notebook text field that a kernel wrote for a terminal, with no colour code."""
-    return TERMINAL_CODE.sub("", text_of(value))
+    """A notebook text field that a kernel wrote for a terminal, as the extractor prints it: with no colour code, and
+    with only the last state of a line that a carriage return writes again.
+    """
+    return "\n".join(shown_line(line) for line in TERMINAL_CODE.sub("", text_of(value)).split("\n"))
 
 
 PLAIN_FORMAT = "plain"
@@ -1270,10 +1300,13 @@ def cmd_merge(a: argparse.Namespace) -> int:
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
-    for part in a.parts:
-        for lists in ("words", OTHER_DIR):
+    for lists in ("words", OTHER_DIR):
+        for part in a.parts:
             if (part / lists).is_dir():
                 shutil.copytree(part / lists, a.out / lists, dirs_exist_ok=True)
+        for held in list((a.out / lists).rglob("*.tsv")):  # an earlier merge to the same folder may have left one
+            if not any((part / lists / held.relative_to(a.out / lists)).is_file() for part in a.parts):
+                held.unlink()
     a.out.mkdir(parents=True, exist_ok=True)
     head = [
         f"# commit {a.commit}",
@@ -1505,18 +1538,29 @@ def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
     return {p: line for p in paths for line in listed if line.startswith(f"- `{p}`: ")}
 
 
+def shown_kinds(state: Record) -> dict[str, str]:
+    """The kind that an issue shows for each document. `docs` keeps `lost` for a document that lost words until a run
+    grades them; `unread` holds the failure of a later read beside it.
+    """
+    return {**state["docs"], **state.get("unread", {})}
+
+
+def shown_counts(state: Record) -> list[list[Any]]:
+    """The counts of the documents that an issue shows as lost."""
+    return [c for p, k in shown_kinds(state).items() if k == "lost" and (c := state["counts"][p])]
+
+
 def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     """The line of a group issue that tells a reader what broke, how much, since when, and which way it goes."""
-    docs = state["docs"]
-    counts = state["counts"]
-    real = sum(c[0] for c in counts.values() if c)
-    numbers = sum(c[2] for c in counts.values() if c)
+    docs = shown_kinds(state)
+    lost = [p for p, k in docs.items() if k == "lost"]
+    counts = shown_counts(state)
+    real, numbers = sum(c[0] for c in counts), sum(c[2] for c in counts)
     scope = title_scope(mime, list(docs))
     noun = f"{len(docs)} {scope.upper()} {'document' if len(docs) == 1 else 'documents'}"
     since = state["since"]
     verb = group_phrase(set(docs.values()), len(docs))
     text = f"**{noun} {verb} since {commit_link(a.repo, state['red'])} ({day_month(since)}).**"
-    lost = [p for p, k in docs.items() if k == "lost"]
     if lost:
         figures = f" ({plural(numbers, 'number')})" if numbers else ""
         text += f" {plural(real, 'real word')}{figures} {'is' if real == 1 else 'are'} lost."
@@ -1532,7 +1576,7 @@ def ranked(state: Record) -> list[str]:
 
 
 def group_table(state: Record) -> str:
-    docs, counts = state["docs"], state["counts"]
+    docs, counts = shown_kinds(state), state["counts"]
     order = ranked(state)
     first: dict[str, str] = {}  # the digest of a word list, and the first document of the table that has it
     rows = ["| Document | Real words lost | Example real words |", "|---|---|---|"]
@@ -1859,24 +1903,32 @@ class Reporter:
         current state; the comment is a short note of what changed. A group filed before the grading has no `oracle`
         mark, so its body is written again in the new form with no comparison and no comment, unless a document
         recovered. A run that graded no word says nothing about a lost word, so it recovers only a document that did
-        not read before.
+        not read before. A failed read grades no word either: it goes into `unread`, and the lost words, their counts
+        and their targets stay as the last graded read left them.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
+        failed = {r["path"]: r["kind"] for r in mine if r["kind"] != "lost" and state["docs"][r["path"]] == "lost"}
+        mine = [r for r in mine if r["path"] not in failed]
         graded = {p for p, kind in state["docs"].items() if p in self.ok and (self.words_graded or kind != "lost")}
         gone = sorted(graded - by_path.keys())
-        kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
+        kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p not in by_path))
+        was_unread = state.get("unread", {})
+        unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok} | failed
         legacy = "oracle" not in state
         before = {} if legacy else state["counts"]
         changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
+        moved = set() if legacy else {p for p, _ in was_unread.items() ^ unread.items()} - set(gone)
         again = legacy and self.words_graded
+        held, cut = state.get("back", {}), state.get("cut", [])
+        retarget = any(held.get(p) != targets for p, targets in back_of(mine).items() if p not in cut)
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
             link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
             text = f"No lost word is left at {short}. The fix landed after {low[:7]} and up to {short}:"
             self.close(issue, f"{text} {link}", "completed")
-        elif gone or changed or again or not back_of(mine).keys() <= {*state.get("back", {}), *state.get("cut", [])}:
+        elif gone or changed or moved or again or retarget:
             docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
             counts = {p: before.get(p) for p in kept} | {r["path"]: row_counts(r) for r in mine}
             worse, better, other = [], [], []
@@ -1889,8 +1941,10 @@ class Reporter:
                     worse.append(r["path"])
                 else:
                     better.append(r["path"])
+            for p in sorted(moved - {r["path"] for r in changed}):
+                (worse if p in unread and p not in was_unread else other).append(p)
             trend = None
-            if gone or changed:
+            if gone or changed or moved:
                 trend = {
                     "sha": short,
                     "day": self.day,
@@ -1899,17 +1953,18 @@ class Reporter:
                     "better": len(better),
                 }
             new = {**state, "docs": docs, "counts": counts, "trend": trend or state.get("trend"), "oracle": 1}
+            new["unread"] = unread
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
-            new["back"] = {p: v for p, v in state.get("back", {}).items() if p in kept} | back_of(mine)
+            new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
-            title = group_title(state["mime"], docs)
+            title = group_title(state["mime"], shown_kinds(new))
             self.call(
                 "PATCH",
                 f"issues/{issue['number']}",
                 {"title": title, "body": group_body(self.a, state["mime"], listed, new)},
             )
-            if gone or changed:
+            if gone or changed or moved:
                 self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
 
     def change_note(
@@ -1932,7 +1987,7 @@ class Reporter:
             parts.append(f"{plural(len(better), 'document')} lost fewer words: {names(better)}.")
         if other:
             parts.append(f"{plural(len(other), 'document')} changed: {names(other)}.")
-        real = sum(c[0] for c in state["counts"].values() if c)
+        real = sum(c[0] for c in shown_counts(state))
         now = f"Now {plural(len(state['docs']), 'document')}, {plural(real, 'real word')}."
         return f"At {self.a.commit[:7]} ({day_month(self.day)}): {' '.join(parts)} {now}"
 

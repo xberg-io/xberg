@@ -563,6 +563,28 @@ class ClosingTests(Grading):
     def test_should_keep_a_group_open_after_a_rebaseline_when_the_copies_of_before_are_there_only(self) -> None:
         assert self.restored("zorb zorb zorb", "zorb", "zorb zorb") == "open"
 
+    def test_should_follow_the_last_run_with_the_copies_that_bring_a_word_back(self) -> None:
+        """The reference holds three copies and the truth two. A hyphenated copy stands for one until a later run
+        loses it too: as many copies count as before, but two plain ones now bring them back.
+        """
+        pad, two = " ".join(vocab("latin", 20)), "wellknown wellknown"
+        self.stage({"p/h.dat": (f"{pad} {two} wellknown", f"{pad} well-known", f"{pad} {two}")})
+        self.night()
+        n = self.one_group()
+        assert self.group_state_of(n)["back"] == {"p/h.dat": [["wellknown", 3, 0]]}
+        self.now({"p/h.dat": pad})
+        at = self.mark()
+        self.night(commit=FLOW.H2)
+        assert self.group_state_of(n)["back"] == {"p/h.dat": [["wellknown", 2, 0]]}
+        assert self.comments(n, since=at) == [], "no word that the issue shows changed"
+        at = self.mark()
+        self.night(commit=FLOW.H3)
+        assert self.patches(n, since=at) == [], "the same run again writes nothing"
+        self.rebaseline()
+        self.now({"p/h.dat": f"{pad} {two}"})
+        self.night(commit=FLOW.H4)
+        assert self.issue(n)["state"] == "closed"
+
     def test_should_close_a_group_filed_before_the_grading_when_nothing_is_lost_now(self) -> None:
         words = self.lose()
         self.night()
@@ -666,6 +688,176 @@ class UngradedTests(Grading):
         self.night(commit=FLOW.H2)
         assert self.issue(n)["state"] == "closed"
 
+    def test_should_keep_a_group_when_one_shard_of_the_run_graded_no_word(self) -> None:
+        self.ok(FLOW.part([FLOW.row("x/a.epub")]))
+        n = self.one_group()
+        shards = [FLOW.part(ok=[f"x/{f}.epub"], shard=f"{k}/2", words_graded=k == 1) for k, f in enumerate("ab")]
+        self.ok(*shards, commit=FLOW.H2)
+        assert self.issue(n)["state"] == "open"
+        self.ok(*[{**s, "words_graded": True} for s in shards], commit=FLOW.H3)
+        assert self.issue(n)["state"] == "closed", "the control: both shards graded their words"
+
+
+class FailedReadTests(Grading):
+    """A failed read grades no word, so the lost words of the document stay with the issue until a run grades them."""
+
+    rebaseline = ClosingTests.rebaseline
+    ungraded = UngradedTests.ungraded
+    group_state_of = ClosingTests.group_state_of
+    FAIL = {"XBERG_FAKE_FAIL": "p/g1.dat"}
+    FORMAT_LINE = "# words-format 2\n"
+
+    def lose_one(self) -> int:
+        """One document that lost a word, beside enough others that one failed read does not fail the run as a whole."""
+        words = vocab("latin", 60)
+        self.full, same = " ".join(words), " ".join(vocab("latin", 20))
+        docs = {f"p/o{k}.dat": (same, same, None) for k in range(11)}
+        self.stage({"p/g1.dat": (self.full, " ".join(words[1:]), self.full), **docs})
+        self.night()
+        return self.one_group()
+
+    def assert_the_word_is_still_owed(self, n: int, lost: dict) -> None:
+        """The issue is open with the state of the loss, and closes only when a graded run finds the word again."""
+        now = self.group_state_of(n)
+        assert self.issue(n)["state"] == "open"
+        assert {k: now[k] for k in ("docs", "rows", "counts", "back")} == lost
+        self.now({"p/g1.dat": self.full})
+        self.night(commit=FLOW.H4)
+        assert self.issue(n)["state"] == "closed", "the control: a run that grades the word closes the issue"
+
+    def loss_of(self, n: int) -> dict:
+        state = self.group_state_of(n)
+        assert (state["docs"], list(state["back"])) == ({"p/g1.dat": "lost"}, ["p/g1.dat"])
+        return {k: state[k] for k in ("docs", "rows", "counts", "back")}
+
+    def test_should_keep_the_lost_words_when_a_failed_and_a_later_read_grade_no_word(self) -> None:
+        n = self.lose_one()
+        lost = self.loss_of(n)
+        manifest = self.ref / "manifest.tsv"
+        graded = manifest.read_text(encoding="utf-8")
+        self.ungraded(self.FORMAT_LINE, "")
+        _, _, two = self.night(commit=FLOW.H2, env=self.FAIL)
+        assert (two["words_graded"], [r["kind"] for r in two["rows"]]) == (False, ["fails"])
+        _, _, three = self.night(commit=FLOW.H3)
+        assert (three["words_graded"], three["rows"]) == (False, [])
+        assert self.issue(n)["title"].endswith("1 DAT document loses words"), "the document reads again"
+        manifest.write_text(graded, encoding="utf-8")
+        self.assert_the_word_is_still_owed(n, lost)
+
+    def test_should_keep_the_lost_words_when_a_graded_run_fails_and_a_later_read_grades_no_word(self) -> None:
+        n = self.lose_one()
+        lost = self.loss_of(n)
+        manifest = self.ref / "manifest.tsv"
+        graded = manifest.read_text(encoding="utf-8")
+        _, _, two = self.night(commit=FLOW.H2, env=self.FAIL)
+        assert (two["words_graded"], [r["kind"] for r in two["rows"]]) == (True, ["fails"])
+        self.ungraded(self.FORMAT_LINE, "")
+        self.night(commit=FLOW.H3)
+        manifest.write_text(graded, encoding="utf-8")
+        self.assert_the_word_is_still_owed(n, lost)
+
+    def test_should_keep_the_lost_words_when_a_rebaseline_follows_a_failed_read(self) -> None:
+        n = self.lose_one()
+        lost = self.loss_of(n)
+        self.night(commit=FLOW.H2, env=self.FAIL)
+        self.rebaseline()
+        self.night(commit=FLOW.H3)
+        assert "1 document still loses words" in self.issue(n)["comment_list"][-1]
+        self.assert_the_word_is_still_owed(n, lost)
+
+    def test_should_show_a_failed_read_once_and_the_lost_words_again_when_the_document_reads(self) -> None:
+        n = self.lose_one()
+        title, listed = self.issue(n)["title"], self.listed(n)
+        assert title.endswith("1 DAT document loses words"), title
+        at = self.mark()
+        self.night(commit=FLOW.H2, env=self.FAIL)
+        issue = self.issue(n)
+        assert issue["title"].endswith("1 DAT document now fails to read"), issue["title"]
+        assert "| - | now fails to read |" in issue["body"] and "1 document no longer read" in issue["body"]
+        assert self.listed(n) == listed, "the word list stays"
+        (note,) = self.comments(n, since=at)
+        assert "1 document got worse: g1." in note["input"]["body"]
+        at = self.mark()
+        self.night(commit=FLOW.H3, env=self.FAIL)
+        assert self.comments(n, since=at) == self.patches(n, since=at) == [], "the same failure again writes nothing"
+        self.night(commit=FLOW.H4)
+        (note,) = self.comments(n, since=at)
+        assert "1 document changed: g1." in note["input"]["body"]
+        assert (self.issue(n)["title"], self.listed(n)) == (title, listed)
+
+    def test_should_count_only_the_words_of_the_documents_that_the_table_shows_as_lost(self) -> None:
+        a, b = FLOW.row("x/a.epub"), FLOW.row("x/b.epub", words=(("beta", 1), ("gamma", 1), ("delta", 1)))
+        self.ok(FLOW.part([a, b]))
+        n = self.one_group()
+        assert " 5 real words are lost." in self.issue(n)["body"]
+        self.ok(FLOW.part([a, FLOW.row("x/b.epub", kind="fails")]), commit=FLOW.H2)
+        assert " 2 real words are lost. 1 document no longer read." in self.issue(n)["body"]
+
+    def notes_of(self, n: int, *steps: tuple[str, dict]) -> list[str]:
+        """The one change note of each run, or no text for a run that writes no comment."""
+        notes = []
+        for commit, findings in steps:
+            at = self.mark()
+            self.ok(findings, commit=commit)
+            notes.append(" ".join(c["input"]["body"].partition("): ")[2] for c in self.comments(n, since=at)))
+        return notes
+
+    def test_should_note_each_change_of_a_failed_read_once(self) -> None:
+        a, b = FLOW.row("x/a.epub"), FLOW.row("x/b.epub", words=(("beta", 1),))
+        self.ok(FLOW.part([a, b]))
+        n = self.one_group()
+        failed, slow = (FLOW.row("x/a.epub", kind=k) for k in ("fails", "timeout"))
+        notes = self.notes_of(
+            n,
+            (FLOW.H2, FLOW.part([failed, b])),
+            (FLOW.H3, FLOW.part([slow, b])),
+            (FLOW.H4, FLOW.part([b])),  # the run names the document nowhere
+        )
+        assert notes == [
+            "1 document got worse: a. Now 2 documents, 1 real word.",
+            "1 document changed: a. Now 2 documents, 1 real word.",
+            "",
+        ]
+        state = self.group_state_of(n)
+        assert (state["unread"], state["trend"]["sha"]) == ({"x/a.epub": "timeout"}, FLOW.H3[:7])
+
+    def test_should_name_a_document_once_when_it_reads_again(self) -> None:
+        a, b = FLOW.row("x/a.epub"), FLOW.row("x/b.epub", words=(("beta", 1),))
+        self.ok(FLOW.part([a, b]))
+        n = self.one_group()
+        failed = FLOW.row("x/a.epub", kind="fails")
+        more = FLOW.row("x/a.epub", words=(("alpha", 2), ("gamma", 1)))
+        notes = self.notes_of(
+            n,
+            (FLOW.H2, FLOW.part([failed, b])),
+            (FLOW.H3, FLOW.part([more, b])),
+            (FLOW.H3, FLOW.part([failed, b])),
+            (FLOW.H4, FLOW.part([b], ok=["x/a.epub"])),
+        )
+        assert notes[1] == "1 document got worse: a. Now 2 documents, 4 real words."
+        assert notes[3] == "1 document has no lost word left: a. None got worse. Now 1 document, 1 real word."
+
+    def test_should_follow_a_document_that_never_lost_a_word_by_its_last_failure(self) -> None:
+        failed = FLOW.row("x/a.epub", kind="fails")
+        self.ok(FLOW.part([failed]))
+        n = self.one_group()
+        at = self.mark()
+        self.ok(FLOW.part([failed]), commit=FLOW.H2)
+        assert self.comments(n, since=at) == self.patches(n, since=at) == [], "the same failure again writes nothing"
+        self.ok(FLOW.part([{**failed, "kind": "timeout"}]), commit=FLOW.H3)
+        assert self.group_state_of(n)["docs"] == {"x/a.epub": "timeout"}
+        self.ok(FLOW.part(ok=["x/a.epub"], words_graded=False), commit=FLOW.H4)
+        assert self.issue(n)["state"] == "closed"
+
+    def test_should_not_rewrite_a_group_filed_before_the_grading_for_a_failed_read_that_grades_no_word(self) -> None:
+        n = self.lose_one()
+        self.drop_grading_mark(n)
+        before = self.issue(n)
+        self.ungraded(self.FORMAT_LINE, "")
+        self.night(commit=FLOW.H2, env=self.FAIL)
+        self.night(commit=FLOW.H3)
+        assert self.issue(n) == before
+
 
 class RewriteTests(Grading):
     def test_should_leave_no_other_reading_of_an_earlier_write_to_the_same_folder(self) -> None:
@@ -677,6 +869,33 @@ class RewriteTests(Grading):
         self.now({"p/a.dat": "non-linear stays"})
         code, text, data = self.night()
         assert (code, data["rows"]) == (0, []), text
+
+    def test_should_leave_no_list_of_an_earlier_merge_to_the_same_folder(self) -> None:
+        def part(name: str, docs: dict[str, str]) -> Path:
+            folder = self.tmp / name
+            rows = []
+            for rel, other in docs.items():
+                for lists, text in (("words", "nonlinear\t1\n"), ("other", other)):
+                    if text:
+                        held = folder / lists / f"{rel}.tsv"
+                        held.parent.mkdir(parents=True, exist_ok=True)
+                        held.write_text(text)
+                rows.append(f"{rel}\tok\t1\t0\t0\t1\ttext/plain")
+            head = [f"# tokenizer {CORPUS.TOKENIZER_VERSION}", "# test_documents pin", CORPUS.WORDS_HEADER]
+            head += ["# output-format plain", f"# documents {len(docs)}", "# universe 2"]
+            (folder / "manifest.tsv").write_text("\n".join([*head, *rows]) + "\n")
+            return folder
+
+        def merged(*parts: Path) -> list[str]:
+            out = self.tmp / "merged"
+            done = FIXTURE.run_full("merge", "--out", str(out), "--commit", "c0ffee", *map(str, parts))
+            assert done.returncode == 0, done.stdout + done.stderr
+            return sorted(str(f.relative_to(out)) for lists in ("words", "other") for f in (out / lists).rglob("*.tsv"))
+
+        first = [part("a1", {"p/a.dat": "non\t1\n"}), part("b1", {"p/b.dat": "non\t1\n"})]
+        assert merged(*first) == ["other/p/a.dat.tsv", "other/p/b.dat.tsv", "words/p/a.dat.tsv", "words/p/b.dat.tsv"]
+        second = [part("a2", {"p/a.dat": ""}), part("c2", {"p/c.dat": "non\t1\n"})]
+        assert merged(*second) == ["other/p/c.dat.tsv", "words/p/a.dat.tsv", "words/p/c.dat.tsv"]
 
 
 class NotebookTests(Grading):
