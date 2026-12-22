@@ -428,15 +428,15 @@ fn get_or_init_engine(
             late_err,
         )?;
         let tokenizer = crate::onnx::load_tokenizer(&files, max_length, late_err)?;
-        let session = crate::onnx::build_session(&files.model, accel.as_ref(), late_err)?;
+        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?;
 
         let query_marker_id = tokenizer.token_to_id("[Q]");
         let doc_marker_id = tokenizer.token_to_id("[D]");
         let mask_id = tokenizer.token_to_id("[MASK]");
 
-        Ok(LateInteractionEngine::new(
+        Ok(LateInteractionEngine::pooled(
             tokenizer,
-            session,
+            sessions,
             query_marker_id,
             doc_marker_id,
             mask_id,

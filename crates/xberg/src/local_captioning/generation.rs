@@ -8,6 +8,7 @@ use super::control::WorkerControl;
 use super::policy::invalid;
 use super::preprocess::{ImageBatch, PreprocessConfig};
 use super::types::LocalCaptioningFormat;
+use crate::fork_safety::PidSession;
 
 /// Key/value cache geometry read from the pinned text config.
 #[derive(Debug, Clone, Copy)]
@@ -43,9 +44,9 @@ pub(super) struct PreparedCaptioner {
     pub(super) format: LocalCaptioningFormat,
     pub(super) preprocess: PreprocessConfig,
     pub(super) tokenizer: tokenizers::Tokenizer,
-    pub(super) vision: ort::session::Session,
-    pub(super) embed: ort::session::Session,
-    pub(super) decoder: ort::session::Session,
+    pub(super) vision: PidSession,
+    pub(super) embed: PidSession,
+    pub(super) decoder: PidSession,
     pub(super) kv: KvShape,
     /// Cache input suffixes (`0.key` for SmolVLM, `0.decoder.key`/`0.encoder.key` for Florence-2).
     pub(super) past_suffixes: Vec<String>,

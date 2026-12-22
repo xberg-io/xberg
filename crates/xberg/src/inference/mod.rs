@@ -37,7 +37,7 @@ pub(crate) mod ort_optimized;
 #[cfg(all(feature = "tract", any(not(inference_ort), test)))]
 pub(crate) mod tract_backend;
 
-#[cfg(all(test, feature = "layout-detection"))]
+#[cfg(test)]
 pub(crate) use backend::InferenceError;
 pub(crate) use backend::{InferenceBackend, InferenceSession};
 pub(crate) use tensor::InferenceTensor;

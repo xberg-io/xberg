@@ -449,4 +449,17 @@ jobs:
         run: nvcc --version
 
       - name: Strided K/V matmul on CUDA
-        run: cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture --test-threads=1
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A filtered cargo test exits 0 when it selects no tests, so require the three tests to
+          # have actually run and passed before this job can be used to flip CUDA_STRIDED_KV_VERIFIED.
+          output="$(cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture --test-threads=1 2>&1)" || {
+            printf '%s\n' "$output"
+            exit 1
+          }
+          printf '%s\n' "$output"
+          if ! grep -Eq 'test result: ok\. 3 passed; 0 failed; 0 ignored;' <<<"$output"; then
+            echo "::error::expected 3 passing cuda_strided_kv tests; the filter ran none or the count changed"
+            exit 1
+          fi

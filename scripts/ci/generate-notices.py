@@ -108,9 +108,7 @@ def is_vendored_path(path: str, root: Path) -> bool:
 # `cargo tree --format {p}`: "name vX.Y.Z", then " (/abs/path)" for a path dependency, then " (*)" for a
 # repeated subtree. The path is matched lazily up to the last ")", so a checkout path that itself
 # contains parentheses still parses.
-TREE_LINE = re.compile(
-    r"^(?P<name>\S+) v(?P<version>\S+?)(?: \((?P<path>/.*?|[A-Za-z]:.*?)\))?(?: \(\*\))?$"
-)
+TREE_LINE = re.compile(r"^(?P<name>\S+) v(?P<version>\S+?)(?: \((?P<path>/.*?|[A-Za-z]:.*?)\))?(?: \(\*\))?$")
 
 
 def crate_inventory(root: Path, graphs: list[sources.Graph]) -> list[tuple[str, str]]:

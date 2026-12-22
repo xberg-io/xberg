@@ -13,12 +13,10 @@
 //!
 //! Like [`crate::sparse_embeddings::engine::SparseEmbeddingEngine`], `embed()`
 //! takes `&self` so a single engine can serve concurrent callers via `Arc`; the
-//! session sits behind a mutex because `ort::Session::run` takes `&mut self`.
+//! sessions sit behind a pool because `ort::Session::run` takes `&mut self`.
 
 use ndarray::{Array2, ArrayView, ArrayView3, Axis, Dim, IxDynImpl};
-use ort::session::Session;
 use ort::value::Value;
-use parking_lot::Mutex;
 use tokenizers::Tokenizer;
 
 use super::MultiVectorEmbedding;
@@ -61,7 +59,7 @@ struct InputRows {
 #[cfg_attr(alef, alef(skip))]
 pub struct LateInteractionEngine {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    sessions: crate::onnx::SessionPool,
     need_token_type_ids: bool,
     query_marker_id: Option<u32>,
     doc_marker_id: Option<u32>,
@@ -70,25 +68,45 @@ pub struct LateInteractionEngine {
 }
 
 impl LateInteractionEngine {
-    /// Create a new engine from a pre-built session, tokenizer, and the
+    /// Create a new engine from one pre-built session, tokenizer, and the
     /// ColBERT marker/mask token ids resolved from the tokenizer's vocabulary.
     ///
     /// `query_marker_id` / `doc_marker_id` are typically `[Q]` / `[D]`; `mask_id`
     /// is typically `[MASK]`, used as the pad token for query augmentation. Any
     /// of the three may be `None` if the tokenizer does not define them, in
     /// which case the corresponding manipulation is skipped.
+    #[cfg(test)]
     pub(crate) fn new(
         tokenizer: Tokenizer,
-        session: Session,
+        session: ort::session::Session,
         query_marker_id: Option<u32>,
         doc_marker_id: Option<u32>,
         mask_id: Option<u32>,
         query_max_length: usize,
     ) -> Self {
-        let need_token_type_ids = session.inputs().iter().any(|input| input.name() == "token_type_ids");
+        Self::pooled(
+            tokenizer,
+            crate::onnx::SessionPool::new(vec![session]),
+            query_marker_id,
+            doc_marker_id,
+            mask_id,
+            query_max_length,
+        )
+    }
+
+    /// Create an engine served by several sessions of one model.
+    pub(crate) fn pooled(
+        tokenizer: Tokenizer,
+        sessions: crate::onnx::SessionPool,
+        query_marker_id: Option<u32>,
+        doc_marker_id: Option<u32>,
+        mask_id: Option<u32>,
+        query_max_length: usize,
+    ) -> Self {
+        let need_token_type_ids = sessions.has_input("token_type_ids");
         Self {
             tokenizer,
-            session: Mutex::new(session),
+            sessions,
             need_token_type_ids,
             query_marker_id,
             doc_marker_id,
@@ -211,7 +229,7 @@ impl LateInteractionEngine {
         }
 
         let output_value = {
-            let mut session = self.session.lock();
+            let mut session = self.sessions.acquire();
             let outputs = session.run(session_inputs).map_err(LateInteractionError::Ort)?;
             outputs.into_iter().next().map(|(_, value)| value)
         }
@@ -432,5 +450,40 @@ mod tests {
         let out = normalize_tokens(&embeddings.view(), &mask);
         assert_eq!(out[0].num_tokens, 0);
         assert!(out[0].data.is_empty());
+    }
+
+    #[test]
+    fn pooled_engine_uses_a_free_session_while_another_is_busy() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let name = "pooled_engine_uses_a_free_session_while_another_is_busy";
+        let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
+        let Some(first) = session(name, &model) else {
+            return;
+        };
+        let Some(second) = session(name, &model) else {
+            return;
+        };
+        let engine = std::sync::Arc::new(LateInteractionEngine::pooled(
+            word_tokenizer(),
+            crate::onnx::SessionPool::new(vec![first, second]),
+            None,
+            None,
+            None,
+            0,
+        ));
+        let held = engine.sessions.acquire();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::sync::Arc::clone(&engine);
+        let handle = std::thread::spawn(move || {
+            let result = worker.embed(&["hello"], 8, false);
+            let _ = sender.send(());
+            result
+        });
+        let finished = receiver.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        drop(held);
+        let result = handle.join().unwrap().expect("embed must succeed");
+        assert!(finished, "a second pooled session must serve the concurrent call");
+        assert_eq!(result[0].num_tokens, 3);
     }
 }

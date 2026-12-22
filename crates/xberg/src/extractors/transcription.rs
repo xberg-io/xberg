@@ -565,6 +565,12 @@ pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
     ENGINES.set_limit(max_resident);
 }
 
+/// Drop every resident Whisper engine, for a changed sessions-per-model count. Returns how many
+/// engines were removed.
+pub(crate) fn clear_engine_cache() -> usize {
+    ENGINES.clear()
+}
+
 #[cfg(test)]
 pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
     ENGINES.limit()
@@ -903,5 +909,51 @@ mod tests {
             doc.metadata.language.is_none(),
             "language should be absent for untagged file"
         );
+    }
+}
+
+#[cfg(test)]
+mod cache_clear_tests {
+    use super::*;
+
+    fn resident_test_engine() -> Option<WhisperEngine> {
+        WhisperEngine::test_engine_for_cache()
+    }
+
+    fn insert_engine(engine: WhisperEngine, key: &str) {
+        ENGINES
+            .get_or_try_init(key.to_string(), || Ok::<_, XbergError>(engine))
+            .expect("test engine cache insert");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn changing_sessions_per_model_and_clearing_caches_drop_resident_whisper_engines() {
+        let Some(engine) = resident_test_engine() else {
+            return;
+        };
+        insert_engine(engine, "sessions-per-model-clear-test");
+        assert_eq!(ENGINES.len(), 1);
+
+        let previous = crate::ort_sessions_per_model();
+        let next = if previous == 2 { 3 } else { 2 };
+        crate::set_ort_sessions_per_model(next);
+        assert_eq!(
+            ENGINES.len(),
+            0,
+            "a changed session count must drop resident Whisper engines"
+        );
+        crate::set_ort_sessions_per_model(i32::try_from(previous).unwrap_or(1));
+
+        let Some(engine) = resident_test_engine() else {
+            return;
+        };
+        insert_engine(engine, "public-clear-test");
+        assert_eq!(ENGINES.len(), 1);
+        assert!(
+            crate::clear_engine_caches() >= 1,
+            "clear_engine_caches must include resident Whisper engines"
+        );
+        assert_eq!(ENGINES.len(), 0);
     }
 }
