@@ -2,7 +2,10 @@
 
 use super::{iterator_word, single_table, table_matches_words};
 use crate::extractors::pdf::ocr::scoring::word_count_of;
-use crate::ocr::tesseract_backend::orientation_evidence::{MAX_BYTES, MAX_WORDS};
+/// Same limits as the orientation-evidence capture, kept local so this prose proof also
+/// compiles without the `auto-rotate` ORT feature.
+const MAX_BYTES: usize = 128 * 1024;
+const MAX_WORDS: usize = 1024;
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
 use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 

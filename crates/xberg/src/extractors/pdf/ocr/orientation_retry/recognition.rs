@@ -356,29 +356,42 @@ pub(super) fn within_certificate_limits(result: &ExtractedDocument) -> bool {
 /// block rotated 180 degrees. The words a merged second read added are garble from the misoriented
 /// raster and are never required in the replacement. A prose replacement, or any replacement for a
 /// primary that already holds tables, must still hold every token of the primary's confident words
-/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement must be a complete table whose
-/// every iterator word sits in exactly one cell, or prose text that holds no table (`upright_prose_text`),
-/// and the recognition-orientation read of the unrotated pixels (same engine, same pixels) must agree with
-/// most of its tokens. Geometry is mirrored back into the caller's frame. ~keep
+/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement
+/// must be a complete table whose every iterator word sits in exactly one cell, a table with
+/// headings or ruled matter above or below it (`prose::complete_text`), or prose text that holds no
+/// table (`upright_prose_text`), and the recognition-orientation read of the unrotated pixels (same
+/// engine, same pixels) must agree with most of its tokens. Geometry is mirrored back into the
+/// caller's frame. ~keep
+#[cfg(test)]
 pub(super) fn select_half_turned(
     original: ExtractedDocument,
-    mut candidate: ExtractedDocument,
+    candidate: ExtractedDocument,
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
     witness: &[String],
 ) -> ExtractedDocument {
-    let Some(text) = half_turned_text(&original, &candidate, thresholds, confidence, row_threshold(config)) else {
-        return original;
-    };
-    let Some((width, height)) = processed_ocr_layout_dimensions(&candidate.metadata) else {
-        return original;
-    };
+    select_half_turned_optional(&original, candidate, thresholds, confidence, config, witness).unwrap_or(original)
+}
+
+pub(super) fn select_half_turned_optional(
+    original: &ExtractedDocument,
+    mut candidate: ExtractedDocument,
+    thresholds: &OcrQualityThresholds,
+    confidence: ConfidenceSemantics,
+    config: &OcrConfig,
+    witness: &[String],
+) -> Option<ExtractedDocument> {
+    let text = half_turned_text(original, &candidate, thresholds, confidence, row_threshold(config))?;
+    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
     if !corroborates(witness, &text) || mirror_half_turn(&mut candidate, width, height).is_none() {
-        return original;
+        return None;
     }
-    crate::core::diagnostics::dedup_extend_warnings(&mut candidate.processing_warnings, original.processing_warnings);
-    candidate
+    crate::core::diagnostics::dedup_extend_warnings(
+        &mut candidate.processing_warnings,
+        original.processing_warnings.clone(),
+    );
+    Some(candidate)
 }
 
 /// More than half of the witness tokens occur in the text, each occurrence used once.
@@ -499,7 +512,7 @@ fn half_turned_text(
     let text = match complete_table_text(candidate, row_threshold, table_matches_iterator_rows) {
         Some(text) => text,
         None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
-        None => return None,
+        None => super::prose::complete_text(candidate, row_threshold)?,
     };
     // A table replacing a plain primary keeps the earlier rule that it owes nothing to the first read, so
     // a caption outside the table may go. Prose, and any replacement of a primary that holds tables, still
@@ -541,7 +554,8 @@ fn accepts(
     allow_prose: bool,
     turned: bool,
 ) -> bool {
-    if !primary_supported(original)
+    let primary_allowed = plain_primary(original) || (turned && tabled_primary(original));
+    if !(primary_allowed && checked_words(original).is_some())
         || !candidate.formulas.is_empty()
         || checked_words(candidate).is_none()
         || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
@@ -558,6 +572,7 @@ fn accepts(
         complete_table_text(candidate, row_threshold, |cells, elements, bbox, threshold| {
             matches_original_frame(cells, elements, bbox, threshold, dimensions)
         })
+        .or_else(|| super::prose::complete_text(candidate, row_threshold))
         .map(Cow::Owned)
         .zip(candidate.tables.first().and_then(|table| table.bounding_box))
     };
@@ -586,6 +601,9 @@ fn retains_primary(
     let Some(candidate_words) = checked_words(candidate) else {
         return false;
     };
+    if turned && !original.tables.is_empty() {
+        return true;
+    }
     let merged = if turned {
         Vec::new()
     } else {
@@ -1144,6 +1162,27 @@ mod tests {
             points: vec![crate::types::OcrPoint { x: 0, y: 0 }; 4],
         };
         assert!(mirror_half_turn(&mut candidate, 200, 200).is_none());
+    }
+
+    #[test]
+    fn a_turned_candidate_replaces_a_garbled_table_primary() {
+        let mut original = super::super::tests::table_candidate();
+        std::sync::Arc::make_mut(&mut original.tables[0]).cells[0][0] = "garbled".into();
+        original.content = "garbled 100 31,290 Rent 107 77,078 Fuel 114 71,433".into();
+        original.metadata.additional.insert("mean_text_conf".into(), 10.into());
+        assert!(
+            accepted_with(&original, &sideways_candidate(), true),
+            "the upright table replaces a garbled table read of the same turned page"
+        );
+    }
+
+    #[test]
+    fn a_turned_table_primary_does_not_owe_its_garbled_words() {
+        let mut original = super::super::tests::table_candidate();
+        std::sync::Arc::make_mut(&mut original.tables[0]).cells[0][0] = "garbled".into();
+        original.content = "garbled 100 31,290 Rent 107 77,078 Fuel 114 71,433".into();
+        original.ocr_elements.as_mut().unwrap()[0].text = "garbled".into();
+        assert!(accepted_with(&original, &sideways_candidate(), true));
     }
 
     #[test]

@@ -111,6 +111,69 @@ async fn retry(primary: ExtractedDocument, replies: Vec<ExtractedDocument>) -> E
     result
 }
 
+fn garbled_table_primary() -> ExtractedDocument {
+    let mut primary = garbled_primary(None);
+    primary.tables = vec![std::sync::Arc::new(crate::types::Table {
+        cells: vec![
+            vec!["garble".into(), "111".into()],
+            vec!["nonsense".into(), "222".into()],
+            vec!["qzx".into(), "333".into()],
+        ],
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 30.0,
+            y0: 50.0,
+            x1: 190.0,
+            y1: 160.0,
+        }),
+        ..Default::default()
+    })];
+    primary.content = crate::table_to_markdown(&primary.tables[0]);
+    primary
+}
+
+fn table_with_heading() -> ExtractedDocument {
+    let mut candidate = table_candidate();
+    let markdown = crate::table_to_markdown(&candidate.tables[0]);
+    candidate.content = format!("Veterinary Log\n\n{markdown}");
+    let heading = word("Veterinary", OcrElementLevel::Word, (30, 15, 40, 10), 0.96);
+    let log = word("Log", OcrElementLevel::Word, (75, 15, 16, 10), 0.96);
+    let count = candidate
+        .metadata
+        .additional
+        .get("word_count")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap()
+        + 2;
+    candidate.metadata.additional.insert("word_count".into(), count.into());
+    candidate.ocr_elements.as_mut().unwrap().extend([heading, log]);
+    candidate
+}
+
+#[tokio::test]
+async fn a_garbled_table_primary_is_replaced_by_its_half_turned_table() {
+    let result = retry(
+        garbled_table_primary(),
+        vec![turned_read(TABLE_TEXT), table_candidate()],
+    )
+    .await;
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(result.tables[0].cells, table_candidate().tables[0].cells);
+}
+
+#[tokio::test]
+async fn a_garbled_table_with_a_heading_is_replaced_by_its_half_turned_table() {
+    let candidate = table_with_heading();
+    let witness_text = super::super::prose::complete_text(&candidate, 0.5).expect("the heading and table are complete");
+    let result = retry(
+        garbled_table_primary(),
+        vec![turned_read(&witness_text), candidate.clone()],
+    )
+    .await;
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(result.tables[0].cells, candidate.tables[0].cells);
+    assert!(result.content.contains("Veterinary"));
+}
+
 #[tokio::test]
 async fn a_page_down_page_without_a_merged_second_read_is_replaced_by_its_upright_table() {
     let result = retry(garbled_primary(None), vec![turned_read(TABLE_TEXT), table_candidate()]).await;
