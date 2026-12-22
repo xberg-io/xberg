@@ -1842,6 +1842,11 @@ struct TjBuffer {
     font_name: Option<String>,
     /// Fill color RGB when buffer started
     fill_color_rgb: (f32, f32, f32),
+    /// Whether the fill was the default black of its colour space when the buffer started
+    fill_default_black: bool,
+    /// The characters at which the fill changed after the buffer started: the character index, the
+    /// colour and whether it is the default black. Empty unless the caller reads styles.
+    fill_marks: Vec<(usize, (f32, f32, f32), bool)>,
     /// Character spacing (Tc) when buffer started
     char_space: f32,
     /// Word spacing (Tw) when buffer started
@@ -2117,6 +2122,8 @@ impl TjBuffer {
             start_matrix: state.text_matrix,
             font_name: state.font_name.clone(),
             fill_color_rgb: state.fill_color_rgb,
+            fill_default_black: state.fills_default_black(),
+            fill_marks: Vec::new(),
             char_space: state.char_space,
             word_space: state.word_space,
             horizontal_scaling: state.horizontal_scaling,
@@ -2200,6 +2207,47 @@ impl TjBuffer {
         *last += width;
         self.pullback = (self.pullback - width).max(0.0);
         true
+    }
+
+    /// Note the fill of the text about to join the buffer: a change of colour starts a style run at
+    /// the next character.
+    fn note_fill(&mut self, state: &crate::content::graphics_state::GraphicsState) {
+        let black = state.fills_default_black();
+        let (rgb, was_black) = self
+            .fill_marks
+            .last()
+            .map_or((self.fill_color_rgb, self.fill_default_black), |&(_, rgb, black)| {
+                (rgb, black)
+            });
+        if rgb != state.fill_color_rgb || was_black != black {
+            self.fill_marks
+                .push((self.unicode.chars().count(), state.fill_color_rgb, black));
+        }
+    }
+
+    /// The style runs of the span made of this buffer, with the text `text` it ends as. `None` when the
+    /// text is not the characters the runs were noted against: the text was reordered or thinned
+    /// (`intact` is false), or a run starts past its end.
+    fn text_styles(&self, text: &str, intact: bool) -> Option<crate::layout::TextStyles> {
+        let chars = text.chars().count();
+        let fill = |(r, g, b): (f32, f32, f32), black| crate::layout::TextStyle::of_fill(Color::new(r, g, b), black);
+        let mut styles = crate::layout::TextStyles::new(fill(self.fill_color_rgb, self.fill_default_black), chars);
+        if self.fill_marks.is_empty() {
+            return Some(styles);
+        }
+        if !intact || self.fill_marks.iter().any(|&(start, ..)| start >= chars) {
+            return None;
+        }
+        for &(start, rgb, black) in &self.fill_marks {
+            styles.restyle(start, fill(rgb, black));
+        }
+        Some(styles)
+    }
+
+    /// Whether the text of a span still has the characters its style runs were noted against: no word
+    /// was dropped as a redraw (`redrawn`) and no right-to-left text was put in reading order.
+    fn styles_fit(redrawn: usize, text: &str) -> bool {
+        redrawn == 0 && !text.chars().any(|c| crate::text::rtl_detector::is_rtl_text(c as u32))
     }
 
     /// Whether text shown under `state` continues this run: every setting the buffer captured at its
@@ -2511,6 +2559,8 @@ pub struct TextExtractor<'doc> {
     /// Extracted text spans (complete strings from Tj/TJ operators)
     spans: Vec<TextSpan>,
     pub(crate) preserve_script_baselines: bool,
+    /// Stamp each span with the style runs of its characters: fill colour and font.
+    pub(crate) read_styles: bool,
     pub(crate) skip_nonpainting_text: bool,
     /// The page whose white text ([`paints_invisible_text`]) is dropped unless painted content lies
     /// under it; `None` keeps all text.

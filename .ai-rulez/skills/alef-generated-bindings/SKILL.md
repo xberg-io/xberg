@@ -27,7 +27,7 @@ Xberg specifics on top of the shared Alef workflow skill (generic regenerate/ver
 - Check `alef.toml` before touching anything in `packages/*/` or a binding crate.
 - Regenerate with `alef all --clean --skip-compile --skip-snippet-validation` (after
   `mise run dart:format:context`); it formats via poly. There is no `alef:generate` or `alef:format` task.
-- `mise run alef:verify` runs `alef verify --exit-code`.
+- `mise run alef:verify` runs `alef verify`.
 - Run `alef docs` directly to generate API documentation.
 - The `alef:*` namespace is exactly: `verify`, `build`, `verify:readme-paths`, `verify:ffi-formats`,
   `verify:fields`.

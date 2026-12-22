@@ -60,6 +60,7 @@ fn document(mut spans: Vec<TextSpan>) -> InternalDocument {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         })
         .collect();

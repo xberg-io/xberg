@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use web_time::Instant;
 
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor, TensorElementType, ValueType};

@@ -23,7 +23,7 @@ use std::io::{Cursor, Write};
 // Used only by the `tokio-runtime`-gated test below. ~keep
 #[cfg(feature = "tokio-runtime")]
 use std::panic::{self, AssertUnwindSafe};
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use xberg::extractors::EpubExtractor;
 use xberg::extractors::security::SecurityLimits;
 use xberg::plugins::InternalDocumentExtractor;
@@ -208,7 +208,10 @@ fn test_link_annotation_landing_mid_codepoint_does_not_panic() {
 #[tokio::test]
 async fn test_ordinary_epub_extracts_exact_content() {
     let bytes = build_epub_with_chapter_body("<p>Hello world.</p>");
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let document = EpubExtractor
         .extract_content(&bytes, EPUB_MIME_TYPE, &config)

@@ -63,7 +63,10 @@ fn should_extract_html_only_execute_result_output() {
 /// just the exception name and value.
 #[test]
 fn should_extract_full_traceback_for_error_output() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let notebook = br#"{
         "cells": [

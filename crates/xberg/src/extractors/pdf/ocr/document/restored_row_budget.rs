@@ -38,7 +38,7 @@ const LEADER_RUN: usize = 2;
 /// lines may stand between them. ~keep
 const MAX_LINE_STEP: usize = 3;
 
-type Budget = ahash::AHashMap<String, usize>;
+pub(crate) type Budget = ahash::AHashMap<String, usize>;
 type Places = ahash::AHashMap<String, Vec<usize>>;
 
 /// The restored rows of `first` that the OCR text does not hold.
@@ -94,17 +94,10 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
     let mut copies: Vec<Option<Copy>> = vec![None; rows.len()];
     for at in claim_order {
         let need = &needs[at];
-        let held = need
-            .iter()
-            .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count));
-        let Some(copy) = held.then(|| run.take(rows[at])).flatten() else {
+        let Some(copy) = holds(budget, need).then(|| run.take(rows[at])).flatten() else {
             continue;
         };
-        for (key, count) in need {
-            if let Some(left) = budget.get_mut(key) {
-                *left -= count;
-            }
-        }
+        spend(budget, need);
         copies[at] = Some(copy);
     }
     if !copies.contains(&Some(Copy::Exact)) {
@@ -387,7 +380,23 @@ fn leader_gaps(row: &str, words: usize) -> Vec<bool> {
         .collect()
 }
 
-fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {
+/// Whether `budget` holds every word of `need`, as often as `need` holds it. ~keep
+pub(crate) fn holds(budget: &Budget, need: &Budget) -> bool {
+    need.iter()
+        .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count))
+}
+
+/// Takes the words of `need` out of `budget`. ~keep
+pub(crate) fn spend(budget: &mut Budget, need: &Budget) {
+    for (key, count) in need {
+        if let Some(left) = budget.get_mut(key) {
+            *left = left.saturating_sub(*count);
+        }
+    }
+}
+
+/// The words of `lines` and how often each occurs. ~keep
+pub(crate) fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {
     let mut counts = Budget::new();
     for token in lines.flat_map(str::split_whitespace) {
         if let Some(key) = word(token) {

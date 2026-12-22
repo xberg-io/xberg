@@ -32,7 +32,7 @@ dotnet = "11.0.101"
 zig = "0.17.1"
 "github:Goldziher/poly" = "0.38.0"
 "github:Goldziher/adrlint" = "0.5.4"
-"github:xberg-io/alef" = "0.135.24"
+"github:xberg-io/alef" = "1.0.0"
 cargo-deny = "0.22.3"
 "github:taiki-e/cargo-llvm-cov" = "0.9.4"
 bats = "1.14.0"
@@ -260,7 +260,7 @@ run = [{ task = "version:show" }, "python3 scripts/sync_integration_versions.py 
 
 [tasks."alef:verify"]
 description = "Check Alef-generated files are up to date"
-run = "alef verify --exit-code"
+run = "alef verify"
 
 [tasks."alef:verify:readme-paths"]
 description = "Check every alef.toml readme/docs path (templates, snippets) resolves on disk"

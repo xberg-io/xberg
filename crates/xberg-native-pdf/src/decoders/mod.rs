@@ -25,6 +25,7 @@ mod ccitt_tables;
 mod dct;
 mod flate;
 mod jbig2;
+pub(crate) mod jpeg;
 pub(crate) mod jpx;
 mod lzw;
 mod predictor;

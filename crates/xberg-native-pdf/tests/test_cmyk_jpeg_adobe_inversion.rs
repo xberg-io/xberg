@@ -1,16 +1,14 @@
 //! Adobe YCCK CMYK JPEG (APP14 `color_transform = 2`) decode.
 //!
 //! Per Adobe convention, YCCK JPEGs store YCbCr derived from the inverted
-//! CMY (i.e. `rgb_to_ycbcr(255-C, 255-M, 255-Y)`) plus an inverted K. When
-//! `jpeg-decoder` 0.3 reverses the transform via `color_convert_line_ycck`,
-//! its output is the **inverted** CMYK form: `255 - actual_value` per
-//! channel for the first three components, and straight K. xberg-native-pdf must
-//! apply `255 - x` to the first three channels (the K channel was already
-//! inverted by jpeg-decoder) to recover straight CMYK.
+//! CMY (i.e. `rgb_to_ycbcr(255-C, 255-M, 255-Y)`) plus K. `zune-jpeg`
+//! returns the raw YCbCrK components for a YCCK frame; xberg-native-pdf
+//! converts YCbCr to RGB and complements it back to straight CMYK, matching
+//! the rounding of the former jpeg-decoder conversion.
 //!
 //! This differs from the APP14 `transform = 0` (plain CMYK) case, where
-//! `jpeg-decoder`'s `color_convert_line_cmyk` already returns straight
-//! CMYK — see `tests/test_jpeg_decoder_cmyk_contract.rs`.
+//! zune-jpeg's CMYK output is already the raw stored CMYK samples —
+//! see `tests/test_jpeg_cmyk_contract.rs`.
 
 use xberg_native_pdf::extractors::images::decode_cmyk_jpeg_to_rgb;
 
@@ -48,4 +46,24 @@ fn cmyk_jpeg_with_adobe_marker_decodes_to_bright_rgb() {
             chunk
         );
     }
+}
+
+#[test]
+fn adobe_ycck_app14_marker_with_fill_byte_decodes_like_the_unfilled_one() {
+    let jpeg = adobe_all_zero_cmyk_jpeg();
+    let app14 = jpeg
+        .windows(2)
+        .position(|pair| pair == [0xFF, 0xEE])
+        .expect("Adobe CMYK fixture carries an APP14 marker");
+    let mut filled = Vec::with_capacity(jpeg.len() + 1);
+    filled.extend_from_slice(&jpeg[..app14]);
+    filled.push(0xFF);
+    filled.extend_from_slice(&jpeg[app14..]);
+
+    let expected = decode_cmyk_jpeg_to_rgb(&jpeg).expect("unfilled YCCK JPEG should decode");
+    let decoded = decode_cmyk_jpeg_to_rgb(&filled).expect("YCCK JPEG with APP14 fill byte should decode");
+    assert_eq!(
+        decoded, expected,
+        "fill bytes before APP14 must not hide the YCCK transform"
+    );
 }
