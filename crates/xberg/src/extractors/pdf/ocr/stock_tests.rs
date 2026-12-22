@@ -82,10 +82,8 @@ async fn stock_read(
         correction_degrees: 0,
     };
     let engine = Arc::clone(&stock.backend);
-    read(Some(reuse), identity, Arc::clone(pixels), None, |bytes| async move {
-        engine
-            .process_image_owned(crate::plugins::shared_image_bytes(&bytes), config)
-            .await
+    read(Some(reuse), identity, Arc::clone(pixels), None, |page| async move {
+        page.read(engine.as_ref(), config).await
     })
     .await
 }

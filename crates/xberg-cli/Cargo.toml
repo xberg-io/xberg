@@ -238,6 +238,7 @@ libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_toon_format = { workspace = true }
+tempfile = { workspace = true }
 # xberg-cli is native-only (never built for wasm32); restore the OS-dependent tokio features
 # trimmed from the workspace-level baseline (see root Cargo.toml).
 tokio = { workspace = true, features = ["process", "fs", "rt-multi-thread"] }
@@ -252,7 +253,6 @@ mimalloc = { version = "0.1.52", default-features = false, optional = true }
 [dev-dependencies]
 async-trait = { workspace = true }
 bytes = { workspace = true }
-tempfile = { workspace = true }
 ureq = { version = "3.6", features = ["json"] }
 xberg-child-test = { workspace = true }
 

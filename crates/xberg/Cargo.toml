@@ -262,6 +262,7 @@ ocr = [
     "dep:hayro-jpeg2000",
     "dep:hayro-jbig2",
     "dep:jpeg-decoder",
+    "dep:zune-jpeg",
     "dep:ureq",
     "dep:sha2",
     "html",
@@ -559,6 +560,8 @@ transcription = [
     "dep:realfft",
     "dep:ndarray",
     "dep:ort",
+    "ort/half",
+    "dep:half",
     "dep:hf-hub",
     "dep:reqwest",
     "dep:sha2",
@@ -598,6 +601,8 @@ onnx-runtime = [
     "dep:hf-hub",
     "dep:reqwest",
     "dep:ort",
+    "ort/half",
+    "dep:half",
     "dep:tokenizers",
     "dep:sha2",
     "dep:fs2",
@@ -1368,6 +1373,7 @@ encoding_rs = { version = "0.8.44" }
 fast_image_resize = { version = "6.2.0", optional = true }
 flate2 = { version = "1.1", optional = true }
 geo = { workspace = true, optional = true }
+half = { version = "2.7", optional = true }
 hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"], optional = true }
 hayro-jpeg2000 = { version = "0.6.0", default-features = false, features = ["std", "simd"], optional = true }
 # Pure-Rust HEIC/HEIF/AVIF decoder and HEVC encoder behind `heic` (xberg-io/xberg#3478). ~keep
@@ -1398,6 +1404,7 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
+zune-jpeg = { version = "0.5.15", optional = true }
 jsonschema = { version = "0.66", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
@@ -1797,6 +1804,10 @@ required-features = ["ocr"]
 [[test]]
 name = "docx_path_input_allocation"
 required-features = ["office", "tokio-runtime"]
+
+[[test]]
+name = "extraction_timeout_large_formats"
+required-features = ["office", "html", "tokio-runtime"]
 
 [[test]]
 name = "captioning_smoke"

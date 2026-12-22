@@ -322,6 +322,13 @@ fn failed_ocr_fallback_is_total_loss(native_text: &str) -> bool {
 #[cfg(feature = "ocr-pipeline")]
 use crate::plugins::registry::automatic_ocr_backend_is_registered;
 
+/// Whether the colour and font of each text run are read. The annotations live on the document
+/// structure, so nothing is read without it and a flat extraction stays as it is.
+#[cfg(feature = "pdf")]
+fn extracts_text_style(config: &ExtractionConfig) -> bool {
+    config.include_document_structure
+}
+
 /// Whether `pdf_options.keep_white_text` keeps white text that sits on no painted content.
 #[cfg(feature = "pdf")]
 fn keeps_white_text(config: &ExtractionConfig) -> bool {
@@ -715,8 +722,12 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
+    native_document.doc.set_read_styles(extracts_text_style(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
-    source_mapping_tests::record_opened(&native_document.doc.source_bytes);
+    {
+        source_mapping_tests::record_opened(&native_document.doc.source_bytes);
+        style_reading_tests::record_read(&native_document.doc.source_bytes, native_document.doc.reads_styles());
+    }
     let OutlineAndRevisionData {
         outline_entries,
         bookmark_uris,
@@ -1317,7 +1328,7 @@ fn record_implausible_text_pages(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) {
+) -> ocr::PlausibilityScan {
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let thresholds = ocr_config.effective_thresholds();
@@ -1354,39 +1365,38 @@ fn record_implausible_text_pages(
         );
     }
 
-    let implausible_pages = scan.implausible;
-    if implausible_pages.is_empty() {
-        return;
-    }
+    let implausible_pages = scan.implausible.clone();
+    if !implausible_pages.is_empty() {
+        let mut merged = pdf_metadata.pdf_specific.scanned_pages.clone().unwrap_or_default();
+        merged.extend(implausible_pages.iter().copied());
+        merged.sort_unstable();
+        merged.dedup();
+        pdf_metadata.pdf_specific.scanned_pages = Some(merged);
 
-    let mut merged = pdf_metadata.pdf_specific.scanned_pages.clone().unwrap_or_default();
-    merged.extend(implausible_pages.iter().copied());
-    merged.sort_unstable();
-    merged.dedup();
-    pdf_metadata.pdf_specific.scanned_pages = Some(merged);
-
-    // GH#1890: this must call the routing predicate, never re-derive it. The earlier
-    // `config.ocr.is_none() && ocr_near_empty_fallback != Some(true)` agreed with
-    // `near_empty_ocr_fallback_applies` only until GH#1752 added `Some(false)`: with an `ocr`
-    // block and the fallback switched off, the `else if` in `extract_core_native` that gates the
-    // routing does not run AND that condition suppressed this warning, so the caller got garbage
-    // text with no diagnostic at all. `Some(true)` with no `ocr` block and no registered automatic
-    // backend diverged the same way. ~keep
-    if !near_empty_ocr_fallback_applies(config, native_text) {
-        crate::core::diagnostics::push_warning_deduped(
-            warnings,
-            crate::types::ProcessingWarning {
-                source: std::borrow::Cow::Borrowed("ocr"),
-                message: std::borrow::Cow::Owned(format!(
-                    "Page(s) {implausible_pages:?} do not read as any real detectable language, \
-                     suggesting a wrong glyph-to-Unicode mapping (issue #1696), but the automatic \
-                     OCR fallback does not run for this extraction, so they were not routed to \
-                     OCR. Set `ocr`, and leave `ocr_near_empty_fallback` unset or set it to \
-                     `true`, to route these pages to OCR."
-                )),
-            },
-        );
+        // GH#1890: this must call the routing predicate, never re-derive it. The earlier
+        // `config.ocr.is_none() && ocr_near_empty_fallback != Some(true)` agreed with
+        // `near_empty_ocr_fallback_applies` only until GH#1752 added `Some(false)`: with an `ocr`
+        // block and the fallback switched off, the `else if` in `extract_core_native` that gates the
+        // routing does not run AND that condition suppressed this warning, so the caller got garbage
+        // text with no diagnostic at all. `Some(true)` with no `ocr` block and no registered automatic
+        // backend diverged the same way. ~keep
+        if !near_empty_ocr_fallback_applies(config, native_text) {
+            crate::core::diagnostics::push_warning_deduped(
+                warnings,
+                crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("ocr"),
+                    message: std::borrow::Cow::Owned(format!(
+                        "Page(s) {implausible_pages:?} do not read as any real detectable language, \
+                         suggesting a wrong glyph-to-Unicode mapping (issue #1696), but the automatic \
+                         OCR fallback does not run for this extraction, so they were not routed to \
+                         OCR. Set `ocr`, and leave `ocr_near_empty_fallback` unset or set it to \
+                         `true`, to route these pages to OCR."
+                    )),
+                },
+            );
+        }
     }
+    scan
 }
 
 /// Whether `OcrStrategy::ScannedPages` folds the per-page text-quality gate into its page
@@ -4246,17 +4256,6 @@ impl PdfExtractor {
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         let mut routing = native_routing::OcrRoutingState::default();
 
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !native_text_stopped_by_time_limit(config) {
-            record_implausible_text_pages(
-                config,
-                &mut pdf_metadata,
-                &native_text,
-                boundaries.as_deref(),
-                &mut routing.fallback_warnings,
-            );
-        }
-
         // Only formula recognition and VLM regions read the rasters on the native path.
         #[cfg(all(
             feature = "pdf",
@@ -4748,6 +4747,8 @@ impl PdfExtractor {
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 mod source_mapping_tests;
+#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+mod style_reading_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

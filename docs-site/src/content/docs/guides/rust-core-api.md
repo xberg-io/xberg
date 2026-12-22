@@ -399,6 +399,8 @@ Import `PdfRenderSession` from `xberg::pdf`. Use it when rendering multiple page
 
 The renderer automatically reduces DPI on very wide pages to avoid exceeding the 16 384 px dimension cap.
 
+For bounded previews, `render_pdf_page_to_png_with_limits` checks explicit input, raster working-set and encoded-PNG limits, and `BoundedPdfRenderSession` adds a page census plus canvas edge and pixel bounds before allocation. Both reject non-positive DPI and out-of-range pages before rasterization. Run untrusted inputs in a caller-owned, killable worker process that enforces memory and wall-clock limits.
+
 ## Code Intelligence
 
 Requires the `tree-sitter` feature. Delegates to `tree_sitter_language_pack::process`, re-exported as `process_code`.

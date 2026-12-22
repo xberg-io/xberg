@@ -69,7 +69,7 @@ fn test_directory_serves_returns_true_when_present() {
     std::fs::write(dir.path().join("fra.traineddata"), b"x").unwrap();
 
     let langs = vec!["eng".to_string(), "fra".to_string()];
-    assert!(directory_serves(dir.path().to_str().unwrap(), &langs, false, &PINNED));
+    assert!(directory_serves(dir.path().to_str().unwrap(), &langs, None, &PINNED));
 }
 
 #[test]
@@ -78,20 +78,20 @@ fn test_directory_serves_returns_false_when_one_missing() {
     std::fs::write(dir.path().join("eng.traineddata"), b"x").unwrap();
 
     let langs = vec!["eng".to_string(), "deu".to_string()];
-    assert!(!directory_serves(dir.path().to_str().unwrap(), &langs, false, &PINNED));
+    assert!(!directory_serves(dir.path().to_str().unwrap(), &langs, None, &PINNED));
 }
 
 #[test]
 fn test_directory_serves_false_for_empty_path_or_langs() {
-    assert!(!directory_serves("", &["eng".to_string()], false, &PINNED));
+    assert!(!directory_serves("", &["eng".to_string()], None, &PINNED));
     let dir = tempfile::tempdir().unwrap();
-    assert!(!directory_serves(dir.path().to_str().unwrap(), &[], false, &PINNED));
+    assert!(!directory_serves(dir.path().to_str().unwrap(), &[], None, &PINNED));
 }
 
 #[test]
 fn test_directory_serves_false_for_missing_dir() {
     let langs = vec!["eng".to_string()];
-    assert!(!directory_serves("/nonexistent/path/xyz", &langs, false, &PINNED));
+    assert!(!directory_serves("/nonexistent/path/xyz", &langs, None, &PINNED));
 }
 
 #[test]
@@ -160,6 +160,7 @@ fn given_env(model: TessdataModel, system_paths: bool) -> TessdataEnv {
         cache_dir: Some(PathBuf::from("/given/cache")),
         system_paths,
         model,
+        model_store_roots: Vec::new(),
     }
 }
 
@@ -233,7 +234,8 @@ fn test_fast_search_dirs_never_hold_the_built_in_best_directory() {
 #[test]
 fn test_adoption_sources_per_model() {
     let base = Path::new("/given/cache");
-    let sources = |model, system_paths| adoption_sources(&base.join("tessdata"), model, system_paths, &GIVEN_SYSTEM);
+    let sources =
+        |model, system_paths| adoption_sources(&base.join("tessdata"), model, system_paths, &GIVEN_SYSTEM, &[]);
 
     assert_eq!(
         sources(TessdataModel::Best, true),
@@ -260,6 +262,144 @@ fn test_adoption_sources_per_model() {
         adoption_sources_beside(&base.join("tessdata"), TessdataModel::Best)[..2],
         [base.join("tessdata"), base.join("tessdata").join("fast")],
         "cache warm adopts from the same directories as the resolver"
+    );
+}
+
+#[test]
+fn model_store_roots_are_searched_before_the_writable_cache_and_adopted_from() {
+    let base = Path::new("/given/cache");
+    let stores = [PathBuf::from("/store/a"), PathBuf::from("/store/b")];
+    let env = TessdataEnv {
+        tessdata_prefix: None,
+        cache_dir: Some(base.to_path_buf()),
+        system_paths: true,
+        model: TessdataModel::Fast,
+        model_store_roots: stores.to_vec(),
+    };
+    let dirs = tessdata_search_dirs_with(None, &env, &GIVEN_SYSTEM);
+    assert_eq!(
+        dirs[..4],
+        [
+            "/store/a/tessdata/fast".to_string(),
+            "/store/b/tessdata/fast".to_string(),
+            base.join("tessdata").to_string_lossy().into_owned(),
+            base.join("tessdata").join("fast").to_string_lossy().into_owned(),
+        ]
+    );
+    let sources = adoption_sources(
+        &base.join("tessdata"),
+        TessdataModel::Fast,
+        true,
+        &GIVEN_SYSTEM,
+        &stores,
+    );
+    assert_eq!(
+        sources[..4],
+        [
+            base.join("tessdata"),
+            base.join("tessdata").join("fast"),
+            PathBuf::from("/store/a/tessdata/fast"),
+            PathBuf::from("/store/b/tessdata/fast"),
+        ]
+    );
+    let best_sources = adoption_sources(
+        &base.join("tessdata"),
+        TessdataModel::Best,
+        false,
+        &GIVEN_SYSTEM,
+        &stores,
+    );
+    assert_eq!(
+        best_sources[..6],
+        [
+            base.join("tessdata"),
+            base.join("tessdata").join("fast"),
+            PathBuf::from("/store/a/tessdata/best"),
+            PathBuf::from("/store/b/tessdata/best"),
+            PathBuf::from("/store/a/tessdata/fast"),
+            PathBuf::from("/store/b/tessdata/fast"),
+        ],
+        "a best request can adopt shared packs from a fast model store"
+    );
+}
+
+#[test]
+fn test_tessdata_env_reuses_the_model_store_path_splitting() {
+    let joined = std::env::join_paths(["/store/a", "", "/store/b"]).unwrap();
+    let joined = joined.to_str().unwrap().to_string();
+    let env = TessdataEnv::from_lookup(|name| (name == "XBERG_MODEL_PATH").then(|| joined.clone()));
+
+    assert_eq!(
+        env.model_store_roots,
+        vec![PathBuf::from("/store/a"), PathBuf::from("/store/b")]
+    );
+}
+
+#[test]
+fn a_wrong_fast_pack_in_the_model_store_is_skipped_for_a_verified_cache_pack() {
+    let store = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let store_fast = model_store_tessdata_dir(store.path(), TessdataModel::Fast);
+    let cache_fast = model_cache_dir(cache.path(), TessdataModel::Fast);
+    std::fs::create_dir_all(&store_fast).unwrap();
+    std::fs::create_dir_all(&cache_fast).unwrap();
+    std::fs::write(store_fast.join("zzz.traineddata"), b"wrong fast").unwrap();
+    std::fs::write(cache_fast.join("zzz.traineddata"), b"real fast").unwrap();
+    let digest = sha256_hex(b"real fast");
+    let fast = [("zzz", digest.as_str(), 9)];
+    let pins = PinTables { fast: &fast, best: &[] };
+    let mut env = cache_env(cache.path(), TessdataModel::Fast);
+    env.model_store_roots = vec![store.path().to_path_buf()];
+    let languages = ["zzz".to_string()];
+
+    assert_eq!(
+        verified_dir_model(&store_fast.to_string_lossy(), None, &env, &NO_SYSTEM),
+        Some(TessdataModel::Fast),
+        "a fast model store directory is held to the fast pins"
+    );
+    assert_eq!(
+        resolve_tessdata_path_with(&languages, None, &env, &offline(&NO_SYSTEM, &pins)).unwrap(),
+        cache_fast.to_str().unwrap(),
+        "the resolver must skip a wrong fast pack in the read-only store"
+    );
+    assert_eq!(
+        std::fs::read(store_fast.join("zzz.traineddata")).unwrap(),
+        b"wrong fast",
+        "the read-only model store is never modified"
+    );
+
+    std::fs::write(store_fast.join("zzz.traineddata"), b"real fast").unwrap();
+    assert_eq!(
+        resolve_tessdata_path_with(&languages, None, &env, &offline(&NO_SYSTEM, &pins)).unwrap(),
+        store_fast.to_str().unwrap(),
+        "a verified fast pack in the model store wins over the cache"
+    );
+}
+
+#[test]
+fn a_shared_best_pack_in_the_model_store_is_held_to_its_pin() {
+    let store = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let best_dir = store.path().join("tessdata").join("best");
+    std::fs::create_dir_all(&best_dir).unwrap();
+    std::fs::write(best_dir.join("eng.traineddata"), b"fast-data-not-best").unwrap();
+    let env = TessdataEnv {
+        tessdata_prefix: None,
+        cache_dir: Some(cache.path().to_path_buf()),
+        system_paths: false,
+        model: TessdataModel::Best,
+        model_store_roots: vec![store.path().to_path_buf()],
+    };
+
+    assert_eq!(
+        verified_dir_model(&best_dir.to_string_lossy(), None, &env, &NO_SYSTEM),
+        Some(TessdataModel::Best),
+        "a best directory in the model store is held to the pins like the built-in best dir"
+    );
+    assert_eq!(
+        existing_tessdata_dir_for(&["eng".to_string()], None, &env),
+        None,
+        "a model store best directory must not serve non-best data"
     );
 }
 
@@ -298,6 +438,7 @@ fn test_best_request_never_resolves_to_a_fast_only_directory() {
         cache_dir: Some(cache.path().to_path_buf()),
         system_paths: true,
         model,
+        model_store_roots: Vec::new(),
     };
     let langs = vec!["eng".to_string()];
     let find = |model| {
@@ -401,6 +542,7 @@ fn test_fast_request_still_resolves_the_flat_cache() {
         cache_dir: Some(cache.path().to_path_buf()),
         system_paths: false,
         model: TessdataModel::Fast,
+        model_store_roots: Vec::new(),
     };
 
     let resolved = existing_tessdata_dir_for(&["eng".to_string()], None, &env);
@@ -426,6 +568,7 @@ fn test_override_and_tessdata_prefix_win_for_every_model() {
             cache_dir: Some(cache.path().to_path_buf()),
             system_paths: false,
             model,
+            model_store_roots: Vec::new(),
         };
 
         assert_eq!(
@@ -455,7 +598,12 @@ fn test_tessdata_env_reads_tessdata_prefix_and_xberg_cache_dir() {
 
     assert_eq!(
         requested.into_inner(),
-        ["TESSDATA_PREFIX", "XBERG_CACHE_DIR", "XBERG_TESSDATA_SYSTEM_PATHS"]
+        [
+            "TESSDATA_PREFIX",
+            "XBERG_CACHE_DIR",
+            "XBERG_TESSDATA_SYSTEM_PATHS",
+            "XBERG_MODEL_PATH",
+        ]
     );
     assert!(tessdata_env.system_paths);
     assert_eq!(tessdata_env.model, TessdataModel::default());
@@ -522,7 +670,7 @@ fn test_materialize_eng_from_bundled_bytes() {
     let provision = offline(&NO_SYSTEM, &PINNED);
     materialize_missing_languages(dir.path(), &langs, TessdataModel::Fast, &[], &provision, false).unwrap();
     assert!(dir.path().join("eng.traineddata").exists());
-    assert!(directory_serves(dir.path().to_str().unwrap(), &langs, false, &PINNED));
+    assert!(directory_serves(dir.path().to_str().unwrap(), &langs, None, &PINNED));
     assert_eq!(
         std::fs::read(dir.path().join("eng.traineddata")).unwrap(),
         xberg_tesseract::bundled_eng_traineddata().unwrap()
@@ -585,6 +733,7 @@ fn cache_env(cache: &Path, model: TessdataModel) -> TessdataEnv {
         cache_dir: Some(cache.to_path_buf()),
         system_paths: false,
         model,
+        model_store_roots: Vec::new(),
     }
 }
 
@@ -646,6 +795,38 @@ fn test_shared_packs_reach_the_best_directory_once_a_source_appears() {
         std::fs::read(best.join("osd.traineddata")).unwrap(),
         b"orientation",
         "a directory is not skipped after an earlier attempt found no source"
+    );
+}
+
+#[test]
+fn a_best_request_adopts_shared_packs_from_a_fast_model_store() {
+    let cache = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let best = model_cache_dir(cache.path(), TessdataModel::Best);
+    let store_fast = model_store_tessdata_dir(store.path(), TessdataModel::Fast);
+    std::fs::create_dir_all(&best).unwrap();
+    std::fs::create_dir_all(&store_fast).unwrap();
+    std::fs::write(best.join("eng.traineddata"), b"best!").unwrap();
+    std::fs::write(store_fast.join("osd.traineddata"), b"orientation").unwrap();
+    let eng_digest = sha256_hex(b"best!");
+    let osd_digest = sha256_hex(b"orientation");
+    let fast = [("osd", osd_digest.as_str(), 11)];
+    let best_pins = [("eng", eng_digest.as_str(), 5), ("osd", osd_digest.as_str(), 11)];
+    let pins = PinTables {
+        fast: &fast,
+        best: &best_pins,
+    };
+    let mut env = cache_env(cache.path(), TessdataModel::Best);
+    env.model_store_roots = vec![store.path().to_path_buf()];
+
+    assert_eq!(
+        resolve_tessdata_path_with(&["eng".to_string()], None, &env, &offline(&NO_SYSTEM, &pins)).unwrap(),
+        best.to_str().unwrap()
+    );
+    assert_eq!(
+        std::fs::read(best.join("osd.traineddata")).unwrap(),
+        b"orientation",
+        "osd is shared by both sets and can be adopted from the fast model store"
     );
 }
 
@@ -827,7 +1008,7 @@ fn test_a_directory_named_like_a_pack_is_not_a_pack() {
     assert!(!directory_serves(
         dir.path().to_str().unwrap(),
         &["eng".to_string()],
-        false,
+        None,
         &PINNED
     ));
 }

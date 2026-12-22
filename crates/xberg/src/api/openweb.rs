@@ -91,7 +91,8 @@ async fn resolve_openweb_bytes(
         (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
         (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
-        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -228,7 +229,8 @@ fn docling_failure(message: String) -> DoclingCompatResponse {
         (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
         (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
-        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -276,6 +278,8 @@ pub(crate) async fn openweb_docling_handler(
         (status = 422, description = "Unprocessable entity - the document was refused by a security limit", body = crate::api::types::ErrorResponse),
         (status = 429, description = "Too many active jobs or queued inputs at the byte limit", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -602,6 +606,24 @@ mod tests {
             error.body.message,
             "Validation error: Caller extraction config may not use the server's \
              LLM credentials for ocr.vlm_config; the server operator must set \
+             XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it"
+        );
+    }
+
+    #[test]
+    fn openweb_config_rejects_redaction_llm_stage_on_server_env_credentials() {
+        let error = openweb_config_with(
+            &crate::ExtractionConfig::default(),
+            Some(r#"{"redaction":{"ner":{"backend":"llm","llm":{"model":"openai/gpt-4o-mini"}}}}"#),
+            false,
+        )
+        .expect_err("a caller redaction LLM stage needs the operator's opt-in");
+
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error.body.message,
+            "Validation error: Caller extraction config may not use the server's \
+             LLM credentials for redaction.ner.llm; the server operator must set \
              XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it"
         );
     }

@@ -356,29 +356,42 @@ pub(super) fn within_certificate_limits(result: &ExtractedDocument) -> bool {
 /// block rotated 180 degrees. The words a merged second read added are garble from the misoriented
 /// raster and are never required in the replacement. A prose replacement, or any replacement for a
 /// primary that already holds tables, must still hold every token of the primary's confident words
-/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement must be a complete table whose
-/// every iterator word sits in exactly one cell, or prose text that holds no table (`upright_prose_text`),
-/// and the recognition-orientation read of the unrotated pixels (same engine, same pixels) must agree with
-/// most of its tokens. Geometry is mirrored back into the caller's frame. ~keep
+/// (`keeps_confident_first_read`); a table replacing a plain primary owes it nothing. The replacement
+/// must be a complete table whose every iterator word sits in exactly one cell, a table with
+/// headings or ruled matter above or below it (`prose::complete_text`), or prose text that holds no
+/// table (`upright_prose_text`), and the recognition-orientation read of the unrotated pixels (same
+/// engine, same pixels) must agree with most of its tokens. Geometry is mirrored back into the
+/// caller's frame. ~keep
+#[cfg(test)]
 pub(super) fn select_half_turned(
     original: ExtractedDocument,
-    mut candidate: ExtractedDocument,
+    candidate: ExtractedDocument,
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
     witness: &[String],
 ) -> ExtractedDocument {
-    let Some(text) = half_turned_text(&original, &candidate, thresholds, confidence, row_threshold(config)) else {
-        return original;
-    };
-    let Some((width, height)) = processed_ocr_layout_dimensions(&candidate.metadata) else {
-        return original;
-    };
+    select_half_turned_optional(&original, candidate, thresholds, confidence, config, witness).unwrap_or(original)
+}
+
+pub(super) fn select_half_turned_optional(
+    original: &ExtractedDocument,
+    mut candidate: ExtractedDocument,
+    thresholds: &OcrQualityThresholds,
+    confidence: ConfidenceSemantics,
+    config: &OcrConfig,
+    witness: &[String],
+) -> Option<ExtractedDocument> {
+    let text = half_turned_text(original, &candidate, thresholds, confidence, row_threshold(config))?;
+    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
     if !corroborates(witness, &text) || mirror_half_turn(&mut candidate, width, height).is_none() {
-        return original;
+        return None;
     }
-    crate::core::diagnostics::dedup_extend_warnings(&mut candidate.processing_warnings, original.processing_warnings);
-    candidate
+    crate::core::diagnostics::dedup_extend_warnings(
+        &mut candidate.processing_warnings,
+        original.processing_warnings.clone(),
+    );
+    Some(candidate)
 }
 
 /// More than half of the witness tokens occur in the text, each occurrence used once.
@@ -499,7 +512,7 @@ fn half_turned_text(
     let text = match complete_table_text(candidate, row_threshold, table_matches_iterator_rows) {
         Some(text) => text,
         None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
-        None => return None,
+        None => super::prose::complete_text(candidate, row_threshold).map(|(text, _)| text)?,
     };
     // A table replacing a plain primary keeps the earlier rule that it owes nothing to the first read, so
     // a caption outside the table may go. Prose, and any replacement of a primary that holds tables, still
@@ -541,7 +554,8 @@ fn accepts(
     allow_prose: bool,
     turned: bool,
 ) -> bool {
-    if !primary_supported(original)
+    let primary_allowed = plain_primary(original) || (turned && tabled_primary(original));
+    if !(primary_allowed && checked_words(original).is_some())
         || !candidate.formulas.is_empty()
         || checked_words(candidate).is_none()
         || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
@@ -555,11 +569,7 @@ fn accepts(
         prose::complete_region(original, candidate, dimensions, thresholds)
             .map(|bbox| (Cow::Borrowed(candidate.content.as_str()), bbox))
     } else {
-        complete_table_text(candidate, row_threshold, |cells, elements, bbox, threshold| {
-            matches_original_frame(cells, elements, bbox, threshold, dimensions)
-        })
-        .map(Cow::Owned)
-        .zip(candidate.tables.first().and_then(|table| table.bounding_box))
+        candidate_table_proof(candidate, row_threshold, dimensions).map(|(text, bbox)| (Cow::Owned(text), bbox))
     };
     let Some((text, bbox)) = proof else {
         return false;
@@ -570,6 +580,24 @@ fn accepts(
         && !noise.fragmented_noise
         && mean.is_some()
         && retains_primary(original, candidate, &text, bbox, thresholds, turned)
+}
+
+/// Proves one table candidate in its upright reading frame, deriving its rotation from the table
+/// words once and using it to project prose around the table as well.
+fn candidate_table_proof(
+    candidate: &ExtractedDocument,
+    row_threshold: f64,
+    dimensions: (u32, u32),
+) -> Option<(String, BoundingBox)> {
+    let (table, bbox, _) = single_table(candidate)?;
+    let elements = candidate.ocr_elements.as_deref()?;
+    let angle = matching_original_angle(&table.cells, elements, bbox, row_threshold, dimensions)?;
+    if let Some(text) = complete_table_text(candidate, row_threshold, |cells, elements, bbox, threshold| {
+        matches_original_at(cells, elements, bbox, threshold, dimensions, angle)
+    }) {
+        return Some((text, bbox));
+    }
+    super::prose::complete_text_oriented(candidate, row_threshold, angle)
 }
 
 fn retains_primary(
@@ -586,6 +614,9 @@ fn retains_primary(
     let Some(candidate_words) = checked_words(candidate) else {
         return false;
     };
+    if turned && !original.tables.is_empty() {
+        return true;
+    }
     let merged = if turned {
         Vec::new()
     } else {
@@ -671,6 +702,86 @@ fn same_occurrence(left: &OcrElement, right: &OcrElement) -> bool {
     contains_center(left, right) && contains_center(right, left)
 }
 
+/// Iterator words of the table itself in source geometry: prose words outside the table's frame
+/// are not table evidence for the rotation proof.
+fn table_original_words(elements: &[OcrElement], bbox: BoundingBox) -> Option<Vec<HocrWord>> {
+    let mut words = Vec::new();
+    for element in elements.iter().filter(|element| element.level == OcrElementLevel::Word) {
+        let (left, top, width, height) = element.geometry.to_aabb();
+        let center_x = f64::from(left) + f64::from(width) / 2.0;
+        let center_y = f64::from(top) + f64::from(height) / 2.0;
+        if !(bbox.x0..=bbox.x1).contains(&center_x) || !(bbox.y0..=bbox.y1).contains(&center_y) {
+            continue;
+        }
+        words.push(iterator_word(element, bbox)?);
+        if words.len() > MAX_CERTIFICATE_WORDS {
+            return None;
+        }
+    }
+    Some(words)
+}
+
+fn matching_original_angle(
+    cells: &[Vec<String>],
+    elements: &[OcrElement],
+    bbox: BoundingBox,
+    threshold: f64,
+    dimensions: (u32, u32),
+) -> Option<u16> {
+    let words = table_original_words(elements, bbox)?;
+    let mut matched = None;
+    for angle in [90, 180, 270] {
+        if matches_original_projected(cells, elements, &words, threshold, dimensions, angle) {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(angle);
+        }
+    }
+    matched
+}
+
+fn matches_original_projected(
+    cells: &[Vec<String>],
+    elements: &[OcrElement],
+    words: &[HocrWord],
+    threshold: f64,
+    dimensions: (u32, u32),
+    angle: u16,
+) -> bool {
+    let Some(mut projected) = words
+        .iter()
+        .map(|word| project_word(word, dimensions, angle))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    if table_matches_words(cells, &projected, threshold) {
+        return true;
+    }
+    let line_keys = std::cell::OnceCell::new();
+    let Some(keys) = line_keys.get_or_init(|| iterator_line_keys(elements, words)).as_deref() else {
+        return false;
+    };
+    put_line_words_on_one_band(&mut projected, keys);
+    table_matches_words(cells, &projected, threshold)
+}
+
+fn matches_original_at(
+    cells: &[Vec<String>],
+    elements: &[OcrElement],
+    bbox: BoundingBox,
+    threshold: f64,
+    dimensions: (u32, u32),
+    angle: u16,
+) -> bool {
+    let Some(words) = table_original_words(elements, bbox) else {
+        return false;
+    };
+    matches_original_projected(cells, elements, &words, threshold, dimensions, angle)
+}
+
+#[cfg(test)]
 fn matches_original_frame(
     cells: &[Vec<String>],
     elements: &[OcrElement],
@@ -678,42 +789,7 @@ fn matches_original_frame(
     threshold: f64,
     dimensions: (u32, u32),
 ) -> bool {
-    let Some(words) = elements
-        .iter()
-        .filter(|element| element.level == OcrElementLevel::Word)
-        .take(MAX_CERTIFICATE_WORDS + 1)
-        .map(|element| iterator_word(element, bbox))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    if words.len() > MAX_CERTIFICATE_WORDS {
-        return false;
-    }
-    let line_keys = std::cell::OnceCell::new();
-    let matches = [90, 180, 270]
-        .into_iter()
-        .filter(|angle| {
-            let projected = words
-                .iter()
-                .map(|word| project_word(word, dimensions, *angle))
-                .collect::<Option<Vec<_>>>();
-            projected.is_some_and(|mut projected| {
-                if table_matches_words(cells, &projected, threshold) {
-                    return true;
-                }
-                let Some(keys) = line_keys
-                    .get_or_init(|| iterator_line_keys(elements, &words))
-                    .as_deref()
-                else {
-                    return false;
-                };
-                put_line_words_on_one_band(&mut projected, keys);
-                table_matches_words(cells, &projected, threshold)
-            })
-        })
-        .count();
-    matches == 1
+    matching_original_angle(cells, elements, bbox, threshold, dimensions).is_some()
 }
 
 // Iterator line elements are emitted in reading order from native line starts. Require their
@@ -923,6 +999,86 @@ mod tests {
             y1: 180.0,
         });
         candidate
+    }
+
+    fn iterator_word_element(
+        text: &str,
+        (left, top, width, height): (u32, u32, u32, u32),
+        confidence: f64,
+    ) -> OcrElement {
+        OcrElement {
+            text: text.into(),
+            level: OcrElementLevel::Word,
+            geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            },
+            confidence: crate::types::OcrConfidence {
+                recognition: confidence,
+                detection: None,
+            },
+            backend_metadata: std::collections::HashMap::from([("backend".into(), "tesseract-iterator".into())]),
+            ..Default::default()
+        }
+    }
+
+    fn upright_heading_candidate() -> ExtractedDocument {
+        let mut candidate = super::super::tests::table_candidate();
+        let markdown = crate::table_to_markdown(&candidate.tables[0]);
+        candidate.content = format!("Ledger Summary\n\n{markdown}");
+        let words = candidate.ocr_elements.as_mut().unwrap();
+        words.push(iterator_word_element("Ledger", (30, 10, 30, 10), 0.95));
+        words.push(iterator_word_element("Summary", (65, 10, 35, 10), 0.95));
+        candidate.metadata.additional.insert("word_count".into(), 11.into());
+        candidate
+    }
+
+    fn rotate_candidate_to_raster(candidate: &ExtractedDocument, angle: u16) -> ExtractedDocument {
+        let mut candidate = candidate.clone();
+        let rotate_rect = |(left, top, width, height): (u32, u32, u32, u32)| match angle {
+            90 => (top, 200 - left - width, height, width),
+            180 => (200 - left - width, 200 - top - height, width, height),
+            270 => (200 - top - height, left, height, width),
+            _ => (left, top, width, height),
+        };
+        for element in candidate.ocr_elements.iter_mut().flatten() {
+            let (left, top, width, height) = element.geometry.to_aabb();
+            let (left, top, width, height) = rotate_rect((left, top, width, height));
+            element.geometry = crate::types::OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            };
+        }
+        for table in &mut candidate.tables {
+            let bbox = table.bounding_box.unwrap();
+            let (x0, y0, x1, y1) = match angle {
+                90 => (bbox.y0, 200.0 - bbox.x1, bbox.y1, 200.0 - bbox.x0),
+                180 => (200.0 - bbox.x1, 200.0 - bbox.y1, 200.0 - bbox.x0, 200.0 - bbox.y0),
+                270 => (200.0 - bbox.y1, bbox.x0, 200.0 - bbox.y0, bbox.x1),
+                _ => (bbox.x0, bbox.y0, bbox.x1, bbox.y1),
+            };
+            std::sync::Arc::make_mut(table).bounding_box = Some(BoundingBox { x0, y0, x1, y1 });
+        }
+        candidate
+    }
+
+    fn primary_in_raster(candidate: &ExtractedDocument, token: &str) -> ExtractedDocument {
+        let mut original = primary(&[token]);
+        let geometry = candidate
+            .ocr_elements
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|element| element.text == token)
+            .expect("candidate retains the token")
+            .geometry
+            .clone();
+        original.ocr_elements.as_mut().unwrap()[0].geometry = geometry;
+        original
     }
 
     fn select(
@@ -1147,6 +1303,27 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_candidate_replaces_a_garbled_table_primary() {
+        let mut original = super::super::tests::table_candidate();
+        std::sync::Arc::make_mut(&mut original.tables[0]).cells[0][0] = "garbled".into();
+        original.content = "garbled 100 31,290 Rent 107 77,078 Fuel 114 71,433".into();
+        original.metadata.additional.insert("mean_text_conf".into(), 10.into());
+        assert!(
+            accepted_with(&original, &sideways_candidate(), true),
+            "the upright table replaces a garbled table read of the same turned page"
+        );
+    }
+
+    #[test]
+    fn a_turned_table_primary_does_not_owe_its_garbled_words() {
+        let mut original = super::super::tests::table_candidate();
+        std::sync::Arc::make_mut(&mut original.tables[0]).cells[0][0] = "garbled".into();
+        original.content = "garbled 100 31,290 Rent 107 77,078 Fuel 114 71,433".into();
+        original.ocr_elements.as_mut().unwrap()[0].text = "garbled".into();
+        assert!(accepted_with(&original, &sideways_candidate(), true));
+    }
+
+    #[test]
     fn half_turned_read_keeps_the_primary_unless_the_table_is_complete_and_exact() {
         let original = primary(&["Cash", "Caption"]);
         let candidate = super::super::tests::table_candidate();
@@ -1199,6 +1376,39 @@ mod tests {
         let mut changed = candidate.clone();
         changed.tables.push(candidate.tables[0].clone());
         assert!(!accepted(&original, &changed));
+    }
+
+    #[test]
+    fn a_sideways_or_half_turned_candidate_with_a_heading_is_accepted() {
+        let upright = upright_heading_candidate();
+        for angle in [90, 180, 270] {
+            let candidate = rotate_candidate_to_raster(&upright, angle);
+            let original = primary_in_raster(&candidate, "Cash");
+            for turned in [false, true] {
+                assert!(
+                    accepted_with(&original, &candidate, turned),
+                    "a {angle}-degree candidate keeps its heading above the table (turned: {turned})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_proved_heading_outside_the_table_region_keeps_the_confident_primary_word() {
+        let upright = upright_heading_candidate();
+        for angle in [90, 180, 270] {
+            let candidate = rotate_candidate_to_raster(&upright, angle);
+            let original = primary_in_raster(&candidate, "Ledger");
+            let table_bbox = candidate.tables[0].bounding_box.unwrap();
+            assert!(
+                !region_contains(&original.ocr_elements.as_ref().unwrap()[0], table_bbox),
+                "{angle}-degree heading lies outside the table alone"
+            );
+            assert!(
+                accepted(&original, &candidate),
+                "{angle}-degree candidate keeps the confident primary heading"
+            );
+        }
     }
 
     #[test]
@@ -1381,6 +1591,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         assert!(existing_osd_directory_in(&config, &environment).is_none());
         assert_eq!(

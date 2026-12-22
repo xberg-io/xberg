@@ -290,8 +290,14 @@ public func ocrBackendSupportsLanguageFor<GenericIntoRustString: IntoRustString>
 public func ortSessionOptions() -> OrtSessionOptions {
     OrtSessionOptions(ptr: __swift_bridge__$ort_session_options())
 }
+public func ortSessionsPerModel() -> UInt {
+    __swift_bridge__$ort_sessions_per_model()
+}
 public func setOrtSessionOptions(_ options: OrtSessionOptions) -> () {
     __swift_bridge__$set_ort_session_options({options.isOwned = false; return options.ptr;}())
+}
+public func setOrtSessionsPerModel(_ sessions: Int32) -> () {
+    __swift_bridge__$set_ort_sessions_per_model(sessions)
 }
 public func tableToMarkdown(_ table: Table) -> RustString {
     RustString(ptr: __swift_bridge__$table_to_markdown({table.isOwned = false; return table.ptr;}()))
@@ -547,6 +553,11 @@ func __swift_bridge__SwiftOcrBackendBox_alef_shutdown (_ this: UnsafeMutableRawP
     { let rustString = Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftOcrBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftOcrBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftOcrBackendBox$alef_process_image")
 func __swift_bridge__SwiftOcrBackendBox_alef_process_image (_ this: UnsafeMutableRawPointer, _ image_bytes: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_process_image(image_bytes: RustVec(ptr: image_bytes), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -632,6 +643,11 @@ func __swift_bridge__SwiftPostProcessorBox_alef_shutdown (_ this: UnsafeMutableR
     { let rustString = Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftPostProcessorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftPostProcessorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftPostProcessorBox$alef_process")
 func __swift_bridge__SwiftPostProcessorBox_alef_process (_ this: UnsafeMutableRawPointer, _ result: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_process(result: RustString(ptr: result), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -677,6 +693,11 @@ func __swift_bridge__SwiftValidatorBox_alef_shutdown (_ this: UnsafeMutableRawPo
     { let rustString = Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftValidatorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftValidatorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftValidatorBox$alef_validate")
 func __swift_bridge__SwiftValidatorBox_alef_validate (_ this: UnsafeMutableRawPointer, _ result: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_validate(result: RustString(ptr: result), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -710,6 +731,11 @@ func __swift_bridge__SwiftDocumentExtractorBox_alef_initialize (_ this: UnsafeMu
 @_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_shutdown")
 func __swift_bridge__SwiftDocumentExtractorBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftDocumentExtractorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftDocumentExtractorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftDocumentExtractorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_extract")
@@ -752,6 +778,11 @@ func __swift_bridge__SwiftEmbeddingBackendBox_alef_shutdown (_ this: UnsafeMutab
     { let rustString = Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftEmbeddingBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftEmbeddingBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftEmbeddingBackendBox$alef_dimensions")
 func __swift_bridge__SwiftEmbeddingBackendBox_alef_dimensions (_ this: UnsafeMutableRawPointer) -> UInt {
     Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_dimensions()
@@ -780,6 +811,11 @@ func __swift_bridge__SwiftRendererBox_alef_initialize (_ this: UnsafeMutableRawP
 @_cdecl("__swift_bridge__$SwiftRendererBox$alef_shutdown")
 func __swift_bridge__SwiftRendererBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftRendererBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftRendererBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftRendererBox$alef_render_result")
@@ -812,6 +848,11 @@ func __swift_bridge__SwiftRerankerBackendBox_alef_shutdown (_ this: UnsafeMutabl
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftRerankerBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_rerank")
 func __swift_bridge__SwiftRerankerBackendBox_alef_rerank (_ this: UnsafeMutableRawPointer, _ query: UnsafeMutableRawPointer, _ documents: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_rerank(query: RustString(ptr: query), documents: RustVec(ptr: documents)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -835,6 +876,11 @@ func __swift_bridge__SwiftTokenizerBackendBox_alef_initialize (_ this: UnsafeMut
 @_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_shutdown")
 func __swift_bridge__SwiftTokenizerBackendBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftTokenizerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftTokenizerBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftTokenizerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_count_tokens")
@@ -1925,6 +1971,9 @@ public func tessdataModelFromJson<GenericIntoRustString: IntoRustString>(_ json:
 public func textDirectionFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TextDirection {
     try { let val = __swift_bridge__$text_direction_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TextDirection(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func textLayerImagePolicyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TextLayerImagePolicy {
+    try { let val = __swift_bridge__$text_layer_image_policy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TextLayerImagePolicy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func tierStrategyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TierStrategy {
     try { let val = __swift_bridge__$tier_strategy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TierStrategy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2788,6 +2837,9 @@ public func __alef_phantom_vec_tessdata_model() -> RustVec<TessdataModel> {
 }
 public func __alef_phantom_vec_text_direction() -> RustVec<TextDirection> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_text_direction())
+}
+public func __alef_phantom_vec_text_layer_image_policy() -> RustVec<TextLayerImagePolicy> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_text_layer_image_policy())
 }
 public func __alef_phantom_vec_tier_strategy() -> RustVec<TierStrategy> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_tier_strategy())
@@ -15027,8 +15079,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}()))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ text_layer_image_policy: TextLayerImagePolicy, _ text_layer_max_image_dimension: Optional<UInt32>) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), {text_layer_image_policy.isOwned = false; return text_layer_image_policy.ptr;}(), text_layer_max_image_dimension.intoFfiRepr()))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -15102,6 +15154,14 @@ extension ImageExtractionConfigRef {
 
     public func svg() -> SvgOptions {
         SvgOptions(ptr: __swift_bridge__$ImageExtractionConfig$svg(ptr))
+    }
+
+    public func textLayerImagePolicy() -> RustString {
+        RustString(ptr: __swift_bridge__$ImageExtractionConfig$text_layer_image_policy(ptr))
+    }
+
+    public func textLayerMaxImageDimension() -> Optional<UInt32> {
+        __swift_bridge__$ImageExtractionConfig$text_layer_max_image_dimension(ptr).intoSwiftRepr()
     }
 }
 extension ImageExtractionConfig: Vectorizable {
@@ -39577,6 +39637,86 @@ extension TextDirection: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_TextDirection$len(vecPtr)
+    }
+}
+
+
+public class TextLayerImagePolicy: TextLayerImagePolicyRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$TextLayerImagePolicy$_free(ptr)
+        }
+    }
+}
+public class TextLayerImagePolicyRefMut: TextLayerImagePolicyRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class TextLayerImagePolicyRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension TextLayerImagePolicyRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$TextLayerImagePolicy$to_string(ptr))
+    }
+}
+extension TextLayerImagePolicy: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_TextLayerImagePolicy$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_TextLayerImagePolicy$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: TextLayerImagePolicy) {
+        __swift_bridge__$Vec_TextLayerImagePolicy$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (TextLayerImagePolicy(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TextLayerImagePolicyRef> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TextLayerImagePolicyRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TextLayerImagePolicyRefMut> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TextLayerImagePolicyRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<TextLayerImagePolicyRef> {
+        UnsafePointer<TextLayerImagePolicyRef>(OpaquePointer(__swift_bridge__$Vec_TextLayerImagePolicy$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_TextLayerImagePolicy$len(vecPtr)
     }
 }
 

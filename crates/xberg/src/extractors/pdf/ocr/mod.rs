@@ -38,6 +38,8 @@ mod column_retry;
 ))]
 mod column_selection;
 mod document;
+#[cfg(all(feature = "ocr", feature = "quality", not(target_arch = "wasm32")))]
+pub(crate) use document::restored_row_budget;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 mod half_turn;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -134,7 +136,7 @@ pub(super) use pipeline::MixedFormulaLayout;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) use pipeline::MixedOcrRun;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) use plausibility::scan_text_plausibility;
+pub(crate) use plausibility::{PlausibilityScan, scan_text_plausibility};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use scoring::{
     OcrGateOutcome, apply_flagged_pages, evaluate_ocr_skip_gate, evaluate_per_page_ocr, native_layer_is_clean,

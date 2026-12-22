@@ -1,3 +1,4 @@
+use crate::decoders::jpeg;
 use crate::error::{Error, Result};
 use crate::extractors::images::{ImageData, PdfImage};
 use tiny_skia::Transform;
@@ -421,20 +422,24 @@ fn jpeg_image_bytes(
     paint_components: u64,
     placement: Option<Placement>,
 ) -> std::result::Result<u64, String> {
-    let mut decoder = jpeg_decoder::Decoder::new(bytes);
-    decoder.read_info().map_err(|error| error.to_string())?;
-    let info = decoder.info().ok_or_else(|| "missing JPEG frame header".to_string())?;
-    if info.pixel_format == jpeg_decoder::PixelFormat::L16 {
+    let frame = jpeg::frame(bytes).ok_or_else(|| "missing JPEG frame header".to_string())?;
+    if frame.precision != 8 {
         return Err("only 8-bit JPEG source rasters have a known rendering workspace".into());
     }
-    let pixels = u64::from(info.width) * u64::from(info.height);
-    let mut decoded = pixels * info.pixel_format.pixel_bytes() as u64;
+    if !matches!(frame.components, 1 | 3 | 4) {
+        return Err(format!(
+            "a {}-component JPEG frame has no supported source raster layout",
+            frame.components
+        ));
+    }
+    let pixels = u64::from(frame.width) * u64::from(frame.height);
+    let mut decoded = pixels * frame.components as u64;
     let devicen_inks = image.devicen_inks();
     let cmyk = devicen_inks.map_or(image.color_space().components() == 4, |inks| inks == 4);
-    if cmyk && info.pixel_format != jpeg_decoder::PixelFormat::CMYK32 {
+    if cmyk && frame.components != 4 {
         return Err("CMYK image dictionary disagrees with the JPEG frame components".into());
     }
-    if devicen_inks.is_some_and(|inks| inks != info.pixel_format.pixel_bytes()) {
+    if devicen_inks.is_some_and(|inks| inks != frame.components) {
         return Err("DeviceN ink count disagrees with the JPEG frame components".into());
     }
     // A DeviceN image's tuples may be copied once more to apply /Decode before they map. ~keep
@@ -445,7 +450,7 @@ fn jpeg_image_bytes(
     // retain their actual decoded raster while to_rgba8 or to_luma8 allocates the paint raster. The
     // canvas and separation planes stay live throughout the image paint. Encoded
     // bytes retain their capacity and JPEG metadata can copy at most the input. ~keep
-    let converted = if info.pixel_format == jpeg_decoder::PixelFormat::CMYK32 || devicen_inks.is_some() {
+    let converted = if frame.components == 4 || devicen_inks.is_some() {
         pixels * 3
     } else {
         0
@@ -453,7 +458,7 @@ fn jpeg_image_bytes(
     let paint_size = if cmyk || devicen_inks.is_some() {
         (image.width(), image.height())
     } else {
-        (u32::from(info.width), u32::from(info.height))
+        (frame.width, frame.height)
     };
     let rgba_pixels = u64::from(paint_size.0) * u64::from(paint_size.1);
     // `render_image` frees the decoded raster before it draws the paint raster, so the draw's working
@@ -552,10 +557,8 @@ fn sequential_frame(bytes: &[u8]) -> bool {
 
 /// The frame dimensions of the JPEG itself, which the decoder allocates from, not the image dictionary's.
 pub(super) fn jpeg_frame(bytes: &[u8]) -> std::result::Result<(u32, u32), String> {
-    let mut decoder = jpeg_decoder::Decoder::new(bytes);
-    decoder.read_info().map_err(|error| error.to_string())?;
-    let info = decoder.info().ok_or("missing JPEG frame header")?;
-    Ok((u32::from(info.width), u32::from(info.height)))
+    let frame = jpeg::frame(bytes).ok_or("missing JPEG frame header")?;
+    Ok((frame.width, frame.height))
 }
 
 /// Fraction of the painted canvas extent a reduced raster must still span, before the one pixel of
@@ -582,10 +585,11 @@ fn reduced_dimension(dimension: u32, denominator: u8) -> u64 {
 /// and the draw phase (RGBA raster plus what drawing it as `placement` says needs), on top of the encoded
 /// bytes and the retained canvas.
 ///
-/// The one-MCU-row bound holds because `jpeg-decoder` converts each coefficient row as it is read:
-/// its `rayon` worker (enabled for this crate on every target that supports it) and its immediate
-/// worker (the only one on wasm32) both do. The default thread-per-component worker queues
-/// full-resolution rows without a bound, so this crate must not build `jpeg-decoder` without
+/// `zune-jpeg` 0.5.15 does not implement reduced-IDCT scaling, so reduced decodes stay on
+/// `jpeg-decoder`. The one-MCU-row bound holds because `jpeg-decoder` converts each coefficient row
+/// as it is read: its `rayon` worker (enabled for this crate on every target that supports it) and
+/// its immediate worker (the only one on wasm32) both do. The default thread-per-component worker
+/// queues full-resolution rows without a bound, so this crate must not build `jpeg-decoder` without
 /// `rayon` on a threaded target.
 fn reduced_jpeg_image_bytes(
     bytes: &[u8],
@@ -776,21 +780,16 @@ pub(super) fn single_scan_frame(bytes: &[u8]) -> bool {
 /// The frame size, RGBA raster bytes and zune-jpeg row-buffer bound of a JPEG [`decode_jpeg_into_rgba`]
 /// can decode.
 fn in_place_frame(bytes: &[u8]) -> std::result::Result<((u32, u32), u64, u64), String> {
-    let mut decoder = jpeg_decoder::Decoder::new(bytes);
-    decoder.read_info().map_err(|error| error.to_string())?;
-    let info = decoder.info().ok_or_else(|| "missing JPEG frame header".to_string())?;
-    if !matches!(
-        info.pixel_format,
-        jpeg_decoder::PixelFormat::L8 | jpeg_decoder::PixelFormat::RGB24
-    ) {
+    let frame = jpeg::frame(bytes).ok_or_else(|| "missing JPEG frame header".to_string())?;
+    if frame.precision != 8 || !matches!(frame.components, 1 | 3) {
         return Err("only 8-bit grayscale and RGB JPEG sources can be decoded in place".into());
     }
-    let raster = u64::from(info.width) * u64::from(info.height) * 4;
-    let rows = u64::from(info.width).div_ceil(MAX_MCU_COLUMNS)
+    let raster = u64::from(frame.width) * u64::from(frame.height) * 4;
+    let rows = u64::from(frame.width).div_ceil(MAX_MCU_COLUMNS)
         * MAX_MCU_COLUMNS
-        * info.pixel_format.pixel_bytes() as u64
+        * frame.components as u64
         * SINGLE_SCAN_ROW_BYTES_PER_COLUMN;
-    Ok(((u32::from(info.width), u32::from(info.height)), raster, rows))
+    Ok(((frame.width, frame.height), raster, rows))
 }
 
 /// Bytes [`decode_jpeg_into_rgba`] itself allocates, the share of [`in_place_jpeg_image_bytes`]

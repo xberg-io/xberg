@@ -48,6 +48,213 @@ use std::borrow::Cow;
 #[cfg(feature = "office")]
 const RST_WARNING_SOURCE: &str = "rst";
 
+/// What a directive holds besides its body, by the directive classes of docutils and Sphinx.
+#[cfg(feature = "office")]
+struct DirectiveRule {
+    /// Whether the text on the line of the directive is text of the document
+    shows_argument: bool,
+    /// The option names it accepts. No other line is an option of it.
+    options: &'static [&'static str],
+}
+
+/// The directives whose body docutils or Sphinx reads as literal text, so a `..` line in it is no comment.
+#[cfg(feature = "office")]
+const LITERAL_BODIES: [&str; 12] = [
+    "code",
+    "code-block",
+    "sourcecode",
+    "doctest",
+    "testcode",
+    "testoutput",
+    "testsetup",
+    "testcleanup",
+    "math",
+    "raw",
+    "parsed-literal",
+    "line-block",
+];
+
+/// The directives whose body starts on the line of the directive, so that line can open a literal block.
+#[cfg(feature = "office")]
+const BODY_ON_DIRECTIVE_LINE: [&str; 11] = [
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "seealso",
+    "tip",
+    "todo",
+    "warning",
+];
+
+/// The options whose value is text of the document.
+#[cfg(feature = "office")]
+const OPTIONS_WITH_TEXT: [&str; 2] = ["caption", "subtitle"];
+
+#[cfg(feature = "office")]
+const CLASS_AND_NAME: &[&str] = &["class", "name"];
+#[cfg(feature = "office")]
+const ADMONITION_OPTIONS: &[&str] = &["class", "collapsible", "name"];
+#[cfg(feature = "office")]
+const CODE_OPTIONS: &[&str] = &[
+    "caption",
+    "class",
+    "dedent",
+    "emphasize-lines",
+    "force",
+    "lineno-start",
+    "linenos",
+    "name",
+    "number-lines",
+];
+#[cfg(feature = "office")]
+const DOCTEST_OPTIONS: &[&str] = &[
+    "hide",
+    "no-trim-doctest-flags",
+    "options",
+    "pyversion",
+    "skipif",
+    "trim-doctest-flags",
+];
+#[cfg(feature = "office")]
+const GRAPH_OPTIONS: &[&str] = &["align", "alt", "caption", "class", "graphviz_dot", "layout", "name"];
+
+/// The rule of the directive `name`. A directive that is not listed keeps every line: a word too many is
+/// better than a lost one.
+#[cfg(feature = "office")]
+fn directive_rule(name: &str) -> DirectiveRule {
+    let shown = |options| DirectiveRule {
+        shows_argument: true,
+        options,
+    };
+    let hidden = |options| DirectiveRule {
+        shows_argument: false,
+        options,
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "admonition" | "attention" | "caution" | "danger" | "error" | "hint" | "important" | "note" | "seealso"
+        | "tip" | "todo" | "warning" => shown(ADMONITION_OPTIONS),
+        "compound" | "line-block" | "parsed-literal" | "topic" => shown(CLASS_AND_NAME),
+        "rubric" => shown(&["class", "heading-level", "name"]),
+        "sidebar" => shown(&["class", "name", "subtitle"]),
+        "hlist" => shown(&["columns"]),
+        "glossary" => shown(&["sorted"]),
+        "table" => shown(&["align", "class", "name", "width", "widths"]),
+        "csv-table" => shown(&[
+            "align",
+            "class",
+            "delim",
+            "encoding",
+            "escape",
+            "file",
+            "header",
+            "header-rows",
+            "keepspace",
+            "name",
+            "quote",
+            "stub-columns",
+            "url",
+            "width",
+            "widths",
+        ]),
+        "list-table" => shown(&[
+            "align",
+            "class",
+            "header-rows",
+            "name",
+            "stub-columns",
+            "width",
+            "widths",
+        ]),
+        "contents" => shown(&["backlinks", "class", "depth", "local"]),
+        "autosummary" => shown(&[
+            "caption",
+            "class",
+            "nosignatures",
+            "recursive",
+            "signatures",
+            "template",
+            "toctree",
+        ]),
+        "code" | "code-block" | "sourcecode" => hidden(CODE_OPTIONS),
+        "literalinclude" => hidden(&[
+            "append",
+            "caption",
+            "class",
+            "dedent",
+            "diff",
+            "emphasize-lines",
+            "encoding",
+            "end-at",
+            "end-before",
+            "force",
+            "language",
+            "lineno-match",
+            "lineno-start",
+            "linenos",
+            "lines",
+            "name",
+            "prepend",
+            "pyobject",
+            "start-after",
+            "start-at",
+            "tab-width",
+        ]),
+        "toctree" => hidden(&[
+            "caption",
+            "class",
+            "glob",
+            "hidden",
+            "includehidden",
+            "maxdepth",
+            "name",
+            "numbered",
+            "reversed",
+            "titlesonly",
+        ]),
+        "digraph" | "graph" | "graphviz" => hidden(GRAPH_OPTIONS),
+        "inheritance-diagram" => hidden(&["caption", "include-subclasses", "parts", "private-bases", "top-classes"]),
+        "plot" => hidden(&[
+            "align",
+            "alt",
+            "caption",
+            "class",
+            "code-caption",
+            "context",
+            "filename-prefix",
+            "format",
+            "height",
+            "include-source",
+            "nofigs",
+            "scale",
+            "show-source-link",
+            "width",
+        ]),
+        "ipython" => hidden(&["doctest", "okexcept", "okwarning", "python", "suppress", "verbatim"]),
+        "doctest" | "testcleanup" | "testcode" | "testoutput" | "testsetup" => hidden(DOCTEST_OPTIONS),
+        "container" | "index" => hidden(&["name"]),
+        "raw" => hidden(&["class", "encoding", "file", "url"]),
+        "module" | "py:module" => hidden(&[
+            "deprecated",
+            "no-contents-entry",
+            "no-index",
+            "no-index-entry",
+            "no-typesetting",
+            "nocontentsentry",
+            "noindex",
+            "platform",
+            "synopsis",
+        ]),
+        "class" | "codeauthor" | "cssclass" | "currentmodule" | "default-domain" | "default-role" | "highlightlang"
+        | "meta" | "moduleauthor" | "only" | "productionlist" | "program" | "py:currentmodule" | "role"
+        | "rst-class" | "sectionauthor" | "tabularcolumns" | "title" => hidden(&[]),
+        _ => shown(&[]),
+    }
+}
+
 /// Native Rust reStructuredText extractor.
 ///
 /// Parses RST documents using document tree parsing and extracts:
@@ -106,6 +313,33 @@ impl RstReferences<'_> {
         }
     }
 
+    /// The column of the first character of `line` that is not white space. A tab reaches to the next
+    /// multiple of eight columns.
+    fn column(line: &str) -> usize {
+        line.chars()
+            .take_while(|c| c.is_whitespace())
+            .fold(0, |column, c| if c == '\t' { (column / 8 + 1) * 8 } else { column + 1 })
+    }
+
+    /// The name and the argument of `trimmed`, if it starts a directive: `.. name:: argument`. The name
+    /// is one word, one space may stand before the `::`, and white space or the end of the line follows it.
+    fn directive(trimmed: &str) -> Option<(&str, &str)> {
+        let (name, argument) = trimmed.strip_prefix(".. ")?.trim_start().split_once("::")?;
+        let name = name.strip_suffix(' ').unwrap_or(name);
+        let is_directive = name.starts_with(char::is_alphanumeric)
+            && !name.contains(char::is_whitespace)
+            && (argument.is_empty() || argument.starts_with(char::is_whitespace));
+        is_directive.then(|| (name, argument.trim()))
+    }
+
+    /// Whether `lines[index]` starts a comment that holds the indented lines below it. A `..` alone above
+    /// a blank line is an empty comment: the indented paragraph below it is text.
+    fn opens_comment(lines: &[&str], index: usize) -> bool {
+        let trimmed = lines[index].trim();
+        let is_empty = trimmed == ".." && lines.get(index + 1).is_none_or(|next| next.trim().is_empty());
+        Self::is_comment(trimmed) && !is_empty
+    }
+
     /// Whether `trimmed` (a line without its indentation) starts an RST comment: `..` alone, or
     /// followed by text that is not a directive, target, substitution, footnote or citation.
     fn is_comment(trimmed: &str) -> bool {
@@ -119,20 +353,145 @@ impl RstReferences<'_> {
             return false;
         };
         let rest = rest.trim_start();
-        let is_directive = rest
-            .split_once("::")
-            .is_some_and(|(name, _)| !name.is_empty() && !name.contains(char::is_whitespace));
-        !(is_directive || rest.starts_with(['_', '|', '[']))
+        Self::directive(trimmed).is_none()
+            && !Self::is_target(rest)
+            && !Self::is_substitution(rest)
+            && !Self::is_label(rest)
+    }
+
+    /// Whether `rest`, the text after `..`, is a hyperlink target: `_name:`, `` _`a name`: `` or the
+    /// anonymous `__`.
+    fn is_target(rest: &str) -> bool {
+        let Some(name) = rest.strip_prefix('_') else {
+            return false;
+        };
+        name.starts_with('_')
+            || name
+                .match_indices(':')
+                .any(|(colon, _)| colon > 0 && name[colon + 1..].chars().next().is_none_or(char::is_whitespace))
+    }
+
+    /// Whether `rest` is a substitution definition: `|name| directive::`.
+    fn is_substitution(rest: &str) -> bool {
+        rest.strip_prefix('|')
+            .and_then(|rest| rest.split_once('|'))
+            .is_some_and(|(name, definition)| {
+                !name.is_empty()
+                    && !name.starts_with(char::is_whitespace)
+                    && definition.starts_with(char::is_whitespace)
+                    && Self::directive(&format!(".. {}", definition.trim_start())).is_some()
+            })
+    }
+
+    /// Whether `rest` is the label of a footnote or citation: `[1]`, `[#name]`, `[*]` or `[name]`.
+    fn is_label(rest: &str) -> bool {
+        rest.strip_prefix('[')
+            .and_then(|rest| rest.split_once(']'))
+            .is_some_and(|(label, text)| {
+                !label.is_empty()
+                    && (label == "*"
+                        || label
+                            .trim_start_matches('#')
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || "-_.:+".contains(c)))
+                    && text.chars().next().is_none_or(char::is_whitespace)
+            })
+    }
+
+    /// Which lines are literal text: the body of a directive in `LITERAL_BODIES`, the literal block
+    /// after a paragraph that ends in `::`, and the rows of a simple table. `ends` are the block ends.
+    fn literal_lines(lines: &[&str], ends: &[usize]) -> Vec<bool> {
+        let closers = Self::table_closers(lines);
+        let mut literal = vec![false; lines.len()];
+        let mut index = 0;
+        while index < lines.len() {
+            let trimmed = lines[index].trim();
+            if literal[index] {
+                index += 1;
+                continue;
+            }
+            if Self::opens_comment(lines, index) {
+                index = ends[index];
+                continue;
+            }
+            if let Some((name, argument)) = Self::directive(trimmed) {
+                let name = name.to_ascii_lowercase();
+                if LITERAL_BODIES.contains(&name.as_str()) {
+                    literal[index + 1..ends[index]].fill(true);
+                } else if BODY_ON_DIRECTIVE_LINE.contains(&name.as_str()) && argument.ends_with("::") {
+                    Self::mark_literal_block(lines, index, true, &mut literal);
+                }
+            } else if let Some(&closer) = closers.get(&index) {
+                literal[index + 1..=closer].fill(true);
+            } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
+                Self::mark_literal_block(lines, index, false, &mut literal);
+            }
+            index += 1;
+        }
+        literal
+    }
+
+    /// Mark the literal block of the paragraph on `lines[index]`: the deeper lines below it, or else the
+    /// quoted lines at its column, which start with one punctuation character and end at a blank line.
+    /// A paragraph on the line of a directive has the column of the body below it.
+    fn mark_literal_block(lines: &[&str], index: usize, on_directive_line: bool, literal: &mut [bool]) {
+        let opener = Self::column(lines[index]);
+        let Some(first) = (index + 1..lines.len()).find(|&next| !lines[next].trim().is_empty()) else {
+            return;
+        };
+        let column = Self::column(lines[first]);
+        if on_directive_line && column <= opener {
+            return;
+        }
+        let paragraph = if on_directive_line { column } else { opener };
+        let quote = lines[first].trim().chars().next().filter(char::is_ascii_punctuation);
+        for next in first..lines.len() {
+            let trimmed = lines[next].trim();
+            let is_inside = if column > paragraph {
+                trimmed.is_empty() || Self::column(lines[next]) > paragraph
+            } else {
+                column == paragraph
+                    && Self::column(lines[next]) == column
+                    && quote.is_some_and(|quote| trimmed.starts_with(quote))
+            };
+            if !is_inside {
+                break;
+            }
+            literal[next] = true;
+        }
+    }
+
+    /// For each border of a simple table with two columns or more, the next border at its column that
+    /// ends a table: one with a blank line or nothing below it.
+    fn table_closers(lines: &[&str]) -> AHashMap<usize, usize> {
+        let mut closers = AHashMap::new();
+        let mut closer_at_column = AHashMap::new();
+        for (index, line) in lines.iter().enumerate().rev() {
+            let mut groups = line.split_whitespace();
+            let is_border = groups.clone().count() > 1 && groups.all(|group| group.chars().all(|c| c == '='));
+            if !is_border {
+                continue;
+            }
+            let column = Self::column(line);
+            if let Some(&closer) = closer_at_column.get(&column) {
+                closers.insert(index, closer);
+            }
+            if lines.get(index + 1).is_none_or(|next| next.trim().is_empty()) {
+                closer_at_column.insert(column, index);
+            }
+        }
+        closers
     }
 
     /// Whether the indented block after `trimmed` is not RST markup: the literal block after a
-    /// paragraph ending in `::`, the body of a code or raw directive, or a comment.
+    /// paragraph ending in `::` or the body of a code or raw directive. A comment is one too: see
+    /// `opens_comment`.
     fn opens_inactive_block(trimmed: &str) -> bool {
         let is_literal_intro = trimmed.ends_with("::") && !trimmed.starts_with("..");
         let is_code_directive = ["code", "code-block", "sourcecode", "raw", "math"]
             .iter()
             .any(|name| trimmed.starts_with(&format!(".. {name}::")));
-        is_literal_intro || is_code_directive || Self::is_comment(trimmed)
+        is_literal_intro || is_code_directive
     }
 
     fn collect(lines: &[&str]) -> Self {
@@ -147,18 +506,19 @@ impl RstReferences<'_> {
                 continue;
             }
             let trimmed = line.trim();
-            let indent = line.len() - line.trim_start().len();
+            let indent = Self::column(line);
             if let Some(block_indent) = inactive_indent {
                 if trimmed.is_empty() || indent > block_indent {
                     continue;
                 }
                 inactive_indent = None;
             }
+            if Self::opens_comment(lines, index) {
+                inactive_indent = Some(indent);
+                continue;
+            }
             if Self::opens_inactive_block(trimmed) {
                 inactive_indent = Some(indent);
-                if Self::is_comment(trimmed) {
-                    continue;
-                }
             }
             if let Some(rest) = trimmed.strip_prefix(".. _") {
                 // `.. _name: url`, or `` .. _`name: with a colon`: url `` ~keep
@@ -183,8 +543,7 @@ impl RstReferences<'_> {
                 // The definition continues on lines indented deeper than it is; the next ~keep
                 // definition at the same indentation is its own ~keep
                 for (offset, next) in lines[index + 1..].iter().enumerate() {
-                    let next_indent = next.len() - next.trim_start().len();
-                    if next.trim().is_empty() || next_indent <= indent {
+                    if next.trim().is_empty() || Self::column(next) <= indent {
                         break;
                     }
                     text.push(' ');
@@ -829,7 +1188,138 @@ impl RstExtractor {
         refs
     }
 
-    /// Parse image directive options (`:alt:`, `:width:`, `:height:`) from indented lines.
+    /// The block-end rule, for every line: an explicit markup block (a comment or a directive) that starts
+    /// at `lines[i]` ends at `ends[i]`, the first line after it that has text and is not indented deeper.
+    /// One pass reads each line once, so that nesting does not multiply the work.
+    fn block_ends(lines: &[&str]) -> Vec<usize> {
+        let mut ends = vec![lines.len(); lines.len()];
+        // The column and index of the lines below that can still end a block, the nearest one last ~keep
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        for (index, line) in lines.iter().enumerate().rev() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let column = RstReferences::column(line);
+            while open.last().is_some_and(|&(below, _)| below > column) {
+                open.pop();
+            }
+            ends[index] = open.last().map_or(lines.len(), |&(_, end)| end);
+            open.push((column, index));
+        }
+        ends
+    }
+
+    /// Where the body lines that are read with their directive stop: the first line at or after `from`
+    /// that has text and does not start with three spaces or a tab. The main loop reads what follows, so
+    /// a body indented by less keeps its tables and its paragraphs.
+    fn body_end(lines: &[&str], from: usize) -> usize {
+        lines[from..]
+            .iter()
+            .position(|line| !(line.trim().is_empty() || line.starts_with("   ") || line.starts_with('\t')))
+            .map_or(lines.len(), |offset| from + offset)
+    }
+
+    /// The lines of `range` without the lines of `options` and without the comments. A `..` line is a
+    /// comment only where a block can start: in a paragraph, or in a literal or code block, it is text.
+    /// `text_above` says that a paragraph stands right above `range`.
+    fn lines_outside_comments<'a>(
+        lines: &[&'a str],
+        ends: &[usize],
+        literal: &[bool],
+        range: std::ops::Range<usize>,
+        options: std::ops::Range<usize>,
+        text_above: bool,
+    ) -> Vec<&'a str> {
+        let mut kept = Vec::new();
+        let mut in_paragraph = text_above;
+        let mut index = range.start;
+        while index < range.end {
+            if options.contains(&index) {
+                in_paragraph = false;
+                index = options.end;
+                continue;
+            }
+            if !literal[index] && !in_paragraph && RstReferences::is_comment(lines[index].trim()) {
+                // An empty comment holds no line below it ~keep
+                let holds_lines = RstReferences::opens_comment(lines, index);
+                index = if holds_lines { ends[index] } else { index + 1 };
+                continue;
+            }
+            in_paragraph = !lines[index].trim().is_empty();
+            kept.push(lines[index]);
+            index += 1;
+        }
+        kept
+    }
+
+    /// The first blank line at or after `from`, or the end of `lines`.
+    fn next_blank(lines: &[&str], from: usize) -> usize {
+        lines[from..]
+            .iter()
+            .position(|line| line.trim().is_empty())
+            .map_or(lines.len(), |offset| from + offset)
+    }
+
+    /// The name and value of `line`, if it is an option in `accepted`: `:name:` or `:name: value`.
+    fn option<'a>(line: &'a str, accepted: &[&str]) -> Option<(&'a str, &'a str)> {
+        let (name, value) = line.trim().strip_prefix(':')?.split_once(':')?;
+        let is_field = value.is_empty() || value.starts_with(char::is_whitespace);
+        (is_field && accepted.contains(&name)).then(|| (name, value.trim()))
+    }
+
+    /// The number of lines at the start of `lines` that continue the line of a directive: they run to
+    /// the first blank line or option line.
+    fn continuation_len(lines: &[&str], accepted: &[&str]) -> usize {
+        lines
+            .iter()
+            .take_while(|line| !line.trim().is_empty() && Self::option(line, accepted).is_none())
+            .count()
+    }
+
+    /// Read the option lines of a directive from `lines[start]` on, each with the deeper lines that
+    /// continue it, and push the values that are text. Returns the first line that is not one of them.
+    fn read_options(
+        b: &mut InternalDocumentBuilder,
+        lines: &[&str],
+        start: usize,
+        accepted: &[&str],
+        references: &RstReferences,
+    ) -> usize {
+        let mut index = start;
+        while let Some((name, value)) = lines.get(index).and_then(|line| Self::option(line, accepted)) {
+            let column = RstReferences::column(lines[index]);
+            let more = lines[index + 1..]
+                .iter()
+                .take_while(|line| !line.trim().is_empty() && RstReferences::column(line) > column)
+                .count();
+            if OPTIONS_WITH_TEXT.contains(&name) {
+                Self::push_directive_text(b, value, &lines[index + 1..index + 1 + more], references);
+            }
+            index += 1 + more;
+        }
+        index
+    }
+
+    /// Push the text on the line of a directive and the lines that continue it, as one paragraph.
+    fn push_directive_text(
+        b: &mut InternalDocumentBuilder,
+        argument: &str,
+        continuation: &[&str],
+        references: &RstReferences,
+    ) {
+        let text = std::iter::once(argument)
+            .chain(continuation.iter().copied())
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !text.is_empty() {
+            let (stripped, annotations) = Self::parse_inline_markup(&text, references);
+            b.push_paragraph(&stripped, annotations, None, None);
+        }
+    }
+
+    /// Parse image directive options (`:alt:`, `:width:`, `:height:`) from the lines of its block.
     fn parse_image_options(lines: &[&str], start: &mut usize) -> AHashMap<String, String> {
         let mut opts = AHashMap::new();
         while *start < lines.len() {
@@ -992,6 +1482,8 @@ impl RstExtractor {
         let lines: Vec<&str> = content.lines().collect();
         let mut references = RstReferences::collect(&lines);
         references.budget = budget.map(std::cell::RefCell::new);
+        let ends = Self::block_ends(&lines);
+        let literal = RstReferences::literal_lines(&lines, &ends);
         let mut heading_char_order: Vec<char> = Vec::new();
         let mut has_overline_heading = false;
         let mut highlight_lang: Option<String> = None;
@@ -1055,6 +1547,17 @@ impl RstExtractor {
                 continue;
             }
 
+            if literal[i] && RstReferences::is_comment(trimmed) {
+                b.push_paragraph(trimmed, Vec::new(), None, None);
+                i += 1;
+                continue;
+            }
+
+            if RstReferences::opens_comment(&lines, i) {
+                i = ends[i];
+                continue;
+            }
+
             if trimmed.starts_with(".. code-block::") || trimmed.starts_with(".. code::") {
                 let language: Option<&str> = if let Some(rest) = trimmed.strip_prefix(".. code-block::") {
                     let lang = rest.trim();
@@ -1065,17 +1568,20 @@ impl RstExtractor {
                 } else {
                     None
                 };
-                i += 1;
-                while i < lines.len() && lines[i].trim().is_empty() {
+                let end = ends[i];
+                i = Self::read_options(&mut b, &lines[..end], i + 1, CODE_OPTIONS, &references);
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
                 let mut code_content = String::new();
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
+                let stop = Self::body_end(&lines[..end], i);
+                while i < stop {
                     if !code_content.is_empty() {
                         code_content.push('\n');
                     }
-                    if lines[i].starts_with("   ") {
-                        code_content.push_str(&lines[i][3..]);
+                    match lines[i].strip_prefix("   ") {
+                        Some(code) => code_content.push_str(code),
+                        None => code_content.push_str(lines[i].trim_start()),
                     }
                     i += 1;
                 }
@@ -1094,17 +1600,26 @@ impl RstExtractor {
                 let directive = trimmed.strip_prefix(".. ").unwrap_or("");
                 let (kind, inline_body) = directive.split_once("::").unwrap_or((directive, ""));
                 let idx = b.push_admonition(kind, None, None);
+                let end = ends[i];
                 i += 1;
-                let mut admonition_text = inline_body.trim().to_string();
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    if !lines[i].is_empty() {
-                        if !admonition_text.is_empty() {
-                            admonition_text.push(' ');
-                        }
-                        admonition_text.push_str(lines[i].trim());
-                    }
-                    i += 1;
-                }
+                let continued = i + Self::continuation_len(&lines[i..end], ADMONITION_OPTIONS);
+                let after_options =
+                    Self::read_options(&mut b, &lines[..end], continued, ADMONITION_OPTIONS, &references);
+                let stop = Self::body_end(&lines[..end], after_options);
+                let admonition_text = std::iter::once(inline_body)
+                    .chain(Self::lines_outside_comments(
+                        &lines,
+                        &ends,
+                        &literal,
+                        i..stop,
+                        continued..after_options,
+                        !inline_body.is_empty(),
+                    ))
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                i = stop;
                 if !admonition_text.is_empty() {
                     b.set_admonition_body(idx, &admonition_text);
                 }
@@ -1113,31 +1628,33 @@ impl RstExtractor {
 
             if trimmed.starts_with(".. image::") {
                 let uri = trimmed.strip_prefix(".. image::").unwrap_or("").trim();
+                let end = ends[i];
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 Self::push_image_directive(&mut b, uri, &opts, inject_placeholders);
                 continue;
             }
 
             if trimmed.starts_with(".. figure::") {
                 let uri = trimmed.strip_prefix(".. figure::").unwrap_or("").trim().to_string();
+                let end = ends[i];
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 Self::push_image_directive(&mut b, &uri, &opts, inject_placeholders);
 
                 // The figure body (an indented paragraph following the option block) is the
                 // figure's caption. Collect it and emit it as a regular paragraph so the
                 // caption text is preserved instead of being dropped.
                 let mut caption_text = String::new();
-                while i < lines.len() {
-                    if lines[i].is_empty() {
+                while i < end {
+                    if lines[i].trim().is_empty() {
                         if !caption_text.is_empty() {
                             break;
                         }
                         i += 1;
                         continue;
                     }
-                    if !(lines[i].starts_with("   ") || lines[i].starts_with("\t")) {
+                    if !(lines[i].starts_with("   ") || lines[i].starts_with('\t')) {
                         break;
                     }
                     if !caption_text.is_empty() {
@@ -1153,34 +1670,42 @@ impl RstExtractor {
                 continue;
             }
 
-            if trimmed.starts_with(".. list-table::") {
+            if let Some(argument) = trimmed.strip_prefix(".. list-table::") {
+                let end = ends[i];
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
+                let title = i..i + Self::continuation_len(&lines[i..end], directive_rule("list-table").options);
+                i = title.end;
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
                 let _header_rows: usize = opts.get("header-rows").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
                 // `parse_image_options` only consumes the blank line that separates the option
                 // block from the body when options were actually present; skip any that remain
                 // so the row parser doesn't see a leading blank line and bail out immediately.
-                while i < lines.len() && lines[i].trim().is_empty() {
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
-                let cells = Self::parse_list_table_rows(&lines, &mut i);
+                let cells = Self::parse_list_table_rows(&lines[..end], &mut i);
                 if !cells.is_empty() {
                     b.push_table_from_cells(&cells, None, None);
                 }
                 continue;
             }
 
-            if trimmed.starts_with(".. csv-table::") {
+            if let Some(argument) = trimmed.strip_prefix(".. csv-table::") {
+                let end = ends[i];
                 i += 1;
-                let opts = Self::parse_image_options(&lines, &mut i);
-                while i < lines.len() && lines[i].trim().is_empty() {
+                let title = i..i + Self::continuation_len(&lines[i..end], directive_rule("csv-table").options);
+                i = title.end;
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                let opts = Self::parse_image_options(&lines[..end], &mut i);
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
                 let mut cells: Vec<Vec<String>> = Vec::new();
                 if let Some(header_line) = opts.get("header") {
                     cells.push(Self::parse_csv_line(header_line));
                 }
-                while i < lines.len() {
+                while i < end {
                     let l = lines[i];
                     if l.trim().is_empty() || !(l.starts_with("   ") || l.starts_with("\t")) {
                         break;
@@ -1196,8 +1721,9 @@ impl RstExtractor {
 
             if trimmed.starts_with(".. math::") {
                 let inline_math = trimmed.strip_prefix(".. math::").unwrap_or("").trim();
+                let end = ends[i];
                 i += 1;
-                while i < lines.len() {
+                while i < end {
                     let l = lines[i].trim();
                     if (l.starts_with(':') && l.ends_with(':') || (l.starts_with(':') && l.contains(": ")))
                         && (lines[i].starts_with("   ") || lines[i].starts_with("\t"))
@@ -1212,8 +1738,9 @@ impl RstExtractor {
                 } else {
                     inline_math.to_string()
                 };
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    if lines[i].is_empty() {
+                let stop = Self::body_end(&lines[..end], i);
+                while i < stop {
+                    if lines[i].trim().is_empty() {
                         if !math_content.is_empty() {
                             b.push_formula(&wrap_aligned_math(&math_content), None, None);
                             math_content = String::new();
@@ -1277,8 +1804,7 @@ impl RstExtractor {
                         None,
                         None,
                     );
-                    // Markdown and HTML show the link; plain output shows the source line ~keep
-                    b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, trimmed);
+                    let _ = idx;
                 }
                 i += 1;
                 continue;
@@ -1287,10 +1813,7 @@ impl RstExtractor {
             if trimmed.starts_with(".. highlight::") {
                 let lang = trimmed.strip_prefix(".. highlight::").unwrap_or("").trim();
                 highlight_lang = if lang.is_empty() { None } else { Some(lang.to_string()) };
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+                i = ends[i];
                 continue;
             }
 
@@ -1309,82 +1832,65 @@ impl RstExtractor {
                          its content is missing from the extracted text"
                     ),
                 ));
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+                i = ends[i];
                 continue;
             }
 
-            if trimmed.starts_with(".. contents::") {
-                let title = trimmed.strip_prefix(".. contents::").unwrap_or("").trim();
-                if !title.is_empty() {
-                    b.push_paragraph(title, vec![], None, None);
-                }
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
-                }
+            if let Some(argument) = trimmed.strip_prefix(".. contents::") {
+                let end = ends[i];
+                let options = directive_rule("contents").options;
+                let title = i + 1..i + 1 + Self::continuation_len(&lines[i + 1..end], options);
+                Self::push_directive_text(&mut b, argument, &lines[title], &references);
+                i = end;
                 continue;
             }
 
             if trimmed.starts_with(".. ") || trimmed == ".." {
-                // Distinguish an actual (but otherwise unhandled) directive, `.. name:: args`,
-                // from a plain RST comment, `.. some comment text`. Directive names are a single
-                // word (no whitespace) immediately followed by `::`; comments are not, and their
-                // body must stay dropped rather than surfacing as document text. ~keep
-                let after_dots = trimmed.strip_prefix(".. ").unwrap_or("");
-                let is_directive = trimmed != ".."
-                    && after_dots
-                        .find("::")
-                        .map(|pos| {
-                            let name = &after_dots[..pos];
-                            !name.is_empty() && !name.contains(' ') && !name.contains('\t')
-                        })
-                        .unwrap_or(false);
+                let end = ends[i];
+                let Some((name, argument)) = RstReferences::directive(trimmed) else {
+                    // A comment is gone by now. A target, a substitution definition and an empty comment ~keep
+                    // hold no line below a blank one, so what follows it is text. ~keep
+                    i = Self::next_blank(&lines[..end], i + 1);
+                    continue;
+                };
 
                 i += 1;
-                let mut body_text = String::new();
-                while i < lines.len() {
-                    let l = lines[i];
-                    if l.is_empty() {
-                        if !body_text.is_empty() {
-                            break;
-                        }
-                        i += 1;
-                        continue;
-                    }
-                    if !(l.starts_with("   ") || l.starts_with("\t")) {
-                        break;
-                    }
-                    if !body_text.is_empty() {
-                        body_text.push(' ');
-                    }
-                    body_text.push_str(l.trim());
+                // The first paragraph of the body is read here when a blank line follows the directive ~keep
+                // line. Else the loop reads the body, so a table under an option keeps its cells. ~keep
+                let body_follows_a_blank = i < end && lines[i].trim().is_empty();
+                let rule = directive_rule(name);
+                let continued = i + Self::continuation_len(&lines[i..end], rule.options);
+                let argument = if rule.shows_argument { argument } else { "" };
+                Self::push_directive_text(&mut b, argument, &lines[i..continued], &references);
+                i = Self::read_options(&mut b, &lines[..end], continued, rule.options, &references);
+                while i < end && lines[i].trim().is_empty() {
                     i += 1;
                 }
-                if is_directive && !body_text.is_empty() {
-                    let (stripped, annotations) = Self::parse_inline_markup(&body_text, &references);
-                    b.push_paragraph(&stripped, annotations, None, None);
+                // A comment or a directive that starts the body is left to the loop too ~keep
+                if body_follows_a_blank && i < end && !lines[i].trim().starts_with("..") {
+                    // The scan stops at the end of the paragraph, not at the end of the block ~keep
+                    let length = lines[i..end]
+                        .iter()
+                        .take_while(|line| {
+                            !line.trim().is_empty() && (line.starts_with("   ") || line.starts_with('\t'))
+                        })
+                        .count();
+                    Self::push_directive_text(&mut b, "", &lines[i..i + length], &references);
+                    i += length;
                 }
                 continue;
             }
 
             if Self::is_simple_table_separator(trimmed) {
-                let closing = Self::simple_table_closing_border(&lines[i..]);
                 let mut table_lines = Vec::new();
                 while i < lines.len() {
-                    // Blank lines above the closing border are inside the table ~keep
-                    if lines[i].trim().is_empty() && table_lines.len() >= closing.unwrap_or(0) {
+                    let tl = lines[i].trim();
+                    if tl.is_empty() {
                         break;
                     }
                     table_lines.push(lines[i]);
                     i += 1;
                 }
-                // The table ends at its closing border; the lines after it are not rows ~keep
-                let end = Self::simple_table_end(&table_lines);
-                i -= table_lines.len() - end;
-                table_lines.truncate(end);
                 let cells = Self::parse_simple_table_cells(&table_lines);
                 if !cells.is_empty() {
                     b.push_table_from_cells(&cells, None, None);
@@ -1673,122 +2179,6 @@ impl RstExtractor {
             return false;
         }
         trimmed.contains('=')
-    }
-
-    /// The number of lines from the top border `lines[0]` through the closing border: the second
-    /// border under the top one, or the first that a blank line or the end of the text follows.
-    ///
-    /// `None` when these lines have no closing border: a border or a `---` line does not line up
-    /// with the columns, or text sits left of the first column or between two columns.
-    /// Only the row right above a `---` line may cross the columns which that line joins.
-    fn simple_table_closing_border(lines: &[&str]) -> Option<usize> {
-        let top = lines.first()?;
-        let columns = Self::simple_table_column_ranges(top);
-        // A lone `=====` line is a transition or a heading underline ~keep
-        if columns.len() < 2 {
-            return None;
-        }
-        let fits = |row: &[&str], columns: &[(usize, usize)]| {
-            row.iter()
-                .all(|line| Self::last_column_with_text(line, columns).is_some())
-        };
-        let mut borders = 0;
-        let mut row_start = 1;
-        for (n, line) in lines.iter().enumerate().skip(1) {
-            let text = line.trim();
-            let indent = Self::indentation(line);
-            let is_border = Self::is_simple_table_border(line, top);
-            let is_span_line = !text.is_empty() && indent == columns[0].0 && text.chars().all(|c| c == '-' || c == ' ');
-            if is_border || is_span_line {
-                let spans = Self::simple_table_column_ranges(&line.replace('-', "="));
-                let row_columns = if is_span_line { &spans } else { &columns };
-                if !Self::spans_line_up(&spans, &columns) || !fits(&lines[row_start..n], row_columns) {
-                    return None;
-                }
-                row_start = n + 1;
-            } else if text.is_empty() || indent < columns[0].1 {
-                // A blank line or text in the first column ends the row above ~keep
-                if !fits(&lines[row_start..n], &columns) {
-                    return None;
-                }
-                row_start = n;
-            }
-            if is_border {
-                borders += 1;
-                if borders == 2 || lines.get(n + 1).is_none_or(|next| next.trim().is_empty()) {
-                    return Some(n + 1);
-                }
-            }
-        }
-        None
-    }
-
-    /// Whether `line` is a border of the simple table with the top border `top`. An indented line of
-    /// `=` is the text of a cell or of a block below the table.
-    fn is_simple_table_border(line: &str, top: &str) -> bool {
-        Self::is_simple_table_separator(line) && Self::indentation(line) == Self::indentation(top)
-    }
-
-    /// Whether each span starts at a column, ends at the end of that column or a later one, and all
-    /// columns are covered in order.
-    fn spans_line_up(spans: &[(usize, usize)], columns: &[(usize, usize)]) -> bool {
-        let mut rest = columns.iter();
-        spans.iter().all(|&(start, end)| {
-            rest.next()
-                .is_some_and(|column| column.0 == start && (column.1 == end || rest.any(|column| column.1 == end)))
-        }) && rest.next().is_none()
-    }
-
-    fn indentation(line: &str) -> usize {
-        line.len() - line.trim_start().len()
-    }
-
-    /// The index of the last column of `line` that holds text, or `None` when text sits between two columns.
-    fn last_column_with_text(line: &str, columns: &[(usize, usize)]) -> Option<usize> {
-        let mut display_col = 0;
-        let mut last = 0;
-        for ch in line.chars() {
-            if !ch.is_whitespace() {
-                // A bisection, so that a table with many columns stays fast ~keep
-                let column = columns
-                    .partition_point(|&(start, _)| start <= display_col)
-                    .checked_sub(1)?;
-                // The rightmost column has no right edge ~keep
-                if display_col >= columns[column].1 && column + 1 < columns.len() {
-                    return None;
-                }
-                last = column;
-            }
-            display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
-        }
-        Some(last)
-    }
-
-    /// The number of lines at the start of `block` that belong to a simple table.
-    ///
-    /// `block` starts at the top border and runs to the first blank line at or under the closing
-    /// border, or to the first blank line when there is none. With three or more border lines
-    /// (top, header and closing), the table ends at the last border. With fewer, the lines after
-    /// the last border end the table at their first explicit markup line. A `.. ` line with text
-    /// in a later column and none between the columns is not markup: it is a row with an empty
-    /// first cell. A line above the last border is a row, whatever it starts with.
-    fn simple_table_end(block: &[&str]) -> usize {
-        let borders: Vec<usize> = (0..block.len())
-            .filter(|&n| Self::is_simple_table_border(block[n], block[0]))
-            .collect();
-        let after_last_border = borders.last().map_or(0, |&last| last + 1);
-        if borders.len() >= 3 {
-            return after_last_border;
-        }
-        let columns = Self::simple_table_column_ranges(block.first().copied().unwrap_or_default());
-        let is_row = |line: &str| Self::last_column_with_text(line, &columns).is_some_and(|last| last > 0);
-        block[after_last_border..]
-            .iter()
-            .position(|line| {
-                let t = line.trim();
-                t == ".." || (t.starts_with(".. ") && !is_row(line))
-            })
-            .map_or(block.len(), |n| after_last_border + n)
     }
 
     /// Parse a simple RST table into cell rows.
@@ -2535,383 +2925,548 @@ Second paragraph.
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
     }
 
-    const TARGET_TABLE: &str = "===========  =============  ======================\n\
-        TeX command  LaTeX package  MathML variant\n\
-        ===========  =============  ======================\n\
-        mathbfit     isomath_       bold-italic\n\
-        ===========  =============  ======================\n";
-    const TARGET_LINES: &str = ".. _isomath: https://www.ctan.org/pkg/isomath\n\
-        .. _mathrsfs: https://www.ctan.org/pkg/mathrsfs\n";
-
-    fn element_text(doc: &crate::types::internal::InternalDocument) -> String {
-        crate::rendering::render_plain(doc)
-    }
-
-    async fn extract_rst(rst: &str) -> crate::types::internal::InternalDocument {
-        RstExtractor::new()
-            .extract_content(rst.as_bytes(), "text/x-rst", &ExtractionConfig::default())
-            .await
-            .expect("extraction should succeed")
-    }
-
-    /// A hyperlink target line right after the closing border is not a table row.
-    #[tokio::test]
-    async fn should_end_a_simple_table_at_its_closing_border() {
-        let doc = extract_rst(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n")).await;
-
-        assert_eq!(doc.tables.len(), 1);
-        assert_eq!(
-            doc.tables[0].cells,
-            vec![
-                vec!["TeX command", "LaTeX package", "MathML variant"],
-                vec!["mathbfit", "isomath_", "bold-italic"],
-            ]
-        );
-        let text = element_text(&doc);
-        assert!(text.contains(".. _isomath: https://www.ctan.org/pkg/isomath"), "{text}");
-        assert!(
-            text.contains(".. _mathrsfs: https://www.ctan.org/pkg/mathrsfs"),
-            "{text}"
-        );
-    }
-
-    /// The two placements of the target lines give the same paragraphs.
     #[test]
-    fn should_read_target_lines_the_same_after_a_table_and_after_a_blank_line() {
-        let glued = paragraph_links(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n"));
-        let spaced = paragraph_links(&format!("Intro.\n\n{TARGET_TABLE}\n{TARGET_LINES}\nOutro.\n"));
-
-        assert_eq!(glued, spaced);
-        assert!(
-            glued.contains(&(
-                "isomath".to_string(),
-                vec!["isomath=https://www.ctan.org/pkg/isomath".to_string()]
-            )),
-            "{glued:?}"
-        );
-    }
-
-    /// Plain output shows the source line of a target. Markdown and HTML keep a clean link.
-    /// The two placements of the lines give the same output in every format.
-    #[test]
-    fn should_render_a_target_line_as_a_link_in_markdown_and_html_and_as_source_in_plain() {
-        let glued =
-            RstExtractor::build_internal_document(&format!("Intro.\n\n{TARGET_TABLE}{TARGET_LINES}\nOutro.\n"), false);
-        let spaced = RstExtractor::build_internal_document(
-            &format!("Intro.\n\n{TARGET_TABLE}\n{TARGET_LINES}\nOutro.\n"),
-            false,
-        );
-
-        let markdown = crate::rendering::render_markdown(&glued);
-        assert!(
-            markdown.contains("[isomath](https://www.ctan.org/pkg/isomath)"),
-            "{markdown}"
-        );
-        assert!(!markdown.contains("&#95;") && !markdown.contains(".. "), "{markdown}");
-        let html = crate::rendering::render_html(&glued);
-        assert!(
-            html.contains("<a href=\"https://www.ctan.org/pkg/isomath\">isomath</a>"),
-            "{html}"
-        );
-        assert!(!html.contains(".. "), "{html}");
-        let plain = crate::rendering::render_plain(&glued);
-        assert!(
-            plain.contains(".. _isomath: https://www.ctan.org/pkg/isomath"),
-            "{plain}"
-        );
-        assert!(
-            plain.contains(".. _mathrsfs: https://www.ctan.org/pkg/mathrsfs"),
-            "{plain}"
-        );
-
-        assert_eq!(markdown, crate::rendering::render_markdown(&spaced));
-        assert_eq!(html, crate::rendering::render_html(&spaced));
-        assert_eq!(plain, crate::rendering::render_plain(&spaced));
-    }
-
-    /// Spaces after the colon are not part of the link target.
-    #[test]
-    fn should_not_put_spaces_after_the_colon_into_the_link_target() {
-        let doc = RstExtractor::build_internal_document(".. _x:    https://x.example/a\n", false);
-
-        assert_eq!(
-            paragraph_links(".. _x:    https://x.example/a\n"),
-            vec![("x".to_string(), vec!["x=https://x.example/a".to_string()])]
-        );
-        assert_eq!(
-            crate::rendering::render_markdown(&doc).trim(),
-            "[x](https://x.example/a)"
-        );
-        assert_eq!(
-            crate::rendering::render_plain(&doc).trim(),
-            ".. _x:    https://x.example/a"
-        );
-    }
-
-    /// A table with no header has two borders. The explicit markup line after it is not a row.
-    #[tokio::test]
-    async fn should_end_a_headerless_simple_table_before_explicit_markup() {
-        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\n.. _x: https://x.example\n").await;
-
-        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
-        assert!(
-            element_text(&doc).contains(".. _x: https://x.example"),
-            "{}",
-            element_text(&doc)
-        );
-    }
-
-    /// A bare `..` line is an empty comment, not a row.
-    #[tokio::test]
-    async fn should_end_a_headerless_simple_table_before_a_bare_comment_marker() {
-        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\n..\n").await;
-
-        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
-    }
-
-    /// Negative control: with no closing border, the lines after the header border stay rows.
-    #[tokio::test]
-    async fn should_keep_rows_of_a_simple_table_that_has_no_closing_border() {
-        let doc = extract_rst("=====  =====\nName   Age\n=====  =====\nAlice  30\nBob    41\n").await;
-
-        assert_eq!(doc.tables[0].cells.len(), 3, "{:?}", doc.tables[0].cells);
-    }
-
-    /// A row of a headerless table may start with `.. `: the markup rule applies after the closing border.
-    #[tokio::test]
-    async fn should_keep_a_row_that_starts_with_explicit_markup_in_a_headerless_table() {
-        let doc = extract_rst("Intro.\n\n=====  =====\n.. ab  cd\n=====  =====\n\nOutro.\n").await;
-        assert_eq!(doc.tables[0].cells, vec![vec![".. ab", "cd"]]);
-
-        let doc = extract_rst("=====  =====\n..     x\nab     cd\n=====  =====\n").await;
-        assert_eq!(doc.tables[0].cells, vec![vec!["..", "x"], vec!["ab", "cd"]]);
-    }
-
-    /// An indented table ends before an indented explicit markup line.
-    #[tokio::test]
-    async fn should_end_an_indented_headerless_table_before_indented_markup() {
-        let doc = extract_rst("  =====  =====\n  ab     cd\n  =====  =====\n  .. _x: https://x.example\n").await;
-
-        assert_eq!(doc.tables[0].cells, vec![vec!["ab", "cd"]]);
-    }
-
-    /// Text glued under the closing border is a paragraph.
-    #[tokio::test]
-    async fn should_not_read_text_after_the_closing_border_as_a_row() {
-        let doc =
-            extract_rst("=====  =====\nName   Age\n=====  =====\nAlice  30\n=====  =====\nClosing words here\n").await;
-
-        assert_eq!(doc.tables.len(), 1, "{:?}", doc.tables);
-        assert_eq!(doc.tables[0].cells.len(), 2, "{:?}", doc.tables[0].cells);
-        assert!(
-            element_text(&doc).contains("Closing words here"),
-            "{}",
-            element_text(&doc)
-        );
-    }
-
-    /// With two borders the second one may be a header border, so text glued under it stays a row.
-    /// docutils reports such a table as malformed, so it gives no reading to copy. No word is lost;
-    /// they sit in the cells of the last row.
-    #[tokio::test]
-    async fn should_keep_every_word_of_text_glued_under_the_second_border_of_a_two_border_table() {
-        let doc = extract_rst("=====  =====\nab     cd\n=====  =====\nClosing words here\n").await;
-
-        let cells = doc.tables[0].cells.concat().join(" ");
-        for word in ["ab", "cd", "Closing", "words", "here"] {
-            assert!(cells.split_whitespace().any(|w| w == word), "{word} lost: {cells}");
+    fn should_leave_a_body_indented_by_two_spaces_to_the_loop() {
+        let table = "\n\n  ====  ====\n  a     b\n  ====  ====\n  c     d\n  ====  ====\n";
+        for directive in [
+            "table:: titlew",
+            "tip::",
+            "warning::",
+            "code-block:: c",
+            "math::",
+            "doctest:: titlew",
+        ] {
+            let doc = RstExtractor::build_internal_document(&format!(".. {directive}{table}"), false);
+            assert_eq!(doc.tables.len(), 1, "{directive}");
         }
     }
 
-    const HEADER: &str = "=======  =======\nKolone   Ketto\n=======  =======\nalfa     bravo\n";
-    const BORDER: &str = "=======  =======\n";
-
-    async fn table_cells(rst: &str) -> Vec<Vec<Vec<String>>> {
-        extract_rst(rst)
-            .await
-            .tables
-            .into_iter()
-            .map(|table| table.cells)
+    /// The whole plain text of a document, one entry for each line that has text.
+    fn plain_lines(rst: &str) -> Vec<String> {
+        crate::rendering::render_plain(&RstExtractor::build_internal_document(rst, false))
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
             .collect()
     }
 
-    fn rows(rows: &[[&str; 2]]) -> Vec<Vec<String>> {
-        rows.iter().map(|row| row.map(String::from).to_vec()).collect()
+    fn assert_plain(rst: &str, expected: &[&str]) {
+        assert_eq!(plain_lines(rst), expected, "{rst:?}");
     }
 
-    /// A blank line does not end a table that a border closes further down.
-    #[tokio::test]
-    async fn should_read_a_simple_table_past_blank_lines_up_to_its_closing_border() {
-        let expected = rows(&[
-            ["Kolone", "Ketto"],
-            ["alfa", "bravo"],
-            ["..", "charlie delta"],
-            ["golf", "hotel"],
-        ]);
-        for body in [
-            "..       charlie delta\n\ngolf     hotel\n",
-            "\n..       charlie delta\ngolf     hotel\n",
-            "..       charlie delta\n   \ngolf     hotel\n",
-        ] {
-            let cells = table_cells(&format!("{HEADER}{body}{BORDER}\nOutro.\n")).await;
-            assert_eq!(cells, vec![expected.clone()], "{body:?}");
+    /// The text on the line of a directive shows where docutils (or, for its own directives, Sphinx) shows it.
+    #[test]
+    fn should_show_the_text_on_the_line_of_a_directive() {
+        const NAMES: [&str; 20] = [
+            "topic",
+            "sidebar",
+            "attention",
+            "danger",
+            "error",
+            "epigraph",
+            "highlights",
+            "pull-quote",
+            "compound",
+            "parsed-literal",
+            "table",
+            "seealso",
+            "centered",
+            "versionadded",
+            "versionchanged",
+            "deprecated",
+            "rubric",
+            "Rubric",
+            "unknown-name",
+            "py:function",
+        ];
+        // These accept no option, so a field under them is their content ~keep
+        const WITHOUT_OPTIONS: [&str; 9] = [
+            "epigraph",
+            "highlights",
+            "pull-quote",
+            "centered",
+            "versionadded",
+            "versionchanged",
+            "deprecated",
+            "unknown-name",
+            "py:function",
+        ];
+        for name in NAMES {
+            let options: &[&str] = if WITHOUT_OPTIONS.contains(&name) {
+                &[""]
+            } else {
+                &["", "\n   :class: hidden\n   :name: hidden"]
+            };
+            for option in options {
+                for (argument, shown) in [
+                    ("titlew", "titlew"),
+                    ("titlew firstw\n   secondw", "titlew firstw secondw"),
+                ] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   bodyw\n   morew\n\nAfter.\n");
+                    // Under an option or a second title line the body is read line by line, as before ~keep
+                    let body: &[&str] = if option.is_empty() && !argument.contains('\n') {
+                        &["bodyw morew"]
+                    } else {
+                        &["bodyw", "morew"]
+                    };
+                    assert_plain(&rst, &[&["Start.", shown][..], body, &["After."]].concat());
+                }
+            }
         }
     }
 
-    /// The only border under the top one closes a table with no header.
-    #[tokio::test]
-    async fn should_read_a_headerless_simple_table_past_a_blank_line() {
-        let cells = table_cells(&format!("{BORDER}..       41\n\ngolf     hotel\n{BORDER}\nOutro.\n")).await;
-
-        assert_eq!(cells, vec![rows(&[["..", "41"], ["golf", "hotel"]])]);
-    }
-
-    /// The second border closes the table, also when text is glued under it.
-    #[tokio::test]
-    async fn should_close_a_simple_table_at_its_second_border_when_text_is_glued_below() {
-        let cells = table_cells(&format!("{HEADER}\ngolf     hotel\n{BORDER}india juliett\n")).await;
-
-        assert_eq!(
-            cells,
-            vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]])]
+    #[test]
+    fn should_show_the_title_of_a_table_and_of_a_table_of_contents() {
+        for option in ["", "\n   :widths: 1, 1"] {
+            for (argument, shown) in [("titlew", "titlew"), ("titlew\n   secondw", "titlew secondw")] {
+                for (name, body) in [("csv-table", "bodyw,cellw"), ("list-table", "* - bodyw\n     - cellw")] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   {body}\n\nAfter.\n");
+                    assert_plain(&rst, &["Start.", shown, "bodyw cellw", "After."]);
+                }
+                let option = option.replace("widths: 1, 1", "depth: 1");
+                let rst = format!("Start.\n\n.. contents:: {argument}{option}\n\nAfter.\n");
+                assert_plain(&rst, &["Start.", shown, "After."]);
+            }
+        }
+        assert_plain(
+            "Start.\n\n.. table:: titlew\n   :widths: auto\n\n   =====  =====\n   bodyw  cellw\n   =====  =====\n\nAfter.\n",
+            &["Start.", "titlew", "bodyw cellw", "After."],
+        );
+        // One space may stand before the `::` ~keep
+        assert_plain(
+            "Start.\n\n.. topic :: titlew\n\n   bodyw\n\nAfter.\n",
+            &["Start.", "titlew", "bodyw", "After."],
+        );
+        // Without an argument, the lines under the directive are its title, as in docutils ~keep
+        assert_plain(
+            "Start.\n\n.. csv-table::\n   titlew\n\nAfter.\n",
+            &["Start.", "titlew", "After."],
         );
     }
 
-    /// A wide character takes two columns, the last column may run over its border, and a row over a
-    /// span line may cross the gap.
-    #[tokio::test]
-    async fn should_find_the_closing_border_under_rows_that_docutils_accepts() {
-        for body in [
-            "\u{6771}\u{4eac}     bravo\n",
-            "charlie  delta and more words\n",
-            "charlie delta echo\n----------------\n",
-            "         -------\n",
+    #[test]
+    fn should_show_the_text_on_the_line_of_an_admonition_and_hide_its_options() {
+        for name in ["note", "warning", "important", "caution", "hint", "tip"] {
+            for option in ["", "\n   :class: hidden"] {
+                for (argument, shown) in [("titlew", "titlew"), ("titlew\n   secondw", "titlew secondw")] {
+                    let rst = format!("Start.\n\n.. {name}:: {argument}{option}\n\n   bodyw\n\nAfter.\n");
+                    assert_plain(&rst, &["Start.", name, &format!("{shown} bodyw"), "After."]);
+                }
+            }
+        }
+        // A line that starts with a role is text, not an option ~keep
+        assert_plain(
+            "Start.\n\n.. seealso::\n   :ref:`linkw`\n\nAfter.\n",
+            &["Start.", ":ref:linkw", "After."],
+        );
+    }
+
+    #[test]
+    fn should_hide_the_line_of_a_directive_that_holds_no_text() {
+        for name in [
+            "container",
+            "class",
+            "Class",
+            "default-role",
+            "title",
+            "literalinclude",
+            "only",
+            "index",
+            "toctree",
+            "raw",
+            "role",
+            "sourcecode",
         ] {
-            let cells = table_cells(&format!("{HEADER}{body}\ngolf     hotel\n{BORDER}\nOutro.\n")).await;
-            assert_eq!(cells.len(), 1, "{body:?} {cells:?}");
-            assert_eq!(cells[0].last(), rows(&[["golf", "hotel"]]).last(), "{body:?} {cells:?}");
+            let accepts_name = ["container", "literalinclude", "index", "toctree", "sourcecode"].contains(&name);
+            for option in ["", "\n   :name: hidden"] {
+                if option.is_empty() || accepts_name {
+                    let rst = format!("Start.\n\n.. {name}:: hidden{option}\n\n   bodyw\n\nAfter.\n");
+                    assert_plain(&rst, &["Start.", "bodyw", "After."]);
+                }
+            }
+        }
+        for name in ["code", "code-block"] {
+            for option in ["", "\n   :name: hidden"] {
+                let rst = format!("Start.\n\n.. {name}:: python{option}\n\n   bodyw\n\nAfter.\n");
+                assert_plain(&rst, &["Start.", "bodyw", "After."]);
+            }
+        }
+        for name in ["include", "highlight"] {
+            let rst = format!("Start.\n\n.. {name}:: hidden\n   :name: hidden\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "After."]);
         }
     }
 
-    /// With text between two columns, a border of another length or a line left of the table,
-    /// a later border does not close this table: it ends at the blank line.
+    /// A comment holds every line indented deeper than its marker, across blank lines.
     #[test]
-    fn should_not_join_a_simple_table_with_no_closing_border_to_a_later_table() {
-        let second = format!("{BORDER}Papa     Romeo\n{BORDER}sierra   tango\n{BORDER}");
-        let wider = "========  =======\nPapa      Romeo\n========  =======\nsierra    tango\n========  =======\n";
-        let indented = "  =====  =====\n  Name   Age\n  =====  =====\n  ab     cd\n\n\
-            =====  =====\nef     gh\n=====  =====\n";
-        for rst in [
-            format!("{HEADER}\nMiddle quebec sierra words.\n\n{second}"),
-            format!("{HEADER}\n{wider}"),
-            indented.to_string(),
+    fn should_end_a_comment_at_the_first_line_that_is_not_indented_deeper() {
+        for (rst, expected) in [
+            (
+                "Start.\n\n.. hidden\n   hidden\n\n   hidden\n\nOne.\n",
+                &["Start.", "One."][..],
+            ),
+            (
+                "Start.\n\n.. hidden\n\n   hidden\n\n\n   hidden\n\nOne.\n",
+                &["Start.", "One."],
+            ),
+            (
+                "Start.\n\n   .. hidden\n\n   One.\n\n   Two.\n",
+                &["Start.", "One.", "Two."],
+            ),
+            ("Start.\n\n   .. hidden\n   \n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n.. hidden\n   \n   hidden\n\nOne.\n", &["Start.", "One."]),
+            (
+                "Start.\n\n   One.\n\n      .. hidden\n         hidden\n\n      Two.\n\n   Three.\n",
+                &["Start.", "One.", "Two.", "Three."],
+            ),
+            (
+                "Start.\n\n   .. hidden\n        hidden\n      hidden\n\n   One.\n",
+                &["Start.", "One."],
+            ),
+            ("Start.\n\n.. hidden\n hidden\n\nOne.\n", &["Start.", "One."]),
+            ("Start.\n\n   .. hidden\n\thidden\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n\t.. hidden\n\n\tOne.\n", &["Start.", "One."]),
+            ("Start.\n\n  \t.. hidden\n\n\tOne.\n", &["Start.", "One."]),
+            ("Start.\n\n..\n   hidden\n\n   hidden\n\nOne.\n", &["Start.", "One."]),
+            // `..` above a blank line is an empty comment ~keep
+            ("Start.\n\n..\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n..\n   \n   One.\n", &["Start.", "One."]),
+            // `::` with no space after it does not make a directive ~keep
+            ("Start.\n\n.. std::hidden\n\n   hidden\n\nOne.\n", &["Start.", "One."]),
+            // A target ends at a blank line: the quotation under it shows ~keep
+            ("Start.\n\n.. _here:\n\n   One.\n", &["Start.", "One."]),
+            ("Start.\n\n   .. _here:\n\n   One.\n", &["Start.", "One."]),
+            (
+                "Start.\n\n.. |here| image:: a.png\n   :alt: hidden\n\n   One.\n",
+                &["Start.", "One."],
+            ),
         ] {
-            let doc = RstExtractor::build_internal_document(&rst, false);
-            assert_eq!(doc.tables.len(), 2, "{rst:?} {:?}", doc.tables);
+            assert_plain(rst, expected);
         }
     }
 
-    /// A table with no closing border leaves the text after it as it reads on its own, whatever
-    /// borders stand further down.
     #[test]
-    fn should_keep_the_text_after_a_simple_table_with_no_closing_border() {
-        const PROSE: &str = "This paragraph crosses every column boundary.\n";
-        const THREE: &str = "====  ====  ====\nab    cd    ef\n====  ====  ====\ngh    ij    kl\n";
-        let second = format!("{BORDER}papa     romeo\n{BORDER}sierra   tango\n{BORDER}");
-        let other_columns = "=====  =========\npapa   romeo\n=====  =========\nsierra tango\n=====  =========\n";
-        let indented = format!("   {BORDER}   aa       bb\n   {BORDER}");
-        for (table, after) in [
-            // The line of dashes does not line up with the columns ~keep
-            (HEADER, format!("{PROSE}\n----------\n\n{second}")),
-            (HEADER, format!("Details\n-------\n\n{second}")),
-            (HEADER, format!("{PROSE}\nDetails\n-------\n\n{PROSE}\n{second}")),
-            (HEADER, format!("Details   abcdef\n-------   ------\n\n{second}")),
-            (HEADER, format!("Detail   abcdefg\n------   -------\n\n{second}")),
-            // It lines up, but the text that crosses the columns is not the row right above it ~keep
-            (HEADER, format!("{PROSE}\n----------------\n\n{second}")),
-            (HEADER, format!("{PROSE}          \n----------------\n\n{second}")),
-            (HEADER, format!("{PROSE}alfa\n----------------\n\n{second}")),
-            (THREE, format!("Details of it\n----------  ----\n\n{THREE}")),
-            // An indented border belongs to a block, not to the table ~keep
-            (HEADER, format!("Code::\n\n{indented}")),
-            (HEADER, format!("{PROSE}\nCode::\n\n{indented}\n{PROSE}")),
-            // A border of the same length with other columns starts another table ~keep
-            (HEADER, format!("Details\n\n{other_columns}")),
-            // Text that crosses the columns above a line of `=` is a heading ~keep
-            (HEADER, "A heading here..\n================\n\nMore.\n".to_string()),
+    fn should_keep_definitions_below_an_empty_comment_in_effect() {
+        let linked = paragraph_links("See name_.\n\n..\n\n   .. _name: https://example.com\n");
+        assert_eq!(linked[0].1, ["name=https://example.com"]);
+        for hidden in [
+            "See name_.\n\n.. hidden\n\n   .. _name: https://example.com\n",
+            "See name_.\n\n..\n   .. _name: https://example.com\n",
+            "See name_.\n\n  \t.. hidden\n\n\t   .. _name: https://example.com\n",
         ] {
-            let read = |rst: &str| element_text(&RstExtractor::build_internal_document(rst, false));
+            assert!(paragraph_links(hidden)[0].1.is_empty(), "{hidden:?}");
+        }
+    }
 
-            let text = read(&format!("{table}\n{after}"));
+    /// A directive ends where a comment does, so the paragraph at its indentation is not part of it.
+    #[test]
+    fn should_keep_the_paragraph_after_an_indented_directive() {
+        for (directive, shown) in [
+            (".. note:: titlew", &["note", "titlew"][..]),
+            // A code body loses three spaces of indentation, as before ~keep
+            (".. code:: python\n\n      bodyw", &["   bodyw"]),
+            (".. math::\n\n      bodyw", &["bodyw"]),
+            (".. image:: a.png", &[]),
+            (".. figure:: a.png\n\n      bodyw", &["bodyw"]),
+            (".. csv-table:: titlew\n\n      bodyw,cellw", &["titlew", "bodyw cellw"]),
+            (".. csv-table:: titlew", &["titlew"]),
+            (
+                ".. list-table:: titlew\n\n      * - bodyw\n        - cellw",
+                &["titlew", "bodyw cellw"],
+            ),
+            (".. list-table:: titlew", &["titlew"]),
+            (".. contents:: titlew", &["titlew"]),
+            (".. highlight:: rust", &[]),
+            (".. include:: part.txt", &[]),
+            (".. topic:: titlew", &["titlew"]),
+            (".. topic:: titlew\n\n      bodyw", &["titlew", "bodyw"]),
+            (".. container::", &[]),
+        ] {
+            // The blank line is inside the block quote, so it has its indentation ~keep
+            let rst = format!("Start.\n\n   Before.\n\n   {directive}\n\n   Last.\n\nEnd.\n");
+            let expected = [&["Start.", "Before."][..], shown, &["Last.", "End."]].concat();
+            assert_plain(&rst, &expected);
+        }
+    }
 
+    /// The body of a directive is read as one paragraph only when it is not markup of its own.
+    #[test]
+    fn should_read_a_block_that_starts_the_body_of_a_directive_as_markup() {
+        assert_plain(
+            "Start.\n\n.. topic:: titlew\n\n   .. hidden\n\n   .. note:: bodyw\n\nAfter.\n",
+            &["Start.", "titlew", "note", "bodyw", "After."],
+        );
+    }
+
+    /// The kind and text of each element of a document.
+    fn elements(rst: &str) -> Vec<(String, String)> {
+        RstExtractor::build_internal_document(rst, false)
+            .elements
+            .iter()
+            .map(|e| (format!("{:?}", e.kind), e.text.clone()))
+            .collect()
+    }
+
+    /// A directive ends where its block does at each place that reads one, so the line at its own column
+    /// stays a paragraph of its own.
+    #[test]
+    fn should_keep_a_paragraph_that_follows_a_directive_without_a_blank_line() {
+        for directive in [
+            ".. note:: titlew",
+            ".. code:: python\n\n      bodyw",
+            ".. math::\n\n      bodyw",
+            ".. image:: a.png",
+            ".. figure:: a.png\n\n      bodyw",
+            ".. csv-table:: titlew",
+            ".. csv-table:: titlew\n\n      bodyw,cellw",
+            ".. list-table:: titlew",
+            ".. contents:: titlew",
+            ".. highlight:: rust",
+            ".. include:: part.txt",
+            ".. topic:: titlew",
+            ".. hidden",
+        ] {
+            let rst = format!("Start.\n\n   Before.\n\n   {directive}\n   Last.\n\nEnd.\n");
+            let found = elements(&rst);
+            let after = found.iter().rev().nth(1);
             assert_eq!(
-                text.trim(),
-                format!("{}\n\n{}", read(table).trim(), read(&after).trim()),
-                "{after}"
+                after,
+                Some(&("Paragraph".to_string(), "Last.".to_string())),
+                "{rst:?} {found:?}"
             );
         }
+        // A list under a list table with no rows is not its body ~keep
+        let found = elements("Start.\n\n   .. list-table:: titlew\n\n   * - bodyw\n\nEnd.\n");
+        assert!(found.iter().all(|(kind, _)| kind != "Table"), "{found:?}");
     }
 
-    /// The closing border is found when it is the last line of the text.
-    #[tokio::test]
-    async fn should_close_a_headerless_simple_table_at_the_end_of_the_text() {
-        let cells = table_cells(&format!("{BORDER}ab       cd\n\n..       41\n{BORDER}")).await;
-
-        assert_eq!(cells, vec![rows(&[["ab", "cd"], ["..", "41"]])]);
-    }
-
-    /// An indented table reads past a blank line like one at the margin.
-    #[tokio::test]
-    async fn should_read_an_indented_simple_table_past_a_blank_line() {
-        let rst = format!("   {BORDER}   ab       cd\n\n   golf     hotel\n   {BORDER}\nOutro.\n");
-
-        let cells = table_cells(&rst).await;
-
-        assert_eq!(cells, vec![rows(&[["ab", "cd"], ["golf", "hotel"]])]);
-    }
-
-    /// A cell that holds a line of `=` is not a border, so the rows under it stay in the table.
-    #[tokio::test]
-    async fn should_keep_the_rows_under_a_cell_that_looks_like_a_border() {
-        let cells = table_cells(&format!("{HEADER}         =======\ngolf     hotel\n\nOutro.\n")).await;
-
-        assert_eq!(
-            cells,
-            vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]])]
-        );
-    }
-
-    /// A lone line of `=` is a transition, not the top of a table that the next heading closes.
     #[test]
-    fn should_not_read_a_transition_and_a_later_heading_as_a_table() {
-        let rst = "=======\n\nMiddle sierra.\n\nHeading\n=======\n\nMore tango.\n";
-
-        let doc = RstExtractor::build_internal_document(rst, false);
-
-        assert!(doc.tables.is_empty(), "{:?}", doc.tables);
+    fn should_keep_a_tab_indented_code_line() {
+        let found = elements("Start.\n\n.. code:: python\n\n\tbodyw\n\tmorew\n\nEnd.\n");
+        assert_eq!(found[1], ("Code".to_string(), "bodyw\nmorew".to_string()), "{found:?}");
     }
 
-    /// With no closing border, a `..` line with text in a later column is a row with an empty first cell.
-    #[tokio::test]
-    async fn should_keep_a_row_with_an_empty_first_cell_in_a_table_with_no_closing_border() {
-        let cells = table_cells(&format!("{HEADER}..       charlie delta\ngolf     hotel\n")).await;
-
-        assert_eq!(
-            cells,
-            vec![rows(&[
-                ["Kolone", "Ketto"],
-                ["alfa", "bravo"],
-                ["..", "charlie delta"],
-                ["golf", "hotel"],
-            ])]
+    /// A directive that is not known may hold text on any line, so none of them is dropped.
+    #[test]
+    fn should_keep_every_line_of_a_directive_that_is_not_known() {
+        assert_plain(
+            "Start.\n\n.. unknown-name:: titlew\n   :class: classw\n   :whatever: valuew\n\n   bodyw\n\nAfter.\n",
+            &["Start.", "titlew :class: classw :whatever: valuew", "bodyw", "After."],
+        );
+        assert_plain(
+            "Start.\n\n.. py:function:: namew(a)\n   :noindex:\n\n   bodyw\n\nAfter.\n",
+            &["Start.", "namew(a) :noindex:", "bodyw", "After."],
         );
     }
 
-    /// A `.. ` line with text in the first column only is markup, not a row.
-    #[tokio::test]
-    async fn should_end_a_headerless_simple_table_before_markup_in_the_first_column() {
-        let cells = table_cells("=======  =======\nab       cd\n=======  =======\n.. x\n").await;
+    /// Only the option names that a directive accepts are option lines of it.
+    #[test]
+    fn should_hide_only_the_options_that_a_directive_accepts() {
+        for (rst, expected) in [
+            (
+                ".. note:: alpha\n   :class:`Bravo`: charlie\n   echo",
+                &["note", "alpha :class:`Bravo`: charlie echo"][..],
+            ),
+            (".. seealso::\n   :func:`alpha` : bravo", &[":func:alpha : bravo"]),
+            (
+                ".. note:: alpha\n   :subtitle: bravo",
+                &["note", "alpha :subtitle: bravo"],
+            ),
+            (".. topic:: alpha\n   :subtitle: bravo", &["alpha :subtitle: bravo"]),
+            (
+                ".. note::\n   :class: hidden\n   :name: hidden\n\n   alpha",
+                &["note", "alpha"],
+            ),
+        ] {
+            let rst = format!("Start.\n\n{rst}\n\nAfter.\n");
+            assert_plain(&rst, &[&["Start."][..], expected, &["After."]].concat());
+        }
+    }
 
-        assert_eq!(cells, vec![rows(&[["ab", "cd"]])]);
+    /// An option whose value is text of the document shows it, with the lines that continue it.
+    #[test]
+    fn should_show_the_value_of_an_option_that_holds_text() {
+        for (rst, expected) in [
+            (
+                ".. sidebar:: Title\n   :subtitle: alpha\n      bravo\n\n   bodyw",
+                &["Title", "alpha bravo", "bodyw"][..],
+            ),
+            (
+                ".. code-block:: python\n   :caption: alpha bravo\n   :linenos:\n\n   bodyw",
+                &["alpha bravo", "bodyw"],
+            ),
+            (
+                ".. sourcecode:: python\n   :caption: alpha bravo\n\n   bodyw",
+                &["alpha bravo", "bodyw"],
+            ),
+            (".. literalinclude:: a.py\n   :caption: alpha bravo", &["alpha bravo"]),
+            (
+                ".. toctree::\n   :caption: alpha bravo\n   :maxdepth: 2",
+                &["alpha bravo"],
+            ),
+        ] {
+            let rst = format!("Start.\n\n{rst}\n\nAfter.\n");
+            assert_plain(&rst, &[&["Start."][..], expected, &["After."]].concat());
+        }
+    }
+
+    #[test]
+    fn should_hide_the_argument_that_names_something_other_than_text() {
+        for name in [
+            "plot",
+            "rst-class",
+            "cssclass",
+            "currentmodule",
+            "py:currentmodule",
+            "py:module",
+            "module",
+            "ipython",
+            "default-domain",
+            "tabularcolumns",
+            "program",
+            "productionlist",
+            "codeauthor",
+            "sectionauthor",
+            "moduleauthor",
+            "doctest",
+            "testcode",
+            "testoutput",
+            "testsetup",
+            "testcleanup",
+            "graphviz",
+            "digraph",
+            "graph",
+            "inheritance-diagram",
+            "meta",
+            "highlightlang",
+        ] {
+            let rst = format!("Start.\n\n.. {name}:: hidden\n\n   bodyw\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "bodyw", "After."]);
+        }
+    }
+
+    /// `..` text that is not a well formed target or substitution is a comment, as in docutils.
+    #[test]
+    fn should_hide_a_malformed_target_or_substitution_as_a_comment() {
+        for comment in [
+            ".. _old section, do not publish",
+            ".. _see http:this",
+            ".. |unit| removed:",
+            ".. [not a label] hidden",
+            ".. _",
+        ] {
+            let rst = format!("Start.\n\n{comment}\n\n   hidden\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "After."]);
+        }
+    }
+
+    #[test]
+    fn should_hide_a_comment_inside_an_admonition() {
+        assert_plain(
+            "Start.\n\n.. note::\n   alpha\n\n   .. hidden\n      hidden\n\n   bravo\n\nAfter.\n",
+            &["Start.", "note", "alpha bravo", "After."],
+        );
+        assert_plain(
+            "Start.\n\n.. topic:: titlew\n\n   .. note::\n      alpha\n\n      .. hidden\n\nAfter.\n",
+            &["Start.", "titlew", "note", "alpha", "After."],
+        );
+        // In a paragraph, a `..` line is text of the paragraph ~keep
+        for rst in [".. note:: alpha\n   .. shown", ".. note::\n   alpha\n   .. shown"] {
+            let rst = format!("Start.\n\n{rst}\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "note", "alpha .. shown", "After."]);
+        }
+        // A `..` line in a literal block is literal text ~keep
+        assert_plain(
+            "Start.\n\n.. note::\n   alpha::\n\n      .. shown\n\nAfter.\n",
+            &["Start.", "note", "alpha:: .. shown", "After."],
+        );
+    }
+
+    /// A `..` alone above a blank line is a marker and not text. The paragraph below it stays, and in a
+    /// literal block the two dots are literal text.
+    #[test]
+    fn should_hide_an_empty_comment_inside_an_admonition() {
+        for body in ["alpha\n\n   ..\n\n   bravo", "alpha\n\n   ..\n\n      bravo"] {
+            let rst = format!("Start.\n\n.. note::\n   {body}\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "note", "alpha bravo", "After."]);
+        }
+        assert_plain(".. note::\n   alpha\n\n   ..\n", &["note", "alpha"]);
+        assert_plain(
+            "Start.\n\n.. note::\n   alpha::\n\n      ..\n\nAfter.\n",
+            &["Start.", "note", "alpha:: ..", "After."],
+        );
+    }
+
+    /// Whether the plain text of `rst` holds the word of its literal `..` line.
+    fn shows_marked_line(rst: &str) -> bool {
+        plain_lines(rst).iter().any(|line| line.contains("literalw"))
+    }
+
+    /// docutils and Sphinx show each of these `..` lines: it is literal text, not a comment.
+    #[test]
+    fn should_keep_a_line_of_dots_that_is_literal_text() {
+        for name in [
+            "code",
+            "code-block",
+            "sourcecode",
+            "SourceCode",
+            "doctest",
+            "testcode",
+            "testoutput",
+            "testsetup",
+            "testcleanup",
+            "math",
+            "raw",
+            "parsed-literal",
+            "line-block",
+        ] {
+            for rst in [
+                format!(".. {name}:: rst\n\n   alpha\n\n   .. literalw\n\nAfter.\n"),
+                format!(".. note::\n\n   .. {name}:: rst\n\n      alpha\n\n      .. literalw\n\nAfter.\n"),
+            ] {
+                assert!(shows_marked_line(&rst), "{rst:?}");
+            }
+        }
+        for rst in [
+            // The literal block of a paragraph that starts on the line of a directive ~keep
+            ".. note:: See this::\n\n   .. literalw\n",
+            ".. warning:: See this::\n\n   .. literalw\n",
+            ".. seealso:: See this::\n\n      .. literalw\n",
+            // Quoted literal blocks stand at the column of their paragraph ~keep
+            "Text::\n\n.. literalw\n",
+            "Text::\n\n.. quoted\n.. literalw\n",
+            ".. note::\n\n   See this::\n\n   .. literalw\n",
+            "- item::\n\n     .. literalw\n",
+            // A row of a simple table whose first cell is empty ~keep
+            "=====  =====\nA      B\n=====  =====\none    two\n\n..     literalw\n=====  =====\n",
+            ".. note::\n\n   =====  =====\n   A      B\n   =====  =====\n   one    two\n\n   ..     literalw\n   =====  =====\n",
+            // The blank line stands above the row with the empty first cell, and a data row follows it ~keep
+            ".. note::\n\n   ========  =====\n   Kolone    Ketto\n   ========  =====\n   alfa      bravo\n\n   \
+             ..        literalw delta\n   golf      hotel\n   ========  =====\n\nOutro.\n",
+        ] {
+            assert!(shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// The literal text of a block ends where docutils ends it, and the comment below stays hidden.
+    #[test]
+    fn should_hide_a_comment_below_literal_text() {
+        for rst in [
+            ".. code:: python\n\n   alpha\n\n.. literalw\n",
+            "Text::\n\n   quoted\n\n.. literalw\n",
+            "Text::\n\n.. quoted\n\n.. literalw\n",
+            ".. note:: See this::\n\n   .. quoted\n\n   .. literalw\n",
+            ".. note:: alpha\n\n   .. literalw\n",
+            ".. admonition:: See this::\n\n   .. literalw\n",
+            ".. a comment::\n\n.. literalw\n",
+            ".. a comment\n\n   Text::\n\n.. literalw\n",
+            "=====  =====\nA      B\n=====  =====\none    two\n=====  =====\n\n..     literalw\n",
+            "=====\nTitle\n=====\n\n.. literalw\n\nA\n\n=====\n",
+            // A border of one column starts no table, and a target that ends in `::` opens no literal block ~keep
+            "Title\n=====\n\n.. literalw\n\nA\n=====\n\nBody.\n",
+            ".. _target::\n\n   .. literalw\n",
+        ] {
+            assert!(!shows_marked_line(rst), "{rst:?}");
+        }
     }
 }

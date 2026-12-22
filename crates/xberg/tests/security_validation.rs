@@ -13,7 +13,7 @@ use helpers::{extract_bytes_document_blocking, extract_uri_document_blocking};
 use std::io::Write;
 use tempfile::NamedTempFile;
 use xberg::XbergError;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 fn trim_trailing_newlines(value: &str) -> &str {
     value.trim_end_matches(['\n', '\r'])
@@ -389,7 +389,10 @@ fn test_xml_dtd_entity_expansion() {
 fn test_resource_large_text_file() {
     let large_text = "This is a line of text that will be repeated many times.\n".repeat(200_000);
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let result = extract_bytes_document_blocking(large_text.as_bytes(), "text/plain", &config);
 
     // `PlainTextExtractor` (crates/xberg/src/extractors/text.rs) splits on blank lines

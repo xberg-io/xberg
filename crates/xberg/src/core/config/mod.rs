@@ -32,6 +32,8 @@ pub mod redaction;
 pub(crate) mod remote_errors;
 pub mod render_admission;
 #[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) mod request_limits;
+#[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
 pub mod sparse_embedding;
@@ -51,7 +53,7 @@ pub use email::EmailConfig;
 pub use extraction::{
     ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
     ExtractionSummary, FileExtractionConfig, ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy,
-    SpreadsheetConfig, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
+    SpreadsheetConfig, TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use formats::{JupyterCellRendering, OutputFormat};
 pub use geojson::GeoJsonExtractionConfig;

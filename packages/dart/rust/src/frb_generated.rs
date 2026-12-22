@@ -40,11 +40,11 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1256635351; // alef:dart-schema-salt original=-1491899840
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2039696059; // alef:dart-schema-salt original=1577332452
 
 // Section: executor
 
-flutter_rust_bridge::frb_generated_default_handler!();
+pub use crate::FLUTTER_RUST_BRIDGE_HANDLER;
 
 // Section: wire_funcs
 
@@ -3781,12 +3781,20 @@ fn wire__crate__create_document_extractor_dart_impl_impl(
             let api_supported_mime_types = decode_DartFn_Inputs__Output_list_String_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_can_handle = decode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_can_handle = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -7430,43 +7438,80 @@ fn wire__crate__create_ocr_backend_dart_impl_impl(
                 decode_DartFn_Inputs_list_prim_u_8_strict_ocr_config_Output_extracted_document_AnyhowException(
                     <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
                 );
-            let api_process_image_file =
-                decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
+            let api_process_image_file = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             let api_supports_language = decode_DartFn_Inputs_String_Output_bool_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
             let api_backend_type = decode_DartFn_Inputs__Output_ocr_backend_type_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_supported_languages = decode_DartFn_Inputs__Output_list_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supported_languages_for = decode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_language_for = decode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_table_detection = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_supports_document_processing = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_emits_structured_markdown = decode_DartFn_Inputs__Output_bool_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_confidence_semantics = decode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_page_orientation_handling = decode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_process_document = decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_supported_languages = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_list_String_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_supported_languages_for = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_supports_language_for = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_supports_table_detection = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_supports_document_processing = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_emits_structured_markdown = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_bool_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
+            let api_confidence_semantics = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_page_orientation_handling = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_process_document = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -9295,16 +9340,30 @@ fn wire__crate__create_post_processor_dart_impl_impl(
             let api_processing_stage = decode_DartFn_Inputs__Output_processing_stage_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_should_process =
-                decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
-            let api_estimated_duration_ms = decode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_should_process = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(
+                    decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+                        __alef_opaque,
+                    ),
+                )
+            } else {
+                None
+            };
+            let api_estimated_duration_ms = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -10218,12 +10277,22 @@ fn wire__crate__create_renderer_dart_impl_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_plugin_name = <String>::sse_decode(&mut deserializer);
             let api_plugin_version = <String>::sse_decode(&mut deserializer);
-            let api_render_result = decode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            let api_capabilities = decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_render_result = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
+            let api_capabilities = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+                    __alef_opaque,
+                ))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -11464,6 +11533,34 @@ fn wire__crate__create_text_extraction_result_from_json_impl(
         },
     )
 }
+fn wire__crate__create_text_layer_image_policy_from_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "create_text_layer_image_policy_from_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_json = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::create_text_layer_image_policy_from_json(api_json)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__create_text_metadata_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11920,13 +12017,22 @@ fn wire__crate__create_validator_dart_impl_impl(
             let api_validate = decode_DartFn_Inputs_extracted_document_extraction_config_Output_unit_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
-            let api_should_validate =
-                decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
-                    <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-                );
-            let api_priority = decode_DartFn_Inputs__Output_i_64_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
+            let api_should_validate = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(
+                    decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+                        __alef_opaque,
+                    ),
+                )
+            } else {
+                None
+            };
+            let api_priority = if <bool>::sse_decode(&mut deserializer) {
+                let __alef_opaque = <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer);
+                Some(decode_DartFn_Inputs__Output_i_64_AnyhowException(__alef_opaque))
+            } else {
+                None
+            };
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -13166,6 +13272,33 @@ fn wire__crate__ort_session_options_impl(
         },
     )
 }
+fn wire__crate__ort_sessions_per_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ort_sessions_per_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::ort_sessions_per_model())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 #[cfg(feature = "pdf")]
 fn wire__crate__pdf_page_count_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -13486,6 +13619,36 @@ fn wire__crate__set_ort_session_options_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
                         crate::set_ort_session_options(api_options);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__set_ort_sessions_per_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_ort_sessions_per_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_sessions = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::set_ort_sessions_per_model(api_sessions);
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -13908,6 +14071,7 @@ const _: fn() = || {
         let _: bool = BrowserConfig.scroll_containers;
         let _: i64 = BrowserConfig.dom_quiet_window;
         let _: i64 = BrowserConfig.dom_quiet_cap;
+        let _: Option<bool> = BrowserConfig.__alef_carried_private_pipe;
     }
     {
         let CacheStats = None::<crate::CacheStats>.unwrap();
@@ -14703,6 +14867,7 @@ const _: fn() = || {
         let _: Vec<crate::Formula> = ExtractedDocument.formulas;
         let _: Vec<crate::PdfFormField> = ExtractedDocument.form_fields;
         let _: Option<Vec<crate::OcrPageFailure>> = ExtractedDocument.ocr_page_failures;
+        let _: Option<Vec<String>> = ExtractedDocument.__alef_carried_formatted_content;
     }
     {
         let ExtractedImage = None::<crate::ExtractedImage>.unwrap();
@@ -14797,6 +14962,7 @@ const _: fn() = || {
         let _: Option<crate::ImageClassificationConfig> = ExtractionConfig.image_classification;
         let _: Option<bool> = ExtractionConfig.qr_codes;
         let _: Option<crate::SpreadsheetConfig> = ExtractionConfig.spreadsheet_options;
+        let _: Option<Vec<String>> = ExtractionConfig.__alef_carried_source_name;
     }
     {
         let ExtractionDiff = None::<crate::ExtractionDiff>.unwrap();
@@ -15132,6 +15298,8 @@ const _: fn() = || {
         let _: bool = ImageExtractionConfig.append_ocr_text;
         let _: crate::ImageOutputFormat = ImageExtractionConfig.output_format;
         let _: crate::SvgOptions = ImageExtractionConfig.svg;
+        let _: crate::TextLayerImagePolicy = ImageExtractionConfig.text_layer_image_policy;
+        let _: Option<i64> = ImageExtractionConfig.text_layer_max_image_dimension;
     }
     {
         let ImageMetadata = None::<crate::ImageMetadata>.unwrap();
@@ -18333,6 +18501,7 @@ impl SseDecode for crate::BrowserConfig {
         let mut var_scrollContainers = <bool>::sse_decode(deserializer);
         let mut var_domQuietWindow = <i64>::sse_decode(deserializer);
         let mut var_domQuietCap = <i64>::sse_decode(deserializer);
+        let mut var_alefCarriedPrivatePipe = <Option<bool>>::sse_decode(deserializer);
         return crate::BrowserConfig {
             mode: var_mode,
             backend: var_backend,
@@ -18354,6 +18523,7 @@ impl SseDecode for crate::BrowserConfig {
             scroll_containers: var_scrollContainers,
             dom_quiet_window: var_domQuietWindow,
             dom_quiet_cap: var_domQuietCap,
+            __alef_carried_private_pipe: var_alefCarriedPrivatePipe,
         };
     }
 }
@@ -20372,6 +20542,7 @@ impl SseDecode for crate::ExtractedDocument {
         let mut var_formulas = <Vec<crate::Formula>>::sse_decode(deserializer);
         let mut var_formFields = <Vec<crate::PdfFormField>>::sse_decode(deserializer);
         let mut var_ocrPageFailures = <Option<Vec<crate::OcrPageFailure>>>::sse_decode(deserializer);
+        let mut var_alefCarriedFormattedContent = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::ExtractedDocument {
             content: var_content,
             mime_type: var_mimeType,
@@ -20409,6 +20580,7 @@ impl SseDecode for crate::ExtractedDocument {
             formulas: var_formulas,
             form_fields: var_formFields,
             ocr_page_failures: var_ocrPageFailures,
+            __alef_carried_formatted_content: var_alefCarriedFormattedContent,
         };
     }
 }
@@ -20548,6 +20720,7 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_imageClassification = <Option<crate::ImageClassificationConfig>>::sse_decode(deserializer);
         let mut var_qrCodes = <Option<bool>>::sse_decode(deserializer);
         let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
+        let mut var_alefCarriedSourceName = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::ExtractionConfig {
             mime_detection_policy: var_mimeDetectionPolicy,
             use_cache: var_useCache,
@@ -20605,6 +20778,7 @@ impl SseDecode for crate::ExtractionConfig {
             image_classification: var_imageClassification,
             qr_codes: var_qrCodes,
             spreadsheet_options: var_spreadsheetOptions,
+            __alef_carried_source_name: var_alefCarriedSourceName,
         };
     }
 }
@@ -21443,6 +21617,8 @@ impl SseDecode for crate::ImageExtractionConfig {
         let mut var_appendOcrText = <bool>::sse_decode(deserializer);
         let mut var_outputFormat = <crate::ImageOutputFormat>::sse_decode(deserializer);
         let mut var_svg = <crate::SvgOptions>::sse_decode(deserializer);
+        let mut var_textLayerImagePolicy = <crate::TextLayerImagePolicy>::sse_decode(deserializer);
+        let mut var_textLayerMaxImageDimension = <Option<i64>>::sse_decode(deserializer);
         return crate::ImageExtractionConfig {
             extract_images: var_extractImages,
             target_dpi: var_targetDpi,
@@ -21459,6 +21635,8 @@ impl SseDecode for crate::ImageExtractionConfig {
             append_ocr_text: var_appendOcrText,
             output_format: var_outputFormat,
             svg: var_svg,
+            text_layer_image_policy: var_textLayerImagePolicy,
+            text_layer_max_image_dimension: var_textLayerMaxImageDimension,
         };
     }
 }
@@ -28436,6 +28614,19 @@ impl SseDecode for crate::TextExtractionResult {
     }
 }
 
+impl SseDecode for crate::TextLayerImagePolicy {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::TextLayerImagePolicy::Extract,
+            1 => crate::TextLayerImagePolicy::Skip,
+            2 => crate::TextLayerImagePolicy::Downscale,
+            _ => unreachable!("Invalid variant for TextLayerImagePolicy: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::TextMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -29587,108 +29778,111 @@ fn pde_ffi_dispatcher_primary_impl(
         388 => wire__crate__create_text_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
         389 => wire__crate__create_text_direction_from_json_impl(port, ptr, rust_vec_len, data_len),
         390 => wire__crate__create_text_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        391 => wire__crate__create_text_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        392 => wire__crate__create_tier_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        391 => wire__crate__create_text_layer_image_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        392 => wire__crate__create_text_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        393 => wire__crate__create_tier_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "quality")]
-        393 => wire__crate__create_token_reduction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        394 => wire__crate__create_token_reduction_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        395 => wire__crate__create_tokenizer_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        394 => wire__crate__create_token_reduction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        395 => wire__crate__create_token_reduction_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        396 => wire__crate__create_tokenizer_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "transcription-types")]
-        396 => wire__crate__create_transcription_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        397 => wire__crate__create_translation_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        398 => wire__crate__create_translation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        397 => wire__crate__create_transcription_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        398 => wire__crate__create_translation_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        399 => wire__crate__create_translation_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "tree-sitter")]
-        399 => wire__crate__create_tree_sitter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        400 => wire__crate__create_tree_sitter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "tree-sitter")]
-        400 => wire__crate__create_tree_sitter_process_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        401 => wire__crate__create_tree_sitter_process_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        401 => wire__crate__create_trocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        402 => wire__crate__create_uri_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        403 => wire__crate__create_url_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        404 => wire__crate__create_url_extraction_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        402 => wire__crate__create_trocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        403 => wire__crate__create_uri_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        404 => wire__crate__create_url_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        405 => wire__crate__create_url_extraction_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        405 => wire__crate__create_user_chunk_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        406 => wire__crate__create_validator_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        407 => wire__crate__create_vector_color_from_json_impl(port, ptr, rust_vec_len, data_len),
-        408 => wire__crate__create_vector_dash_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
-        409 => wire__crate__create_vector_line_cap_from_json_impl(port, ptr, rust_vec_len, data_len),
-        410 => wire__crate__create_vector_line_join_from_json_impl(port, ptr, rust_vec_len, data_len),
-        411 => wire__crate__create_vector_path_from_json_impl(port, ptr, rust_vec_len, data_len),
-        412 => wire__crate__create_vector_point_from_json_impl(port, ptr, rust_vec_len, data_len),
-        413 => wire__crate__create_vector_segment_from_json_impl(port, ptr, rust_vec_len, data_len),
-        414 => wire__crate__create_vector_stroke_from_json_impl(port, ptr, rust_vec_len, data_len),
-        415 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
-        416 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        406 => wire__crate__create_user_chunk_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        407 => wire__crate__create_validator_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        408 => wire__crate__create_vector_color_from_json_impl(port, ptr, rust_vec_len, data_len),
+        409 => wire__crate__create_vector_dash_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
+        410 => wire__crate__create_vector_line_cap_from_json_impl(port, ptr, rust_vec_len, data_len),
+        411 => wire__crate__create_vector_line_join_from_json_impl(port, ptr, rust_vec_len, data_len),
+        412 => wire__crate__create_vector_path_from_json_impl(port, ptr, rust_vec_len, data_len),
+        413 => wire__crate__create_vector_point_from_json_impl(port, ptr, rust_vec_len, data_len),
+        414 => wire__crate__create_vector_segment_from_json_impl(port, ptr, rust_vec_len, data_len),
+        415 => wire__crate__create_vector_stroke_from_json_impl(port, ptr, rust_vec_len, data_len),
+        416 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
+        417 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        417 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        418 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "transcription-types")]
-        418 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        419 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        420 => wire__crate__create_xml_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        421 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        419 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        420 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        421 => wire__crate__create_xml_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        422 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "keywords-yake")]
-        422 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
-        423 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
-        424 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
-        425 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
-        426 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
-        427 => wire__crate__extract_batch_with_input_options_impl(port, ptr, rust_vec_len, data_len),
-        428 => wire__crate__extract_batch_with_input_options_json_impl(port, ptr, rust_vec_len, data_len),
+        423 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
+        424 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
+        425 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
+        426 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
+        427 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
+        428 => wire__crate__extract_batch_with_input_options_impl(port, ptr, rust_vec_len, data_len),
+        429 => wire__crate__extract_batch_with_input_options_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        429 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
-        430 => wire__crate__extract_with_input_options_impl(port, ptr, rust_vec_len, data_len),
+        430 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
+        431 => wire__crate__extract_with_input_options_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        431 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
-        432 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
-        433 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
-        434 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
-        435 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
-        436 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
-        437 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
-        438 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
-        439 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
-        440 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
-        441 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
-        442 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
+        432 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
+        433 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
+        434 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
+        435 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
+        436 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
+        437 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
+        438 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
+        439 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
+        440 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
+        441 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
+        442 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
+        443 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "url-ingestion")]
-        443 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
+        444 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        444 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
+        445 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        445 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
-        446 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
-        447 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
-        448 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        446 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
+        447 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
+        448 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
+        449 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        450 => wire__crate__ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        449 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
+        451 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        450 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
-        451 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        452 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        453 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        454 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        455 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
-        456 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        457 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        458 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
-        459 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
-        460 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
-        461 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        462 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        463 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        464 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        465 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
-        466 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        467 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        468 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
+        452 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
+        453 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        454 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        455 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        456 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        457 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
+        458 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        459 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        460 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
+        461 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        462 => wire__crate__set_ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
+        463 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
+        464 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        465 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        466 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        467 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        468 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
+        469 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        470 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        471 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        469 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
+        472 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -30438,6 +30632,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::BrowserConfig> {
             self.0.scroll_containers.into_into_dart().into_dart(),
             self.0.dom_quiet_window.into_into_dart().into_dart(),
             self.0.dom_quiet_cap.into_into_dart().into_dart(),
+            self.0.__alef_carried_private_pipe.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -32493,6 +32688,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractedDocument> {
             self.0.formulas.into_into_dart().into_dart(),
             self.0.form_fields.into_into_dart().into_dart(),
             self.0.ocr_page_failures.into_into_dart().into_dart(),
+            self.0.__alef_carried_formatted_content.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -32631,6 +32827,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractionConfig> {
             self.0.image_classification.into_into_dart().into_dart(),
             self.0.qr_codes.into_into_dart().into_dart(),
             self.0.spreadsheet_options.into_into_dart().into_dart(),
+            self.0.__alef_carried_source_name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -33450,6 +33647,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ImageExtractionConfig> 
             self.0.append_ocr_text.into_into_dart().into_dart(),
             self.0.output_format.into_into_dart().into_dart(),
             self.0.svg.into_into_dart().into_dart(),
+            self.0.text_layer_image_policy.into_into_dart().into_dart(),
+            self.0.text_layer_max_image_dimension.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -37493,6 +37692,23 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::TextExtractionResult>> 
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::TextLayerImagePolicy> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            crate::TextLayerImagePolicy::Extract => 0.into_dart(),
+            crate::TextLayerImagePolicy::Skip => 1.into_dart(),
+            crate::TextLayerImagePolicy::Downscale => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<crate::TextLayerImagePolicy> {}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::TextLayerImagePolicy>> for crate::TextLayerImagePolicy {
+    fn into_into_dart(self) -> FrbWrapper<crate::TextLayerImagePolicy> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::TextMetadata> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -38934,6 +39150,7 @@ impl SseEncode for crate::BrowserConfig {
         <bool>::sse_encode(self.scroll_containers, serializer);
         <i64>::sse_encode(self.dom_quiet_window, serializer);
         <i64>::sse_encode(self.dom_quiet_cap, serializer);
+        <Option<bool>>::sse_encode(self.__alef_carried_private_pipe, serializer);
     }
 }
 
@@ -40438,6 +40655,7 @@ impl SseEncode for crate::ExtractedDocument {
         <Vec<crate::Formula>>::sse_encode(self.formulas, serializer);
         <Vec<crate::PdfFormField>>::sse_encode(self.form_fields, serializer);
         <Option<Vec<crate::OcrPageFailure>>>::sse_encode(self.ocr_page_failures, serializer);
+        <Option<Vec<String>>>::sse_encode(self.__alef_carried_formatted_content, serializer);
     }
 }
 
@@ -40544,6 +40762,7 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::ImageClassificationConfig>>::sse_encode(self.image_classification, serializer);
         <Option<bool>>::sse_encode(self.qr_codes, serializer);
         <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
+        <Option<Vec<String>>>::sse_encode(self.__alef_carried_source_name, serializer);
     }
 }
 
@@ -41214,6 +41433,8 @@ impl SseEncode for crate::ImageExtractionConfig {
         <bool>::sse_encode(self.append_ocr_text, serializer);
         <crate::ImageOutputFormat>::sse_encode(self.output_format, serializer);
         <crate::SvgOptions>::sse_encode(self.svg, serializer);
+        <crate::TextLayerImagePolicy>::sse_encode(self.text_layer_image_policy, serializer);
+        <Option<i64>>::sse_encode(self.text_layer_max_image_dimension, serializer);
     }
 }
 
@@ -46927,6 +47148,23 @@ impl SseEncode for crate::TextExtractionResult {
         <Option<Vec<String>>>::sse_encode(self.headers, serializer);
         <Option<Vec<crate::MarkdownLink>>>::sse_encode(self.links, serializer);
         <Option<Vec<crate::MarkdownCodeBlock>>>::sse_encode(self.code_blocks, serializer);
+    }
+}
+
+impl SseEncode for crate::TextLayerImagePolicy {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::TextLayerImagePolicy::Extract => 0,
+                crate::TextLayerImagePolicy::Skip => 1,
+                crate::TextLayerImagePolicy::Downscale => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

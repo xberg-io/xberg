@@ -363,7 +363,10 @@ pub(crate) fn decode_sequential_gray_jpeg(
     dimensions: (u32, u32),
     max_working_bytes: usize,
 ) -> Option<Vec<u8>> {
-    use jpeg_decoder::{Decoder, PixelFormat};
+    use zune_jpeg::JpegDecoder;
+    use zune_jpeg::zune_core::bytestream::ZCursor;
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    use zune_jpeg::zune_core::options::DecoderOptions;
 
     if !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) || bytes.len() > max_working_bytes {
         return None;
@@ -378,18 +381,21 @@ pub(crate) fn decode_sequential_gray_jpeg(
     }
     // The IDCT proof also covers denominator 1. Its RGB conversion allowance is
     // conservative here because the strip planner retains the native L8 output.
+    // zune-jpeg allocates the output raster once plus its bounded row buffers.
     if reduced_peak(&frame, reduced_scale(&frame, 1), bytes.len() as u64)? > max_working_bytes as u64 {
         return None;
     }
     let pixels = usize::try_from(u64::from(frame.width) * u64::from(frame.height)).ok()?;
-    let mut decoder = Decoder::new(bytes);
-    decoder.set_max_decoding_buffer_size(pixels);
-    let data = crate::core::config::concurrency::run_parallel(|| decoder.decode()).ok()?;
-    let info = decoder.info()?;
-    (info.pixel_format == PixelFormat::L8
-        && (u32::from(info.width), u32::from(info.height)) == dimensions
-        && data.len() == pixels)
-        .then_some(data)
+    let data = crate::core::config::concurrency::run_parallel(|| {
+        let options = DecoderOptions::default()
+            .set_max_width(usize::from(u16::MAX))
+            .set_max_height(usize::from(u16::MAX))
+            .jpeg_set_out_colorspace(ColorSpace::Luma);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+        decoder.decode()
+    })
+    .ok()?;
+    (data.len() == pixels).then_some(data)
 }
 
 fn decode(bytes: &[u8], frame: &Frame, scale: ReducedScale) -> Result<DecodedOcrImage> {

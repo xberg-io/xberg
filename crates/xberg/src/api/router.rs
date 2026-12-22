@@ -1231,4 +1231,184 @@ mod tests {
         let cache = tokio::time::timeout(Duration::from_millis(500), router.oneshot(stalled("/cache/warm"))).await;
         assert!(cache.is_err(), "/cache/warm must not take the request deadline");
     }
+
+    const DOC_SLOT_DEADLINE_CASE: &str = "XBERG_DOCUMENT_SLOT_DEADLINE_CASE";
+    const DOC_SLOT_DEADLINE_CHILD: &str =
+        "api::router::tests::document_slot_wait_answers_504_at_request_deadline_child";
+
+    struct DocumentSlotProbe {
+        calls: std::sync::atomic::AtomicUsize,
+        entered: std::sync::atomic::AtomicBool,
+        release: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::plugins::Plugin for DocumentSlotProbe {
+        fn name(&self) -> &str {
+            "document-slot-deadline-probe"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::plugins::PostProcessor for DocumentSlotProbe {
+        fn processing_stage(&self) -> crate::plugins::ProcessingStage {
+            crate::plugins::ProcessingStage::Early
+        }
+
+        async fn process(
+            &self,
+            result: &mut crate::types::ExtractedDocument,
+            _config: &crate::ExtractionConfig,
+        ) -> crate::Result<()> {
+            use std::sync::atomic::Ordering;
+
+            if !result.content.contains("document-slot-probe") {
+                return Ok(());
+            }
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.store(true, Ordering::SeqCst);
+            while !self.release.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            Ok(())
+        }
+
+        fn should_process(&self, result: &crate::types::ExtractedDocument, _config: &crate::ExtractionConfig) -> bool {
+            result.content.contains("document-slot-probe")
+        }
+    }
+
+    struct DocumentSlotProbeHandle(Arc<DocumentSlotProbe>);
+
+    impl crate::plugins::Plugin for DocumentSlotProbeHandle {
+        fn name(&self) -> &str {
+            "document-slot-deadline-probe"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::plugins::PostProcessor for DocumentSlotProbeHandle {
+        fn processing_stage(&self) -> crate::plugins::ProcessingStage {
+            crate::plugins::ProcessingStage::Early
+        }
+
+        async fn process(
+            &self,
+            result: &mut crate::types::ExtractedDocument,
+            config: &crate::ExtractionConfig,
+        ) -> crate::Result<()> {
+            crate::plugins::PostProcessor::process(&*self.0, result, config).await
+        }
+
+        fn should_process(&self, result: &crate::types::ExtractedDocument, config: &crate::ExtractionConfig) -> bool {
+            crate::plugins::PostProcessor::should_process(&*self.0, result, config)
+        }
+    }
+
+    #[test]
+    fn document_slot_wait_answers_504_at_request_deadline() {
+        crate::utils::test_support::run_child_test(
+            DOC_SLOT_DEADLINE_CHILD,
+            DOC_SLOT_DEADLINE_CASE,
+            "document-slot-deadline",
+            |_| {},
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "run in an isolated subprocess by document_slot_wait_answers_504_at_request_deadline"]
+    async fn document_slot_wait_answers_504_at_request_deadline_child() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::Duration;
+        use web_time::Instant;
+
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+
+        if crate::utils::test_support::child_test_root(DOC_SLOT_DEADLINE_CASE).is_none() {
+            return;
+        }
+        let probe = Arc::new(DocumentSlotProbe {
+            calls: AtomicUsize::new(0),
+            entered: AtomicBool::new(false),
+            release: AtomicBool::new(false),
+        });
+        crate::plugins::register_post_processor(Arc::new(DocumentSlotProbeHandle(Arc::clone(&probe)))).unwrap();
+        let hold_config = ExtractionConfig {
+            use_cache: false,
+            extraction_timeout_secs: None,
+            concurrency: Some(crate::core::config::ConcurrencyConfig {
+                max_threads: Some(1),
+                ..Default::default()
+            }),
+            postprocessor: Some(crate::core::config::PostProcessorConfig {
+                enabled_processors: Some(vec!["document-slot-deadline-probe".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let first_config = hold_config.clone();
+        let first = tokio::spawn(async move {
+            crate::core::extractor::extract_bytes(b"hold document-slot-probe", "text/plain", &first_config).await
+        });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !probe.entered.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the first extraction must hold the only document slot");
+
+        let router = build_router_with_bounds(
+            hold_config,
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            8,
+            ApiAuth::default(),
+            Readiness::ready(),
+            RequestBounds {
+                request_timeout: Some(Duration::from_millis(200)),
+                ..RequestBounds::default()
+            },
+        );
+        let started = Instant::now();
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            router.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/extract")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"inputs":[{"kind":"text","text":"wait document-slot-probe","mime_type":"text/plain"}]}"#,
+                    ))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("the request deadline must answer while waiting for a document slot")
+        .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::GATEWAY_TIMEOUT,
+            "an admitted request waiting for the process-wide document slot at its deadline answers 504"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the request returned after {:?}",
+            started.elapsed()
+        );
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+
+        probe.release.store(true, Ordering::SeqCst);
+        first
+            .await
+            .expect("held extraction task must not panic")
+            .expect("held extraction returns its document");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            probe.calls.load(Ordering::SeqCst),
+            1,
+            "the timed-out request must not start once the document slot frees"
+        );
+    }
 }

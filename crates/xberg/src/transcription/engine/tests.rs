@@ -6,6 +6,41 @@ fn whisper_engine_is_send_and_sync() {
     assert_send_sync::<WhisperEngine>();
 }
 
+struct RestoreSessions(usize);
+impl Drop for RestoreSessions {
+    fn drop(&mut self) {
+        crate::set_ort_sessions_per_model(i32::try_from(self.0).unwrap_or(1));
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn transcription_sessions_pool_with_shared_weights_and_initializers() {
+    let name = "transcription_sessions_pool_with_shared_weights_and_initializers";
+    if crate::ort_discovery::test_ort_environment(name).is_none() {
+        return;
+    }
+    let _restore = RestoreSessions(crate::ort_sessions_per_model());
+    crate::set_ort_sessions_per_model(2);
+    let directory = tempfile::tempdir().unwrap();
+    let model_path = directory.path().join("tiny.onnx");
+    std::fs::write(
+        &model_path,
+        crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+    )
+    .unwrap();
+    let pool = build_session_pool(&model_path).expect("a two-session pool must build");
+    assert_eq!(pool.len(), 2);
+    assert!(pool.prepacked_weights().is_some());
+    assert_eq!(pool.shared_initializer_count(), 1);
+    let first = pool.acquire();
+    let second = pool.acquire();
+    assert!(
+        !std::ptr::eq(&*first, &*second),
+        "two concurrent callers must get two pooled sessions"
+    );
+}
+
 #[test]
 fn greedy_argmax_last_picks_highest() {
     let data = Array3::from_shape_vec((1, 2, 4), vec![0.1_f32, 0.9, 0.2, 0.0, 0.1, 0.2, 0.3, 0.8]).unwrap();
@@ -157,4 +192,63 @@ fn a_stop_request_ends_the_window_loop_before_the_next_window() {
 
     assert!(outcome.is_none(), "a stopped loop returns no partial transcript");
     assert_eq!(calls.get(), 1, "the loop must not decode a window after the stop");
+}
+
+fn tiny_whisper_engine(owner_pid: Option<u32>) -> Option<WhisperEngine> {
+    use ort::session::Session;
+    use tokenizers::Tokenizer;
+    use tokenizers::models::wordlevel::WordLevel;
+
+    fn session(owner_pid: Option<u32>) -> Option<crate::fork_safety::PidSession> {
+        let session: Session = crate::fork_safety::tiny_ort_session_for_test()?;
+        Some(match owner_pid {
+            Some(pid) => crate::fork_safety::PidSession::with_pid(pid, session),
+            None => crate::fork_safety::PidSession::new(session),
+        })
+    }
+
+    let vocab = [("[UNK]".to_string(), 0u32)].into_iter().collect();
+    let model = WordLevel::builder()
+        .vocab(vocab)
+        .unk_token("[UNK]".into())
+        .build()
+        .expect("word-level vocab");
+    let tokenizer = Tokenizer::new(model);
+    let special_tokens = SpecialTokens {
+        start_of_transcript: 0,
+        end_of_text: 0,
+        transcribe: 0,
+        no_timestamps: 0,
+        timestamp_begin: 0,
+        language_ids: HashMap::new(),
+    };
+    let mel_frontend =
+        LogMelFrontend::new(WHISPER_SAMPLE_RATE, WHISPER_N_FFT, WHISPER_HOP_LENGTH, 80).expect("mel frontend");
+    Some(WhisperEngine {
+        encoder: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
+        decoder: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
+        decoder_with_past: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
+        tokenizer,
+        special_tokens,
+        mel_frontend,
+        n_mels: 80,
+    })
+}
+
+#[test]
+fn dropping_a_foreign_pid_whisper_engine_leaks_all_inherited_sessions() {
+    let foreign = crate::fork_safety::current_pid().wrapping_add(1);
+    let Some(engine) = tiny_whisper_engine(Some(foreign)) else {
+        return;
+    };
+    let before = crate::fork_safety::leaked_drop_count();
+    drop(engine);
+    assert_eq!(crate::fork_safety::leaked_drop_count(), before + 3);
+
+    let Some(own) = tiny_whisper_engine(None) else {
+        return;
+    };
+    let before = crate::fork_safety::leaked_drop_count();
+    drop(own);
+    assert_eq!(crate::fork_safety::leaked_drop_count(), before);
 }

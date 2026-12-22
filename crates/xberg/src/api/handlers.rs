@@ -338,10 +338,9 @@ where
         if let Some(super::admission::MaxInputs(limit)) = max_inputs
             && request.inputs.len() > limit
         {
-            return Err(ApiError::validation(crate::error::XbergError::validation(format!(
-                "Too many inputs: {} exceeds the limit of {limit} per request",
-                request.inputs.len()
-            ))));
+            return Err(ApiError::validation(crate::error::XbergError::validation(
+                crate::core::config::request_limits::too_many_inputs_message(request.inputs.len(), limit),
+            )));
         }
         Ok(request)
     }
@@ -843,6 +842,8 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
         (status = 413, description = "Payload too large", body = crate::api::types::ErrorResponse),
         (status = 415, description = "Unsupported Content-Type", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -1471,6 +1472,8 @@ pub(crate) struct DisallowLocalUriInputs;
         // 415: an undeclared status that the handler can actually return is a contract
         // violation, and the API conformance suite fails on it. ~keep
         (status = 429, description = "Too many active jobs", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 pub(crate) async fn extract_async_handler(
@@ -2448,6 +2451,90 @@ mod tests {
         assert_eq!(
             error.body.message,
             "Validation error: Caller extraction config may not set captioning.llm.load_env"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_reject_per_input_redaction_llm_transport_config_without_leaking_value() {
+        let secret_url = "http://169.254.169.254/latest/meta-data";
+        let body = serde_json::json!({
+            "inputs": [{
+                "text": "safe input",
+                "config": {
+                    "redaction": {
+                        "ner": {"llm": {"model": "openai/gpt-4o-mini", "base_url": secret_url}}
+                    }
+                }
+            }]
+        });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).expect("request body serializes")))
+            .expect("valid request");
+
+        let error = UnifiedExtractRequest::from_request(request, &())
+            .await
+            .expect_err("per-input redaction LLM transport config must be rejected");
+
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error.body.message,
+            "Validation error: Caller extraction config may not set redaction.ner.llm.base_url"
+        );
+        assert!(
+            !error.body.message.contains(secret_url),
+            "rejection must not include caller-controlled values"
+        );
+    }
+
+    #[test]
+    fn should_reject_per_input_redaction_llm_stage_that_would_use_server_env_credentials() {
+        let config = serde_json::json!({
+            "redaction": {"ner": {"backend": "llm", "llm": {"model": "openai/gpt-4o-mini"}}}
+        });
+
+        let error = resolve_input_config_with(Some(config), &crate::ExtractionConfig::default(), false)
+            .expect_err("a caller redaction LLM stage needs the operator's opt-in");
+
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error.body.message,
+            "Validation error: Caller extraction config may not use the server's \
+             LLM credentials for redaction.ner.llm; the server operator must set \
+             XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_reject_request_level_redaction_llm_stage_that_would_use_server_env_credentials() {
+        let body = serde_json::json!({
+            "inputs": [{"text": "safe input"}],
+            "config": {
+                "redaction": {"ner": {"backend": "llm", "llm": {"model": "openai/gpt-4o-mini"}}}
+            }
+        });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).expect("request body serializes")))
+            .expect("valid request");
+        let mut parsed = UnifiedExtractRequest::from_request(request, &())
+            .await
+            .expect("request parses");
+
+        let error = parsed
+            .resolve_config_with(&crate::ExtractionConfig::default(), false)
+            .expect_err("a caller redaction LLM stage needs the operator's opt-in");
+
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error.body.message,
+            "Validation error: Caller extraction config may not use the server's \
+             LLM credentials for redaction.ner.llm; the server operator must set \
+             XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it"
         );
     }
 

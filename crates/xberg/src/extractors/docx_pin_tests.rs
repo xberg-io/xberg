@@ -66,7 +66,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
+        digest: "695f53c0cc1c05048565393e36f1c21897f4d3cd20cdcc8dc2c71f2d0f1ad2ff",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -76,7 +76,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
+        digest: "695f53c0cc1c05048565393e36f1c21897f4d3cd20cdcc8dc2c71f2d0f1ad2ff",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -86,7 +86,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "dc14d86cbb7ea8db525b7b1b32b3a70a45a2ca191f0aa09d6fb0f25a44074a69",
+        digest: "8da8cbc7e29d91cca691acd7a2d7eadfec21353941feb9f0d60fa36812f963f3",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -96,7 +96,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
+        digest: "695f53c0cc1c05048565393e36f1c21897f4d3cd20cdcc8dc2c71f2d0f1ad2ff",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -106,7 +106,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
+        digest: "dfc19887d6da41099ea53551e22190ad2d759522f82a41b968c344516d744e02",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -116,7 +116,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
+        digest: "dfc19887d6da41099ea53551e22190ad2d759522f82a41b968c344516d744e02",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -126,7 +126,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "167ae18f7ec845fecd8ddf617095948790adcecee798c94e185f6c40e334ad6d",
+        digest: "1483c671e6bc398e47f6d7fdfd921bbdcb70849f1bf638c9bd6a6a03f28c4157",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -136,7 +136,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
+        digest: "dfc19887d6da41099ea53551e22190ad2d759522f82a41b968c344516d744e02",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
@@ -146,7 +146,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         pages: 1,
-        digest: "99d146012047558ce095cfe71cdd9133f5eccd0fc04f9eddf155b7eb3df54f30",
+        digest: "56eecc0396d11ac0a5bf278afe0c697f4df41ee39ac186d1f281d387f9282148",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
@@ -156,7 +156,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         pages: 1,
-        digest: "99d146012047558ce095cfe71cdd9133f5eccd0fc04f9eddf155b7eb3df54f30",
+        digest: "56eecc0396d11ac0a5bf278afe0c697f4df41ee39ac186d1f281d387f9282148",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
@@ -166,7 +166,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         pages: 1,
-        digest: "a2cd759db2748ef05bc6c12fc5ef3eeed6d23603ae68409e3b78998f2761a7a7",
+        digest: "43f122baafe5fe7ec4e71ffe626a26f3f20a9778ce0782c244759e7840a75e5e",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
@@ -176,7 +176,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         pages: 1,
-        digest: "99d146012047558ce095cfe71cdd9133f5eccd0fc04f9eddf155b7eb3df54f30",
+        digest: "56eecc0396d11ac0a5bf278afe0c697f4df41ee39ac186d1f281d387f9282148",
     },
     Case {
         fixture: "docx/budget_fy2027_memo.docx",
@@ -226,7 +226,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "d2bddbbc472eb962f0e74414cd71088fba26c916ddbd9b199eac13306925671e",
+        digest: "5e2450c06d26be78a2014bb9eaee54495412ce73e68122dc427dfccdaa877260",
     },
     Case {
         fixture: "docx/sample_document.docx",
@@ -236,7 +236,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "6d6e134144261d1a4c22d1b6dc7d00df103673382757f19b61535992677becbb",
+        digest: "1f78e00b7d9e8066b4f604ff02dd5315692147b2e182884e6ab76865e37c5d28",
     },
     Case {
         fixture: "docx/sample_document.docx",
@@ -246,7 +246,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "0933e70156adf17a8c45c42b13eb8f9b6a76223be8ce55b1d9ab9032edf5e33b",
+        digest: "883510a5cd03d37adf561777ff49aa6fbf103aedabd69b93548fa142370d126c",
     },
     Case {
         fixture: "docx/sample_document.docx",
@@ -256,7 +256,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "6d6e134144261d1a4c22d1b6dc7d00df103673382757f19b61535992677becbb",
+        digest: "1f78e00b7d9e8066b4f604ff02dd5315692147b2e182884e6ab76865e37c5d28",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -266,7 +266,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "914fed0dc29381ef2ae2e87c9412d4f86388f6b93b15bdae8c59087be94b7a0e",
+        digest: "452d17da3f4c2b12001d2ecba833f64e818665ffb50d05e8deb4a32033818a2c",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -276,7 +276,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "f48c17803fd6e160c530b9364d01612e4dad860af815d52dbfaa8069969f97b0",
+        digest: "94fb1d255ea1ee29e0b69bcbdd01dd16b4d9574964ba4dfe0984a9dacbeff4a6",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -286,7 +286,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "62b24f386a93f9fc1f23cab0ac7336f237593c6c086d8766a34e7a800a30e71a",
+        digest: "36940f8fe011674f88c1e3aa1a01fa582bd38dfa310a97a270c4def8137db864",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -296,7 +296,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "f48c17803fd6e160c530b9364d01612e4dad860af815d52dbfaa8069969f97b0",
+        digest: "94fb1d255ea1ee29e0b69bcbdd01dd16b4d9574964ba4dfe0984a9dacbeff4a6",
     },
     Case {
         fixture: "docx/extraction_test.docx",
@@ -306,7 +306,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 2,
         pages: 1,
-        digest: "bad42ec3fb31fad553d2dbc5338fa8eb73836afef43c63043c7aae520a6520bb",
+        digest: "6c0feeadbe1c497db592fceab02091608f849bdf227960548499fd62b2128e75",
     },
     Case {
         fixture: "docx/extraction_test.docx",
@@ -316,7 +316,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 2,
         pages: 1,
-        digest: "bad42ec3fb31fad553d2dbc5338fa8eb73836afef43c63043c7aae520a6520bb",
+        digest: "6c0feeadbe1c497db592fceab02091608f849bdf227960548499fd62b2128e75",
     },
     Case {
         fixture: "docx/extraction_test.docx",
@@ -326,7 +326,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 2,
         pages: 1,
-        digest: "5279c24400e85e6ff0dfb5bdd436cfe2d02daefa71e9e57b65ab445a1737bdc7",
+        digest: "135523e67f3d60dd11d52c08f6ec2969698386a739061c5c278b96c7dd3aa44b",
     },
     Case {
         fixture: "docx/extraction_test.docx",
@@ -336,7 +336,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 2,
         pages: 1,
-        digest: "bad42ec3fb31fad553d2dbc5338fa8eb73836afef43c63043c7aae520a6520bb",
+        digest: "6c0feeadbe1c497db592fceab02091608f849bdf227960548499fd62b2128e75",
     },
     Case {
         fixture: "docx/lorem_ipsum.docx",

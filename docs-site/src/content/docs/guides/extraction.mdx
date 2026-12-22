@@ -841,6 +841,12 @@ the document.
 
 **Tip:** Use 300 DPI when rendering pages for OCR or vision models. The default 150 DPI may reduce recognition accuracy on small text.
 
+### Bounded single-page rendering
+
+`xberg::pdf::render::render_pdf_page_to_png_with_limits` takes explicit source-byte, native raster working-set and encoded-PNG limits, while `BoundedPdfRenderSession` opens and census-checks a document once and also bounds the admitted page count and each page's crop- and rotation-adjusted canvas edge and pixel area before allocation. Plain `render_pdf_page_to_png` and `PdfRenderSession` keep their existing behavior.
+
+For untrusted or pinned PDFs, Xberg enforces the input, canvas and encoded-output bounds inside the call, but the caller owns the isolated, killable worker process around it: enforce process memory and a hard wall-clock deadline there, kill and reap the child on timeout, and cap aggregate pages and output bytes across calls. An async timeout in the parent does not stop synchronous PDF rendering inside the worker.
+
 ## MIME Type Detection
 
 Xberg prefers bounded content inspection and falls back to a supported filename extension. Files with unknown or
@@ -937,6 +943,22 @@ Asking for geometry also turns on per-page tracking (`pages.extract_pages`), bec
 paths are returned on `pages[]`. Geometry is `None` on non-PDF documents, on a page that
 drew no path, and on pages whose content stream cannot be parsed; a parse failure is
 logged and leaves the rest of the extraction intact.
+
+## PDF Text Style
+
+A PDF draws each run of text in one fill colour and one font. With `include_document_structure = true`, the native
+backend reads both into the document structure. No option turns it on.
+
+A paragraph, heading or list item carries two kinds of annotation on its text runs:
+
+- A `color` annotation. Its value is the fill colour as `#rrggbb` in lower case. The default black of the colour space
+  of the run (gray 0, RGB 0 0 0, CMYK 0 0 0 1) has no `color` annotation.
+- A `custom` annotation named `xberg.font`. Its value is the `/BaseFont` of the font without its subset tag, so
+  `ABCDEF+LiberationSerif-Bold` becomes `LiberationSerif-Bold`. A font with no `/BaseFont` has no `xberg.font` annotation.
+
+The text of every output stays the same, and annotated text keeps its bold and script markup. Code blocks, display
+formulas, table cells and page furniture carry no style annotation. Stroke colour is ignored. The pdfium backend
+reports no style.
 
 ## Next Steps
 

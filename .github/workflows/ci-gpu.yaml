@@ -387,7 +387,8 @@ jobs:
           path: ${{ github.workspace }}/models/${{ matrix.model.name }}
           key: hf-weights-${{ matrix.model.name }}-v1
 
-  # Verifies candle's CUDA matmul on strided K/V (xberg-candle-ocr `CUDA_STRIDED_KV_VERIFIED`, #4249).
+  # Verifies candle's CUDA strided K/V matmul (#4249); the private public-GPU broker in
+  # xberg-io/infra runs the same campaign as `candle-strided-kv`.
   # Unlike the jobs above it is not restricted to main, so a branch can run it:
   # `gh workflow run ci-gpu.yaml --ref <branch> -f candle_ops_only=true`.
   candle-ops-gpu-tests:
@@ -449,4 +450,17 @@ jobs:
         run: nvcc --version
 
       - name: Strided K/V matmul on CUDA
-        run: cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture --test-threads=1
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A filtered cargo test exits 0 when it selects no tests, so require the three strided-KV
+          # tests to have actually run and passed.
+          output="$(cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture --test-threads=1 2>&1)" || {
+            printf '%s\n' "$output"
+            exit 1
+          }
+          printf '%s\n' "$output"
+          if ! grep -Eq 'test result: ok\. 3 passed; 0 failed; 0 ignored;' <<<"$output"; then
+            echo "::error::expected 3 passing cuda_strided_kv tests; the filter ran none or the count changed"
+            exit 1
+          fi

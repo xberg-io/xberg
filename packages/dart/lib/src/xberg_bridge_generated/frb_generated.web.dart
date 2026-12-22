@@ -657,6 +657,84 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BoundingBox dco_decode_bounding_box(dynamic raw);
 
   @protected
+  FutureOr<bool> Function(String, String)
+  dco_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<PlatformInt64> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<List<String>> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<RendererCapabilities> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)
+  dco_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   AccelerationConfig dco_decode_box_autoadd_acceleration_config(dynamic raw);
 
   @protected
@@ -2217,6 +2295,84 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  FutureOr<bool> Function(String, String)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<PlatformInt64> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<List<String>> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<RendererCapabilities> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   AccelerationConfig? dco_decode_opt_box_autoadd_acceleration_config(
     dynamic raw,
   );
@@ -3125,6 +3281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextExtractionResult dco_decode_text_extraction_result(dynamic raw);
 
   @protected
+  TextLayerImagePolicy dco_decode_text_layer_image_policy(dynamic raw);
+
+  @protected
   TextMetadata dco_decode_text_metadata(dynamic raw);
 
   @protected
@@ -3681,6 +3840,84 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BoundingBox sse_decode_bounding_box(SseDeserializer deserializer);
+
+  @protected
+  FutureOr<bool> Function(String, String)
+  sse_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<PlatformInt64> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<List<String>> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<RendererCapabilities> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)
+  sse_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AccelerationConfig sse_decode_box_autoadd_acceleration_config(
@@ -5653,6 +5890,84 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  FutureOr<bool> Function(String, String)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<PlatformInt64> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<List<String>> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<RendererCapabilities> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AccelerationConfig? sse_decode_opt_box_autoadd_acceleration_config(
     SseDeserializer deserializer,
   );
@@ -6821,6 +7136,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TextLayerImagePolicy sse_decode_text_layer_image_policy(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TextMetadata sse_decode_text_metadata(SseDeserializer deserializer);
 
   @protected
@@ -7624,6 +7944,94 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bounding_box(BoundingBox self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    FutureOr<ExtractedDocument> Function(String, OcrConfig) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    FutureOr<bool> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    FutureOr<ConfidenceSemantics> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    FutureOr<PlatformInt64> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    FutureOr<PageOrientationHandling> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    FutureOr<String> Function(ExtractedDocument) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function(ExtractedDocument) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function(OcrConfig) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(OcrConfig, String) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_acceleration_config(
@@ -10191,6 +10599,95 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(String, String)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    FutureOr<bool> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    FutureOr<ConfidenceSemantics> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    FutureOr<PlatformInt64> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    FutureOr<PageOrientationHandling> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function()? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    FutureOr<String> Function(ExtractedDocument)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function(ExtractedDocument)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function(OcrConfig)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(OcrConfig, String)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_acceleration_config(
     AccelerationConfig? self,
     SseSerializer serializer,
@@ -11654,6 +12151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_text_extraction_result(
     TextExtractionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_layer_image_policy(
+    TextLayerImagePolicy self,
     SseSerializer serializer,
   );
 

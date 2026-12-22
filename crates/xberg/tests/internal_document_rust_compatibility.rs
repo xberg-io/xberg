@@ -39,6 +39,8 @@ fn downstream_callers_can_construct_internal_document_exhaustively() {
         ocr_coordinate_frame: None,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         ocr_text_claimed_by_tables: false,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        ocr_word_lines: Vec::new(),
     };
     assert_eq!(document.source_format, "pdf");
 }
