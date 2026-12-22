@@ -174,6 +174,7 @@ async fn the_ocr_layout_pass_opens_a_user_password_pdf_with_the_configured_passw
 
 /// The mixed OCR route runs its own layout pass over the pages it reads; its failure to open the
 /// source is a warning of the run, so a pass that opened the document has none of it.
+#[cfg(feature = "ocr")]
 #[tokio::test]
 #[serial_test::serial]
 async fn the_mixed_route_layout_pass_opens_a_user_password_pdf_with_the_configured_password() {
