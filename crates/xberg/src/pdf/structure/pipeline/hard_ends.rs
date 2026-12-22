@@ -163,9 +163,9 @@ fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) 
     if side == Side::Across || side != flat[at + 1].side || !aligned(prev, next) {
         return false;
     }
-    room_left(prev, next, region_edge(flat, at, prev, side))
+    ends_with_end_mark(line)
         && !starts_with_closing_mark(following)
-        && ends_with_end_mark(line)
+        && room_left(prev, next, region_edge(flat, at, prev, side))
 }
 
 /// Marks each line of a plain paragraph that ends hard before the next line of the same paragraph.
