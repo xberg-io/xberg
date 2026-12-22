@@ -2216,11 +2216,15 @@ mod matched_layer_occurrences;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "document/restored_row_budget.rs"]
-mod restored_row_budget;
+pub(crate) mod restored_row_budget;
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "document/restored_row_budget_tests.rs"]
 mod restored_row_budget_tests;
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/restored_row_copy_tests.rs"]
+mod restored_row_copy_tests;
 
 /// The restored native rows, then the OCR text of a page without the rows that misread one of
 /// them. ~keep

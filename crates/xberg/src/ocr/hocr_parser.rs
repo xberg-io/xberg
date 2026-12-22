@@ -357,8 +357,8 @@ pub(crate) fn hocr_line_summaries(
     lines
 }
 
-/// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, the words of
-/// the lines in `replacements` are replaced, and the rows of `table` are claimed out of the lines.
+/// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, and the words of
+/// the lines in `replacements` are replaced.
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) fn parse_hocr_merge_lines(
     hocr_html: &str,
@@ -366,7 +366,6 @@ pub(crate) fn parse_hocr_merge_lines(
     page_offset: u32,
     kept: &HashSet<[u32; 4]>,
     replacements: Option<&HashMap<[u32; 4], Vec<WordReading>>>,
-    table: Option<(&BoundingBox, &[Vec<String>])>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> HocrParseResult {
     parse_hocr_document(
@@ -375,7 +374,7 @@ pub(crate) fn parse_hocr_merge_lines(
         HocrLinePolicy {
             dictionary_filter,
             protected_words: protected,
-            table_rows: table.map(|(bbox, cells)| (bbox, ExactTableRows::new(cells))),
+            table_rows: None,
             claimed_words: None,
             occurrences: None,
             kept_lines: Some(kept),
