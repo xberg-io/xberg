@@ -166,9 +166,14 @@ pub(super) fn should_processor_run(
     }
 }
 
-/// Execute all registered validators.
-pub(super) async fn execute_validators(result: &ExtractedDocument, config: &ExtractionConfig) -> Result<()> {
-    let validator_registry = crate::plugins::registry::get_validator_registry();
+/// Execute all registered validators, reading the process-wide registry unless a test passes an
+/// isolated one.
+pub(super) async fn execute_validators(
+    result: &ExtractedDocument,
+    config: &ExtractionConfig,
+    validator_registry: Option<std::sync::Arc<parking_lot::RwLock<crate::plugins::registry::ValidatorRegistry>>>,
+) -> Result<()> {
+    let validator_registry = validator_registry.unwrap_or_else(crate::plugins::registry::get_validator_registry);
     let validators = {
         let registry = validator_registry.read();
         registry.get_all()

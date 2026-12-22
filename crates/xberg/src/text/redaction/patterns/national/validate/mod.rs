@@ -37,6 +37,7 @@ pub(crate) mod kr;
 pub(crate) mod lt;
 pub(crate) mod lu;
 pub(crate) mod lv;
+pub(crate) mod mrz;
 pub(crate) mod mt;
 pub(crate) mod mx;
 pub(crate) mod nl;

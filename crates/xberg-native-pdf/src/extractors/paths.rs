@@ -883,6 +883,14 @@ impl PathExtractor {
         self.current_point = Some(p3);
     }
 
+    /// A `re` whose operands are missing or not numbers. The full read takes it for a rectangle of no area, as
+    /// earlier releases did; the bounded fills read adds no subpath, so a clip on it hides nothing. ~keep
+    pub fn rectangle_without_operands(&mut self) {
+        if !self.fills_only {
+            self.rectangle(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
     /// Rectangle (re operator).
     ///
     /// Adds a complete rectangle subpath.
@@ -958,6 +966,9 @@ impl PathExtractor {
     }
 
     /// Set clipping path using non-zero winding rule (W operator).
+    ///
+    /// The clip is not content. A read that tracks clips cuts the page clip to the bounding box of the path
+    /// when the path ends.
     pub fn clip_non_zero(&mut self) {
         self.apply_clip();
     }

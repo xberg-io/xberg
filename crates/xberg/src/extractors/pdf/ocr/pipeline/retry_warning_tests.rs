@@ -79,11 +79,10 @@ impl OcrBackend for ClampedThenFragmented {
                 .insert("mean_text_conf".into(), serde_json::json!(40.0));
             result.metadata.image_preprocessing = Some(preprocessing(0.34, 72, self.clamped));
             if self.table {
-                result.tables = vec![crate::types::Table {
+                result.tables = vec![std::sync::Arc::new(crate::types::Table {
                     cells: vec![vec!["kept".to_owned()]],
-                    markdown: "| kept |".to_owned(),
                     ..Default::default()
-                }];
+                })];
             }
         } else {
             result.content = "ab ".repeat(20).trim().to_owned();

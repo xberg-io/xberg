@@ -13,7 +13,7 @@
 //! # Architecture
 //!
 //! For each 30-second audio chunk the engine:
-//! 1. Computes a log-mel spectrogram (shape `[1, n_mels, 3000]`) using `mel_spec`.
+//! 1. Computes a log-mel spectrogram (shape `[1, n_mels, 3000]`) using the in-tree [`LogMelFrontend`](crate::transcription::mel).
 //! 2. Runs the encoder to obtain cross-attention key-value states.
 //! 3. Seeds the decoder with a prompt
 //!    `[<|startoftranscript|>, <|{lang}|>, <|transcribe|>, <|notimestamps|>]`
@@ -33,7 +33,6 @@
 
 use std::collections::HashMap;
 
-use mel_spec::mel::{BatchLogMelConfig, BatchLogMelSpectrogram};
 use ndarray::{Array2, Array3};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -43,6 +42,7 @@ use thiserror::Error;
 use tokenizers::Tokenizer;
 
 use crate::transcription::decode::PcmAudio;
+use crate::transcription::mel::LogMelFrontend;
 use crate::transcription::model::WhisperModelPaths;
 
 /// Whisper operates on 30-second windows at 16 kHz.
@@ -326,13 +326,7 @@ fn build_session(path: &std::path::Path) -> Result<Session, TranscriptionError> 
     builder = builder
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(|e| ort::Error::new(e.message()))?;
-    builder = builder
-        .with_intra_threads(thread_budget)
-        .map_err(|e| ort::Error::new(e.message()))?;
-    builder = builder
-        .with_inter_threads(1)
-        .map_err(|e| ort::Error::new(e.message()))?;
-    builder = crate::ort_discovery::without_spinning(builder)?;
+    builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
     builder = crate::ort_discovery::apply_execution_providers(builder, None)?;
     let session = builder.commit_from_file(path)?;
     Ok(session)
@@ -349,7 +343,7 @@ pub struct WhisperEngine {
     decoder_with_past: Mutex<Session>,
     tokenizer: Tokenizer,
     special_tokens: SpecialTokens,
-    mel_frontend: BatchLogMelSpectrogram,
+    mel_frontend: LogMelFrontend,
     n_mels: u32,
 }
 
@@ -393,23 +387,13 @@ impl WhisperEngine {
 
         let special_tokens = SpecialTokens::resolve(&tokenizer)?;
 
-        let mel_frontend = BatchLogMelSpectrogram::new(BatchLogMelConfig {
-            sample_rate: WHISPER_SAMPLE_RATE,
-            n_fft: WHISPER_N_FFT,
-            win_length: WHISPER_N_FFT,
-            hop_length: WHISPER_HOP_LENGTH,
-            n_mels: paths.n_mels as usize,
-            f_min: 0.0,
-            f_max: None,
-            htk: false,
-            norm: true,
-            preemphasis: 0.0,
-            center: true,
-            log_zero_guard: 1e-10_f32,
-            pad_to: 0,
-            normalize_per_feature: false,
-        })
-        .map_err(|e| TranscriptionError::MelSpec(e.to_string()))?;
+        let mel_frontend = LogMelFrontend::new(
+            WHISPER_SAMPLE_RATE,
+            WHISPER_N_FFT,
+            WHISPER_HOP_LENGTH,
+            paths.n_mels as usize,
+        )
+        .map_err(TranscriptionError::MelSpec)?;
 
         Ok(Self {
             encoder: Mutex::new(encoder),
@@ -605,15 +589,10 @@ impl WhisperEngine {
     /// Returns a flat Vec<f32> laid out row-major `[n_mels, 3000]` ready for
     /// wrapping into a `[1, n_mels, 3000]` tensor.
     ///
-    /// We use `compute_flat()` (which returns raw `Vec<f32>`) to avoid touching
-    /// mel_spec's ndarray 0.16 types — ort requires ndarray 0.17 types.
     fn compute_log_mel(&self, samples: &[f32]) -> Result<Vec<f32>, TranscriptionError> {
         const LN10: f32 = std::f32::consts::LN_10;
 
-        let output = self
-            .mel_frontend
-            .compute_flat(samples)
-            .map_err(|e| TranscriptionError::MelSpec(e.to_string()))?;
+        let output = self.mel_frontend.compute(samples);
 
         let n_mels = output.rows;
         let n_frames = output.cols;

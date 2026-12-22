@@ -1,4 +1,84 @@
-//! Custom serde serialization helpers for `Vec<Arc<T>>`.
+//! Custom serde serialization helpers for shared references and binary payloads.
+
+/// Serde module for byte payloads that serialize as Base64 in human-readable formats.
+///
+/// JSON and other self-describing text formats emit standard padded Base64 in a string,
+/// while binary formats keep the raw bytes. Deserialization accepts either a Base64
+/// string, a byte sequence (for binary formats), or the 1.x integer-array JSON shape.
+pub(crate) mod base64_bytes {
+    use std::fmt;
+
+    use base64::Engine as _;
+    use bytes::Bytes;
+    use serde::de::{Error, SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    /// Serialize bytes as standard padded Base64 in human-readable formats, or raw bytes
+    /// in binary formats.
+    pub(crate) fn serialize<S>(bytes: &Bytes, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if serializer.is_human_readable() {
+            serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
+        } else {
+            serializer.serialize_bytes(bytes)
+        }
+    }
+
+    /// Deserialize bytes from a Base64 string, a byte sequence, or a 1.x integer array.
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Bytes, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(Base64BytesVisitor)
+    }
+
+    struct Base64BytesVisitor;
+
+    impl<'de> Visitor<'de> for Base64BytesVisitor {
+        type Value = Bytes;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a Base64 string or a byte array")
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .map(Bytes::from)
+                .map_err(|error| E::custom(format!("invalid Base64 byte data: {error}")))
+        }
+
+        fn visit_bytes<E>(self, value: &[u8]) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            Ok(Bytes::copy_from_slice(value))
+        }
+
+        fn visit_byte_buf<E>(self, value: Vec<u8>) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            Ok(Bytes::from(value))
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            let mut bytes = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(4096));
+            while let Some(byte) = seq.next_element::<u8>()? {
+                bytes.push(byte);
+            }
+            Ok(Bytes::from(bytes))
+        }
+    }
+}
 
 /// Module for serializing `Vec<Arc<T>>` with transparent Arc handling.
 ///

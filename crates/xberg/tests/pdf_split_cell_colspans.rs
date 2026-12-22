@@ -76,8 +76,8 @@ fn split_bidder_names_align_with_ids_and_amounts() {
         }
         assert_eq!(&hierarchical_cells, cells);
 
-        let markdown_rows: Vec<Vec<_>> = table
-            .markdown
+        let table_markdown = xberg::table_to_markdown(table);
+        let markdown_rows: Vec<Vec<_>> = table_markdown
             .lines()
             .enumerate()
             .filter(|(index, _)| *index != 1)

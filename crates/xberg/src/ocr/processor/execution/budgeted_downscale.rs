@@ -18,6 +18,7 @@ impl SourceDpi {
     }
 }
 
+#[cfg(test)]
 pub(super) fn recover(
     image: image::RgbImage,
     encoded: &[u8],
@@ -26,13 +27,27 @@ pub(super) fn recover(
     images: Option<&ImageExtractionConfig>,
     source_dpi: SourceDpi,
 ) -> crate::Result<Option<PreparedOcrImage>> {
+    let recoverable = matches!(
+        image::guess_format(encoded),
+        Ok(image::ImageFormat::Png | image::ImageFormat::Tiff | image::ImageFormat::Jpeg)
+    );
+    recover_retained(image, (encoded.len(), recoverable), limits, policy, images, source_dpi)
+}
+
+/// [`recover`] for a source described by what it retains: `(retained_len, recoverable)`. A raw RGB
+/// source is always recoverable and retains its own pixel buffer.
+pub(super) fn recover_retained(
+    image: image::RgbImage,
+    (encoded_len, recoverable): (usize, bool),
+    limits: &SecurityLimits,
+    policy: Option<&ImagePreprocessingConfig>,
+    images: Option<&ImageExtractionConfig>,
+    source_dpi: SourceDpi,
+) -> crate::Result<Option<PreparedOcrImage>> {
     if matches!(source_dpi, SourceDpi::Known(dpi) if !dpi.is_finite() || dpi <= 0.0) {
         return Ok(None);
     }
-    if !matches!(
-        image::guess_format(encoded),
-        Ok(image::ImageFormat::Png | image::ImageFormat::Tiff | image::ImageFormat::Jpeg)
-    ) {
+    if !recoverable {
         return Ok(None);
     }
     let dpi = policy.map_or_else(
@@ -53,7 +68,7 @@ pub(super) fn recover(
     let budget = DownscaleBudget {
         source,
         source_extra: image.as_raw().capacity().saturating_sub(image.as_raw().len()) as u64,
-        encoded: encoded.len(),
+        encoded: encoded_len,
         limit,
         policy,
         estimate_dpi: source_dpi.requires_estimation(target_dpi),

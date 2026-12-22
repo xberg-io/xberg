@@ -15,10 +15,10 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
-    /// Plain text content only (default)
-    #[default]
+    /// Plain text content only
     Plain,
-    /// Markdown format
+    /// Markdown format (default)
+    #[default]
     Markdown,
     /// Djot markup format
     Djot,
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn test_output_format_default() {
         let format = OutputFormat::default();
-        assert_eq!(format, OutputFormat::Plain);
+        assert_eq!(format, OutputFormat::Markdown);
     }
 
     #[test]

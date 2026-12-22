@@ -44,7 +44,11 @@ pub(super) fn assemble(tables: &[Table]) -> Option<InternalDocument> {
     } else {
         return None;
     };
-    if ordered.iter().any(|table| table.markdown.trim().is_empty()) || first.page_number != second.page_number {
+    if ordered
+        .iter()
+        .any(|table| crate::table_to_markdown(table).trim().is_empty())
+        || first.page_number != second.page_number
+    {
         return None;
     }
     // The detached page owner converts these top-left render rectangles to page points. ~keep
@@ -64,7 +68,6 @@ mod tests {
     fn table(name: &str, y0: f64, y1: f64) -> Table {
         Table {
             cells: vec![vec![name.to_owned()]],
-            markdown: name.to_owned(),
             page_number: 2,
             bounding_box: Some(BoundingBox {
                 x0: 20.,

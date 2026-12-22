@@ -1,29 +1,39 @@
 //! Retry standalone images whose colored backgrounds may hide text from global Otsu.
 
+use super::ocr_page::OcrPage;
 use super::{merge_primary_warnings_into_selected, usable_word_confidences};
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::extractors::security::SecurityLimits;
-use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, OcrElementLevel};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 const MAX_COLOR_PROBE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PRIMARY_WORDS: usize = 80;
 const CONFIDENT_WORD: f64 = 0.70;
 
-fn has_colored_background(bytes: &[u8], limits: &SecurityLimits) -> bool {
+fn has_colored_background(page: &OcrPage, limits: &SecurityLimits) -> bool {
     let limits = SecurityLimits {
         max_content_size: limits.max_content_size.min(MAX_COLOR_PROBE_BYTES),
         ..limits.clone()
     };
-    let Ok(rgb) = crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits) else {
-        return false;
-    };
+    match page {
+        OcrPage::Encoded(bytes) => {
+            let Ok(rgb) = crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits)
+            else {
+                return false;
+            };
+            rgb_has_colored_background(rgb.as_raw())
+        }
+        // The probe's own decode is bounded by the same cap; a raster over it is never probed.
+        OcrPage::Raster(raster) if raster.rgb().len() > limits.max_content_size => false,
+        OcrPage::Raster(raster) => rgb_has_colored_background(raster.rgb()),
+    }
+}
+
+fn rgb_has_colored_background(rgb: &[u8]) -> bool {
     let (mut colored, mut light, mut total) = (0, 0, 0);
-    for pixel in rgb.pixels().step_by(17) {
-        let [red, green, blue] = pixel.0;
+    for &[red, green, blue] in rgb.as_chunks::<3>().0.iter().step_by(17) {
         let high = red.max(green).max(blue);
         let low = red.min(green).min(blue);
         colored += usize::from(low >= 100 && high - low >= 30);
@@ -59,7 +69,7 @@ fn improves(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool 
 
 pub(super) async fn retry(
     backend: Option<&crate::ocr::tesseract_backend::TesseractBackend>,
-    bytes: Arc<Vec<u8>>,
+    page: impl Into<OcrPage>,
     mime_type: &str,
     (original, effective): (&OcrConfig, &OcrConfig),
     cancel: Option<&CancellationToken>,
@@ -68,20 +78,19 @@ pub(super) async fn retry(
     let Some(backend) = backend.filter(|_| mime_type == "image/png" && original.tesseract_config.is_none()) else {
         return Ok(primary);
     };
+    let page = page.into();
     let defaults = SecurityLimits::default();
     let limits = effective.security_limits.as_ref().unwrap_or(&defaults);
     retry_if_colored(
         cancel,
-        || has_colored_background(&bytes, limits),
+        || has_colored_background(&page, limits),
         || async {
             let mut config = effective.clone();
             config
                 .tesseract_config
                 .get_or_insert_with(Default::default)
                 .thresholding_method = 2;
-            backend
-                .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
-                .await
+            page.read(backend, &config).await
         },
         primary,
     )
@@ -168,7 +177,12 @@ mod tests {
         ] {
             let actual = retry_if_colored(
                 None,
-                || has_colored_background(CALENDAR, &SecurityLimits::default()),
+                || {
+                    has_colored_background(
+                        &OcrPage::from(bytes::Bytes::from_static(CALENDAR)),
+                        &SecurityLimits::default(),
+                    )
+                },
                 async || Ok(document(candidate)),
                 document(KNOWN),
             )
@@ -190,7 +204,10 @@ mod tests {
     #[test]
     fn the_known_good_public_fixture_qualifies_for_the_color_probe() {
         let image = include_bytes!("../../tests/fixtures/ocr_color_library_2959.png");
-        assert!(has_colored_background(image, &SecurityLimits::default()));
+        assert!(has_colored_background(
+            &OcrPage::from(bytes::Bytes::from_static(image)),
+            &SecurityLimits::default()
+        ));
     }
 
     #[tokio::test]

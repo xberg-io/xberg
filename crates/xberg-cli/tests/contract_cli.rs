@@ -31,7 +31,7 @@ fn test_cli_config_json_flag_basic_parsing() {
 fn test_cli_nested_config_deserialization() {
     let config_str = r#"{
         "chunking": {
-            "max_characters": 1000,
+            "max_size": 1000,
             "overlap": 200
         },
         "ocr": {
@@ -45,8 +45,8 @@ fn test_cli_nested_config_deserialization() {
     assert!(config.ocr.is_some(), "OCR config should be present");
 
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 1000, "max_chars should be 1000");
-    assert_eq!(chunking.overlap, 200, "max_overlap should be 200");
+    assert_eq!(chunking.max_size, 1000, "max_size should be 1000");
+    assert_eq!(chunking.overlap, 200, "overlap should be 200");
 
     let ocr = config.ocr.unwrap();
     assert_eq!(ocr.backend, "tesseract", "backend should be tesseract");
@@ -90,7 +90,7 @@ fn test_cli_complex_config_deserialization() {
             "language": "eng"
         },
         "chunking": {
-            "max_characters": 2000,
+            "max_size": 2000,
             "overlap": 400
         }
     }"#;
@@ -110,7 +110,7 @@ fn test_cli_complex_config_deserialization() {
     assert_eq!(ocr.language, vec!["eng".to_string()]);
 
     let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.max_characters, 2000);
+    assert_eq!(chunking.max_size, 2000);
     assert_eq!(chunking.overlap, 400);
 }
 

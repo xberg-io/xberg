@@ -362,7 +362,7 @@ max_overlap = 300
     assert_eq!(ocr_config.language, vec!["deu".to_string()]);
 
     let chunking_config = config.chunking.expect("Operation failed");
-    assert_eq!(chunking_config.max_characters, 2000);
+    assert_eq!(chunking_config.max_size, 2000);
     assert_eq!(chunking_config.overlap, 300);
 }
 
@@ -534,7 +534,7 @@ async fn test_extraction_with_chunking_config() {
 
     let config = ExtractionConfig {
         chunking: Some(xberg::ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 20,
             ..Default::default()
         }),

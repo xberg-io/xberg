@@ -37,7 +37,7 @@ fn config(format: OutputFormat, redact: bool) -> ExtractionConfig {
 }
 
 async fn public(bytes: &[u8], mime: &str, config: &ExtractionConfig) -> ExtractedDocument {
-    let result = extract(ExtractInput::from_bytes(bytes, mime, None), config)
+    let result = extract(ExtractInput::from_bytes(bytes.to_vec(), mime, None), config)
         .await
         .unwrap();
     assert_eq!(result.results.len(), 1);

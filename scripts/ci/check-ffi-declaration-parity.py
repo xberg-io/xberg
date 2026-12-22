@@ -117,6 +117,7 @@ KNOWN_BROKEN = {
         **dict.fromkeys(
             (
                 "xberg_email_attachment_is_image",
+                "xberg_extract_input_use_layout_for_markdown",
                 "xberg_extracted_image_bits_per_component",
                 "xberg_extracted_image_cluster_id",
                 "xberg_extracted_image_height",

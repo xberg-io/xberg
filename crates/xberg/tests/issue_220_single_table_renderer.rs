@@ -21,7 +21,7 @@ fn render(cells: &[Vec<String>]) -> String {
     builder.push_table_from_cells(cells, None, None);
     let doc = builder.build();
     assert_eq!(doc.tables.len(), 1, "expected exactly one table");
-    doc.tables[0].markdown.clone()
+    xberg::table_to_markdown(&doc.tables[0])
 }
 
 /// Build a grid from string literals without the `to_string()` noise.
@@ -94,11 +94,12 @@ async fn should_render_org_table_identically_to_the_builder() {
 
     let expected = render(&grid(&[&["Name", "Age"], &["Alice", "30"]]));
     assert_eq!(
-        extracted.tables[0].markdown, expected,
+        xberg::table_to_markdown(&extracted.tables[0]),
+        expected,
         "an Org table must serialise exactly like the same cells from any other source"
     );
     assert_eq!(
-        extracted.tables[0].markdown,
+        xberg::table_to_markdown(&extracted.tables[0]),
         "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n"
     );
 }
@@ -124,7 +125,8 @@ async fn should_escape_pipes_coming_from_an_org_table() {
         .expect("org extraction succeeds");
 
     assert_eq!(extracted.tables.len(), 1, "expected exactly one table");
-    let markdown = &extracted.tables[0].markdown;
+    let markdown = xberg::table_to_markdown(&extracted.tables[0]);
+    let markdown = markdown.as_str();
 
     // Whatever the cell text ends up being, no data row may contain a bare pipe
     // beyond the three structural delimiters of a two-column row.

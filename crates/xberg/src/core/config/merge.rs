@@ -278,7 +278,10 @@ mod tests {
                     provider: ExecutionProviderType::Cpu,
                     device_id: 2,
                 }),
-                tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), vec![1u8, 2, 3])])),
+                tessdata_bytes: Some(
+                    std::collections::HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1u8, 2, 3]))])
+                        .into(),
+                ),
                 ..Default::default()
             }),
             postprocessor: Some(postprocessor),
@@ -313,7 +316,9 @@ mod tests {
             "ocr.acceleration must survive merge"
         );
         assert_eq!(
-            merged_ocr.tessdata_bytes.and_then(|m| m.get("eng").cloned()),
+            merged_ocr
+                .tessdata_bytes
+                .and_then(|m| m.get("eng").map(|bytes| bytes.to_vec())),
             Some(vec![1u8, 2, 3]),
             "ocr.tessdata_bytes must survive merge"
         );

@@ -262,7 +262,7 @@ fn test_render_table_markdown_empty() {
 fn table_markdown_omits_rows_without_columns() {
     let cells = [Vec::new(), Vec::new()];
     assert_eq!(render_table_markdown(&cells), "");
-    #[cfg(feature = "pdf")]
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
     assert_eq!(render_headerless_table_markdown(&cells), "");
 }
 
@@ -604,6 +604,38 @@ fn should_bound_issue_2123_same_range_annotation_nesting() {
 }
 
 #[test]
+fn should_classify_transparent_inline_annotations() {
+    for kind in [
+        AnnotationKind::Color { value: "red".into() },
+        AnnotationKind::FontSize { value: "12pt".into() },
+        AnnotationKind::Custom {
+            name: "style".into(),
+            value: None,
+        },
+    ] {
+        assert!(is_transparent_annotation(&kind), "{kind:?}");
+    }
+    for kind in [
+        AnnotationKind::Bold,
+        AnnotationKind::Italic,
+        AnnotationKind::Underline,
+        AnnotationKind::Strikethrough,
+        AnnotationKind::Code,
+        AnnotationKind::Subscript,
+        AnnotationKind::Superscript,
+        AnnotationKind::Highlight,
+        AnnotationKind::Link {
+            url: "https://example.com".into(),
+            title: None,
+        },
+        AnnotationKind::math(false),
+        AnnotationKind::math(true),
+    ] {
+        assert!(!is_transparent_annotation(&kind), "{kind:?}");
+    }
+}
+
+#[test]
 fn should_reject_issue_2123_unmatched_trailing_dollars() {
     assert_eq!(annotated_math("$x$$", &AnnotationKind::math(false)), None);
     assert_eq!(annotated_math("$$x$$$", &AnnotationKind::math(true)), None);
@@ -612,4 +644,25 @@ fn should_reject_issue_2123_unmatched_trailing_dollars() {
         Some((r"x\$", false))
     );
     assert_eq!(annotated_math(r"$x\\$$", &AnnotationKind::math(false)), None);
+}
+
+#[test]
+fn table_markdown_len_matches_the_rendered_table() {
+    let tables: Vec<Vec<Vec<String>>> = vec![
+        vec![],
+        vec![vec![]],
+        vec![vec!["a".into(), "b".into()], vec!["1".into(), "2".into()]],
+        vec![
+            vec!["h|1".into(), "h2".into(), "h3".into()],
+            vec!["line\nbreak".into(), "crlf\r\nbreak".into()],
+            vec!["lone\rcr".into(), "multi-byte \u{e9}\u{4e2d}|".into(), String::new()],
+        ],
+    ];
+    for cells in tables {
+        assert_eq!(
+            table_markdown_len(&cells),
+            render_table_markdown(&cells).len(),
+            "{cells:?}"
+        );
+    }
 }

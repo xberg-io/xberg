@@ -63,6 +63,22 @@ fn heading_writes_its_source_label_before_the_text() {
 }
 
 #[test]
+fn heading_escapes_its_source_label_before_the_text() {
+    let mut element = InternalElement::text(ElementKind::Heading { level: 2 }, "Prices", 0);
+    element.set_list_item_source_label("<script>%1</script> & x");
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        out.contains(r#"<span class="kb-list-marker">&lt;script&gt;%1&lt;&#x2f;script&gt; &amp; x</span> Prices</h2>"#),
+        "escaped label missing: {out}"
+    );
+    assert!(!out.contains("<script>"), "raw label leaked into HTML: {out}");
+}
+
+#[test]
 fn wrapper_always_present() {
     let doc = InternalDocument::new("text/plain");
     let out = render(HtmlOutputConfig::default(), &doc);
@@ -209,7 +225,6 @@ fn table_emits_thead_tbody() {
             vec!["H1".to_string(), "H2".to_string()],
             vec!["A".to_string(), "B".to_string()],
         ],
-        markdown: String::new(),
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -286,7 +301,6 @@ fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocumen
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     });
     doc.push_element(crate::types::internal::InternalElement::text(
         crate::types::internal::ElementKind::Image { image_index: idx },
@@ -421,4 +435,39 @@ fn styled_html_drops_script_link_href_and_keeps_text() {
         "unsafe link must be dropped: {out}"
     );
     assert!(out.contains("click me"), "link text must survive: {out}");
+}
+
+#[test]
+fn styled_html_drops_nested_markup_under_transparent_annotations() {
+    use crate::types::document_structure::{AnnotationKind, TextAnnotation};
+    for kind in [
+        AnnotationKind::Color { value: "red".into() },
+        AnnotationKind::FontSize { value: "12pt".into() },
+        AnnotationKind::Custom {
+            name: "style".into(),
+            value: None,
+        },
+    ] {
+        let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        b.push_paragraph(
+            "plain",
+            vec![
+                TextAnnotation {
+                    start: 0,
+                    end: 5,
+                    kind: kind.clone(),
+                },
+                TextAnnotation {
+                    start: 0,
+                    end: 5,
+                    kind: AnnotationKind::Bold,
+                },
+            ],
+            None,
+            None,
+        );
+        let out = render(HtmlOutputConfig::default(), &b.build());
+        assert!(out.contains(r#"<p class="kb-p">plain</p>"#), "{kind:?}: {out}");
+        assert!(!out.contains("<strong>"), "{kind:?}: {out}");
+    }
 }

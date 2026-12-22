@@ -154,7 +154,7 @@ pub(crate) fn build_ocr_document(
         formulas,
         mime_type,
         metadata,
-        tables,
+        tables: tables.into_iter().map(std::sync::Arc::new).collect(),
         detected_languages: Some(effective_languages(config)),
         processing_warnings,
         ocr_internal_document,
@@ -491,8 +491,9 @@ mod tests {
             ]
         );
         assert_eq!(tables[0].page_number, 1);
-        assert!(tables[0].markdown.contains("Name"));
-        assert!(tables[0].markdown.contains("Alice"));
+        let markdown = crate::table_to_markdown(&tables[0]);
+        assert!(markdown.contains("Name"));
+        assert!(markdown.contains("Alice"));
     }
 
     #[test]

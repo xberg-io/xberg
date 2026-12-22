@@ -49,7 +49,7 @@ async fn test_csv_tables_field_unchanged() {
     assert_eq!(result.tables.len(), 1);
     assert_eq!(result.tables[0].cells.len(), 3);
     assert_eq!(result.tables[0].cells[0], vec!["Name", "Age"]);
-    assert!(!result.tables[0].markdown.is_empty());
+    assert!(!xberg::table_to_markdown(&result.tables[0]).is_empty());
 }
 
 /// Rows shorter than the header should not panic; extra headers are skipped.

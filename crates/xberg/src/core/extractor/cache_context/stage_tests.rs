@@ -232,6 +232,28 @@ fn a_tesseract_stage_under_another_backend_is_keyed_alone() {
 }
 
 #[test]
+fn forced_english_ocr_does_not_take_the_mixed_pdf_khmer_retry() {
+    let mut config = ExtractionConfig {
+        use_cache: true,
+        ocr: Some(OcrConfig::default()),
+        ocr_mode: crate::OcrMode::Force,
+        ..Default::default()
+    };
+    let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert!(!dependency.script_retry.is_empty());
+    assert!(
+        dependency.script_retry.iter().all(|retry| !retry.mixed_pdf_khmer),
+        "forced OCR must not load a host khm pack and append Khmer to its English read"
+    );
+    config.ocr_mode = crate::OcrMode::Auto;
+    let automatic = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert!(
+        automatic.script_retry.iter().any(|retry| retry.mixed_pdf_khmer),
+        "automatic mixed PDF OCR keeps the Khmer retry"
+    );
+}
+
+#[test]
 fn an_explicit_pipeline_never_takes_the_mixed_pdf_khmer_retry() {
     let config = configuration(vec![stage("eng", 3)]);
     let dependency = CacheDependency::for_config(&config, Some("application/pdf"));

@@ -53,8 +53,10 @@ fn scale_payloads(result: &mut ExtractedDocument, scale_x: f64, scale_y: f64) {
             scale_bbox(bbox);
         }
     }
-    for bbox in result.tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
-        scale_bbox(bbox);
+    for table in result.tables.iter_mut().filter(|table| table.bounding_box.is_some()) {
+        if let Some(bbox) = std::sync::Arc::make_mut(table).bounding_box.as_mut() {
+            scale_bbox(bbox);
+        }
     }
     for bbox in result.formulas.iter_mut().filter_map(|formula| formula.bbox.as_mut()) {
         scale_bbox(bbox);

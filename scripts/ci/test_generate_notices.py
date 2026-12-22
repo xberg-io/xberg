@@ -22,6 +22,7 @@ def load_script(name: str) -> object:
     """Import a hyphenated CI script as a module."""
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPT_DIR / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -312,6 +313,14 @@ class NoticeBundleTest(unittest.TestCase):
         assert_raises("has no value", lambda: generate_notices.render_template("{{not_a_value}}", {"other": "x"}))
 
 
+class VendoredPathTest(unittest.TestCase):
+    def test_only_a_path_under_vendored_is_a_third_party_crate(self) -> None:
+        root = Path("/repo")
+        self.assertTrue(generate_notices.is_vendored_path("/repo/vendored/model2vec-rs", root))
+        self.assertFalse(generate_notices.is_vendored_path("/repo/crates/xberg", root))
+        self.assertFalse(generate_notices.is_vendored_path("/repo/vendored-not/x", root))
+
+
 class BuildInputTest(unittest.TestCase):
     """The real repository's pins must come from its build inputs, not typed constants."""
 
@@ -454,6 +463,24 @@ class BuildInputTest(unittest.TestCase):
 
     def test_fonts_are_identified_by_the_bytes_that_ship(self) -> None:
         assert {font.family for font in self.inputs.fonts} == {"DejaVu Sans", "Droid Sans Fallback", "Noto Emoji"}
+
+
+class TreeLineTest(unittest.TestCase):
+    def parse(self, line: str) -> dict[str, str | None]:
+        match = generate_notices.TREE_LINE.match(line)
+        assert match, line
+        return match.groupdict()
+
+    def test_registry_and_path_lines_parse(self) -> None:
+        assert self.parse("serde v1.0.0")["path"] is None
+        assert self.parse("xberg-model2vec v2.0.0 (/work/xberg/vendored/m2v)")["path"] == "/work/xberg/vendored/m2v"
+
+    def test_a_path_containing_parentheses_parses(self) -> None:
+        parsed = self.parse("xberg-model2vec v2.0.0 (/work/repo (copy)/vendored/m2v)")
+        assert parsed["path"] == "/work/repo (copy)/vendored/m2v"
+        assert parsed["version"] == "2.0.0"
+        repeated = self.parse("xberg-model2vec v2.0.0 (/work/a)b/vendored/m2v) (*)")
+        assert repeated["path"] == "/work/a)b/vendored/m2v"
 
 
 class PackageNoticeGuardTest(unittest.TestCase):

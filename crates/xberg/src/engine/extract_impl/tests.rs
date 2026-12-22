@@ -392,9 +392,17 @@ async fn batch_scheduler_prioritizes_larger_inputs() {
     large_file.write_all(&[0; 32]).unwrap();
 
     let pending = [
-        (0, ExtractInput::from_bytes([0], "application/pdf", None), "small"),
+        (
+            0,
+            ExtractInput::from_bytes([0].to_vec(), "application/pdf", None),
+            "small",
+        ),
         (1, ExtractInput::from_uri(large_path.to_string_lossy()), "large"),
-        (2, ExtractInput::from_bytes([0; 8], "application/pdf", None), "medium"),
+        (
+            2,
+            ExtractInput::from_bytes([0; 8].to_vec(), "application/pdf", None),
+            "medium",
+        ),
     ]
     .into_iter()
     .map(|(index, input, source)| (index, input, source.to_string()))
@@ -422,9 +430,17 @@ async fn batch_scheduler_respects_per_input_local_policy() {
         ..Default::default()
     });
     let pending = [
-        (0, ExtractInput::from_bytes([0], "application/pdf", None), "small"),
+        (
+            0,
+            ExtractInput::from_bytes([0].to_vec(), "application/pdf", None),
+            "small",
+        ),
         (1, denied, "denied"),
-        (2, ExtractInput::from_bytes([0; 8], "application/pdf", None), "medium"),
+        (
+            2,
+            ExtractInput::from_bytes([0; 8].to_vec(), "application/pdf", None),
+            "medium",
+        ),
     ]
     .into_iter()
     .map(|(index, input, source)| (index, input, source.to_string()))
@@ -441,10 +457,22 @@ async fn batch_scheduler_respects_per_input_local_policy() {
 #[tokio::test]
 async fn batch_scheduler_preserves_tie_order_and_remote_slots() {
     let pending = [
-        (0, ExtractInput::from_bytes([0; 8], "application/pdf", None), "first"),
+        (
+            0,
+            ExtractInput::from_bytes([0; 8].to_vec(), "application/pdf", None),
+            "first",
+        ),
         (1, ExtractInput::from_uri("https://example.com/a.pdf"), "remote"),
-        (2, ExtractInput::from_bytes([0; 32], "application/pdf", None), "large"),
-        (3, ExtractInput::from_bytes([0; 8], "application/pdf", None), "second"),
+        (
+            2,
+            ExtractInput::from_bytes([0; 32].to_vec(), "application/pdf", None),
+            "large",
+        ),
+        (
+            3,
+            ExtractInput::from_bytes([0; 8].to_vec(), "application/pdf", None),
+            "second",
+        ),
     ]
     .into_iter()
     .map(|(index, input, source)| (index, input, source.to_string()))

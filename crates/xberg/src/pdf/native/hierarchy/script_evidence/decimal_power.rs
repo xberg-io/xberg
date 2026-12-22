@@ -297,6 +297,7 @@ fn split_at_point(span: &TextSpan, point: &TextChar, glyphs: &[&TextChar]) -> Op
 fn glyph_fragment(source: &TextSpan, glyphs: &[&TextChar]) -> TextSpan {
     let mut fragment = source.clone();
     fragment.text = glyphs.iter().map(|glyph| glyph.char).collect();
+    fragment.inferred_space_offsets.clear();
     fragment.bbox.x = glyphs[0].origin_x;
     let last = glyphs.last().unwrap();
     fragment.bbox.width = last.origin_x + last.advance_width - fragment.bbox.x;

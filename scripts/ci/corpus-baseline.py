@@ -62,7 +62,31 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-WORD = re.compile(r"\w+", re.UNICODE)
+# `\w` stops at the combining vowel and tone marks of Thai, Indic, Arabic and Hebrew text and at the Japanese prolonged
+# sound mark, which would cut a word into fragments. Those marks stay inside the token, and only the marks: the Hebrew
+# maqaf and punctuation, the Thai baht sign and the Indic symbols are not word characters. ~keep
+MARK_BLOCKS = (
+    (0x300, 0x36F),
+    (0x591, 0x5C7),
+    (0x600, 0x6FF),
+    (0x900, 0xDFF),
+    (0xE00, 0xEFF),
+    (0xF00, 0xFFF),
+    (0x1000, 0x109F),
+    (0x1780, 0x17FF),
+)
+WORD_MARKS = "".join(
+    re.escape(chr(c))
+    for lo, hi in MARK_BLOCKS
+    for c in range(lo, hi + 1)
+    if unicodedata.category(chr(c)).startswith("M")
+)
+WORD = re.compile(rf"[\w{WORD_MARKS}\u3099\u309a\u30fc\uff70]+", re.UNICODE)
+# The tokenizer that built a reference. A manifest records it in a `# tokenizer N` line, and `run` refuses a reference
+# with another number or none (a reference from before the line existed), because tokens of two tokenizers differ for
+# text that did not change. Raise it whenever `WORD` or the normalisation changes what a token is. ~keep
+TOKENIZER_VERSION = 2
+TOKENIZER_LINE = re.compile(r"# tokenizer (\d+)")
 HERE = Path(__file__).resolve().parent
 # the repository root comes from this file's path, so the default ledger is found from any working directory
 DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv")
@@ -89,9 +113,11 @@ def words_of(text: str) -> Counter[str]:
     return Counter(WORD.findall(unicodedata.normalize("NFC", text)))
 
 
-# A token is a real word when the word-frequency lists of one of these languages know it at this Zipf level. ~keep
+# A short Latin token is a word only when one of these languages rates it at this Zipf level. Longer Latin tokens and
+# every other script need no list, so a page in any language files. ~keep
 WORD_LANGUAGES = ("en", "de", "fr", "es", "it", "pt", "nl")
-MIN_ZIPF = 1.5
+SHORT_MIN_ZIPF = 4.0
+SHORT_LETTERS = 3
 WORDFREQ_HELP = "wordfreq is missing. Run: python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt"
 
 
@@ -105,29 +131,71 @@ def frequency() -> Callable[[str, str], float]:
     return zipf_frequency
 
 
-LETTERS = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
-SHORT_LETTERS = 3
-SHORT_MIN_ZIPF = 4.0
+# A script that writes no spaces between words has one token for a whole sentence. Such a token counts as one word for
+# each this many characters, and one lone character of it is a word. ~keep
+UNSEGMENTED_CHARS_PER_WORD = 4
+UNSEGMENTED_SCRIPTS = ("CJK ", "HIRAGANA ", "KATAKANA ", "THAI ", "LAO ", "KHMER ", "MYANMAR ", "TIBETAN ")
+# The prolonged sound mark belongs to the Japanese runs, and the combining marks to the Thai, Lao, Khmer and Myanmar ones.
+UNSEGMENTED_MARKS = "ー\u3099\u309a\uff70"
+
+
+def is_unsegmented(word: str) -> bool:
+    """Whether a token is a run of an unsegmented script (Chinese, Japanese, Thai, Lao, Khmer, Myanmar, Tibetan)."""
+    return any(
+        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS) and unicodedata.category(c).startswith("L")
+        for c in word
+    ) and all(
+        unicodedata.name(c, "").startswith(UNSEGMENTED_SCRIPTS)
+        or c in UNSEGMENTED_MARKS
+        or unicodedata.category(c).startswith("M")
+        for c in word
+    )
 
 
 def is_noise(word: str) -> bool:
-    """Whether a lost token is noise. A number is real. Any other token is real only when all of these hold.
-
-    It is made of letters, with an inner apostrophe or hyphen at most. No letter repeats three times in a row. A word
-    of 2 or 3 letters is rated 4.0 or more in a word list, and a longer word 1.5 or more. A token of one letter is
-    always noise, in every language.
+    """Whether a lost token is noise: an underscore, a token without a letter or digit, a repeated letter, or a
+    short Latin token the word lists do not know. A number is real, and so is a token with a letter beside a digit
+    (a part number, unit or identifier) and a mixed-case name (GitHub, PostgreSQL); digit mixing and case changes
+    are not noise.
     """
     if word.isdigit():
         return False
-    lower = word.lower()
-    if not LETTERS.fullmatch(lower) or re.search(r"(.)\1\1", lower):
+    if is_unsegmented(word):
+        return False
+    cleaned = re.sub(r"(?<=\w)['’-](?=\w)", "", word)
+    if any(c == "_" or not (c.isalpha() or c.isdigit() or unicodedata.category(c)[0] == "M") for c in cleaned):
         return True
-    letters = len(re.sub(r"['’-]", "", lower))
-    if letters == 1:
+    if any(c.isdigit() for c in cleaned) and any(c.isalpha() for c in cleaned):
+        return False
+    if re.search(r"(.)\1\1", word.lower()):
         return True
-    floor = SHORT_MIN_ZIPF if letters <= SHORT_LETTERS else MIN_ZIPF
-    zipf = frequency()
-    return not any(zipf(lower, lang) >= floor for lang in WORD_LANGUAGES)
+    letters = sum(c.isalpha() for c in word)
+    if letters == 0 or (letters == 1 and is_latin(word)):
+        return True
+    if is_latin(word) and letters <= SHORT_LETTERS:
+        zipf = frequency()
+        return not any(zipf(word.lower(), lang) >= SHORT_MIN_ZIPF for lang in WORD_LANGUAGES)
+    return False
+
+
+def is_latin(word: str) -> bool:
+    return all(unicodedata.name(c, "").startswith("LATIN") for c in word if c.isalpha())
+
+
+def counted_weight(word: str) -> int:
+    """How many counted tokens one occurrence of a lost token is worth: none for noise, a run of an unsegmented
+    script by length, else one.
+    """
+    if is_noise(word):
+        return 0
+    if is_unsegmented(word):
+        return max(1, len(word) // UNSEGMENTED_CHARS_PER_WORD)
+    return 1
+
+
+# A document that lost words is filed, or kept in a group, only when it lost this many counted tokens, net of what an OCR
+# document gained. ~keep
+MIN_COUNTED_LOSS = 1
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -295,12 +363,31 @@ def load_manifest(folder: Path) -> dict[str, Record]:
     return man
 
 
+def tokenizer_of(manifest: Path) -> int | None:
+    """The tokenizer version a manifest records; none for a manifest written before the line existed."""
+    for line in manifest.read_text(encoding="utf-8").split("\n"):
+        if m := TOKENIZER_LINE.fullmatch(line):
+            return int(m[1])
+    return None
+
+
 def load_reference(folder: Path | None) -> dict[str, Record] | None:
-    """The manifest of the reference; none when no reference folder exists. A folder without a manifest is an error."""
+    """The manifest of the reference; none when no reference folder exists. A folder without a manifest is an error.
+
+    A reference built by another tokenizer, or by one that did not record its version, is refused: its tokens differ
+    from this run's for unchanged text, so the comparison would report losses that are no loss.
+    """
     if not folder or not folder.exists():
         return None
     if not (folder / "manifest.tsv").exists():
         sys.exit(f"the reference folder {folder} has no manifest.tsv; it is not the lists of an earlier run")
+    built = tokenizer_of(folder / "manifest.tsv")
+    if built != TOKENIZER_VERSION:
+        sys.exit(
+            f"the reference {folder} was built by tokenizer {built if built is not None else 'unrecorded'}, "
+            f"this checker uses tokenizer {TOKENIZER_VERSION}; its words are not comparable. "
+            "Run the workflow with `rebaseline` to replace the reference."
+        )
     return load_manifest(folder)
 
 
@@ -350,7 +437,11 @@ def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin:
     The header holds the rows of this manifest and the documents of the whole corpus, so `merge` can check the parts.
     """
     (out / "words").mkdir(parents=True, exist_ok=True)
-    rows = [f"# test_documents {pin}", "# words: NFC, \\w+, no case folding; noise 1 = stable core"]
+    rows = [
+        f"# tokenizer {TOKENIZER_VERSION}",
+        f"# test_documents {pin}",
+        "# words: NFC, \\w+, no case folding; noise 1 = stable core",
+    ]
     rows += [f"# documents {len(files)}", f"# universe {universe_size}"]
     noisy = 0
     for f in files:
@@ -391,8 +482,119 @@ def read_ledger(path: str | Path | None) -> Ledger:
     return entries
 
 
-def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str, lost: dict[str, int]) -> Record:
-    """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none."""
+MAX_MATCH_WORK = 200_000
+
+
+class MatchBudgetExceeded(Exception):
+    pass
+
+
+def within_two_edits(a: str, b: str) -> bool:
+    """Whether `a` and `b` are at most two edits (insert, delete, substitute) apart, by a band of width 5 that stops as
+    soon as every cell of a row exceeds two.
+    """
+    if abs(len(a) - len(b)) > 2:
+        return False
+    prev = {j: j for j in range(min(len(b), 2) + 1)}
+    for i, x in enumerate(a, 1):
+        cur: dict[int, int] = {}
+        for j in range(max(0, i - 2), min(len(b), i + 2) + 1):
+            if j == 0:
+                best = i
+            else:
+                best = prev.get(j - 1, 3) + (x != b[j - 1])
+                best = min(best, prev.get(j, 3) + 1, cur.get(j - 1, 3) + 1)
+            if best <= 2:
+                cur[j] = best
+        if not cur:
+            return False
+        prev = cur
+    return prev.get(len(b), 3) <= 2
+
+
+def same_word(lost: str, gained: str) -> bool:
+    """Whether OCR plausibly read a lost token as a gained one: one is a prefix or suffix of the other, or they are two
+    edits apart at most.
+    """
+    a, b = lost.lower(), gained.lower()
+    short, long = sorted((a, b), key=len)
+    letters = sum(c.isalpha() for c in short)  # a combining mark is no letter, so marks never reach a minimum
+    if letters >= 3 and (long.startswith(short) or long.endswith(short)):
+        return True
+    return letters >= 4 and within_two_edits(a, b)
+
+
+def matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int | None = None) -> int:
+    """The counted tokens of `gained` that stand for counted lost tokens, each token paired at most once and each
+    pair credited for at most the occurrences that both sides hold.
+
+    The pairing is a maximum bipartite matching over the `same_word` pairs, so a lost token that could take two gained
+    tokens never starves another lost token of its only partner. The work (pair comparisons plus edges walked) is capped
+    at `max_work`, in sorted order; past the cap, or on any failure, nothing is credited, so the loss stays filed.
+    """
+    try:
+        return _matched_gain(lost, gained, MAX_MATCH_WORK if max_work is None else max_work)
+    except Exception:  # noqa: BLE001 - a failed matching must never lose the shard; no credit files the loss
+        return 0
+
+
+def _matched_gain(lost: dict[str, int], gained: dict[str, int], max_work: int) -> int:
+    free = sorted(w for w in gained if counted_weight(w))
+    lost_words = sorted(w for w in lost if counted_weight(w))
+    work = 0
+    edges: dict[str, list[str]] = {}
+    for w in lost_words:
+        found = []
+        for g in free:
+            work += 1
+            if work > max_work:
+                raise MatchBudgetExceeded
+            if same_word(w, g):
+                found.append(g)
+        edges[w] = found
+    partner: dict[str, str] = {}
+    for root in lost_words:
+        seen: set[str] = set()
+        path: list[tuple[str, int]] = [(root, 0)]
+        chosen: list[str] = []
+        while path:
+            w, i = path[-1]
+            if i >= len(edges[w]):
+                path.pop()
+                if chosen:
+                    chosen.pop()
+                continue
+            path[-1] = (w, i + 1)
+            work += 1
+            if work > max_work:
+                raise MatchBudgetExceeded
+            g = edges[w][i]
+            if g in seen:
+                continue
+            seen.add(g)
+            chosen.append(g)
+            if g not in partner:
+                for (u, _), gg in zip(path, chosen, strict=True):
+                    partner[gg] = u
+                break
+            path.append((partner[g], 0))
+    return sum(min(lost[w], gained[g]) * min(counted_weight(w), counted_weight(g)) for g, w in partner.items())
+
+
+def regression_row(
+    f: str,
+    ref: dict[str, Record],
+    now: Record | None,
+    kind: str,
+    lost: dict[str, int],
+    gained: dict[str, int] | None = None,
+) -> Record:
+    """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
+
+    `gained` holds the words that an OCR document gained against its reference. OCR cuts and joins the same text
+    differently from one build to the next (`Commer` for `Commercial`), so a gained token offsets a lost one only when it
+    plausibly is the same word; any other document passes none.
+    """
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
     real = {w: n for w, n in lost.items() if not is_noise(w)}
     noise = {w: n for w, n in lost.items() if w not in real}
@@ -406,6 +608,8 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "kind": kind,
         "lost_real": sum(real.values()),
         "lost_noise": sum(noise.values()),
+        "lost_counted": sum(n * counted_weight(w) for w, n in lost.items()),
+        "gained_counted": matched_gain(lost, gained or {}) if gained else 0,
         "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
         "real_words": top(real),
         "noise_words": top(noise),
@@ -414,6 +618,19 @@ def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
         "reference_commit": None,
     }
+
+
+def net_counted(row: Record) -> int:
+    return row.get("lost_counted", row["lost_total"]) - row.get("gained_counted", 0)
+
+
+def filed(row: Record) -> bool:
+    """Whether a regressed document reaches an issue: a lost-words row needs `MIN_COUNTED_LOSS` counted tokens, net of
+    the counted tokens that an OCR document gained.
+
+    The other kinds (does not read, times out, removed) are never noise. A row without the count keeps its words.
+    """
+    return row["kind"] != "lost" or net_counted(row) >= MIN_COUNTED_LOSS
 
 
 def judge(
@@ -474,7 +691,10 @@ def judge(
                     found.append(f"LOST {f} {w} x{want[w] - core[w]}")
                     lost[w] = want[w] - core[w]
         if lost and rows is not None:
-            rows.append(regression_row(f, ref, first, "lost", lost))
+            gained = (
+                {w: core[w] - want[w] for w in core if core[w] > want[w]} if ref[f].get("ocr") or first["ocr"] else None
+            )
+            rows.append(regression_row(f, ref, first, "lost", lost, gained))
         if same and not ref[f]["noise"]:
             notes += [f"GAINED {f} {w} x{core[w] - want[w]}" for w in sorted(core) if core[w] > want[w]]
     for f in sorted(f for f in set(ref) - set(everyone) if scope is None or f in scope):
@@ -613,6 +833,8 @@ def cmd_merge(a: argparse.Namespace) -> int:
     pin = "unknown"
     sizes: set[int] = set()
     for part in a.parts:
+        if (built := tokenizer_of(part / "manifest.tsv")) != TOKENIZER_VERSION:
+            sys.exit(f"{part}: built by tokenizer {built}, this checker uses tokenizer {TOKENIZER_VERSION}")
         header: dict[str, int] = {}
         part_rows = []
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
@@ -639,6 +861,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     head = [
         f"# commit {a.commit}",
+        f"# tokenizer {TOKENIZER_VERSION}",
         f"# test_documents {pin}",
         "# words: NFC, \\w+, no case folding; noise 1 = stable core",
     ]
@@ -955,8 +1178,10 @@ class Reporter:
 
     def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
-        self.rows = [r for d in data for r in d["rows"]]
-        self.ok = {p for d in data for p in d["ok"]}
+        self.rows = [r for d in data for r in d["rows"] if filed(r)]
+        # A document under the filter still fails the check, so an open issue keeps it and never calls it recovered. ~keep
+        self.lost = {r["path"] for d in data for r in d["rows"]}
+        self.ok = {p for d in data for p in d["ok"]} - self.lost
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
         self.push = push

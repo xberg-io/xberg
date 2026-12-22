@@ -586,6 +586,532 @@ async fn test_openweb_process_response_structure() {
     );
 }
 
+fn docling_async_body_with(
+    boundary: &str,
+    filename: &str,
+    content_type: &str,
+    content: &str,
+    extra_fields: &[(&str, &str)],
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n{content}\r\n"
+        )
+        .as_bytes(),
+    );
+    for (name, value) in extra_fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn docling_async_body(boundary: &str, extra_fields: &[(&str, &str)]) -> Vec<u8> {
+    docling_async_body_with(
+        boundary,
+        "async.txt",
+        "text/plain",
+        "Hello from async docling!",
+        extra_fields,
+    )
+}
+
+fn docling_async_post_request_with(boundary: &str, filename: &str, content_type: &str, content: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/convert/file/async")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(docling_async_body_with(
+            boundary,
+            filename,
+            content_type,
+            content,
+            &[],
+        )))
+        .expect("Failed to create HTTP request body")
+}
+
+fn docling_async_post_request(boundary: &str, extra_fields: &[(&str, &str)]) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/convert/file/async")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(docling_async_body(boundary, extra_fields)))
+        .expect("Failed to create HTTP request body")
+}
+
+async fn get_with_optional_header(
+    app: &axum::Router,
+    uri: &str,
+    header: Option<(&str, &str)>,
+) -> axum::response::Response {
+    let mut request = Request::builder().uri(uri);
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
+    }
+    app.clone()
+        .oneshot(request.body(Body::empty()).expect("Failed to create HTTP request body"))
+        .await
+        .expect("Failed to send HTTP request")
+}
+
+async fn wait_for_docling_task(app: &axum::Router, task_id: &str, header: Option<(&str, &str)>) -> serde_json::Value {
+    for _ in 0..1000 {
+        let response = get_with_optional_header(app, &format!("/v1/status/poll/{task_id}"), header).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("Failed to read HTTP response body");
+        let json: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+        assert_eq!(json["task_id"], task_id);
+        match json["task_status"].as_str() {
+            Some("pending" | "started") => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            Some(_) => return json,
+            None => panic!("task_status missing from poll response: {json}"),
+        }
+    }
+    panic!("task {task_id} did not finish within the poll window");
+}
+
+#[tokio::test]
+async fn test_openweb_docling_async_flow_and_result_shape() {
+    let app = create_router(ExtractionConfig::default());
+    let boundary = "asyncboundary";
+    let response = app
+        .clone()
+        .oneshot(docling_async_post_request(
+            boundary,
+            &[
+                ("to_formats", "md"),
+                ("image_export_mode", "placeholder"),
+                ("md_page_break_placeholder", "\u{000c}"),
+            ],
+        ))
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let accepted: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    let task_id = accepted["task_id"]
+        .as_str()
+        .expect("async response must include task_id");
+    assert!(!task_id.is_empty());
+    assert_eq!(accepted["task_type"], "convert");
+    assert_eq!(accepted["task_status"], "pending");
+
+    let status = wait_for_docling_task(&app, task_id, None).await;
+    assert_eq!(status["task_status"], "success");
+    assert!(status.get("error_message").is_none());
+
+    let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    assert_eq!(result["status"], "success");
+    assert!(result["document"].is_object());
+    assert!(
+        result["document"]["md_content"]
+            .as_str()
+            .expect("document.md_content must be a string")
+            .contains("Hello from async docling")
+    );
+    let parsed: DoclingCompatResponse =
+        serde_json::from_slice(&bytes).expect("result must deserialize as DoclingCompatResponse");
+    assert_eq!(parsed.status, "success");
+    assert!(parsed.document.md_content.contains("Hello from async docling"));
+}
+
+#[tokio::test]
+async fn test_openweb_docling_async_unknown_task_returns_404() {
+    let app = create_router(ExtractionConfig::default());
+    for uri in ["/v1/status/poll/missing-task", "/v1/result/missing-task"] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .expect("Failed to send HTTP request");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("Failed to read HTTP response body");
+        let json: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+        assert_eq!(json["error_type"], "NotFoundError", "{uri}");
+        assert_eq!(json["status_code"], 404, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn test_openweb_docling_async_requires_and_accepts_x_api_key() {
+    const TOKEN: &str = "s3cret-token";
+    let app = xberg::api::create_router_with_auth(
+        ExtractionConfig::default(),
+        xberg::api::ApiSizeLimits::default(),
+        xberg::api::ApiAuth::new(Some(TOKEN), false),
+    );
+    let boundary = "authedboundary";
+
+    let unauthenticated = app
+        .clone()
+        .oneshot(docling_async_post_request(boundary, &[]))
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let wrong_key = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/convert/file/async")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .header("X-Api-Key", "wrong")
+                .body(Body::from(docling_async_body(boundary, &[])))
+                .unwrap(),
+        )
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(wrong_key.status(), StatusCode::UNAUTHORIZED);
+
+    let accepted = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/convert/file/async")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .header("X-Api-Key", TOKEN)
+                .body(Body::from(docling_async_body(boundary, &[])))
+                .unwrap(),
+        )
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(accepted.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    let task_id = json["task_id"].as_str().expect("task_id").to_string();
+
+    let poll_without_key = get_with_optional_header(&app, &format!("/v1/status/poll/{task_id}"), None).await;
+    assert_eq!(poll_without_key.status(), StatusCode::UNAUTHORIZED);
+    let status = wait_for_docling_task(&app, &task_id, Some(("X-Api-Key", TOKEN))).await;
+    assert_eq!(status["task_status"], "success");
+
+    let result = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), Some(("X-Api-Key", TOKEN))).await;
+    assert_eq!(result.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(result.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    assert_eq!(result["status"], "success");
+    assert!(
+        result["document"]["md_content"]
+            .as_str()
+            .expect("md_content")
+            .contains("Hello from async docling")
+    );
+}
+
+#[serial_test::serial]
+#[tokio::test]
+async fn test_openweb_docling_async_failed_task_status_and_result() {
+    use slow_fixture_extractor::{FailingFixtureGuard, SLOW_FIXTURE_MIME};
+
+    let _guard = FailingFixtureGuard::register(|| xberg::XbergError::parsing("cannot parse input"));
+    let app = create_router(ExtractionConfig::default());
+    let boundary = "failedboundary";
+    let response = app
+        .clone()
+        .oneshot(docling_async_post_request_with(
+            boundary,
+            "bad.bin",
+            SLOW_FIXTURE_MIME,
+            "body",
+        ))
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let accepted: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    let task_id = accepted["task_id"].as_str().expect("task_id").to_string();
+
+    let status = wait_for_docling_task(&app, &task_id, None).await;
+    assert_eq!(status["task_status"], "failure");
+    assert!(
+        status["error_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("cannot parse input")),
+        "failure status must carry the extraction error: {status}"
+    );
+
+    let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    assert_eq!(result["status"], "failure");
+    assert_eq!(result["document"]["md_content"], "");
+    assert!(
+        result["errors"][0]["error_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("cannot parse input")),
+        "failure result must carry errors: {result}"
+    );
+    let parsed: DoclingCompatResponse =
+        serde_json::from_slice(&bytes).expect("failed result must deserialize as DoclingCompatResponse");
+    assert_eq!(parsed.status, "failure");
+    assert_eq!(parsed.errors.len(), 1);
+    assert!(parsed.errors[0].error_message.contains("cannot parse input"));
+}
+
+#[serial_test::serial]
+#[tokio::test]
+async fn test_openweb_docling_async_cancelled_task_status_and_result() {
+    use slow_fixture_extractor::{FixtureGuard, SLOW_FIXTURE_MIME};
+
+    let _guard = FixtureGuard::register();
+    let app = create_router(ExtractionConfig::default());
+    let boundary = "cancelledboundary";
+    let response = app
+        .clone()
+        .oneshot(docling_async_post_request_with(
+            boundary,
+            "slow.bin",
+            SLOW_FIXTURE_MIME,
+            "slow body",
+        ))
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let accepted: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    let task_id = accepted["task_id"].as_str().expect("task_id").to_string();
+
+    let cancel = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/jobs/{task_id}"))
+                .body(Body::empty())
+                .expect("valid cancel request"),
+        )
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(cancel.status(), StatusCode::OK);
+
+    let status = wait_for_docling_task(&app, &task_id, None).await;
+    assert_eq!(status["task_status"], "failure");
+    assert_eq!(status["error_message"], "conversion was cancelled");
+
+    let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    assert_eq!(result["status"], "failure");
+    assert_eq!(result["document"]["md_content"], "");
+    assert_eq!(result["errors"][0]["error_message"], "conversion was cancelled");
+}
+
+#[serial_test::serial]
+#[tokio::test]
+async fn test_openweb_docling_async_timeout_fails_task() {
+    use slow_fixture_extractor::{FixtureGuard, SLOW_FIXTURE_MIME};
+
+    let _guard = FixtureGuard::register();
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(1),
+        ..ExtractionConfig::default()
+    };
+    let app = create_router(config);
+    let boundary = "timeoutboundary";
+    let response = app
+        .clone()
+        .oneshot(docling_async_post_request_with(
+            boundary,
+            "slow.bin",
+            SLOW_FIXTURE_MIME,
+            "slow body",
+        ))
+        .await
+        .expect("Failed to send HTTP request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let accepted: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    let task_id = accepted["task_id"].as_str().expect("task_id").to_string();
+
+    let status = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        wait_for_docling_task(&app, &task_id, None),
+    )
+    .await
+    .expect("the configured 1s timeout must fail the task within the failsafe");
+    assert_eq!(status["task_status"], "failure");
+    let message = status["error_message"]
+        .as_str()
+        .expect("timeout failure must carry a message");
+    assert!(message.contains("timed out"), "unexpected timeout message: {message}");
+
+    let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+    assert_eq!(result["status"], "failure");
+    assert!(
+        result["errors"][0]["error_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("timed out")),
+        "timeout result must carry the timeout error: {result}"
+    );
+}
+
+mod docling_async_limits {
+    use super::*;
+    use slow_fixture_extractor::{FixtureGuard, SLOW_FIXTURE_MIME};
+    use xberg_child_test::{child_test_root, run_child_test};
+
+    const CHILD_ROOT: &str = "XBERG_TEST_DOCLING_ASYNC_LIMITS_CHILD";
+    /// Mirrors `MAX_ACTIVE_JOBS` in `crates/xberg/src/api/jobs.rs`.
+    const ACTIVE_JOB_LIMIT: usize = 100;
+
+    #[test]
+    fn byte_budget_returns_429() {
+        run_child_test(
+            "docling_async_limits::byte_budget_child",
+            CHILD_ROOT,
+            "byte_budget",
+            |command| {
+                command.env("XBERG_MAX_QUEUED_JOB_BYTES", "1");
+            },
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess"]
+    async fn byte_budget_child() {
+        let Some(root) = child_test_root(CHILD_ROOT) else {
+            return;
+        };
+        assert_eq!(root.as_os_str(), "byte_budget");
+
+        let _guard = FixtureGuard::register();
+        let app = create_router(ExtractionConfig::default());
+        let boundary = "budgetboundary";
+        let first = app
+            .clone()
+            .oneshot(docling_async_post_request_with(
+                boundary,
+                "slow.bin",
+                SLOW_FIXTURE_MIME,
+                "slow body",
+            ))
+            .await
+            .expect("Failed to send HTTP request");
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let second = app
+            .clone()
+            .oneshot(docling_async_post_request_with(
+                boundary,
+                "slow-2.bin",
+                SLOW_FIXTURE_MIME,
+                "slow body",
+            ))
+            .await
+            .expect("Failed to send HTTP request");
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+        let bytes = axum::body::to_bytes(second.into_body(), usize::MAX)
+            .await
+            .expect("Failed to read HTTP response body");
+        let error: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+        assert_eq!(error["status_code"], 429);
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("byte limit")),
+            "unexpected 429 body: {error}"
+        );
+    }
+
+    #[test]
+    fn active_limit_returns_429() {
+        run_child_test(
+            "docling_async_limits::active_limit_child",
+            CHILD_ROOT,
+            "active_limit",
+            |command| {
+                command.env_remove("XBERG_MAX_QUEUED_JOB_BYTES");
+            },
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess"]
+    async fn active_limit_child() {
+        let Some(root) = child_test_root(CHILD_ROOT) else {
+            return;
+        };
+        assert_eq!(root.as_os_str(), "active_limit");
+
+        let _guard = FixtureGuard::register();
+        let app = create_router(ExtractionConfig::default());
+        let boundary = "activeboundary";
+        for index in 0..ACTIVE_JOB_LIMIT {
+            let response = app
+                .clone()
+                .oneshot(docling_async_post_request_with(
+                    boundary,
+                    "slow.bin",
+                    SLOW_FIXTURE_MIME,
+                    &format!("slow body {index}"),
+                ))
+                .await
+                .expect("Failed to send HTTP request");
+            assert_eq!(response.status(), StatusCode::OK, "job {index} must be accepted");
+        }
+        let rejected = app
+            .clone()
+            .oneshot(docling_async_post_request_with(
+                boundary,
+                "slow-over-limit.bin",
+                SLOW_FIXTURE_MIME,
+                "slow body over limit",
+            ))
+            .await
+            .expect("Failed to send HTTP request");
+        assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+        let bytes = axum::body::to_bytes(rejected.into_body(), usize::MAX)
+            .await
+            .expect("Failed to read HTTP response body");
+        let error: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
+        assert_eq!(error["status_code"], 429);
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("too many concurrent jobs")),
+            "unexpected 429 body: {error}"
+        );
+    }
+}
+
 /// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router(config: ExtractionConfig) -> axum::Router {
     xberg::api::create_router_with_auth(

@@ -176,11 +176,10 @@ mod tests {
         let mut result = ExtractedDocument {
             content: String::new(),
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["hola".to_string()]],
-                markdown: String::new(),
                 ..Table::default()
-            }],
+            })],
             ..Default::default()
         };
 

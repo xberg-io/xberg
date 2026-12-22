@@ -180,17 +180,16 @@ fn a_token_inside_markup_is_not_rewritten() {
 #[test]
 fn a_table_whose_markdown_and_cells_disagree_keeps_the_misread_token() {
     let mut read = read_of("| BOX92Q |", &[("BOX92Q", 0, 0)]);
-    read.tables.push(crate::types::Table {
+    read.tables.push(std::sync::Arc::new(crate::types::Table {
         cells: vec![vec!["BOX92Q".into()]],
-        markdown: "| BOX92Q | BOX92Q |".into(),
         page_number: 1,
-        bounding_box: None,
-        table_id: None,
-        columns: None,
-        cell_styles: Vec::new(),
-        has_header: true,
-        cell_annotations: Vec::new(),
-    });
+        cell_annotations: vec![crate::types::TableCellAnnotation {
+            row: 0,
+            col: 0,
+            annotation: crate::types::builder::superscript(0, 6),
+        }],
+        ..Default::default()
+    }));
     assert!(!apply(
         &mut read,
         &[("BOX92Q".to_owned(), "B0X92Q".to_owned())],
@@ -366,9 +365,8 @@ fn an_added_word_is_skipped_when_the_blocks_do_not_run_down_the_page() {
 #[test]
 fn an_added_word_inside_a_table_is_skipped() {
     let mut read = read_of("Title\n\n| A | B |", &[("Title", 0, 0), ("A", 0, 100), ("B", 100, 100)]);
-    read.tables.push(crate::types::Table {
+    read.tables.push(std::sync::Arc::new(crate::types::Table {
         cells: vec![vec!["A".into(), "B".into()]],
-        markdown: "| A | B |".into(),
         page_number: 1,
         bounding_box: Some(crate::types::BoundingBox {
             x0: 0.0,
@@ -376,12 +374,8 @@ fn an_added_word_inside_a_table_is_skipped() {
             x1: 400.0,
             y1: 300.0,
         }),
-        table_id: None,
-        columns: None,
-        cell_styles: Vec::new(),
-        has_header: true,
-        cell_annotations: Vec::new(),
-    });
+        ..Default::default()
+    }));
     assert!(!apply(&mut read, &[], &[added("9", 200, 150)], &|| false));
     assert_eq!(read.content, "Title\n\n| A | B |");
 }

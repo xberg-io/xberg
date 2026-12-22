@@ -5931,6 +5931,69 @@ mod tests {
         assert_eq!(doc.resolve_heading_level("ChildStyle"), Some(1));
     }
 
+    #[test]
+    fn resolve_outline_level_reports_a_level_inherited_from_a_heading_style() {
+        use super::super::styles::{ParagraphProperties, StyleCatalog, StyleDefinition, StyleType};
+
+        let style = |id: &str, based_on: Option<&str>, outline_level: Option<u8>| StyleDefinition {
+            id: id.to_string(),
+            name: Some(id.to_string()),
+            style_type: StyleType::Paragraph,
+            based_on: based_on.map(str::to_string),
+            next_style: None,
+            is_default: false,
+            paragraph_properties: ParagraphProperties {
+                outline_level,
+                ..Default::default()
+            },
+            run_properties: Default::default(),
+        };
+
+        let mut doc = Document::new();
+        let mut catalog = StyleCatalog::default();
+        for def in [
+            style("Heading2", None, Some(1)),
+            style("BasedOnHeading", Some("Heading2"), None),
+        ] {
+            catalog.styles.insert(def.id.clone(), def);
+        }
+        doc.style_catalog = Some(catalog);
+
+        assert_eq!(doc.resolve_outline_level("BasedOnHeading"), Some(1));
+    }
+
+    #[test]
+    fn resolve_outline_level_walks_more_than_one_based_on_step() {
+        use super::super::styles::{ParagraphProperties, StyleCatalog, StyleDefinition, StyleType};
+
+        let style = |id: &str, based_on: Option<&str>, outline_level: Option<u8>| StyleDefinition {
+            id: id.to_string(),
+            name: Some(id.to_string()),
+            style_type: StyleType::Paragraph,
+            based_on: based_on.map(str::to_string),
+            next_style: None,
+            is_default: false,
+            paragraph_properties: ParagraphProperties {
+                outline_level,
+                ..Default::default()
+            },
+            run_properties: Default::default(),
+        };
+
+        let mut doc = Document::new();
+        let mut catalog = StyleCatalog::default();
+        for def in [
+            style("BaseHeading", None, Some(2)),
+            style("Child", Some("BaseHeading"), None),
+            style("Grandchild", Some("Child"), None),
+        ] {
+            catalog.styles.insert(def.id.clone(), def);
+        }
+        doc.style_catalog = Some(catalog);
+
+        assert_eq!(doc.resolve_outline_level("Grandchild"), Some(2));
+    }
+
     // Issue #4355: `w:outlineLvl w:val="9"` marks body text, not a level-6 heading.
     #[test]
     fn test_resolve_heading_level_outline_level_nine_is_body_text() {

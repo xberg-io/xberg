@@ -70,16 +70,26 @@ pub(crate) fn reconcile_native_page_tables<'a>(
     pages: &mut [PageContent],
     tables: impl IntoIterator<Item = &'a crate::types::Table>,
 ) {
-    let mut by_page: std::collections::HashMap<u32, Vec<std::sync::Arc<crate::types::Table>>> =
-        std::collections::HashMap::new();
+    let mut by_page: std::collections::HashMap<u32, Vec<&crate::types::Table>> = std::collections::HashMap::new();
     for table in tables {
-        by_page
-            .entry(table.page_number)
-            .or_default()
-            .push(std::sync::Arc::new(table.clone()));
+        by_page.entry(table.page_number).or_default().push(table);
     }
     for page in pages {
-        page.tables = by_page.remove(&page.page_number).unwrap_or_default();
+        let wanted = by_page.remove(&page.page_number).unwrap_or_default();
+        // A page already holds a copy of a table that did not change since `assign_tables_and_images_to_pages`
+        // attached it: keep that copy instead of cloning the grid a second time. ~keep
+        let mut held: Vec<Option<std::sync::Arc<crate::types::Table>>> =
+            std::mem::take(&mut page.tables).into_iter().map(Some).collect();
+        page.tables = wanted
+            .into_iter()
+            .map(|table| {
+                let reusable = held
+                    .iter_mut()
+                    .find(|slot| slot.as_deref().is_some_and(|held| held == table))
+                    .and_then(Option::take);
+                reusable.unwrap_or_else(|| std::sync::Arc::new(table.clone()))
+            })
+            .collect();
     }
 }
 
@@ -188,7 +198,7 @@ mod tests {
         first.native_content = Some("original text".into());
         let stale = crate::types::Table {
             page_number: 3,
-            markdown: "stale candidate".into(),
+            cells: vec![vec!["stale candidate".into()]],
             ..Default::default()
         };
         first.tables = vec![std::sync::Arc::new(stale)];
@@ -232,6 +242,29 @@ mod tests {
         assert_eq!(before, after);
         reconcile_native_page_tables(&mut pages, &[]);
         assert!(pages.iter().all(|page| page.tables.is_empty()));
+    }
+
+    #[test]
+    fn reconcile_native_page_tables_keeps_the_copy_of_an_unchanged_table() {
+        let table = crate::types::Table {
+            page_number: 1,
+            cells: vec![vec!["kept".into()]],
+            ..Default::default()
+        };
+        let attached = std::sync::Arc::new(table.clone());
+        let mut first = page(1);
+        first.tables = vec![std::sync::Arc::clone(&attached)];
+        let mut pages = vec![first];
+        let changed = crate::types::Table {
+            cells: vec![vec!["new".into()]],
+            ..table.clone()
+        };
+        reconcile_native_page_tables(&mut pages, [&table, &changed]);
+        assert!(
+            std::sync::Arc::ptr_eq(&pages[0].tables[0], &attached),
+            "no second grid copy"
+        );
+        assert_eq!(pages[0].tables[1].cells, changed.cells);
     }
 
     #[test]

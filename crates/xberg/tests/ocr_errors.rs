@@ -643,6 +643,7 @@ fn test_ocr_with_preprocessing_extreme_dpi() {
                     binarization_method: "otsu".to_string(),
                     invert_colors: false,
                     normalize_shaded_rows: false,
+                    skip_upscale: false,
                 }),
                 ..Default::default()
             }),
@@ -689,6 +690,7 @@ fn test_ocr_with_invalid_binarization_method() {
                     binarization_method: "invalid_method_xyz".to_string(),
                     invert_colors: false,
                     normalize_shaded_rows: false,
+                    skip_upscale: false,
                 }),
                 ..Default::default()
             }),

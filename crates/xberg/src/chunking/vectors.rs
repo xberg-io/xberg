@@ -41,17 +41,19 @@ pub(crate) struct EmbeddingMemo {
 
 #[cfg(feature = "embeddings")]
 impl EmbeddingMemo {
-    /// One vector per text, in order. Only the texts without a stored vector reach `embed`.
+    /// One vector per text, in order. Only the unique texts without a stored vector reach
+    /// `embed`, once each; duplicates in one call share the vector stored for that text.
     pub(crate) fn embed<T: AsRef<str>>(
         &self,
         texts: &[T],
         embed: impl FnOnce(&[&str]) -> Result<Vec<Vec<f32>>>,
     ) -> Result<Vec<Vec<f32>>> {
         let mut vectors = self.vectors.borrow_mut();
+        let mut seen = std::collections::HashSet::new();
         let missing: Vec<&str> = texts
             .iter()
             .map(AsRef::as_ref)
-            .filter(|text| !vectors.contains_key(*text))
+            .filter(|text| !vectors.contains_key(*text) && seen.insert(*text))
             .collect();
         if !missing.is_empty() {
             let embedded = embed(&missing)?;
@@ -289,6 +291,31 @@ mod tests {
         assert_eq!(chunks, [vec![6.0], vec![14.0], vec![5.0]]);
         assert_eq!(repeated, [vec![5.0]]);
         assert_eq!(sent, ["solar|qubits", "passage: solar"]);
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_send_a_repeated_text_in_one_call_once_and_reuse_its_vector() {
+        let memo = EmbeddingMemo::default();
+        let mut calls = Vec::new();
+        let vectors = memo
+            .embed(&["solar", "qubits", "solar", "solar"], |texts| {
+                calls.push(texts.iter().map(ToString::to_string).collect::<Vec<_>>());
+                Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
+            })
+            .unwrap();
+        assert_eq!(calls, [vec!["solar", "qubits"]]);
+        assert_eq!(vectors, [vec![5.0], vec![6.0], vec![5.0], vec![5.0]]);
+
+        let mut calls = Vec::new();
+        let vectors = memo
+            .embed(&["qubits", "mars", "qubits", "solar", "mars"], |texts| {
+                calls.push(texts.iter().map(ToString::to_string).collect::<Vec<_>>());
+                Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
+            })
+            .unwrap();
+        assert_eq!(calls, [vec!["mars"]], "stored and repeated texts are not sent");
+        assert_eq!(vectors, [vec![6.0], vec![4.0], vec![6.0], vec![5.0], vec![4.0]]);
     }
 
     #[cfg(feature = "embeddings")]

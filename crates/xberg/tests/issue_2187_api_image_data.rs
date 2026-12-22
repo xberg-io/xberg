@@ -69,14 +69,14 @@ impl Drop for FixtureGuard {
     }
 }
 
-fn config(base64: bool) -> Value {
+fn config() -> Value {
     json!({"use_cache": false, "images": {
-        "extract_images": true, "run_ocr_on_images": false, "include_data_base64": base64
+        "extract_images": true, "run_ocr_on_images": false
     }})
 }
 
-fn json_request(path: &str, include: Option<bool>, base64: bool) -> Request<Body> {
-    let mut body = json!({"inputs": [{"text": "fixture", "mime_type": MIME}], "config": config(base64)});
+fn json_request(path: &str, include: Option<bool>) -> Request<Body> {
+    let mut body = json!({"inputs": [{"text": "fixture", "mime_type": MIME}], "config": config()});
     if let Some(include) = include {
         body["include_image_data"] = json!(include);
     }
@@ -98,7 +98,7 @@ async fn response_json(app: Router, request: Request<Body>, status: StatusCode) 
     serde_json::from_slice(&body).expect("response JSON")
 }
 
-fn assert_images(value: &Value, include: Option<bool>, base64: bool) {
+fn assert_images(value: &Value, include: Option<bool>) {
     use base64::Engine;
     let document = &value["results"][0];
     assert!(
@@ -110,18 +110,14 @@ fn assert_images(value: &Value, include: Option<bool>, base64: bool) {
     assert_eq!(value["results"].as_array().expect("results").len(), 1);
     let image = &document["images"][0];
     assert_eq!(image["description"], "kept metadata");
+    assert!(image.get("data_base64").is_none(), "{image}");
     if include == Some(false) {
         assert!(image.get("data").is_none(), "{image}");
     } else {
-        assert_eq!(image["data"], json!(IMAGE));
-    }
-    if base64 {
         assert_eq!(
-            image["data_base64"],
-            base64::engine::general_purpose::STANDARD.encode(IMAGE)
+            image["data"],
+            json!(base64::engine::general_purpose::STANDARD.encode(IMAGE))
         );
-    } else {
-        assert!(image.get("data_base64").is_none());
     }
 }
 
@@ -132,13 +128,11 @@ async fn should_omit_image_data_only_when_requested_in_sync_json() {
     let app = create_router(ExtractionConfig::default());
     let mut cases = 0;
     for include in [None, Some(true), Some(false)] {
-        for base64 in [false, true] {
-            let value = response_json(app.clone(), json_request("/extract", include, base64), StatusCode::OK).await;
-            assert_images(&value, include, base64);
-            cases += 1;
-        }
+        let value = response_json(app.clone(), json_request("/extract", include), StatusCode::OK).await;
+        assert_images(&value, include);
+        cases += 1;
     }
-    assert_eq!(cases, 6);
+    assert_eq!(cases, 3);
 }
 
 #[tokio::test]
@@ -148,29 +142,27 @@ async fn should_omit_image_data_only_when_requested_in_multipart() {
     let app = create_router(ExtractionConfig::default());
     let mut cases = 0;
     for include in [None, Some(true), Some(false)] {
-        for base64 in [false, true] {
-            let mut body = format!(
-                "--boundary\r\nContent-Disposition: form-data; name=\"files\"; filename=\"fixture.rst\"\r\nContent-Type: {MIME}\r\n\r\nfixture\r\n--boundary\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{}\r\n",
-                config(base64)
-            );
-            if let Some(include) = include {
-                body.push_str(&format!(
-                    "--boundary\r\nContent-Disposition: form-data; name=\"include_image_data\"\r\n\r\n{include}\r\n"
-                ));
-            }
-            body.push_str("--boundary--\r\n");
-            let request = Request::builder()
-                .method("POST")
-                .uri("/extract")
-                .header("content-type", "multipart/form-data; boundary=boundary")
-                .body(Body::from(body))
-                .expect("multipart request");
-            let value = response_json(app.clone(), request, StatusCode::OK).await;
-            assert_images(&value, include, base64);
-            cases += 1;
+        let mut body = format!(
+            "--boundary\r\nContent-Disposition: form-data; name=\"files\"; filename=\"fixture.rst\"\r\nContent-Type: {MIME}\r\n\r\nfixture\r\n--boundary\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{}\r\n",
+            config()
+        );
+        if let Some(include) = include {
+            body.push_str(&format!(
+                "--boundary\r\nContent-Disposition: form-data; name=\"include_image_data\"\r\n\r\n{include}\r\n"
+            ));
         }
+        body.push_str("--boundary--\r\n");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/extract")
+            .header("content-type", "multipart/form-data; boundary=boundary")
+            .body(Body::from(body))
+            .expect("multipart request");
+        let value = response_json(app.clone(), request, StatusCode::OK).await;
+        assert_images(&value, include);
+        cases += 1;
     }
-    assert_eq!(cases, 6);
+    assert_eq!(cases, 3);
 }
 
 #[tokio::test]
@@ -180,35 +172,33 @@ async fn should_keep_image_omission_with_async_job_results() {
     let app = create_router(ExtractionConfig::default());
     let mut cases = 0;
     for include in [None, Some(true), Some(false)] {
-        for base64 in [false, true] {
-            let queued = response_json(
-                app.clone(),
-                json_request("/extract-async", include, base64),
-                StatusCode::ACCEPTED,
-            )
-            .await;
-            let id = queued["job_id"].as_str().expect("job id");
-            let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                loop {
-                    let request = Request::builder()
-                        .uri(format!("/jobs/{id}"))
-                        .body(Body::empty())
-                        .expect("poll request");
-                    let value = response_json(app.clone(), request, StatusCode::OK).await;
-                    match value["state"].as_str() {
-                        Some("completed") => break value,
-                        Some("failed") => panic!("job failed: {value}"),
-                        _ => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
-                    }
+        let queued = response_json(
+            app.clone(),
+            json_request("/extract-async", include),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+        let id = queued["job_id"].as_str().expect("job id");
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let request = Request::builder()
+                    .uri(format!("/jobs/{id}"))
+                    .body(Body::empty())
+                    .expect("poll request");
+                let value = response_json(app.clone(), request, StatusCode::OK).await;
+                match value["state"].as_str() {
+                    Some("completed") => break value,
+                    Some("failed") => panic!("job failed: {value}"),
+                    _ => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
                 }
-            })
-            .await
-            .expect("job completion");
-            assert_images(&completed["result"], include, base64);
-            cases += 1;
-        }
+            }
+        })
+        .await
+        .expect("job completion");
+        assert_images(&completed["result"], include);
+        cases += 1;
     }
-    assert_eq!(cases, 6);
+    assert_eq!(cases, 3);
 }
 
 #[tokio::test]
@@ -217,7 +207,7 @@ async fn should_reject_non_boolean_image_data_options() {
     let _guard = FixtureGuard::register();
     let app = create_router(ExtractionConfig::default());
     for invalid in [json!("false"), json!(0), Value::Null] {
-        let mut body = json!({"inputs": [{"text": "fixture", "mime_type": MIME}], "config": config(false)});
+        let mut body = json!({"inputs": [{"text": "fixture", "mime_type": MIME}], "config": config()});
         body["include_image_data"] = invalid;
         let request = Request::builder()
             .method("POST")
@@ -240,7 +230,7 @@ async fn should_reject_non_boolean_image_data_options() {
 async fn should_omit_image_data_from_toon_responses() {
     let _guard = FixtureGuard::register();
     let app = create_router(ExtractionConfig::default());
-    let mut request = json_request("/extract", Some(false), true);
+    let mut request = json_request("/extract", Some(false));
     request
         .headers_mut()
         .insert("accept", "application/toon".parse().expect("accept header"));
@@ -251,7 +241,7 @@ async fn should_omit_image_data_from_toon_responses() {
         .await
         .expect("TOON bytes");
     let value: Value = serde_toon::from_str(std::str::from_utf8(&body).expect("TOON UTF-8")).expect("TOON document");
-    assert_images(&value, Some(false), true);
+    assert_images(&value, Some(false));
 }
 
 #[tokio::test]
@@ -276,7 +266,9 @@ async fn should_document_conditional_image_data_omission_in_openapi() {
         );
     }
     let image = &value["components"]["schemas"]["ExtractedImage"];
-    assert!(image["properties"].get("data").is_some(), "image schema missing");
+    let data = image["properties"].get("data").expect("image schema missing");
+    assert_eq!(data["type"], "string");
+    assert_eq!(data["format"], "byte");
     let required = image["required"].as_array().expect("required image fields");
     assert!(
         !required.contains(&json!("data")),

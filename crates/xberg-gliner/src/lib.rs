@@ -45,7 +45,10 @@ pub use error::{GlinerError, Result};
 pub use input::TextInput;
 pub use input::Token;
 #[cfg(feature = "ort-backend")]
-pub use session::{INPUT_NAMES, OUTPUT_NAMES, adopt_environment as adopt_ort_environment};
+pub use session::{
+    INPUT_NAMES, OUTPUT_NAMES, adopt_environment as adopt_ort_environment, adopt_environment_with_shared_thread_pool,
+    shared_thread_pool_active,
+};
 #[cfg(feature = "ort-backend")]
 pub use v2::engine::Gliner2;
 #[cfg(feature = "ort-backend")]

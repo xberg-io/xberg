@@ -37,7 +37,7 @@ Registered in `api/router.rs`, all on one `Router`:
 | `GET /cache/stats` | `cache_stats_handler` |
 | `DELETE /cache/clear` | `cache_clear_handler` |
 | `GET /cache/manifest`, `POST /cache/warm` | `cache_manifest_handler`, `cache_warm_handler` |
-| `PUT /process`, `POST /v1/convert/file` | `openweb_external_handler`, `openweb_docling_handler` (`api/openweb.rs`) |
+| `PUT /process`, `POST /v1/convert/file`, `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}` | `openweb_external_handler`, `openweb_docling_handler`, `openweb_docling_async_handler`, `openweb_docling_status_handler`, `openweb_docling_result_handler` (`api/openweb.rs`) |
 | `GET /openapi.json` | `openapi_schema_handler` (feature `api`) |
 | `GET /metrics` | `metrics_handler` (feature `prometheus`) |
 
@@ -47,8 +47,8 @@ There is **no** `POST /extract-url` (URL ingestion is a field on `ExtractInput` 
 Middleware, in order: `DefaultBodyLimit::max(limits.max_request_body_bytes)` +
 `RequestBodyLimitLayer` (default 100 MB), CORS, request-id, compression, catch-panic,
 sensitive-header stripping, tracing. CORS is denied by default; `XBERG_CORS_ORIGINS` lists
-allowed origins (`*` allows all). `XBERG_API_TOKEN` enables bearer auth (`api/auth.rs`) on every
-route except `/health`; a non-loopback bind without a token is refused unless
+allowed origins (`*` allows all). `XBERG_API_TOKEN` enables bearer auth (`api/auth.rs`; also accepted as `X-Api-Key`) on every
+route except `/health` and `/ready`; a non-loopback bind without a token is refused unless
 `XBERG_ALLOW_UNAUTHENTICATED` is set.
 
 ## Caching

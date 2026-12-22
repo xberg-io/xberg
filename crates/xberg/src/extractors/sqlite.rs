@@ -118,6 +118,28 @@ impl InternalDocumentExtractor for SqliteExtractor {
         .await
     }
 
+    /// Hands the shared buffer to the blocking task and opens the database there, so the copy into
+    /// SQLite's own buffer runs off the async worker and nothing is copied for the hop.
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        _mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let limits = config.security_limits.clone().unwrap_or_default();
+        enforce_input_size(content.len(), &limits)?;
+        ensure_sqlite_magic(&content)?;
+        check_cancelled(config.cancel_token.as_ref())?;
+
+        let cancel_token = config.cancel_token.clone();
+        let work_token = cancel_token.clone();
+        crate::core::runtime::run_blocking(&tokio::runtime::Handle::current(), cancel_token.as_ref(), move |_| {
+            let connection = open_database(&content, work_token.as_ref())?;
+            extract_database(connection, has_geopackage_application_id(&content), &limits, work_token)
+        })
+        .await
+    }
+
     /// Opens the file inside the blocking task and deserializes it straight from the mapped file,
     /// so the database is copied once (into SQLite's own buffer) instead of through an owned
     /// `Vec` first.
@@ -292,7 +314,6 @@ fn extract_table(
     cancel_token: Option<&CancellationToken>,
 ) -> Result<ExtractedTable> {
     let columns = table_columns(connection, &spec, budget, cancel_token)?;
-    let column_names: Vec<String> = columns.visible.iter().map(|column| column.name.clone()).collect();
     let projection = columns
         .visible
         .iter()
@@ -300,6 +321,8 @@ fn extract_table(
         .collect::<Result<Vec<_>>>()?
         .join(", ");
     let order_by = table_order_by(&spec, &columns)?;
+    // The names move out of the column list once the query is built, so they are not cloned a second time.
+    let column_names: Vec<String> = columns.visible.into_iter().map(|column| column.name).collect();
     let query = format!(
         "SELECT {projection} FROM {} ORDER BY {order_by}",
         quote_identifier(&spec.name)?
@@ -322,13 +345,11 @@ fn extract_table(
         account_row(&values, budget)?;
         cells.push(values);
     }
-    let markdown = rendering::common::render_table_markdown(&cells);
-    budget.account_text(markdown.len())?;
+    budget.account_text(rendering::common::table_markdown_len(&cells))?;
     Ok(ExtractedTable {
         name: spec.name,
         table: Table {
             cells,
-            markdown,
             page_number: 0,
             columns: Some(column_names),
             ..Default::default()

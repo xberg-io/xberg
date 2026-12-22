@@ -270,14 +270,10 @@ fn resolve_ocr_backend(ocr_config: &crate::core::config::OcrConfig) -> ResolvedO
     ResolvedOcrBackend::resolve(ocr_config, &registry)
 }
 
-/// Build one pending OCR task per image, applying the caller's output format, acceleration, and
+/// Build one pending OCR task per image, applying the caller's output format, acceleration and
 /// security limits onto a per-image `OcrConfig` clone.
-///
-/// GH#1554: `OcrConfig::security_limits` has no other way to reach a caller's configured
-/// limits — the `OcrBackend::process_image` trait method takes only `OcrConfig`, not
-/// `ExtractionConfig` — so it must be copied onto each per-image clone here, mirroring
-/// `acceleration`. `ExtractionConfig::security_limits` is the source of truth; a backend seeing
-/// `None` here must fall back to `SecurityLimits::default()`, never disable the check. ~keep
+/// GH#1554: `OcrBackend::process_image` takes no `ExtractionConfig`, so the limits of the read are
+/// copied here; `ExtractionConfig::security_limits` is the source of truth. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn build_pending_ocr_tasks(
     images: &[ExtractedImage],
@@ -355,28 +351,16 @@ fn build_pending_ocr_tasks(
     pending
 }
 
-/// The resolution the read of a placed picture takes: the lower of its placed resolution and the
-/// one its glyphs imply.
+/// The resolutions the read of a placed picture takes: the lower of its placed resolution and the
+/// one its median glyphs imply, and the same for its smallest text population.
 ///
 /// Small text on a picture placed at a low resolution needs the enlargement the glyph estimate
-/// gives, and the placed resolution alone would not enlarge it. The placement bounds the
-/// estimate, so a picture that already is large is not enlarged further. A picture without a
-/// measurable glyph height implies 72 ppi, as a raster of unknown resolution does. A picture
-/// that cannot be decoded, or whose estimate does not fit the workspace, keeps its placed
-/// resolution.
-///
-/// A raster that states its own resolution (a density tag, or the pixel size of a standard page at
-/// a scan resolution) is read at that one: the placement fills in only where the raster states none. ~keep
-///
-/// A resolution whose read would normalize the picture to fewer pixels than it has is not
-/// stamped, and a raster that the read passes through unchanged is never normalized, so it is
-/// always stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
-/// shrink either refuses a large figure outright or reads its small text too coarsely. ~keep
-///
-/// The answer is a pair: the resolution of the first read (from the median letter) and the
-/// resolution the smallest text of the picture implies. A picture with one text size gives the
-/// same value twice. Small labels beside large words are lost at the first one, so the caller
-/// reads at the second too when the two differ.
+/// gives; a picture without a measurable glyph height implies 72 ppi, and one that cannot be
+/// decoded or whose estimate does not fit the workspace keeps its placed resolution. A raster that
+/// states its resolution is read at that one. A resolution whose read would normalize the picture to
+/// fewer pixels is not stamped; a pass-through read is never normalized, so it is always stamped.
+/// The answer is a pair: a picture with one text size gives the same value twice, and small labels
+/// beside large words are read at the second resolution too when the two differ. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn read_resolution(
     data: &[u8],
@@ -1032,6 +1016,43 @@ mod tests {
         let read = images[0].ocr_result.as_ref().expect("OCR result");
         assert_eq!(read.content, test_support::SHAPED_PIXELS_FLATTENED);
         assert_eq!(images[0].data, png, "the returned image keeps its alpha");
+    }
+
+    /// Issue #4716: a transparent picture whose colour channels carry content must reach the
+    /// backend as stored, not composited onto a new background.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn transparent_picture_with_content_reaches_ocr_as_stored() {
+        crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
+            .expect("register pixels OCR backend");
+        let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
+        let mut picture = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+        picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: test_support::PIXELS_BACKEND_NAME.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let images = vec![ExtractedImage {
+            data: Bytes::from(png.clone()),
+            format: Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let images = process_images_with_ocr(images, &config, &Default::default(), &mut Vec::new(), None)
+            .await
+            .expect("embedded-image OCR must succeed");
+
+        let read = images[0].ocr_result.as_ref().expect("OCR result");
+        assert_eq!(read.content, "[10, 20, 30, 40, 50, 60]");
+        assert_eq!(images[0].data, png, "the returned image is unchanged");
     }
 
     /// Issue #3260: a PDF paints one image XObject on every page, and extraction yields one

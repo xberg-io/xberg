@@ -142,6 +142,33 @@ fn test_parse_output_empty_string_content() {
 }
 
 #[test]
+fn empty_content_failure_carries_the_wrappers_status_and_errors() {
+    let adapter = SubprocessAdapter::new("test", "echo", vec![], vec![], vec!["pdf".to_string()]);
+    let output = r#"{"content": "", "metadata": {"status": "FAILURE", "partial_errors": "[ocr model missing]"}, "_extraction_time_ms": 5.0}"#;
+    let err = adapter.parse_output(output).unwrap_err();
+    assert!(
+        matches!(err, Error::EmptyContent(_)),
+        "kind must stay EmptyContent: {err:?}"
+    );
+    let message = err.to_string();
+    assert!(message.contains("empty content"), "{message}");
+    assert!(message.contains("status=FAILURE"), "{message}");
+    assert!(message.contains("errors=[ocr model missing]"), "{message}");
+}
+
+#[test]
+fn empty_batch_item_carries_the_wrappers_status_and_keeps_empty_content_kind() {
+    let item = serde_json::json!({"content": "", "metadata": {"status": "PARTIAL_SUCCESS"}});
+    let (success, message, kind) = super::super::support::validate_batch_item(&item);
+    assert!(!success);
+    assert_eq!(kind, crate::types::ErrorKind::EmptyContent);
+    assert_eq!(
+        message.as_deref(),
+        Some("Framework returned empty content (status=PARTIAL_SUCCESS)")
+    );
+}
+
+#[test]
 fn test_parse_output_whitespace_only_content() {
     let adapter = SubprocessAdapter::new("test", "echo", vec![], vec![], vec!["pdf".to_string()]);
     let output = "{\"content\": \"  \\n  \", \"_extraction_time_ms\": 10.0}";

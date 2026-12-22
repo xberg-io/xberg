@@ -415,9 +415,32 @@ pub struct OpenWebDocumentMetadata {
     pub source: String,
 }
 
+/// Docling-compatible task status response.
+///
+/// Returned by `POST /v1/convert/file/async` and `GET /v1/status/poll/{task_id}`.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct DoclingTaskStatusResponse {
+    /// Task identifier used to poll status and fetch the result
+    pub task_id: String,
+    /// Task kind, matching docling-serve's `convert` task type
+    #[cfg_attr(feature = "api", schema(example = "convert"))]
+    pub task_type: String,
+    /// Task status: `pending`, `started`, `success` or `failure`
+    #[cfg_attr(feature = "api", schema(example = "pending"))]
+    pub task_status: String,
+    /// Queue position while the task waits for an execution slot
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_position: Option<u64>,
+    /// Failure message when `task_status` is `failure`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+}
+
 /// OpenWebUI "Docling" engine response format.
 ///
-/// Returned by `POST /v1/convert/file` for docling-serve compatibility.
+/// Returned by `POST /v1/convert/file` and `GET /v1/result/{task_id}` for docling-serve compatibility.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -427,6 +450,19 @@ pub struct DoclingCompatResponse {
     /// Processing status
     #[cfg_attr(feature = "api", schema(example = "success"))]
     pub status: String,
+    /// Errors reported when `status` is `failure`; omitted on success
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<DoclingCompatError>,
+}
+
+/// A failure reported in a docling-serve-compatible response.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct DoclingCompatError {
+    /// Human-readable failure message
+    #[cfg_attr(feature = "api", schema(example = "conversion failed"))]
+    pub error_message: String,
 }
 
 /// Document content in the docling-serve response format.

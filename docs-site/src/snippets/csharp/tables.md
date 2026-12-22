@@ -6,7 +6,7 @@ var result = (await XbergConverter.ExtractAsync(ExtractInput.FromUri("document.p
 foreach (var table in result.Tables)
 {
     Console.WriteLine($"Table with {table.Cells.Count} rows");
-    Console.WriteLine(table.Markdown);
+    Console.WriteLine(XbergConverter.TableToMarkdown(table));
 
     foreach (var row in table.Cells)
     {

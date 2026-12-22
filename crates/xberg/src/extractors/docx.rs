@@ -392,13 +392,12 @@ fn build_internal_document(
                     let columns = table.declares_header_row().then(|| cells.first().cloned()).flatten();
                     (cells, annotations, columns)
                 });
-                let (cells, annotations, columns, markdown) = match rerendered {
-                    Some((cells, annotations, columns)) => (cells, annotations, columns, None),
+                let (cells, annotations, columns) = match rerendered {
+                    Some((cells, annotations, columns)) => (cells, annotations, columns),
                     None => (
                         converted.cells.clone(),
                         std::mem::take(&mut annotations[*idx]),
                         converted.columns.clone(),
-                        Some(converted.markdown.clone()),
                     ),
                 };
                 if !cells.is_empty() {
@@ -410,7 +409,6 @@ fn build_internal_document(
                         &converted.cell_styles,
                         columns,
                         Some(current_page),
-                        markdown,
                     );
                     // The cells hold Markdown (links, emphasis); Plain output holds the same grid as text. ~keep
                     builder.merge_attribute(
@@ -633,7 +631,6 @@ fn push_docx_table(
     cell_styles: &[crate::types::TableCellStyle],
     columns: Option<Vec<String>>,
     page: Option<u32>,
-    markdown: Option<String>,
 ) -> u32 {
     let spans = table.merged_cell_spans();
     // A retained grid is used only when every row has its width, and a source row can be shorter.
@@ -653,7 +650,7 @@ fn push_docx_table(
         cells
     };
     let grid = spans.map(|spans| merged_table_grid(&spans, cells, cell_styles, columns.as_deref()));
-    let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page, markdown);
+    let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page);
     if cells.iter().flatten().any(|cell| cell.contains('\n')) {
         builder.merge_attribute(
             element_index,
@@ -732,7 +729,7 @@ fn push_header_footer_content(
             crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
         if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{annotations:?}")) {
             let columns = table.declares_header_row().then(|| cells[0].clone());
-            let idx = push_docx_table(builder, table, &cells, annotations, &[], columns, None, None);
+            let idx = push_docx_table(builder, table, &cells, annotations, &[], columns, None);
             builder.set_layer(idx, layer);
         }
     }
@@ -1177,7 +1174,6 @@ fn convert_docx_table(
     // (xberg-io/xberg#1549). ~keep
     let (cells, annotations) =
         crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_annotations());
-    let markdown = annotations.render_markdown(&cells);
     let columns = docx_table
         .declares_header_row()
         .then(|| cells.first().cloned())
@@ -1186,7 +1182,6 @@ fn convert_docx_table(
     let table = Table {
         columns,
         cells,
-        markdown,
         page_number,
         bounding_box: None,
         cell_styles: resolve_table_cell_styles(doc, docx_table),
@@ -1197,7 +1192,7 @@ fn convert_docx_table(
 
 impl DocxExtractor {
     /// Extract a DOCX package held in shared bytes, which the parse tasks clone without copying.
-    async fn extract_shared(
+    async fn extract_owned(
         &self,
         content: Bytes,
         mime_type: &str,
@@ -1543,12 +1538,19 @@ impl DocxExtractor {
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
-                data_base64: None,
             });
         }
 
         let page_contents = {
-            let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
+            // The page tables are a second copy of every table the document already holds, so
+            // they are built only when the pipeline reads them; a page still knows which pages
+            // hold a table. ~keep
+            let table_pages: Vec<u32> = tables.iter().map(|table| table.page_number).collect();
+            let arc_tables: Vec<Arc<Table>> = if config.needs_page_tables() {
+                tables.into_iter().map(Arc::new).collect()
+            } else {
+                Vec::new()
+            };
 
             if let Some(ref ps) = page_structure
                 && let Some(ref boundaries) = ps.boundaries
@@ -1585,7 +1587,7 @@ impl DocxExtractor {
                         .collect();
 
                     let is_blank = page_text.chars().filter(|c| !c.is_whitespace()).count() < 3
-                        && page_tables.is_empty()
+                        && !table_pages.contains(&page_num)
                         && page_image_indices.is_empty();
 
                     pages.push(PageContent {
@@ -1713,8 +1715,18 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         check_cancelled(config.cancel_token.as_ref())?;
-        self.extract_shared(Bytes::copy_from_slice(content), mime_type, config)
+        self.extract_owned(crate::core::io::owned_or_copy(None, content), mime_type, config)
             .await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        check_cancelled(config.cancel_token.as_ref())?;
+        self.extract_owned(content, mime_type, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1731,7 +1743,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let content = open_shared(path, config.cancel_token.as_ref()).await?;
-        self.extract_shared(content, mime_type, config).await
+        self.extract_owned(content, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -1836,8 +1848,9 @@ mod tests {
         assert_eq!(result.cells.len(), 2);
         assert_eq!(result.cells[0], vec!["Name", "Age"]);
         assert_eq!(result.cells[1], vec!["Alice", "30"]);
-        assert!(result.markdown.contains("| Name | Age |"));
-        assert!(result.markdown.contains("| Alice | 30 |"));
+        let markdown = crate::table_to_markdown(&result);
+        assert!(markdown.contains("| Name | Age |"));
+        assert!(markdown.contains("| Alice | 30 |"));
     }
 
     /// GH#1587: a `Heading2` paragraph in a table cell reached consumers as anonymous cell
@@ -2062,6 +2075,51 @@ mod tests {
     /// (`core/mod.rs:31`), so without this cfg the whole lib test target fails to COMPILE
     /// under `--no-default-features --features office` with E0433, not merely fail at run
     /// time.
+    /// The page copy of a table is built only for a config that reads it (pages, chunking,
+    /// element output, redaction); a page without it still knows it holds a table, so a table-only
+    /// page is not blank.
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn should_build_page_tables_only_for_a_config_that_reads_them() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#;
+        let data = build_test_docx(xml);
+        let mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let pages = |config: ExtractionConfig| {
+            let data = data.clone();
+            async move {
+                let doc = DocxExtractor::new()
+                    .extract_content(&data, mime_type, &config)
+                    .await
+                    .unwrap();
+                assert_eq!(doc.tables.len(), 1);
+                doc.prebuilt_pages.expect("pages are always prebuilt")
+            }
+        };
+        let requested = |config: ExtractionConfig| ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..config
+        };
+
+        let unrequested = pages(ExtractionConfig::default()).await;
+        assert!(unrequested[0].tables.is_empty());
+        assert_eq!(unrequested[0].is_blank, Some(false), "a table-only page is not blank");
+        for config in [
+            requested(ExtractionConfig::default()),
+            ExtractionConfig {
+                result_format: crate::types::ResultFormat::ElementBased,
+                ..Default::default()
+            },
+        ] {
+            let built = pages(config).await;
+            assert_eq!(built[0].tables.len(), 1);
+            assert_eq!(built[0].tables[0].cells[0][0], "A");
+        }
+    }
+
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]
     async fn should_match_single_extraction_in_batch_mode() {
@@ -2311,6 +2369,47 @@ mod tests {
                 .iter()
                 .any(|a| a.kind == crate::types::document_structure::AnnotationKind::Underline),
             "Should have underline annotation"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_keep_italic_of_bold_italic_run_in_djot_issue_4712() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t xml:space="preserve">plain </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>red</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">bold </w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>red</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr><w:b/><w:i/><w:color w:val="0000FF"/></w:rPr><w:t>bolditalicblue</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> end</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+        let internal = extract_docx_internal_document(&build_test_docx(document_xml)).await;
+
+        use crate::core::config::OutputFormat;
+        let djot = crate::extraction::derive::derive_extraction_result(internal.clone(), false, OutputFormat::Djot);
+        let djot = djot.formatted_content.as_deref().unwrap_or(&djot.content);
+        assert_eq!(djot.trim(), "plain *boldred* *bold red* *_bolditalicblue_* end");
+
+        let markdown =
+            crate::extraction::derive::derive_extraction_result(internal.clone(), false, OutputFormat::Markdown);
+        let markdown = markdown.formatted_content.as_deref().unwrap_or(&markdown.content);
+        assert_eq!(
+            markdown.trim(),
+            "plain **boldred** **bold red** **_bolditalicblue_** end"
+        );
+
+        let html = crate::extraction::derive::derive_extraction_result(internal, false, OutputFormat::Html);
+        let html = html.formatted_content.as_deref().unwrap_or(&html.content);
+        assert_eq!(
+            html.trim(),
+            "<p>plain <strong>boldred</strong> <strong>bold red</strong> <strong><em>bolditalicblue</em></strong> end</p>"
         );
     }
 
@@ -6686,7 +6785,7 @@ mod tests {
         assert!(result.content.contains("\\alpha"), "{}", result.content);
         assert!(!result.content.contains("\\\\alpha"), "{}", result.content);
         assert_eq!(
-            table.markdown.trim(),
+            crate::table_to_markdown(table).trim(),
             result.formatted_content.as_deref().unwrap().trim()
         );
         assert!(
@@ -6776,8 +6875,11 @@ mod tests {
         let pages = result.pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].tables.len(), 1);
-        assert_eq!(pages[0].tables[0].markdown, result.tables[0].markdown);
-        assert!(!pages[0].tables[0].markdown.contains("\\\\alpha"));
+        assert_eq!(
+            crate::table_to_markdown(&pages[0].tables[0]),
+            crate::table_to_markdown(&result.tables[0])
+        );
+        assert!(!crate::table_to_markdown(&pages[0].tables[0]).contains("\\\\alpha"));
     }
 
     fn math_blocks(elements: &[crate::types::internal::InternalElement]) -> Vec<(&'static str, &str)> {

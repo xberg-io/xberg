@@ -18,6 +18,7 @@ use crate::types::document_structure::{
 use crate::types::extraction::{ExtractedDocument, ExtractionMethod};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipTarget};
 use crate::types::tables::Table;
+use std::sync::Arc;
 
 mod formulas;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -63,6 +64,36 @@ pub(crate) use pages::source_short_circuits_ocr_page_text;
 /// Internal marker consumed by page derivation before publishing metadata. ~keep
 pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
 
+/// The picture text that the pipeline left out of prebuilt pages because the output format's
+/// renderer keeps none of it, as `(page number, text)` pairs. Consumed before publishing
+/// metadata: the plain fallback of a failed render writes that text, so page content gets it
+/// back. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
+
+/// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn append_page_picture_text(
+    prebuilt_pages: &mut Option<Vec<crate::types::PageContent>>,
+    ocr_text_pages: &mut Vec<u32>,
+    page_number: u32,
+    text: &str,
+) {
+    let Some(page) = prebuilt_pages
+        .as_mut()
+        .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
+    else {
+        return;
+    };
+    if !page.content.is_empty() {
+        page.content.push_str("\n\n");
+    }
+    page.content.push_str(text);
+    if !ocr_text_pages.contains(&page_number) {
+        ocr_text_pages.push(page_number);
+    }
+}
+
 /// Whether a backend contributed its own page structure: a public `DocumentStructure`, or a
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
@@ -96,8 +127,47 @@ pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
             .as_ref()
             .filter(|d| is_adopted_ocr_document(d))
     {
-        result.tables = document.tables.clone();
+        result.tables = document.tables.iter().cloned().map(Arc::new).collect();
     }
+}
+
+/// The public `tables` of a derived document: a table that a page already holds an equal `Arc` of
+/// takes that allocation instead of keeping a second copy of the grid, so `tables` and
+/// `pages[n].tables` are stored (and held in memory) once. A table on no page keeps its own
+/// allocation. Matching is by content, so it covers pages built here and pages an extractor
+/// prebuilt alike. ~keep
+fn share_tables_with_pages(tables: Vec<Table>, pages: Option<&[crate::types::PageContent]>) -> Vec<Arc<Table>> {
+    let page_tables = || pages.into_iter().flatten().flat_map(|page| page.tables.iter());
+    if tables.is_empty() || page_tables().next().is_none() {
+        return tables.into_iter().map(Arc::new).collect();
+    }
+    // Each distinct allocation is indexed once (by pointer), under a hash of its content, so
+    // neither deduplicating the pages' tables nor finding an equal one scans a bucket.
+    let mut seen: std::collections::HashSet<*const Table> = std::collections::HashSet::new();
+    let mut held: std::collections::HashMap<u64, Vec<&Arc<Table>>> = std::collections::HashMap::new();
+    for table in page_tables() {
+        if seen.insert(Arc::as_ptr(table)) {
+            held.entry(table_key(table)).or_default().push(table);
+        }
+    }
+    tables
+        .into_iter()
+        .map(|table| {
+            held.get(&table_key(&table))
+                .and_then(|bucket| bucket.iter().find(|candidate| candidate.as_ref() == &table))
+                .map_or_else(|| Arc::new(table), |shared| Arc::clone(shared))
+        })
+        .collect()
+}
+
+/// A cheap content key for [`share_tables_with_pages`]: equal tables share a key, and the full
+/// equality check still decides whether an allocation is reused.
+fn table_key(table: &Table) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    table.page_number.hash(&mut hasher);
+    table.cells.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Cap on how many unresolvable keys a single warning names before it summarises
@@ -734,13 +804,7 @@ fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
         if table.has_header == has_header {
             continue;
         }
-        // A producer's stored Markdown that is the plain rendering follows the flag; one it
-        // customised stays as written. ~keep
-        let followed = table.markdown == crate::types::tables::table_to_markdown(table);
         table.has_header = has_header;
-        if followed {
-            table.markdown = crate::types::tables::table_to_markdown(table);
-        }
     }
 }
 
@@ -878,47 +942,90 @@ fn compute_formatted_content_observed(
     observer: &mut impl surfaces::DerivationObserver,
     plain_from_ir: bool,
     plain: &str,
-) -> Option<String> {
-    match output_format {
-        crate::core::config::OutputFormat::Plain => None,
+    page_of_element: Option<&[Option<u32>]>,
+) -> (Option<String>, Option<crate::rendering::PageSegments>) {
+    // Taken before any renderer runs, so that no output publishes it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
+    // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
+    // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
+    // `pre_rendered_content`; without an element tree or a requested format to render from, that
+    // content is the whole result and must be returned rather than replaced by an empty render.
+    if !matches!(output_format, crate::core::config::OutputFormat::Plain)
+        && doc.elements.is_empty()
+        && doc.metadata.output_format.is_none()
+        && doc.pre_rendered_content.is_some()
+    {
+        return (doc.pre_rendered_content.take(), None);
+    }
+    let (formatted_content, formatted_pages) = match output_format {
+        crate::core::config::OutputFormat::Plain => (None, None),
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
-                let text = doc.pre_rendered_content.take()?;
+                let Some(text) = doc.pre_rendered_content.take() else {
+                    return (None, None);
+                };
                 if plain_from_ir {
                     observer.formatted_from_source(true, &text, false);
                 }
-                Some(text)
+                (Some(text), None)
             } else {
-                Some(surfaces::derive_markdown(doc, observer))
+                let (text, pages) = surfaces::derive_markdown(doc, observer, page_of_element);
+                (Some(text), pages)
             }
         }
-        crate::core::config::OutputFormat::Djot => surfaces::derive_djot(doc, observer, plain_from_ir),
+        crate::core::config::OutputFormat::Djot => surfaces::derive_djot(doc, observer, plain_from_ir, page_of_element),
         crate::core::config::OutputFormat::Html => {
-            let (rendered, verified) =
-                if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
-                    (doc.pre_rendered_content.take()?, false)
-                } else {
-                    crate::rendering::render_html_checked(doc, observer.captures_verified_markup().then_some(plain))
+            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
+                let Some(text) = doc.pre_rendered_content.take() else {
+                    return (None, None);
                 };
-            observer.formatted_html(&rendered, verified);
-            Some(rendered)
+                observer.formatted_html(&text, false);
+                (Some(text), None)
+            } else if let Some(page_of_element) = page_of_element {
+                let (rendered, pages) = crate::rendering::render_html_paged(doc, page_of_element);
+                observer.formatted_html(&rendered, false);
+                (Some(rendered), pages)
+            } else {
+                let (rendered, verified) =
+                    crate::rendering::render_html_checked(doc, observer.captures_verified_markup().then_some(plain));
+                observer.formatted_html(&rendered, verified);
+                (Some(rendered), None)
+            }
         }
         crate::core::config::OutputFormat::Json => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
+            let content = if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("json")
+            {
                 doc.pre_rendered_content.take()
             } else {
                 Some(crate::rendering::render_json(doc))
-            }
+            };
+            (content, None)
         }
         crate::core::config::OutputFormat::DocTags => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags") {
-                doc.pre_rendered_content.take()
-            } else {
-                Some(crate::rendering::render_doctags(doc))
-            }
+            let content =
+                if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags") {
+                    doc.pre_rendered_content.take()
+                } else {
+                    Some(crate::rendering::render_doctags(doc))
+                };
+            (content, None)
         }
-        crate::core::config::OutputFormat::Custom(name) => compute_custom_formatted_content(doc, name, observer, plain),
+        crate::core::config::OutputFormat::Custom(name) => {
+            (compute_custom_formatted_content(doc, name, observer, plain), None)
+        }
+    };
+    // No rendering means `content` is plain, which has the text of every picture. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if formatted_content.is_none() {
+        for (page_number, text) in withheld_picture_text
+            .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
+            .unwrap_or_default()
+        {
+            append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
+        }
     }
+    (formatted_content, formatted_pages)
 }
 
 fn compute_custom_formatted_content(
@@ -1103,10 +1210,28 @@ fn derive(
     crate::rendering::table_math::publish_cell_annotations(&mut doc);
     align_header_flag_with_retained_grids(&mut doc);
 
+    let page_of_element = if matches!(
+        output_format,
+        crate::core::config::OutputFormat::Markdown
+            | crate::core::config::OutputFormat::Html
+            | crate::core::config::OutputFormat::Djot
+    ) && !observer.captures_pages()
+        && !observer.captures_verified_markup()
+    {
+        pages::page_of_element_map(&doc)
+    } else {
+        None
+    };
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
-    let formatted_content =
-        compute_formatted_content_observed(&mut doc, &output_format, observer, plain_from_ir, &content);
+    let (formatted_content, formatted_pages) = compute_formatted_content_observed(
+        &mut doc,
+        &output_format,
+        observer,
+        plain_from_ir,
+        &content,
+        page_of_element.as_deref(),
+    );
 
     // `content`, the plain rendering, is the output the caller gets exactly when the caller
     // gets this document and `formatted_content` is `None`: plain output, or a custom format
@@ -1118,6 +1243,7 @@ fn derive(
         &output_format,
         content_is_plain,
         spans.as_ref(),
+        formatted_content.as_deref().zip(formatted_pages.as_ref()),
         observer,
     );
     #[cfg(all(feature = "pdf", feature = "ocr"))]
@@ -1154,6 +1280,26 @@ fn derive(
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 
+    // Typed per-page coordinate frames: keep a 1.x document readable by folding its
+    // `metadata.additional` arrays into the typed fields when the typed carrier is empty,
+    // then dual-write both keys so 1.x consumers still see them through 2.0.
+    let legacy_frames = crate::types::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
+    let mut pdf_page_coordinate_frames = std::mem::take(&mut doc.pdf_page_coordinate_frames);
+    if pdf_page_coordinate_frames.is_empty() {
+        pdf_page_coordinate_frames = legacy_frames.1;
+    }
+    let mut ocr_page_coordinate_frames = std::mem::take(&mut doc.ocr_page_coordinate_frames);
+    if ocr_page_coordinate_frames.is_empty() {
+        ocr_page_coordinate_frames = legacy_frames.0;
+    }
+    crate::types::coordinate_frame::dual_write_coordinate_frames(
+        &mut doc.metadata,
+        &ocr_page_coordinate_frames,
+        &pdf_page_coordinate_frames,
+    );
+    let pdf_page_coordinate_frames = (!pdf_page_coordinate_frames.is_empty()).then_some(pdf_page_coordinate_frames);
+    let ocr_page_coordinate_frames = (!ocr_page_coordinate_frames.is_empty()).then_some(ocr_page_coordinate_frames);
+
     let metadata = doc.metadata;
 
     let extraction_method = metadata
@@ -1172,10 +1318,12 @@ fn derive(
         mime_type,
         metadata,
         extraction_method,
-        tables: doc.tables,
+        tables: share_tables_with_pages(doc.tables, pages.as_deref()),
         images,
         pages,
         ocr_elements,
+        pdf_page_coordinate_frames,
+        ocr_page_coordinate_frames,
         document,
         processing_warnings: std::mem::take(&mut doc.processing_warnings),
         annotations: std::mem::take(&mut doc.annotations),

@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::plugins::{PostProcessor, ProcessingStage};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Registry for post-processor plugins.
@@ -17,6 +17,11 @@ pub struct PostProcessorRegistry {
     /// #215) record the generation their snapshot was built from and compare it
     /// against this value to detect a stale cache instead of trusting it forever.
     generation: u64,
+    /// Names registered by the crate's own built-in registration paths (`register_if_absent`,
+    /// the redaction processor), as opposed to the public `register` API. A public `register`
+    /// of the same name replaces the built-in and clears its mark. Always a subset of
+    /// `name_index`.
+    builtin_names: HashSet<String>,
     #[cfg(feature = "redaction")]
     builtin_redaction: Option<Arc<dyn PostProcessor>>,
 }
@@ -28,6 +33,7 @@ impl PostProcessorRegistry {
             processors: HashMap::new(),
             name_index: HashMap::new(),
             generation: 0,
+            builtin_names: HashSet::new(),
             #[cfg(feature = "redaction")]
             builtin_redaction: None,
         }
@@ -41,6 +47,13 @@ impl PostProcessorRegistry {
     /// recorded when the snapshot was taken. ~keep
     pub(crate) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Whether a post-processor not registered by the built-in paths is present, i.e. one a user
+    /// registered through the public API (possibly replacing a built-in of the same name).
+    #[cfg(any(test, feature = "excel", feature = "excel-wasm", feature = "office"))]
+    pub(crate) fn has_custom(&self) -> bool {
+        self.name_index.len() > self.builtin_names.len()
     }
 
     /// Register a post-processor.
@@ -121,7 +134,9 @@ impl PostProcessorRegistry {
         if self.name_index.contains_key(processor.name()) {
             return Ok(false);
         }
+        let name = processor.name().to_string();
         self.register(processor)?;
+        self.builtin_names.insert(name);
         Ok(true)
     }
 
@@ -139,6 +154,7 @@ impl PostProcessorRegistry {
         let processor: Arc<dyn PostProcessor> =
             Arc::new(crate::plugins::processor::builtin::redaction::RedactionProcessor);
         self.register(Arc::clone(&processor))?;
+        self.builtin_names.insert(processor.name().to_string());
         self.builtin_redaction = Some(processor);
         Ok(())
     }
@@ -178,6 +194,7 @@ impl PostProcessorRegistry {
 
     /// Remove a processor from the registry.
     pub fn remove(&mut self, name: &str) -> Result<()> {
+        self.builtin_names.remove(name);
         let (stage, priority) = match self.name_index.remove(name) {
             Some(location) => location,
             None => {
@@ -370,6 +387,33 @@ mod tests {
 
         let names = registry.list();
         assert_eq!(names.len(), 2);
+    }
+
+    #[test]
+    fn has_custom_ignores_builtin_registrations_only() {
+        let mut registry = PostProcessorRegistry::new();
+        assert!(!registry.has_custom());
+        assert!(
+            registry
+                .register_if_absent(Arc::new(MockPostProcessor::new("builtin-like", ProcessingStage::Late, 10)))
+                .unwrap()
+        );
+        assert!(!registry.has_custom(), "a built-in registration is not custom");
+
+        registry
+            .register(Arc::new(MockPostProcessor::new("user-pp", ProcessingStage::Late, 10)))
+            .unwrap();
+        assert!(registry.has_custom());
+        registry.remove("user-pp").unwrap();
+        assert!(!registry.has_custom());
+
+        // A public registration replacing a built-in name makes that name custom.
+        registry
+            .register(Arc::new(MockPostProcessor::new("builtin-like", ProcessingStage::Late, 10)))
+            .unwrap();
+        assert!(registry.has_custom());
+        registry.remove("builtin-like").unwrap();
+        assert!(!registry.has_custom());
     }
 
     #[test]

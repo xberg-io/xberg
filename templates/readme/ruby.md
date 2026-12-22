@@ -143,7 +143,7 @@ document = output.results.first
 
 document.tables.each_with_index do |table, index|
   puts "Table #{index}:"
-  puts table.markdown
+  puts Xberg.table_to_markdown(table)
 end
 ```
 
@@ -176,8 +176,8 @@ require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
   chunking: Xberg::ChunkingConfig.new(
-    max_chars: 1000,
-    max_overlap: 200
+    max_size: 1000,
+    overlap: 200
   )
 )
 
@@ -248,7 +248,7 @@ puts "Detected languages: #{document.detected_languages}"
 
 - `ExtractionResult` – Envelope with `results`, `errors`, and `summary`.
 - `ExtractedDocument` – Per-document item at `output.results.first` with content, metadata, tables, and chunks.
-- `Table` – Table with `cells`, `markdown`, and `page_number`.
+- `Table` – Table with `cells`, `has_header`, `cell_annotations`, and `page_number`.
 - `Metadata` – Typed document metadata.
 
 ## System Requirements
@@ -396,7 +396,7 @@ For comprehensive documentation, visit [https://xberg.io](https://xberg.io)
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 115 formats (150 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 116 formats (152 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

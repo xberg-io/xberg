@@ -112,6 +112,7 @@ impl PdfDocument {
             if has_presentation_form && has_internal_whitespace && total >= 4 && rtl_count * 2 > total {
                 let reversed: String = span.text.chars().rev().collect();
                 span.text = reversed;
+                span.inferred_space_offsets.clear();
             }
         }
 
@@ -202,6 +203,7 @@ impl PdfDocument {
                 let last_span = &spans[run_end - 1];
                 let new_width = (last_span.bbox.x + last_span.bbox.width) - spans[run_start].bbox.x;
                 spans[run_start].text = reversed_text;
+                spans[run_start].inferred_space_offsets.clear();
                 spans[run_start].bbox.width = new_width;
 
                 spans.drain(run_start + 1..run_end);
@@ -1108,9 +1110,9 @@ impl PdfDocument {
             return;
         }
 
-        // Collect (base_idx, sub_idx, sub_text, sub_right_edge, sub_char_widths, sub_fs)
+        // Collect (base_idx, sub_idx, sub_text, sub_right_edge, sub_char_widths, sub_fs, sub_inferred_spaces)
         // before mutating spans. ~keep
-        let ops: Vec<(usize, usize, String, f32, Vec<f32>, f32)> = to_merge
+        let ops: Vec<(usize, usize, String, f32, Vec<f32>, f32, Vec<usize>)> = to_merge
             .iter()
             .map(|pair| {
                 let (bi, si) = *pair;
@@ -1122,6 +1124,7 @@ impl PdfDocument {
                     sub.bbox.x + sub.bbox.width,
                     sub.char_widths.clone(),
                     sub.font_size,
+                    sub.inferred_space_offsets.clone(),
                 )
             })
             .collect();
@@ -1135,9 +1138,13 @@ impl PdfDocument {
         // After merging sub text, char_count grows but cw_len stays the same, which would
         // cause the split to re-separate the merged token (e.g. "k1" → "k 1"). Adding
         // estimated widths for the sub characters prevents this. ~keep
-        for (base_idx, _, sub_text, sub_right, sub_cw, sub_fs) in &ops {
+        for (base_idx, _, sub_text, sub_right, sub_cw, sub_fs, sub_inferred) in &ops {
             let base = &mut spans[*base_idx];
+            let offset = base.text.len();
             base.text.push_str(sub_text);
+            for &inferred in sub_inferred {
+                base.mark_inferred_space(offset + inferred);
+            }
             let base_right = base.bbox.x + base.bbox.width;
             if *sub_right > base_right {
                 base.bbox.width = sub_right - base.bbox.x;
@@ -1156,7 +1163,7 @@ impl PdfDocument {
             }
         }
 
-        let to_remove: std::collections::HashSet<usize> = ops.iter().map(|(_, si, _, _, _, _)| *si).collect();
+        let to_remove: std::collections::HashSet<usize> = ops.iter().map(|(_, si, _, _, _, _, _)| *si).collect();
         let mut idx = 0usize;
         spans.retain(|_| {
             let keep = !to_remove.contains(&idx);

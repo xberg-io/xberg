@@ -9,6 +9,7 @@
 use crate::extractors::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use ahash::AHashSet;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Cursor;
 use zip::ZipArchive;
@@ -314,12 +315,25 @@ pub(super) fn strip_embedded_media_elements(xhtml: &str) -> String {
     })
 }
 
+/// Whether `haystack` contains the lowercase ASCII `needle`, ignoring ASCII case, without
+/// allocating a lowercase copy. Matches the `eq_ignore_ascii_case` tag-name test that follows.
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 /// Resolve deprecated EPUB 3 `epub:switch` elements to the branch Xberg renders.
 /// Cases outside the downstream renderer's explicit namespace capabilities
 /// select `epub:default`. ~keep
-pub(super) fn resolve_epub_switch_elements(xhtml: &str, supported_namespaces: &[&str]) -> String {
+pub(super) fn resolve_epub_switch_elements<'a>(xhtml: &'a str, supported_namespaces: &[&str]) -> Cow<'a, str> {
+    // A chapter with no `switch` element resolves to itself: no parse and no copy.
+    if !contains_ascii_case_insensitive(xhtml, "switch") {
+        return Cow::Borrowed(xhtml);
+    }
     let Ok(document) = roxmltree::Document::parse(xhtml) else {
-        return xhtml.to_string();
+        return Cow::Borrowed(xhtml);
     };
     let mut removed_ranges = Vec::new();
     for switch in document.descendants().filter(|node| is_epub_element(*node, "switch")) {
@@ -361,7 +375,7 @@ pub(super) fn resolve_epub_switch_elements(xhtml: &str, supported_namespaces: &[
     for range in outer_ranges.into_iter().rev() {
         resolved.replace_range(range, "");
     }
-    resolved
+    Cow::Owned(resolved)
 }
 
 pub(super) fn has_image_markup(xhtml: &str) -> bool {

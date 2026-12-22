@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:bdfb9e162b82d6179aa4b212a9228fbc204d4929480a89dcf0c699637d52cf4e
-Source-Hash: blake3:a890a4849a5be4a12ad9a0afe23bb96acf127016be5147ce7e9612bb62903de4
+Content-Hash: blake3:a4c6c2ce2ebfbb8ae9d4426fbc3d67cfdd3015888656def61d4f3e9695db0495
+Source-Hash: blake3:4db34620c5abb2cd35138cba0380c02363aaa64720d9c0ebf77bd90b44c5d359
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-Xberg supports 115 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 116 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -68,7 +68,11 @@ Xberg supports 115 formats across 140 unique file extensions and accepts 53 comp
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
 | Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature table |
 | Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Every layer's geometry and `.dbf` rows, plus other members |
-| ASCII DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
+| ASCII and binary DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
+| IGES | `.igs`, `.iges` | `model/iges` | Start and global sections, entity-type counts, note and name text |
+| GML | `.gml` | `application/gml+xml` | Coordinate system, envelope, feature names and counts |
+| IFC | `.ifc` | `application/x-ifc` | Header, entity counts, property sets and names |
+| STEP | `.stp`, `.step` | `model/step` | Header, product names and entity counts |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |
 

@@ -35,6 +35,9 @@ const MAX_MERGED_HEADER_ROWS: usize = 2;
 /// Most label rows a record table's header may hold: the Federal Register sets `CMIT ID`,
 /// `Measure steward`, `Measure name`, ... over three or four lines.
 const MAX_RECORD_TABLE_HEADER_ROWS: usize = 4;
+/// Most rows of a multi-line column-header block whose labels stack over several columns, as on a
+/// rotated table page (`Site number` / `Latitude (decimal degrees)` span several lines).
+const MAX_LABEL_HEADER_ROWS: usize = 5;
 const REPEATED_DATA_ROW_COUNT: usize = 3;
 const ROW_SHAPE_MIN_OVERLAP_PERCENT: usize = 80;
 const DENSE_SCALAR_MIN_DATA_ROWS: usize = 20;
@@ -144,7 +147,7 @@ fn split_segment_to_words_lifted(
     }
 
     let text = &seg.text;
-    let total_bytes = text.len() as f32;
+    let total_bytes = crate::rendering::table_scripts::script_free_byte_len(text) as f32;
     if total_bytes <= 0.0 {
         return Vec::new();
     }
@@ -158,29 +161,120 @@ fn split_segment_to_words_lifted(
     let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
     let seg_height = seg.height.round().max(0.0) as u32;
 
-    let mut words = Vec::new();
     let mut search_start = 0;
-    for word in text.split_whitespace() {
-        let byte_offset = text[search_start..].find(word).map(|pos| search_start + pos);
-        let Some(offset) = byte_offset else {
-            continue;
-        };
-        search_start = offset + word.len();
+    let spans: Vec<(&str, usize)> = text
+        .split_whitespace()
+        .filter_map(|word| {
+            let offset = text[search_start..].find(word).map(|pos| search_start + pos)?;
+            search_start = offset + word.len();
+            Some((word, offset))
+        })
+        .collect();
+    if let Some(fields) = fixed_width_fortran_fields(&seg.text, seg.is_monospace) {
+        let (advance, cross) = seg.upright_origin();
+        let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
+        let seg_height = seg.height.round().max(0.0) as u32;
+        return fields
+            .into_iter()
+            .map(|(start, end, text)| {
+                let frac_start = start as f32 / total_bytes;
+                let frac_width = (end - start) as f32 / total_bytes;
+                HocrWord {
+                    text,
+                    left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+                    top: top_image,
+                    width: (frac_width * seg.width).round().max(1.0) as u32,
+                    height: seg_height,
+                    confidence: 95.0,
+                }
+            })
+            .collect();
+    }
 
-        let frac_start = offset as f32 / total_bytes;
-        let frac_width = word.len() as f32 / total_bytes;
-
+    let mut words = Vec::with_capacity(spans.len());
+    for (index, &(word, offset)) in spans.iter().enumerate() {
+        let visible_offset = crate::rendering::table_scripts::script_free_byte_len(&text[..offset]);
+        let visible_width = crate::rendering::table_scripts::script_free_byte_len(word);
+        let frac_start = visible_offset as f32 / total_bytes;
+        let frac_width = visible_width as f32 / total_bytes;
+        let left = (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32;
+        let mut width = (frac_width * seg.width).round().max(1.0) as u32;
+        // A turned run's words are placed proportionally by byte count, where the whitespace
+        // between them takes an average glyph's width. That overstates the real space so a
+        // multi-word cell in a turned table can split into columns. Give each word but the
+        // last half the following whitespace run, which stays inside its own segment.
+        if !seg.is_unrotated()
+            && let Some(&(_, next_offset)) = spans.get(index + 1)
+        {
+            let gap = next_offset.saturating_sub(offset + word.len()) as f32;
+            width += (gap * 0.5 * seg.width / total_bytes).round().max(0.0) as u32;
+        }
         words.push(HocrWord {
             text: word.to_string(),
-            left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+            left,
             top: top_image,
-            width: (frac_width * seg.width).round().max(1.0) as u32,
+            width,
             height: seg_height,
             confidence: 95.0,
         });
     }
 
     words
+}
+
+/// Split a monospaced fixed-width Fortran record into its 16-character fields, returning each
+/// non-blank field's `(byte_start, byte_end, trimmed_text)`.
+fn fixed_width_fortran_fields(text: &str, monospace: bool) -> Option<Vec<(usize, usize, String)>> {
+    const FIELD_WIDTH: usize = 16;
+    if !monospace || text.len() < FIELD_WIDTH || !text.is_ascii() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut non_empty = 0usize;
+    let mut offset = 0usize;
+    for chunk in text.as_bytes().chunks(FIELD_WIDTH) {
+        let start = offset;
+        let end = offset + chunk.len();
+        offset = end;
+        let field = std::str::from_utf8(chunk).ok()?.trim();
+        if field.is_empty() {
+            continue;
+        }
+        if !looks_like_fortran_number(field) {
+            return None;
+        }
+        non_empty += 1;
+        fields.push((start, end, field.to_string()));
+    }
+    (non_empty >= 2).then_some(fields)
+}
+
+/// Whether `text` reads as one Fortran numeric literal (`-3.759114030D+04`, `1.0`, `.5E-2`).
+pub(crate) fn looks_like_fortran_number(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = usize::from(matches!(bytes[0], b'+' | b'-'));
+    let mut digits = 0usize;
+    while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+        digits += usize::from(bytes[index].is_ascii_digit());
+        index += 1;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'D' | b'd' | b'E' | b'e') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let exponent_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == exponent_start {
+            return false;
+        }
+    }
+    digits > 0 && index == bytes.len()
 }
 
 /// Per-rotation lift computed once for a page's segments (GH#1358).
@@ -480,7 +574,7 @@ pub(crate) fn post_process_table(
     allow_single_column: bool,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
-    post_process_table_inner(table, min_columns, layout_guided, None, false)
+    post_process_table_inner(table, min_columns, layout_guided, None, false).map(|(cells, _)| cells)
 }
 
 /// Like [`post_process_table`], but also keeps `column_positions` — the column
@@ -503,6 +597,18 @@ pub(crate) fn post_process_table_with_columns(
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_columns`], also reporting whether the grid opened with a detected
+/// header row rather than a promoted data row.
+pub(crate) fn post_process_table_with_columns_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), false)
 }
 
@@ -521,6 +627,17 @@ pub(crate) fn post_process_table_with_definition_grid(
     allow_single_column: bool,
     column_positions: &mut Vec<u32>,
 ) -> Option<Vec<Vec<String>>> {
+    let min_columns = min_columns_for(layout_guided, allow_single_column);
+    post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true).map(|(cells, _)| cells)
+}
+
+/// [`post_process_table_with_definition_grid`], also reporting whether a header row was detected.
+pub(crate) fn post_process_table_with_definition_grid_and_header(
+    table: Vec<Vec<String>>,
+    layout_guided: bool,
+    allow_single_column: bool,
+    column_positions: &mut Vec<u32>,
+) -> Option<(Vec<Vec<String>>, bool)> {
     let min_columns = min_columns_for(layout_guided, allow_single_column);
     post_process_table_inner(table, min_columns, layout_guided, Some(column_positions), true)
 }
@@ -601,7 +718,7 @@ fn post_process_table_inner(
     layout_guided: bool,
     mut column_positions: Option<&mut Vec<u32>>,
     definition_grid: bool,
-) -> Option<Vec<Vec<String>>> {
+) -> Option<(Vec<Vec<String>>, bool)> {
     table.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
     if table.is_empty() {
         tracing::debug!(
@@ -732,11 +849,17 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
+    let has_header = !header_rows.is_empty();
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
+        let labelled_stack = header_rows.len() <= MAX_LABEL_HEADER_ROWS
+            && header_rows.iter().all(|row| row_reads_as_labels(row))
+            && header_rows_span_columns(&header_rows, col_count) >= 2;
         let max_header_rows = if record_key.is_some() && header_rows.iter().all(|row| row_reads_as_labels(row)) {
             MAX_RECORD_TABLE_HEADER_ROWS
+        } else if labelled_stack {
+            MAX_LABEL_HEADER_ROWS
         } else {
             MAX_MERGED_HEADER_ROWS
         };
@@ -1431,7 +1554,7 @@ fn post_process_table_inner(
         "post_process_table_inner: accepted table"
     );
 
-    Some(processed)
+    Some((processed, has_header))
 }
 
 fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
@@ -1463,11 +1586,16 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
 
+    let col_count = table.first().map_or(0, Vec::len);
+    let required_digit_cells = DEFAULT_MIN_DATA_ROW_DIGIT_CELLS.min(col_count.max(1));
     let first_numeric_row = table
         .iter()
-        .position(|row| digit_cell_count(row) >= DEFAULT_MIN_DATA_ROW_DIGIT_CELLS)
+        .position(|row| digit_cell_count(row) >= required_digit_cells)
         .unwrap_or(0);
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
+        return 1;
+    }
+    if first_numeric_row >= MAX_MERGED_HEADER_ROWS && starts_with_label_row(table) && second_row_is_body_shaped(table) {
         return 1;
     }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
@@ -1534,6 +1662,71 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
                 >= required
         })
         .unwrap_or(first_numeric_row)
+}
+
+/// Fewest later rows that must share the second row's filled cells for it to read as a body row.
+const BODY_SHAPE_MIN_REPEATS: usize = 3;
+
+/// Whether the row under a label header is a body row the digit count misses: it holds a
+/// digit, leaves blank a column the header labels, is no parenthesized unit line, and at least
+/// [`BODY_SHAPE_MIN_REPEATS`] later rows fill exactly its cells. A ledger opens a page with a date
+/// group row (`02 Jan 2026` alone in the first column) or with a transaction whose description has
+/// no digit (`CARD PAYMENT | 59,887.81 | | 7,135,500.74`); both fall short of
+/// [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the header, though the same shapes
+/// recur down the table. A second header line fills every labelled column (`Account | Note | 2025
+/// | 2024` under `| | Group | Group`), or labels its columns with years alone (`name | 2025 | |
+/// 2026` under `Account | Opening | Movement | Closing`). ~keep
+fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
+    let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
+    let Some(second) = table.get(1) else {
+        return false;
+    };
+    let shape = filled(second);
+    let leaves_a_labelled_cell_blank = table[0]
+        .iter()
+        .zip(second)
+        .any(|(label, cell)| !label.trim().is_empty() && cell.trim().is_empty());
+    digit_cell_count(second) > 0
+        && leaves_a_labelled_cell_blank
+        && !digit_cells_are_bare_years(second)
+        && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
+        && table
+            .iter()
+            .skip(2)
+            .filter(|row| filled(row) == shape)
+            .take(BODY_SHAPE_MIN_REPEATS)
+            .count()
+            == BODY_SHAPE_MIN_REPEATS
+}
+
+/// Whether the cells of `row` with a digit are two or more four-digit years that repeat or run
+/// one year apart, as header lines label their columns `2025 | 2026` or `Actual 2025 | Budget 2025`
+/// with the years alone. A ledger row of whole amounts (`Rent | 2000 | | 2005`) can look like years
+/// one by one, but rarely like a run of adjacent years. ~keep
+fn digit_cells_are_bare_years(row: &[String]) -> bool {
+    let mut years = Vec::new();
+    for cell in row.iter().map(|cell| cell.trim()).filter(|cell| cell_has_digit(cell)) {
+        let is_year = cell.len() == 4
+            && cell.bytes().all(|byte| byte.is_ascii_digit())
+            && (cell.starts_with("19") || cell.starts_with("20"));
+        match cell.parse::<u16>() {
+            Ok(year) if is_year => years.push(year),
+            _ => return false,
+        }
+    }
+    years.sort_unstable();
+    years.len() >= 2 && years.windows(2).all(|pair| pair[1] - pair[0] <= 1)
+}
+
+/// Whether the first row holds two or more labels and no digit. Unlike
+/// [`starts_with_complete_label_row`] it may leave a cell blank: over a description split across
+/// columns by a long reference number (`REVERSAL | 7893490581 TRANSACTION | UNSUCCESSFUL`) the
+/// header has nothing above the split-off part, and the row under it is still judged by its own
+/// shape ([`second_row_is_body_shaped`]). ~keep
+fn starts_with_label_row(table: &[Vec<String>]) -> bool {
+    table
+        .first()
+        .is_some_and(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2 && digit_cell_count(row) == 0)
 }
 
 /// Whether the first row labels every column and holds no digit, as a column header row does.
@@ -2313,7 +2506,10 @@ pub(crate) fn is_well_formed_borderless_table(
         );
         return false;
     }
-    if looks_like_numbered_reference_list(grid) || looks_like_bulleted_list(grid) {
+    if looks_like_numbered_reference_list(grid)
+        || looks_like_bulleted_list(grid)
+        || looks_like_side_by_side_bullet_columns(grid)
+    {
         tracing::debug!(
             target: "xberg::table_reconstruct",
             reason = "reference_or_bulleted_list",
@@ -2365,15 +2561,74 @@ fn looks_like_bulleted_list(grid: &[Vec<String>]) -> bool {
             .any(|cell| cell.chars().any(|character| character.is_ascii_digit()))
 }
 
-fn opens_bulleted_item(cell: &str) -> bool {
-    let mut chars = cell.chars();
-    let marker = chars.next();
-    let is_marker = marker.is_some_and(|character| {
-        crate::pdf::structure::is_bullet_glyph(character) || matches!(character, '-' | '\u{2013}' | '\u{2014}')
-    });
-    is_marker
-        && chars.next().is_some_and(char::is_whitespace)
-        && chars.as_str().trim_start().starts_with(char::is_alphabetic)
+/// Whether a cell opens with a bullet or dash list marker followed by a word. Repeated
+/// markers are one nested item: a sub-list sets `– – Sjögren` under its parent bullet. A
+/// marker touching a word (`-word`) is prose punctuation, not a list marker. ~keep
+pub(crate) fn opens_bulleted_item(cell: &str) -> bool {
+    let mut rest = cell.trim_start();
+    loop {
+        let Some(marker) = rest.chars().next() else {
+            return false;
+        };
+        let is_marker =
+            crate::pdf::structure::is_bullet_glyph(marker) || matches!(marker, '-' | '\u{2013}' | '\u{2014}');
+        if !is_marker {
+            return false;
+        }
+        let after = &rest[marker.len_utf8()..];
+        if after.starts_with(char::is_whitespace) {
+            rest = after.trim_start();
+            if rest.starts_with(char::is_alphabetic) {
+                return true;
+            }
+            continue;
+        }
+        if after.chars().next().is_some_and(|character| {
+            crate::pdf::structure::is_bullet_glyph(character) || matches!(character, '-' | '\u{2013}' | '\u{2014}')
+        }) {
+            rest = after;
+            continue;
+        }
+        return false;
+    }
+}
+
+/// Fewest filled cells a bullet-list column must carry before it counts as a list column.
+const BULLET_COLUMN_MIN_LINES: usize = 3;
+/// Share of a column's filled cells that must open a bulleted item, in percent.
+const BULLET_COLUMN_MIN_BULLET_PERCENT: usize = 50;
+
+/// Three or more columns of independent bullet lists set side by side: the columns of a table
+/// shape, but each list runs down its own column and row-wise cells merge unrelated items. A
+/// table that indents figures behind bullets is numeric and stays a table. ~keep
+fn looks_like_side_by_side_bullet_columns(grid: &[Vec<String>]) -> bool {
+    let rows: Vec<&Vec<String>> = grid
+        .iter()
+        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .collect();
+    if rows.len() < BULLETED_LIST_MIN_ROWS {
+        return false;
+    }
+    let columns = grid.iter().map(Vec::len).max().unwrap_or(0);
+    let bullet_columns = (0..columns)
+        .filter(|&column| {
+            let cells: Vec<&str> = rows
+                .iter()
+                .filter_map(|row| row.get(column))
+                .map(|cell| cell.trim())
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            let bullets = cells.iter().filter(|cell| opens_bulleted_item(cell)).count();
+            cells.len() >= BULLET_COLUMN_MIN_LINES
+                && bullets >= BULLET_COLUMN_MIN_LINES
+                && bullets * 100 >= cells.len() * BULLET_COLUMN_MIN_BULLET_PERCENT
+        })
+        .count();
+    bullet_columns >= 2
+        && !rows
+            .iter()
+            .flat_map(|row| row.iter())
+            .any(|cell| is_numeric_value_cell(cell.trim()))
 }
 
 /// Fewest rows, and smallest percentage of rows, that open a numbered bibliography entry
@@ -2526,6 +2781,51 @@ pub(crate) fn is_well_formed_definition_grid(
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
+/// Fewest values each column of an exclusive value pair must hold.
+const EXCLUSIVE_VALUE_PAIR_MIN_VALUES: usize = 2;
+
+/// How many data rows fill exactly one column of an exclusive value pair.
+///
+/// A ledger sets each amount under `Debit` or under `Credit`, never both, so every transaction row
+/// leaves one of the two blank; with its date group rows that share alone can pass the empty-cell
+/// limit. Two adjacent columns after the first whose cells are all values, each holding at least
+/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], never both filled in one row, and headed by two different
+/// labels, are one amount split by its sign: the blank beside each amount is not a missing cell.
+/// One amount column split by its values' widths leaves a header cell blank. ~keep
+pub(crate) fn exclusive_value_pair_fills(header: &[String], data_rows: &[Vec<String>], columns: usize) -> usize {
+    let mut fills = 0;
+    let mut column = 1;
+    while column + 1 < columns {
+        let cells = |index: usize| {
+            data_rows
+                .iter()
+                .map(move |row| row.get(index).map_or("", |cell| cell.trim()))
+        };
+        let values = |index: usize| cells(index).filter(|cell| !cell.is_empty()).count();
+        let exclusive = cells(column)
+            .zip(cells(column + 1))
+            .all(|(left, right)| left.is_empty() || right.is_empty());
+        let all_values = [column, column + 1]
+            .iter()
+            .all(|&index| cells(index).all(|cell| cell.is_empty() || crate::table_core::text_is_value(cell)));
+        let label = |index: usize| header.get(index).map_or("", |cell| cell.trim());
+        let labelled_apart =
+            !label(column).is_empty() && !label(column + 1).is_empty() && label(column) != label(column + 1);
+        if exclusive
+            && all_values
+            && labelled_apart
+            && values(column) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+            && values(column + 1) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+        {
+            fills += values(column) + values(column + 1);
+            column += 2;
+        } else {
+            column += 1;
+        }
+    }
+    fills
+}
+
 fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: bool, definition_grid: bool) -> bool {
     if grid.len() < 2 {
         tracing::debug!(
@@ -2563,17 +2863,20 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
     let max_cols = grid.iter().map(|r| r.len()).max().unwrap_or(0);
     let total_cells = grid.len() * max_cols;
     if total_cells > 0 {
-        let empty_cells = grid.len() * max_cols
+        let paired_fills = exclusive_value_pair_fills(&grid[0], data_rows, max_cols);
+        let empty_cells = (grid.len() * max_cols
             - grid
                 .iter()
                 .flat_map(|row| row.iter())
                 .filter(|cell| !cell.trim().is_empty())
-                .count();
+                .count())
+        .saturating_sub(paired_fills);
         if !record_table && empty_cells * 100 > total_cells * max_empty_cell_percent {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "empty_cell_share",
                 empty_cells,
+                paired_fills,
                 total_cells,
                 limit_percent = max_empty_cell_percent,
                 rows = grid.len(),
@@ -2918,7 +3221,13 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
         .iter()
         .take_while(|row| {
             let populated = row.iter().filter(|cell| !cell.trim().is_empty()).count();
-            populated >= 2 && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
+            let outside_key_label = populated == 1
+                && row.iter().enumerate().any(|(index, cell)| {
+                    index != column && !cell.trim().is_empty() && cell.split_whitespace().count() <= 2
+                })
+                && row_reads_as_labels(row);
+            (populated >= 2 || outside_key_label)
+                && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
         })
         .count()
 }
@@ -2926,6 +3235,17 @@ fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
 /// Whether a row holds only labels: at least one cell, each carrying letters except at most one
 /// bare superscript (`33`). A header may name a year (`for 2028`); a record row opens with an
 /// identifier, which the record-key detection already reads as data.
+/// How many distinct columns the label rows populate. A title block whose rows fill one column is
+/// not a stacked column header; a block that sets labels over at least two columns is.
+fn header_rows_span_columns(rows: &[Vec<String>], column_count: usize) -> usize {
+    (0..column_count)
+        .filter(|&column| {
+            rows.iter()
+                .any(|row| row.get(column).is_some_and(|cell| !cell.trim().is_empty()))
+        })
+        .count()
+}
+
 fn row_reads_as_labels(row: &[String]) -> bool {
     let mut labels = 0;
     let mut bare = 0;
@@ -3544,6 +3864,18 @@ fn merge_header_only_column(
 
     if !trimmed.is_empty() {
         if col > 0 {
+            let immediate = col - 1;
+            let immediate_has_data = table[1..]
+                .iter()
+                .any(|row| row.get(immediate).is_some_and(|cell| !cell.trim().is_empty()));
+            if table[0][immediate].trim().is_empty() && immediate_has_data {
+                table[0][immediate] = trimmed.to_string();
+                for row in table.iter_mut() {
+                    row.remove(col);
+                }
+                drop_column_position(column_positions, col);
+                return;
+            }
             let mut target = col - 1;
             while target > 0 && table[0][target].trim().is_empty() {
                 target -= 1;
@@ -3714,6 +4046,13 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "pdf")]
+    fn string_grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    #[cfg(feature = "pdf")]
     fn make_seg(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
             text: text.to_string(),
@@ -3731,6 +4070,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         }
     }
 
@@ -4329,6 +4669,61 @@ mod tests {
 
         assert_eq!(find_data_start(&table, true), 2);
         assert_eq!(find_data_start(&table, false), 2);
+    }
+
+    #[test]
+    fn ledger_group_row_under_the_header_is_body() {
+        let table = string_grid(&[
+            &["Narration", "Debit", "Credit", "Balance"],
+            &["02 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI AJALA/PAYMENT/1082988018", "", "191,199.00", "574,232.00"],
+            &["03 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI MBA/PAYMENT/2040572773", "", "61,008.00", "635,240.00"],
+            &["04 Jan 2026", "", "", ""],
+            &["ATM WDL 62144121", "35,789.00", "", "599,451.00"],
+            &["05 Jan 2026", "", "", ""],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn ledger_transaction_without_digits_in_its_description_is_body() {
+        let table = string_grid(&[
+            &["Narration", "Debit", "Credit", "Balance"],
+            &["CARD PAYMENT PALM MART LAGOS NG", "59,887.81", "", "7,135,500.74"],
+            &["WEB PURCHASE BAOBAB FUELS 0260702369", "14,465.71", "", "7,121,035.03"],
+            &["CARD PAYMENT SUNRISE PHARMACY", "52,753.00", "", "7,068,282.03"],
+            &["INWARD TRANSFER", "", "65,797.91", "7,134,079.94"],
+            &["POS PURCHASE GINGER KITCHEN", "20,000.00", "", "7,114,079.94"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn second_header_line_of_bare_years_joins_the_header() {
+        let table = string_grid(&[
+            &["Account", "Opening", "Movement", "Closing"],
+            &["name", "2025", "", "2026"],
+            &["Cash 1001", "1200", "", "1500"],
+            &["Receivables 1100", "4000", "", "3750"],
+            &["Inventory 1200", "2100", "", "2200"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 2);
+    }
+
+    #[test]
+    fn ledger_row_of_whole_amounts_is_not_a_year_header() {
+        for balance in ["2050", "2005"] {
+            let table = string_grid(&[
+                &["Narration", "Debit", "Credit", "Balance"],
+                &["Rent", "2000", "", balance],
+                &["Invoice 123", "100", "", "1950"],
+                &["Power", "150", "", "1800"],
+                &["Water", "100", "", "1700"],
+                &["Refund", "", "300", "2000"],
+            ]);
+            assert_eq!(find_data_start(&table, true), 1, "{balance}");
+        }
     }
 
     #[test]
@@ -5432,6 +5827,53 @@ mod tests {
     fn test_well_formed_rejects_single_column() {
         let grid = vec![vec!["Header".into()], vec!["Row 1".into()], vec!["Row 2".into()]];
         assert!(!is_well_formed_table(&grid), "Single-column grid should be rejected");
+    }
+
+    #[test]
+    fn debit_credit_pair_fills_count_the_amount_beside_each_blank() {
+        let data = string_grid(&[
+            &["02 Jan 2026", "", "", ""],
+            &["NIP CR/KEMI AJALA", "", "191,199.00", "574,232.00"],
+            &["POS/ORBIT ELECTRONICS", "41,934.65", "", "532,297.35"],
+            &["ATM WDL 62144121", "35,789.00", "", "496,508.35"],
+            &["03 Jan 2026", "", "", ""],
+            &["TRANSFER FROM BOLA LAWAL", "", "105,329.82", "601,838.17"],
+        ]);
+        let header = string_grid(&[&["Narration", "Debit", "Credit", "Balance"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 4);
+    }
+
+    /// One amount column split in two by the widths of its values leaves the second half without a
+    /// header, so its blanks still count against the grid.
+    #[test]
+    fn amount_column_split_under_one_label_is_not_a_value_pair() {
+        let data = string_grid(&[
+            &["Postage", "", "35.00", ""],
+            &["Rent", "191,199.00", "", ""],
+            &["Stationery", "", "12.40", ""],
+            &["Equipment", "41,934.65", "", ""],
+        ]);
+        let header = string_grid(&[&["Item", "Amount", "", "Note"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 0);
+    }
+
+    #[test]
+    fn value_pair_filled_together_or_holding_words_is_not_exclusive() {
+        let both = string_grid(&[
+            &["Widget", "4", "2.50", "10.00"],
+            &["Gadget", "", "3.00", "3.00"],
+            &["Sprocket", "2", "", "8.00"],
+            &["Bolt", "6", "", "1.20"],
+        ]);
+        let header = string_grid(&[&["Item", "Qty", "Price", "Total"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &both, 4), 0);
+        let words = string_grid(&[
+            &["Alpha", "12", "", "x"],
+            &["Beta", "", "see note", "y"],
+            &["Gamma", "7", "", "z"],
+            &["Delta", "", "14", "w"],
+        ]);
+        assert_eq!(exclusive_value_pair_fills(&header, &words, 4), 0);
     }
 
     #[test]
@@ -7598,6 +8040,18 @@ mod tests {
         region
     }
 
+    /// A clean three-column region for the side-by-side bullet columns of #4260.
+    fn gh4260_clean_three_column_region(rows: usize) -> Vec<HocrWord> {
+        let mut region = Vec::new();
+        for row in 0..rows {
+            let top = row as u32 * 40;
+            for (column, left) in [0u32, 120, 240].into_iter().enumerate() {
+                region.push(geometry_word(&format!("c{column}{row}"), left, top, 80));
+            }
+        }
+        region
+    }
+
     #[test]
     fn short_unruled_grid_without_numeric_cells_is_not_well_formed_gh1760() {
         let region = gh1760_clean_two_column_region(3);
@@ -7731,6 +8185,45 @@ mod tests {
         assert!(
             !looks_like_bulleted_list(&indented_ledger),
             "dash-indented row labels with figures are a table"
+        );
+    }
+
+    /// xberg-io/xberg#4260: page 7 of issue-71-duplicate-chars-2 sets three independent bullet
+    /// columns side by side. Row-wise cells are not a table; each column is a list.
+    #[test]
+    fn side_by_side_bullet_columns_are_not_a_table() {
+        let grid = grid_of(&[
+            &["• Myélome", "• Défaut sécrétion :", "• Uropathie obstructive"],
+            &["• Cystinose", "– – Sjögren, Lupus", "• Hyporéninisme et"],
+            &["• Acétazolamide", "– – Certaines", "hypoaldostéronisme (diabète)"],
+            &["• Ifosfamide", "hypercalciuries", "• IEC/ARA2, AINS"],
+            &["• Ténofovir", "– – Drépanocytose", "• Spironolactone, Amiloride"],
+            &["", "– – Formes héréditaires", "• Insuffisance surrénale"],
+            &["", "", "• Héparines"],
+            &["", "Déficit gradient :", "• Anticalcineurines"],
+            &["", "•", ""],
+            &["", "– – Amphotéricine B", "• Triméthoprime"],
+            &["", "", "• Pentamidine"],
+        ]);
+        assert!(
+            looks_like_side_by_side_bullet_columns(&grid),
+            "three columns of independent bullet items are lists, not a table"
+        );
+        let region = gh4260_clean_three_column_region(grid.len());
+        assert!(
+            !is_well_formed_borderless_table(&grid, &region, &[0, 120, 240], 0),
+            "the borderless gate must reject side-by-side bullet columns as a table"
+        );
+
+        let bulleted_values = grid_of(&[
+            &["• Alpha", "• Beta", "100"],
+            &["• Delta", "• Epsilon", "200"],
+            &["• Eta", "• Theta", "300"],
+            &["• Iota", "• Kappa", "400"],
+        ]);
+        assert!(
+            !looks_like_side_by_side_bullet_columns(&bulleted_values),
+            "a grid carrying numeric values stays a table"
         );
     }
 
@@ -8127,5 +8620,63 @@ mod tests {
             2,
             "the label rows above the first record"
         );
+    }
+}
+
+#[cfg(all(test, feature = "pdf"))]
+mod fixed_width_fortran_tests {
+    use super::*;
+
+    fn segment(text: &str, monospace: bool) -> SegmentData {
+        SegmentData {
+            text: text.to_string(),
+            x: 100.0,
+            y: 700.0,
+            width: 400.0,
+            height: 8.0,
+            font_size: 8.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: monospace,
+            baseline_y: 700.0,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            inferred_space_offsets: Vec::new(),
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+        }
+    }
+
+    #[test]
+    fn packed_sixteen_character_fortran_fields_split_at_their_boundaries() {
+        let line = "-3.759114030D+04 5.089002230D+02 1.128086896D+00 3.988660910D-03-2.150790303D-07";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        let texts: Vec<&str> = fields.iter().map(|(_, _, text)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "-3.759114030D+04",
+                "5.089002230D+02",
+                "1.128086896D+00",
+                "3.988660910D-03",
+                "-2.150790303D-07",
+            ]
+        );
+        let words = split_segment_to_words_lifted(&segment(line, true), 792.0, 0.0, 0.0);
+        assert_eq!(words.len(), 5);
+        assert!(words.iter().all(|word| word.width == 80));
+        assert_eq!(words[0].left, 100);
+        assert_eq!(words[4].left, 420);
+    }
+
+    #[test]
+    fn blank_fixed_field_stays_blank_and_prose_is_not_split_as_fields() {
+        let line = "-2.176790819D-09 1.020805902D-12                 2.644431827D+04 1.650021856D+01";
+        let fields = fixed_width_fortran_fields(line, true).expect("fixed fields");
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields[2].2, "2.644431827D+04");
+        assert!(fixed_width_fortran_fields("ALH   Gurvich,1996a pt1 p139 pt2 p106.", true).is_none());
+        assert!(fixed_width_fortran_fields(line, false).is_none());
     }
 }

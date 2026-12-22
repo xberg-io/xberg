@@ -57,6 +57,7 @@ impl VerticalRule {
 pub(super) struct PageRules<'a> {
     paths: &'a [PathContent],
     eligible: bool,
+    turned_page: bool,
     cached: OnceCell<Vec<VerticalRule>>,
     exact_rows: Option<ExactRows<'a>>,
 }
@@ -66,9 +67,20 @@ impl<'a> PageRules<'a> {
         Self {
             paths,
             eligible,
+            turned_page: false,
             cached: OnceCell::new(),
             exact_rows: None,
         }
+    }
+
+    /// Whether this page's table text is read in a turned upright frame.
+    pub(super) fn with_turned_page(mut self, turned_page: bool) -> Self {
+        self.turned_page = turned_page;
+        self
+    }
+
+    pub(super) fn turned_page(&self) -> bool {
+        self.turned_page
     }
 
     /// The page's vector paths, already held for column-rule detection. Rule
@@ -239,12 +251,14 @@ pub(super) fn reconstruct_region_table(
     horizontal_rules: usize,
     page_rules: &PageRules<'_>,
 ) -> Result<crate::types::Table, super::HeuristicTableRejection> {
-    let original = super::reconstruct_region_table_traced(
+    let turned_page = page_rules.turned_page();
+    let original = super::reconstruct_region_table_traced_in_frame(
         region,
         page_height,
         page_number,
         allow_single_column,
         horizontal_rules,
+        turned_page,
     )?;
     let trim_notes = || {
         if !page_rules.eligible {
@@ -252,7 +266,14 @@ pub(super) fn reconstruct_region_table(
         }
         let (start, prefix) = super::trailing_notes::certified_prefix(region, &original.cells)?;
         let reconstruct_prefix = |words: &[HocrWord]| {
-            super::reconstruct_region_table(words, page_height, page_number, allow_single_column, horizontal_rules)
+            super::reconstruct_region_table_in_frame(
+                words,
+                page_height,
+                page_number,
+                allow_single_column,
+                horizontal_rules,
+                turned_page,
+            )
         };
         let retained = &original.cells[..start];
         if let Some(words) = super::trailing_notes::certified_legend_prefix(&prefix, retained)
@@ -284,13 +305,14 @@ pub(super) fn reconstruct_region_table(
         if gap <= limit {
             return None;
         }
-        let corrected = super::reconstruct_region_table_with_column_gap(
+        let corrected = super::reconstruct_region_table_with_column_gap_in_frame(
             region,
             page_height,
             page_number,
             allow_single_column,
             limit,
             horizontal_rules,
+            turned_page,
         )
         .ok()?;
         (same_cell_words(&original.cells, &corrected.cells)

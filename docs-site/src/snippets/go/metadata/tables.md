@@ -18,7 +18,11 @@ func main() {
 	// Iterate over tables
 	for _, table := range result.Results[0].Tables {
 		fmt.Printf("Table with %d rows\n", len(table.Cells))
-		fmt.Println(table.Markdown) // Markdown representation
+		markdown, err := xberg.TableToMarkdown(table)
+		if err != nil {
+			log.Fatalf("table markdown failed: %v", err)
+		}
+		fmt.Println(markdown) // Markdown representation
 
 		// Access cells
 		for _, row := range table.Cells {

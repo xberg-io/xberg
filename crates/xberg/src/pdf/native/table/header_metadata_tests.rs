@@ -34,11 +34,10 @@ fn native(rows: Vec<TableRow>, has_header: bool, col_count: usize) -> NativeTabl
 }
 
 fn converted(source: &NativeTable, page_number: u32) -> (Table, Option<TableGrid>) {
-    let (cells, markdown, grid) = convert_extracted_table(source);
+    let (cells, grid) = convert_extracted_table(source);
     (
         Table {
             cells,
-            markdown,
             page_number,
             bounding_box: Some(BoundingBox {
                 x0: 10.0,
@@ -247,7 +246,7 @@ fn legacy_unknown_roles_without_spans_keep_no_sidecar() {
         vec![vec!["unknown-a", "unknown-b"], vec!["unknown-c", "unknown-d"]]
     );
     assert_eq!(
-        table.markdown,
+        crate::table_to_markdown(&table),
         "| unknown-a | unknown-b |\n| --- | --- |\n| unknown-c | unknown-d |\n"
     );
 }

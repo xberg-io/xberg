@@ -23,7 +23,7 @@ fn clear_response_image_bytes(document: &mut ExtractedDocument) {
     if let Some(images) = document.images.as_mut() {
         for image in images {
             // Only the completed response owns this handle; shared cache/OCR bytes stay intact.
-            // Clear before creating Value so omitted byte arrays are never materialized. ~keep
+            // Clear before creating Value so omitted image data is never encoded. ~keep
             image.data = bytes::Bytes::new();
             if let Some(ocr) = image.ocr_result.as_mut() {
                 clear_response_image_bytes(ocr);
@@ -75,7 +75,7 @@ mod tests {
         document.images = Some(vec![
             serde_json::from_value::<ExtractedImage>(json!({
                 "data": [1, 2, 3], "format": "png", "image_index": 0,
-                "data_base64": "AQID", "caption": "retained caption"
+                "caption": "retained caption"
             }))
             .expect("image fixture"),
         ]);
@@ -120,7 +120,8 @@ mod tests {
                 .expect("image path")
                 .as_object_mut()
                 .expect("image object");
-            assert_eq!(image.remove("data"), Some(json!([1, 2, 3])));
+            assert_eq!(image.remove("data"), Some(json!("AQID")));
+            assert!(image.get("data_base64").is_none());
         }
         assert_eq!(serialize_results(results, false).expect("serialized"), expected);
     }
@@ -143,9 +144,8 @@ mod tests {
                 .as_ref(),
             &[1, 2, 3]
         );
-        assert_eq!(
-            serde_json::to_value(cached).expect("cached JSON")["results"][0]["images"][0]["data"],
-            json!([1, 2, 3])
-        );
+        let cached_json = serde_json::to_value(cached).expect("cached JSON");
+        assert_eq!(cached_json["results"][0]["images"][0]["data"], json!("AQID"));
+        assert!(cached_json["results"][0]["images"][0].get("data_base64").is_none());
     }
 }

@@ -114,7 +114,10 @@ fn should_keep_the_native_table_and_warn_when_a_table_answer_is_over_the_cell_li
         Some(&limits),
     );
 
-    assert_eq!(texts(&document), ["table:| native |"]);
+    assert_eq!(
+        texts(&document),
+        ["table:| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n"]
+    );
     assert_eq!(document.tables.len(), 1);
     assert_eq!(document.processing_warnings.len(), 1);
     assert_eq!(document.processing_warnings[0].source, "region_vlm");
@@ -381,7 +384,7 @@ fn should_list_only_the_answers_table_when_it_replaces_a_native_table() {
         [
             "table:| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North | 10 | 20 | 30 |\n| South | 11 | 21 | 31 |\n".to_string(),
             "break".to_string(),
-            "table:| page-two |".to_string(),
+            "table:| page-two |\n| --- |\n".to_string(),
         ]
     );
 }
@@ -414,10 +417,10 @@ fn should_list_a_table_answer_replacing_nothing_before_the_tables_of_later_pages
     assert_eq!(
         texts(&document),
         [
-            "table:| page-one |".to_string(),
+            "table:| page-one |\n| --- |\n".to_string(),
             "table:| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n".to_string(),
             "break".to_string(),
-            "table:| page-two |".to_string(),
+            "table:| page-two |\n| --- |\n".to_string(),
         ]
     );
 }
@@ -554,7 +557,10 @@ fn should_not_count_the_language_of_an_answers_fence_as_a_carried_native_cell() 
 
     assert_eq!(
         texts(&document),
-        ["table:| Language |\n| --- |\n| Python |\n", "table:| native |"]
+        [
+            "table:| Language |\n| --- |\n| Python |\n",
+            "table:| Language |\n| --- |\n| Markdown |\n| Python |\n",
+        ]
     );
 }
 

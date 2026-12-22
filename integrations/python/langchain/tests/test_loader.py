@@ -226,7 +226,7 @@ def test_per_page_metadata(mock_extract: AsyncMock) -> None:
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
 def test_per_page_with_tables(mock_extract: AsyncMock) -> None:
-    page = make_page(1, "Text", tables=[make_table(markdown="| X |\n|---|\n| Y |")], is_blank=False)
+    page = make_page(1, "Text", tables=[make_table(cells=[["X"], ["Y"]])], is_blank=False)
     mock_extract.return_value = make_result([make_document(pages=[page], page_count=1)])
 
     config = ExtractionConfig(pages=PageConfig(extract_pages=True))
@@ -414,7 +414,7 @@ def test_processing_warnings_in_metadata(mock_extract: AsyncMock) -> None:
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
 def test_table_extraction_in_content(mock_extract: AsyncMock) -> None:
-    table = make_table(markdown="| Col1 | Col2 |\n|---|---|\n| A | B |")
+    table = make_table(cells=[["Col1", "Col2"], ["A", "B"]])
     mock_extract.return_value = make_result([make_document(content="Main text", tables=[table])])
 
     loader = XbergLoader(file_path="doc.pdf")
@@ -426,7 +426,7 @@ def test_table_extraction_in_content(mock_extract: AsyncMock) -> None:
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
 def test_table_extraction_in_metadata(mock_extract: AsyncMock) -> None:
-    table = make_table(cells=[["A", "B"], ["1", "2"]], markdown="| A | B |\n|---|---|\n| 1 | 2 |", page_number=1)
+    table = make_table(cells=[["A", "B"], ["1", "2"]], page_number=1)
     mock_extract.return_value = make_result([make_document(tables=[table])])
 
     loader = XbergLoader(file_path="doc.pdf")
@@ -441,13 +441,13 @@ def test_table_extraction_in_metadata(mock_extract: AsyncMock) -> None:
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
 def test_multiple_tables_in_content(mock_extract: AsyncMock) -> None:
-    tables = [make_table(markdown="| T1 |"), make_table(markdown="| T2 |")]
+    tables = [make_table(cells=[["T1"]]), make_table(cells=[["T2"]])]
     mock_extract.return_value = make_result([make_document(content="Text", tables=tables)])
 
     loader = XbergLoader(file_path="doc.pdf")
     docs = loader.load()
 
-    assert docs[0].page_content == "Text\n\n| T1 |\n\n| T2 |"
+    assert docs[0].page_content == "Text\n\n| T1 |\n| --- |\n\n| T2 |\n| --- |"
 
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)

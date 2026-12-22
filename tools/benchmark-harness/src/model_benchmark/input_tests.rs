@@ -236,6 +236,7 @@ fn should_check_both_detector_dimensions_against_the_decoded_input() {
             page_width: 7,
             page_height: 11,
             detections: Vec::new(),
+            deformation: None,
         },
         1.0,
     )

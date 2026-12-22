@@ -8,7 +8,7 @@ async fn main() -> xberg::Result<()> {
 
     for table in &result.tables {
         println!("Table with {} rows", table.cells.len());
-        println!("{}", table.markdown);
+        println!("{}", xberg::table_to_markdown(table));
 
         for row in &table.cells {
             println!("{:?}", row);

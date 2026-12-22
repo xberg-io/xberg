@@ -11,6 +11,8 @@ mod fallback_budget_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod soft_mask;
+#[cfg(test)]
+mod soft_mask_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
@@ -602,7 +604,6 @@ fn skipped_image_outcome(
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     })
 }
 
@@ -661,7 +662,6 @@ fn image_outcome_from_decoded(
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     })
 }
 

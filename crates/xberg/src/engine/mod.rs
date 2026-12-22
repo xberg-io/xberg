@@ -738,7 +738,7 @@ mod tests {
             .await
             .expect("a live options token must replace the cancelled config token");
 
-        assert_eq!(output.results[0].content, "hello");
+        assert_eq!(output.results[0].content, "hello\n");
     }
 
     #[tokio::test]
@@ -764,7 +764,7 @@ mod tests {
         let single = engine.extract(text_input("hello"), &config).await.unwrap();
         let batch = engine.extract_batch(vec![text_input("hello")], &config).await.unwrap();
 
-        assert_eq!(single.results[0].content, "hello");
+        assert_eq!(single.results[0].content, "hello\n");
         assert!(batch.errors.is_empty());
         assert!(
             config.cancel_token.is_none(),
@@ -787,7 +787,7 @@ mod tests {
             .await
             .expect("a call without a token must not inherit the earlier cancellation");
 
-        assert_eq!(next.results[0].content, "hello");
+        assert_eq!(next.results[0].content, "hello\n");
         assert!(
             config.cancel_token.is_none(),
             "the engine must not leave a token on the caller's config"

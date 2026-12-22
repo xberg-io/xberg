@@ -53,6 +53,29 @@ except PackageNotFoundError:
     raise SystemExit(1)
 "#;
 
+/// Prints the installed version of the distribution named by `argv[1]`, exiting non-zero when it
+/// is not installed so the caller reports `unknown` instead of the interpreter's own version. ~keep
+const PYTHON_PACKAGE_VERSION_PROBE: &str = r#"
+import sys
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    print(version(sys.argv[1]))
+except PackageNotFoundError:
+    raise SystemExit(1)
+"#;
+
+/// The PyPI distribution a Python-wrapper adapter benchmarks. `python --version` would report the
+/// interpreter, not the framework.
+fn python_framework_distribution(adapter_name: &str) -> Option<&'static str> {
+    match adapter_name {
+        "markitdown" => Some("markitdown"),
+        "unstructured" => Some("unstructured"),
+        "pymupdf4llm" => Some("pymupdf4llm"),
+        _ => None,
+    }
+}
+
 fn first_output_line(output: std::process::Output) -> Option<String> {
     output
         .status
@@ -173,7 +196,13 @@ impl FrameworkAdapter for SubprocessAdapter {
                     .envs(self.env.iter().map(|(key, value)| (key, value)))
                     .output()
             }
-            _ => std::process::Command::new(&self.command).arg("--version").output(),
+            _ => match python_framework_distribution(&self.name) {
+                Some(distribution) => std::process::Command::new(&self.command)
+                    .args(["-c", PYTHON_PACKAGE_VERSION_PROBE, distribution])
+                    .envs(self.env.iter().map(|(key, value)| (key, value)))
+                    .output(),
+                None => std::process::Command::new(&self.command).arg("--version").output(),
+            },
         };
         output
             .ok()

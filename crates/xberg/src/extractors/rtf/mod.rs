@@ -397,7 +397,6 @@ fn extracted_image(index: usize, rtf_img: images::RtfImage) -> ExtractedImage {
         cluster_id: None,
         caption: None,
         qr_codes: None,
-        data_base64: None,
     }
 }
 
@@ -518,6 +517,15 @@ impl InternalDocumentExtractor for RtfExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_rtf_sync).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_rtf_sync).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

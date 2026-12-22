@@ -137,11 +137,27 @@ pub struct SlanetResult {
 /// Wraps an ORT session for SLANeXT ONNX model and provides preprocessing,
 /// inference, and post-processing in a single `recognize` call.
 pub struct SlanetModel {
-    session: Session,
+    session: SlanetSession,
     input_name: String,
 }
 
+enum SlanetSession {
+    Ort(Session),
+    #[cfg(test)]
+    Stub,
+}
+
 impl SlanetModel {
+    /// A model that loads but recognizes no cells, so pipeline tests can exercise a loaded
+    /// SLANeXT model without a model file.
+    #[cfg(test)]
+    pub(crate) fn stub() -> Self {
+        Self {
+            session: SlanetSession::Stub,
+            input_name: "x".to_string(),
+        }
+    }
+
     /// Load a SLANeXT ONNX model from a file path.
     pub(crate) fn from_file(
         path: &str,
@@ -163,7 +179,10 @@ impl SlanetModel {
             }
         };
         let input_name = session.inputs()[0].name().to_string();
-        Ok(Self { session, input_name })
+        Ok(Self {
+            session: SlanetSession::Ort(session),
+            input_name,
+        })
     }
 
     /// Build a CPU-only ORT session (no CoreML/CUDA).
@@ -172,12 +191,8 @@ impl SlanetModel {
         let builder =
             Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
                 .with_optimization_level(GraphOptimizationLevel::All)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?
-                .with_intra_threads(thread_budget)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?
-                .with_inter_threads(1)
                 .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
-        let mut builder = crate::ort_discovery::without_spinning(builder)?;
+        let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
         Ok(builder.commit_from_file(path)?)
     }
 
@@ -206,9 +221,21 @@ impl SlanetModel {
         );
 
         let inference_start = web_time::Instant::now();
-        let outputs = self.session.run(inputs![
-            self.input_name.as_str() => tensor
-        ])?;
+        let outputs = match &mut self.session {
+            SlanetSession::Ort(session) => session.run(inputs![
+                self.input_name.as_str() => tensor
+            ])?,
+            #[cfg(test)]
+            SlanetSession::Stub => {
+                return Ok(SlanetResult {
+                    cells: Vec::new(),
+                    num_rows: 0,
+                    num_cols: 0,
+                    confidence: 0.0,
+                    structure_tokens: Vec::new(),
+                });
+            }
+        };
         let inference_ms = inference_start.elapsed().as_secs_f64() * 1000.0;
 
         tracing::trace!(

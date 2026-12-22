@@ -449,7 +449,12 @@ mod tests {
             ),
             (unknown_width, (850, 8000), "a render downscaled to 100 DPI"),
         ] {
-            let raster = (0, Arc::new(Vec::new()), width, height);
+            let raster = (
+                0,
+                crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(Vec::new())),
+                width,
+                height,
+            );
             assert!(
                 !try_replace(&mut read, &backend, &config, &ocr, (&document, 0), &raster)
                     .await
