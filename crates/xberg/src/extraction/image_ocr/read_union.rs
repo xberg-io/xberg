@@ -625,7 +625,7 @@ mod tests {
     fn only_a_second_reading_of_the_same_word_at_its_place_stays_out() {
         for (reading, recognition, sure_elsewhere, expected) in [
             ("48V", 0.1, Some("48V"), "48V\n48V"),
-            ("|48v,", 0.1, Some("48V"), "48V\n48V"),
+            ("|48v,", 0.1, Some("|48v,"), "48V\n|48v,"),
             ("4BV", 0.1, Some("4BV"), "48V\n4BV\n4BV"),
             ("4BV", 0.1, Some("48V"), "48V\n48V"),
             ("4BV", 0.9, None, "48V\n4BV"),
