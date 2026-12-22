@@ -70,6 +70,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -175,7 +176,6 @@ LAYER_TIMEOUT = 120
 SOURCE_EXT = frozenset(
     {"rst", "tex", "latex", "md", "markdown", "html", "htm", "txt", "json", "xml", "csv", "tsv", "org"}
 )
-MARKUP_EXT = frozenset({"html", "htm", "xml"})
 # The word lists of a reference name how their words were counted. Format 2 joins a word that a hyphen at a line end
 # splits. A list with no format line was written before that join and holds the two halves as two words. ~keep
 WORDS_FORMAT = 2
@@ -251,13 +251,13 @@ def ground_truth_of(root: Path, rel: str, twins: Twins) -> Path | None:
     return next((c for c in candidates if c.is_file()), None)
 
 
-# A text file is read at the encoding that it declares, else the one that its first bytes show. Markup (HTML, XML and
-# the XHTML of an epub) declares it as `encoding="x"` or `charset=x` in its first bytes; a byte-order mark shows UTF-8,
-# UTF-16 or UTF-32. With neither, text that is valid UTF-8 and holds no NUL byte is UTF-8 (UTF-16 with no mark is valid
-# UTF-8 when it holds only ASCII letters, but every second byte is then a NUL). Any other text is read at the encoding
-# that the charset-normalizer package detects; text that it finds no encoding for has no reading. The package picks
-# among Latin code pages that read a text with the same mess, so Windows-1252, the default of undeclared web text, wins
-# whenever the package accepts it with no more mess than its pick: Norwegian `Ø` and Spanish `ñ` then stay. ~keep
+# A text file is read at the encoding that it declares, else the one that its first bytes show. Markup declares it in
+# its first bytes (`xml_encoding`, `page_encoding`); a byte-order mark shows UTF-8, UTF-16 or UTF-32. With neither, text
+# that is valid UTF-8 and holds no NUL byte is UTF-8 (UTF-16 with no mark is valid UTF-8 when it holds only ASCII
+# letters, but every second byte is then a NUL). Any other text is read at the encoding that the charset-normalizer
+# package detects; text that it finds no encoding for has no reading. The package picks among Latin code pages that read
+# a text with the same mess, so Windows-1252, the default of undeclared web text, wins whenever the package accepts it
+# with no more mess than its pick: Norwegian `Ø` and Spanish `ñ` then stay. ~keep
 WESTERN = "cp1252"
 BOMS = (
     (codecs.BOM_UTF8, "utf-8-sig"),
@@ -266,19 +266,58 @@ BOMS = (
     (codecs.BOM_UTF16_LE, "utf-16"),
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
-DECLARED = re.compile(rb"""(?:encoding|charset)\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
 DECLARATION_BYTES = 1024
+XML_DECLARATION = re.compile(r"""\s*<\?xml(?=\s)[^>]*?\sencoding\s*=\s*["']([^"'\s]+)["']""")
+# The label in the `content` of a `<meta http-equiv="content-type">`, by the rule of the HTML standard, which also
+# takes `text/html charset=x`. The header parser of the standard library finds no charset without the semicolon. ~keep
+CONTENT_CHARSET = re.compile(r"""charset\s*=\s*["']?([^"'\s;]+)""", re.IGNORECASE)
 
 
-def decode_text(raw: bytes, *, markup: bool = False) -> str:
-    """The text of a file's bytes at its encoding; `markup` lets the file declare the encoding."""
+class PageCharset(HTMLParser):
+    """The encoding that the first `<meta>` with one names, as `charset` or as a content type. The same words in the
+    text, a script, a comment, another attribute or another `<meta>` declare nothing.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta" or self.found:
+            return
+        given = {name: value or "" for name, value in attrs}
+        if given.get("charset"):
+            self.found = given["charset"].strip()
+        elif given.get("http-equiv", "").lower() == "content-type":
+            named = CONTENT_CHARSET.search(given.get("content", ""))
+            self.found = named[1] if named else None
+
+
+def xml_encoding(start: str) -> str | None:
+    """The encoding that the XML declaration at the start of a file names."""
+    named = XML_DECLARATION.match(start)
+    return named[1] if named else None
+
+
+def page_encoding(start: str) -> str | None:
+    """The encoding that an HTML or XHTML page names: in its XML declaration, else in a `<meta>`."""
+    page = PageCharset()
+    page.feed(start)
+    return xml_encoding(start) or page.found
+
+
+def decode_text(raw: bytes, declared: Callable[[str], str | None] | None = None) -> str:
+    """The text of a file's bytes at its encoding; `declared` reads the encoding that the start of the file names."""
     for mark, codec in BOMS:
         if raw.startswith(mark):
             return raw.decode(codec, "replace")
-    if markup and (named := DECLARED.search(raw[:DECLARATION_BYTES])):
+    named = declared(raw[:DECLARATION_BYTES].decode("latin-1")) if declared else None
+    if named:
         try:
-            return raw.decode(named[1].decode("ascii"))
-        except (LookupError, UnicodeError):
+            text = raw.decode(named)
+            if named in text:  # an encoding that cannot read its own declaration is not true: UTF-16 in single bytes
+                return text
+        except (LookupError, ValueError):
             pass  # an encoding that Python does not know, or bytes that are not in it: read by the bytes instead
     if b"\0" not in raw:
         try:
@@ -402,7 +441,7 @@ def encrypted_members(book: zipfile.ZipFile) -> set[str]:
     """The members that the container of an epub lists as encrypted (the fonts of a book are listed too)."""
     if EPUB_ENCRYPTION not in book.namelist():
         return set()
-    return {unquote(uri) for uri in CIPHER_URI.findall(decode_text(book.read(EPUB_ENCRYPTION), markup=True))}
+    return {unquote(uri) for uri in CIPHER_URI.findall(decode_text(book.read(EPUB_ENCRYPTION), xml_encoding))}
 
 
 def epub_text(epub: Path) -> str:
@@ -419,7 +458,7 @@ def epub_text(epub: Path) -> str:
                 if name.lower().endswith((".xhtml", ".html", ".htm")):
                     if name in sealed:
                         return ""
-                    parts.append(html_text(decode_text(book.read(name), markup=True), EPUB_VALUES))
+                    parts.append(html_text(decode_text(book.read(name), page_encoding), EPUB_VALUES))
     except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):  # RuntimeError holds NotImplementedError
         return ""
     return "\n".join(parts)
@@ -430,22 +469,37 @@ def text_of(value: Any) -> str:
     return "".join(value) if isinstance(value, list) else value if isinstance(value, str) else ""
 
 
+# The codes that colour a terminal text, as the extractor drops them: a control sequence, an operating system command up
+# to its end, or an escape and one letter. A code left in the text would join the word after it (`31mword`). ~keep
+TERMINAL_CODE = re.compile(r"(?:\x1b\[|\x9b)[^@-~]*[@-~]?|\x1b\][\s\S]*?(?:\x07|\x1b\\|\Z)|\x1b[@-_]?")
+
+
+def terminal_text(value: Any) -> str:
+    """A notebook text field that a kernel wrote for a terminal, with no colour code."""
+    return TERMINAL_CODE.sub("", text_of(value))
+
+
 PLAIN_FORMAT = "plain"
 OUTPUT_FORMS = ("text/latex", "text/html", "text/markdown", "text/plain")
 
 
 def output_text(out: dict[str, Any], plain: bool) -> list[str]:
-    """The text of one cell output: its stream text and the one form of its data that the extractor prints.
+    """The text of one cell output: its stream text, the name, the message and the traceback of an error, and the one
+    form of its data that the extractor prints.
 
     At the plain output format the extractor prints `text/plain`. At any other it prints the first of the forms in
     `OUTPUT_FORMS` that holds text (a `text/latex` form of blanks does not), and a second form of the same output is
     never in the content, so it is never a word of the reading. The extractor prints an HTML form with its tags.
     """
-    parts = [text_of(out.get("text"))]
+    parts = [terminal_text(out.get("text"))]
+    if out.get("output_type") == "error":
+        trace = out.get("traceback")
+        lines = trace if isinstance(trace, list) else []
+        parts += [terminal_text(line) for line in (out.get("ename"), out.get("evalue"), *lines)]
     data = out.get("data")
     if isinstance(data, dict):
         for mime in ("text/plain",) if plain else OUTPUT_FORMS:
-            part = text_of(data.get(mime))
+            part = (terminal_text if mime == "text/plain" else text_of)(data.get(mime))
             if part.strip() if mime == "text/latex" else part:
                 parts.append(part)
                 break
@@ -495,11 +549,12 @@ def json_text(raw: str) -> str:
 # that an extractor prints. Markup is read through a parser, so the reading holds what the extractor prints of it and no
 # other word of a tag. A format with no decoder is read as it is. ~keep
 SOURCE_DECODERS = {"html": html_text, "htm": html_text, "xml": xml_text, "json": json_text}
+SOURCE_ENCODINGS = {"html": page_encoding, "htm": page_encoding, "xml": xml_encoding}
 
 
 def source_text(path: Path, ext: str) -> str:
     """The source text of a text format, at its encoding, with its markup parsed and its escapes decoded."""
-    return SOURCE_DECODERS.get(ext, str)(decode_text(path.read_bytes(), markup=ext in MARKUP_EXT))
+    return SOURCE_DECODERS.get(ext, str)(decode_text(path.read_bytes(), SOURCE_ENCODINGS.get(ext)))
 
 
 def oracle_of(root: Path, rel: str, twins: Twins, *, plain: bool) -> tuple[str, Counter[str]]:

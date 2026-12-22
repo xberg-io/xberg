@@ -195,7 +195,8 @@ The reading is the first of these that exists:
    HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes
    (`text/plain` at the plain output format; else the first of `text/latex`, `text/html`, `text/markdown` and
-   `text/plain` that holds text). Image data and attachments are not read.
+   `text/plain` that holds text). An error output gives its name, its message and its traceback. The codes that
+   colour a terminal text are removed. Image data and attachments are not read.
 
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
@@ -210,13 +211,18 @@ The words of a build are the words of its content. The config sets `content_filt
 footnotes in the content, so a word that a build moves from the body to a header is not lost. The config does not set
 `include_document_structure`: with the plain output, the structure changes the content itself.
 
-A file is read at its own encoding: a byte-order mark first, then the encoding that markup (`html`, `htm`, `xml`, an
-epub page) declares in its first 1024 bytes, then UTF-8 when the bytes hold no NUL. Any other file is read at the
+A file is read at its own encoding: a byte-order mark first, then the encoding that markup declares in its first
+1024 bytes, then UTF-8 when the bytes hold no NUL. Any other file is read at the
 encoding that the `charset-normalizer` package detects, so Shift-JIS, EUC-JP, KOI8-R, Windows-1251, Windows-1252 and
 UTF-16 without a byte-order mark read as text. When the package accepts Windows-1252 with no more mess than its own
 pick, the file is read as Windows-1252: for Western text the package often picks another Latin code page that reads
 the same bytes as equally clean text but turns `Ø` into `Ř` and `ñ` into `ń`. A file that the package finds no
 encoding for has no reading.
+
+Only a declaration names the encoding of markup: the XML declaration of an `html`, `htm`, `xml` or epub page, and
+the `<meta charset>` or `<meta http-equiv="content-type">` of an `html`, `htm` or epub page. The same words in the
+text, a script or a comment declare nothing. A declared encoding that cannot read its own declaration is ignored, such
+as UTF-16 in a page of single bytes.
 
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
 document with no reading counts none. When a document lost words and none of them counts, the run prints

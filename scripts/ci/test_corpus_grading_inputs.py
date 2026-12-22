@@ -574,8 +574,66 @@ class DecodeTests(Readings):
             assert CORPUS.words_of(CORPUS.decode_text(text.encode(codec))) == CORPUS.words_of(text), codec
 
     def test_should_read_a_declaration_only_in_the_first_bytes_of_a_markup_file(self) -> None:
-        late = f"<p>{'x ' * CORPUS.DECLARATION_BYTES}</p><p>charset=koi8-r caf\u00e9 na\u00efve</p>"
-        assert "caf\u00e9" in CORPUS.decode_text(late.encode("utf-8"), markup=True)
+        page = "<p>{}</p><meta charset=koi8-r><p>caf\u00e9 na\u00efve</p>"
+        late = page.format("x " * CORPUS.DECLARATION_BYTES).encode("utf-8")
+        assert "caf\u00e9" in CORPUS.decode_text(late, CORPUS.page_encoding)
+        early = page.format("x").encode("utf-8")
+        assert "caf\u00e9" not in CORPUS.decode_text(early, CORPUS.page_encoding), "the control: it is a declaration"
+
+    def words_of_file(self, ext: str, raw: bytes) -> Any:
+        path = self.tmp / f"page.{ext}"
+        path.write_bytes(raw)
+        return CORPUS.words_of(CORPUS.source_text(path, ext))
+
+    def test_should_take_no_encoding_from_words_that_only_look_like_a_declaration(self) -> None:
+        pages = {
+            "text": ("html", "<p>charset=iso-8859-1 caf\u00e9</p>"),
+            "quoted text": ("html", "<p>set encoding='latin-1' for caf\u00e9</p>"),
+            "script": ("html", "<script>var s = '<meta charset=iso-8859-1>';</script><p>caf\u00e9</p>"),
+            "comment": ("htm", "<!-- <meta charset=iso-8859-1> --><p>caf\u00e9</p>"),
+            "attribute": ("html", '<p data-x="charset=iso-8859-1">caf\u00e9</p>'),
+            "charset of another tag": ("html", "<script charset=iso-8859-1 src=x></script><p>caf\u00e9</p>"),
+            "another meta": ("html", '<meta name="x" content="charset=iso-8859-1"><p>caf\u00e9</p>'),
+            "another header": ("html", '<meta http-equiv="refresh" content="1; charset=latin-1"><p>caf\u00e9</p>'),
+            "content type with no charset": ("html", '<meta http-equiv="content-type" content="x"><p>caf\u00e9</p>'),
+            "text of xml": ("xml", "<r><a>encoding='latin1' caf\u00e9</a></r>"),
+            "attribute of xml": ("xml", "<?xml version='1.0'?><r encoding='latin1'>caf\u00e9</r>"),
+            "meta of xml": ("xml", "<r><meta charset='latin1'/>caf\u00e9</r>"),
+            "comment of xml": ("xml", "<!-- <?xml version='1.0' encoding='latin1'?> --><r>caf\u00e9</r>"),
+            "a name with a zero byte": ("html", "<meta charset='a\0b'><p>caf\u00e9</p>"),
+            "utf-16 in single bytes": ("html", "<?xml version='1.0' encoding='UTF-16'?><p>caf\u00e9 na\u00efve</p>"),
+            "another name of utf-16": ("html", "<meta charset=utf_16_le><p>caf\u00e9 na\u00efve</p>"),
+            "mainframe bytes": ("html", "<meta charset=cp037><p>caf\u00e9</p>"),
+        }
+        for name, (ext, page) in pages.items():
+            for pad in ("", " "):  # bytes of an even and of an odd count
+                raw = (page + pad).encode("utf-8")
+                if "zero" not in name:
+                    assert "caf\u00e9" in self.words_of_file(ext, raw), name
+                else:
+                    self.words_of_file(ext, raw)  # no error
+
+    def test_should_take_the_encoding_of_each_form_of_a_declaration(self) -> None:
+        """The bytes are valid UTF-8, so only a declaration that is taken gives another reading of the word."""
+        header = 'http-equiv="Content-Type" content="text/html; charset=latin1"'
+        pages = {
+            "charset": ("html", '<meta charset="latin1">'),
+            "bare charset": ("htm", "<META CHARSET=latin1>"),
+            "content type": ("html", f"<meta {header}>"),
+            "content type of xhtml": ("html", f"<meta {header} />"),
+            "content first": ("html", "<meta content='text/html;charset=latin1' http-equiv=content-type>"),
+            "no semicolon": ("html", "<meta http-equiv=content-type content='text/html charset=latin1'>"),
+            "quoted label": ("html", "<meta http-equiv=content-type content=\"text/html; charset='latin1'\">"),
+            "after a comment": ("html", "<!DOCTYPE html><!-- x --><title>t</title><meta charset=latin1>"),
+            "after another meta": ("html", "<meta name=a content=b><meta charset=latin1><meta charset=utf-8>"),
+            "declaration of xhtml": ("html", '<?xml version="1.0" encoding="latin1"?>'),
+            "declaration": ("xml", '<?xml version="1.0" encoding="latin1"?>'),
+            "declaration with blanks": ("xml", "<?xml version='1.0' encoding = 'latin1' ?>"),
+        }
+        path = self.tmp / "page"
+        for name, (ext, page) in pages.items():
+            path.write_bytes(f"{page}<p>caf\u00e9</p>".encode())
+            assert "caf\u00c3\u00a9" in CORPUS.source_text(path, ext), name
 
     def test_should_read_a_notebook_at_the_encoding_of_its_file(self) -> None:
         book = {"cells": [{"cell_type": "markdown", "source": DETECTED_RU}], "nbformat": 4}
@@ -766,6 +824,51 @@ class NotebookFormTests(GRADING.Grading):
         held = ["latexone", "htmltwo", "mdthree", "plainfour", *[f"decoy{c * 2}" for c in "abcdef"]]
         shown = ["latexone", "htmltwo", "titletwo", "mdthree", "plainfour"]
         assert self.lose_every_word(outputs, [*held, "titletwo"]) == sorted(shown)
+
+    def read_output(self, output: dict) -> dict:
+        path = self.tmp / "one.ipynb"
+        path.write_text(json.dumps({"nbformat": 4, "cells": [{"cell_type": "code", "outputs": [output]}]}))
+        return dict(CORPUS.words_of(CORPUS.notebook_text(path, plain=True)))
+
+    def test_should_count_the_lost_words_of_an_error_output(self) -> None:
+        words = vocab("latin", 14)
+        error = {
+            "output_type": "error",
+            "ename": "ZorbError",
+            "evalue": "missing quxfile",
+            "traceback": ["\x1b[0;31mZorbError\x1b[0m in \x1b[32mfrobnicate\x1b[0m", "plughline"],
+        }
+        held = ["ZorbError", "missing", "quxfile", "frobnicate", "plughline"]
+        book = {"nbformat": 4, "cells": [{"cell_type": "code", "source": [" ".join(words)], "outputs": [error]}]}
+        self.notebook(book, " ".join([*words, *held, "Traceback", "31mZorbError"]), " ".join(words))
+        _, _, data = self.night()
+        assert self.rows(data)["p/book.ipynb"]["real_words"] == [[w, 1] for w in sorted(held)]
+
+    def test_should_read_an_error_output_that_lacks_a_field_or_holds_no_text_in_it(self) -> None:
+        assert self.read_output({"output_type": "error", "evalue": "quux"}) == {"quux": 1}
+        odd = {"output_type": "error", "ename": None, "evalue": 5, "traceback": [None, "corge"]}
+        assert self.read_output(odd) == {"corge": 1}
+        assert self.read_output({"output_type": "error", "ename": "grault", "traceback": "x"}) == {"grault": 1}
+        assert self.read_output({"output_type": "stream", "ename": "garply", "text": "waldo"}) == {"waldo": 1}
+
+    def test_should_drop_the_terminal_codes_of_an_output_and_no_word_beside_them(self) -> None:
+        texts = {
+            "colour": "\x1b[1;31mcaf\u00e9\x1b[0m bar",
+            "eight-bit": "\x9b31mcaf\u00e9\x9b0m bar",
+            "link that a bell ends": "\x1b]8;;http://zz.example\x07caf\u00e9 bar",
+            "link that a string end ends": "\x1b]8;;http://zz.example\x1b\\caf\u00e9 bar",
+            "two characters": "\x1bMcaf\u00e9 bar",
+            "code inside a word": "ca\x1b[1mf\u00e9 bar",
+            "code cut at the end": "caf\u00e9 bar \x1b[31",
+            "link cut at the end": "caf\u00e9 bar \x1b]8;;zz",
+        }
+        for name, text in texts.items():
+            for output in (
+                {"output_type": "stream", "text": [text]},
+                {"output_type": "execute_result", "data": {"text/plain": text}},
+                {"output_type": "error", "evalue": text},
+            ):
+                assert self.read_output(output) == {"caf\u00e9": 1, "bar": 1}, (name, output["output_type"])
 
     def test_should_read_a_notebook_whose_output_has_no_data(self) -> None:
         words = vocab("latin", 14)
