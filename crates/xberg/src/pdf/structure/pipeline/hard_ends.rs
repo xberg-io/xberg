@@ -1,5 +1,5 @@
 //! Marks the line that ends its paragraph: it ends in an end mark, and the room left on it held the next
-//! line's first word.
+//! line's first word with half a font size to spare.
 //! The paragraph keeps its lines. The paragraph line join prints the break where it prints a space.
 
 use crate::pdf::hierarchy::SegmentData;
@@ -21,6 +21,10 @@ const TRAILING_MARKS: &[char] = &['.', ',', ';', ':', '!', '?', '%', '\u{2026}',
 /// The lines above and below a line that are read for the right edge of its region. More than a printed
 /// column holds, so only a generated page reaches it; without it the pass is quadratic in the lines of a page.
 const REGION_REACH_LINES: usize = 500;
+
+/// Room, in font sizes, that must stay free after the next line's first word. Ragged prose breaks a line
+/// that would have held one more word by less than this; past it, such lines are rare.
+const SPARE_ROOM_FONT_FACTOR: f32 = 0.5;
 
 /// Where a line lies, in its upright frame.
 #[derive(Clone, Copy)]
@@ -128,11 +132,11 @@ fn region_edge(flat: &[Flat<'_>], at: usize, prev: &Row<'_>, side: Side) -> f32 
     before.max(after)
 }
 
-/// Whether the room left on `prev` held the first word of `next` and one space.
+/// Whether the room left on `prev` held the first word of `next`, one space and the spare room.
 /// The word and the space come from the glyph advances when the segment holds them, else from the
 /// segment's mean character width.
 fn room_left(prev: &Row<'_>, next: &Row<'_>, edge: f32) -> bool {
-    let room = edge - prev.right;
+    let room = edge - prev.right - SPARE_ROOM_FONT_FACTOR * prev.size;
     match next.first.leading_word_advance() {
         Some((word, space)) => room >= word + space,
         None => estimated_leading_word_width(next.first)

@@ -76,14 +76,14 @@ fn marks(paragraphs: &[PdfParagraph]) -> Vec<bool> {
         .collect()
 }
 
-/// The page `edge`, `first`, `second`: the room on `first` is 50.
+/// The page `edge`, `first`, `second`: the room on `first` is 50, of which 5 must stay free.
 fn three_lines(first: &str, second: PdfLine) -> Vec<PdfParagraph> {
     vec![paragraph(vec![edge_line(), text_line(first, 150.0, None), second])]
 }
 
 #[test]
 fn hard_end_splits_when_measured_word_and_space_fit() {
-    let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+    let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((35.0, 10.0))));
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, true, false]);
 }
@@ -93,6 +93,16 @@ fn hard_end_keeps_join_when_word_is_wider_than_room_by_a_glyph() {
     let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((45.0, 10.0))));
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false]);
+}
+
+/// Hand-set and ragged prose leaves a line a little short of its next word.
+#[test]
+fn hard_end_keeps_join_when_the_word_fits_with_less_than_half_a_font_size_to_spare() {
+    for leading in [(40.0, 10.0), (35.5, 10.0)] {
+        let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some(leading)));
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false, false], "{leading:?}");
+    }
 }
 
 #[test]
@@ -200,7 +210,7 @@ fn hard_end_uses_region_edge_not_block_edge() {
         paragraph(vec![edge_line()]),
         paragraph(vec![
             text_line("Alpha.", 150.0, None),
-            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+            text_line("Bravo.", 30.0, Some((35.0, 10.0))),
         ]),
     ];
     mark_hard_ends(&mut page);
@@ -219,7 +229,7 @@ fn hard_end_skips_line_that_begins_with_a_closing_mark() {
 
 #[test]
 fn hard_end_marks_only_plain_paragraphs() {
-    let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+    let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((35.0, 10.0))));
     page[0].is_list_item = true;
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false]);
@@ -239,7 +249,7 @@ fn hard_end_estimates_first_word_when_no_advance_was_measured() {
 fn hard_end_reads_the_edge_from_a_line_below() {
     let mut page = vec![paragraph(vec![
         text_line("Alpha.", 150.0, None),
-        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        text_line("Bravo.", 30.0, Some((35.0, 10.0))),
         edge_line(),
     ])];
     mark_hard_ends(&mut page);
@@ -254,7 +264,7 @@ fn hard_end_reads_the_edge_from_the_nearest_500_lines_only() {
         let mut lines = vec![edge_line()];
         lines.extend((1..distance).map(|_| text_line("A line with no end mark", 150.0, None)));
         lines.push(text_line("Alpha.", 150.0, None));
-        lines.push(text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+        lines.push(text_line("Bravo.", 30.0, Some((35.0, 10.0))));
         let mut page = vec![paragraph(lines)];
         mark_hard_ends(&mut page);
         let mut expected = vec![false; distance + 2];
@@ -265,7 +275,7 @@ fn hard_end_reads_the_edge_from_the_nearest_500_lines_only() {
 
 #[test]
 fn hard_end_marks_each_repeat_of_the_same_line() {
-    let repeated = || text_line("Alpha.", 150.0, Some((40.0, 10.0)));
+    let repeated = || text_line("Alpha.", 150.0, Some((35.0, 10.0)));
     let mut page = vec![paragraph(vec![edge_line(), repeated(), repeated(), repeated()])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, true, true, false]);
@@ -378,7 +388,7 @@ fn hard_end_stops_reading_the_edge_at_a_line_with_no_upright_position() {
         edge_line(),
         turned,
         text_line("Alpha.", 150.0, None),
-        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        text_line("Bravo.", 30.0, Some((35.0, 10.0))),
     ])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false, false]);
@@ -390,7 +400,7 @@ fn hard_end_skips_lines_whose_font_size_is_not_a_positive_number() {
         let mut lines = vec![
             edge_line(),
             text_line("Alpha.", 150.0, None),
-            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+            text_line("Bravo.", 30.0, Some((35.0, 10.0))),
         ];
         for line in &mut lines {
             for segment in &mut line.segments {
@@ -408,7 +418,7 @@ fn hard_end_does_not_read_the_edge_from_an_indented_line() {
     let mut page = vec![paragraph(vec![
         at("An indented line that ends at the edge", 20.0, 180.0, None),
         text_line("Alpha.", 150.0, None),
-        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        text_line("Bravo.", 30.0, Some((35.0, 10.0))),
     ])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false]);
@@ -420,7 +430,7 @@ fn hard_end_stops_reading_the_edge_at_an_indented_line_of_running_text() {
         edge_line(),
         at("An indented line", 20.0, 100.0, None),
         text_line("Alpha.", 150.0, None),
-        text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+        text_line("Bravo.", 30.0, Some((35.0, 10.0))),
     ])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false, false]);
@@ -435,7 +445,7 @@ fn hard_end_reads_the_edge_past_an_indented_heading() {
         heading,
         paragraph(vec![
             text_line("Alpha.", 150.0, None),
-            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+            text_line("Bravo.", 30.0, Some((35.0, 10.0))),
         ]),
     ];
     mark_hard_ends(&mut page);
@@ -464,7 +474,7 @@ fn hard_end_skips_every_paragraph_that_is_not_running_text() {
         }),
     ];
     for (kind, apply) in kinds {
-        let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+        let mut page = three_lines("Alpha.", text_line("Bravo.", 30.0, Some((35.0, 10.0))));
         apply(&mut page[0]);
         mark_hard_ends(&mut page);
         assert_eq!(marks(&page), [false, false, false], "{kind}");
@@ -476,8 +486,8 @@ fn hard_end_numbers_the_lines_of_each_paragraph_from_its_own_first_line() {
     let page_paragraph = || {
         paragraph(vec![
             edge_line(),
-            text_line("Alpha.", 150.0, Some((40.0, 10.0))),
-            text_line("Bravo.", 30.0, Some((40.0, 10.0))),
+            text_line("Alpha.", 150.0, Some((35.0, 10.0))),
+            text_line("Bravo.", 30.0, Some((35.0, 10.0))),
         ])
     };
     let mut page = vec![page_paragraph(), page_paragraph()];
@@ -488,10 +498,10 @@ fn hard_end_numbers_the_lines_of_each_paragraph_from_its_own_first_line() {
 #[test]
 fn hard_end_adds_a_space_to_an_estimated_first_word() {
     let word = format!("Brav{}.", "o".repeat(5));
-    let mut tight = three_lines("Alpha.", text_line(&word, 50.0, None));
+    let mut tight = three_lines("Alpha.", text_line(&word, 45.0, None));
     mark_hard_ends(&mut tight);
     assert_eq!(marks(&tight), [false, false, false]);
-    let mut loose = three_lines("Alpha.", text_line(&word, 47.0, None));
+    let mut loose = three_lines("Alpha.", text_line(&word, 42.0, None));
     mark_hard_ends(&mut loose);
     assert_eq!(marks(&loose), [false, true, false]);
 }
