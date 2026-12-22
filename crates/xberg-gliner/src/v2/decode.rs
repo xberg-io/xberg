@@ -60,6 +60,10 @@ pub(crate) fn decode_span_scores(
                 if probability >= threshold {
                     let start_token = &words[start];
                     let end_token = &words[end];
+                    // The synthetic terminal period covers no text. ~keep
+                    if start_token.start() >= end_token.end() {
+                        continue;
+                    }
                     let source = text
                         .get(start_token.start()..end_token.end())
                         .ok_or(GlinerError::InvalidOffsets {
@@ -139,5 +143,36 @@ mod tests {
             },
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn skips_spans_made_only_of_the_synthetic_period() {
+        let text = "Ada lives";
+        let words = vec![
+            Token::new(0, 3, "ada"),
+            Token::new(4, 9, "lives"),
+            Token::new(9, 9, "."),
+        ];
+        let labels = vec!["person".to_string()];
+        let mut scores = Array4::<f32>::zeros((1, 1, 3, 2));
+        scores[[0, 0, 1, 1]] = 0.9;
+        scores[[0, 0, 2, 0]] = 0.8;
+        let output = decode_span_scores(
+            scores.into_dyn().view(),
+            text,
+            &words,
+            &labels,
+            SpanDecodeOptions {
+                threshold: 0.5,
+                max_width: 2,
+                flat_ner: true,
+                dup_label: false,
+                multi_label: false,
+            },
+        )
+        .expect("an empty span must be skipped, not rejected");
+        assert_eq!(output.spans[0].len(), 1);
+        assert_eq!(output.spans[0][0].text(), "lives");
+        assert_eq!(output.spans[0][0].offsets(), (4, 9));
     }
 }

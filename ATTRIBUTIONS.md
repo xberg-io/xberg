@@ -157,6 +157,7 @@ Span-mode GLiNER preprocessing, prompt construction, tensor construction, and de
 - **License**: Apache-2.0 (its `LICENSE` is the unfilled template and it ships no NOTICE file)
 - **Ported**: entity schemas decode as exactly one instance without consulting the count head (`gliner2/inference/runtime.py`, commit `fcdf40dafb00711735637188790a143f91a148e1`), in `src/candle/pipeline.rs` and `src/candle/decode.rs`
 - **Ported**: the word splitter matches the original text and lowercases only the token value (`gliner2/processing/word_splitter.py`), in `src/v2/splitter.rs`
+- **Ported**: "." is appended to input that does not end in `.`, `!` or `?`, with offsets clamped to the caller's text (`SchemaTransformer._normalize_text` and `_split_text_lists` in `gliner2/processor.py`), in `src/v2/preprocess.rs`. Clamping to the text without trailing whitespace follows anno commit `ce510967` (Apache-2.0 option)
 - **Modifications**: rewritten in Rust for the Candle backend, which extracts entities only, so the count head is no longer loaded
 
 ### GLiNER2 ONNX engine (`src/v2/`)
