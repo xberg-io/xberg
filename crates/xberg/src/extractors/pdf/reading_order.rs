@@ -132,6 +132,13 @@ impl OrderBlock {
     fn overlaps_horizontally(&self, other: &OrderBlock) -> bool {
         !(self.right <= other.left || other.right <= self.left)
     }
+
+    /// The two blocks share area. Strict: touching edges do not count.
+    ///
+    /// Port of docling-core `BoundingBox::overlaps`.
+    fn overlaps(&self, other: &OrderBlock) -> bool {
+        self.overlaps_horizontally(other) && !(self.top <= other.bottom || other.top <= self.bottom)
+    }
 }
 
 /// Reading-order comparator (`Ordering::Less` == `a` precedes `b`).
@@ -210,7 +217,8 @@ fn build_updown_maps(blocks: &[OrderBlock]) -> (Vec<Vec<usize>>, Vec<Vec<usize>>
 /// This mirrors Docling's effective `_do_horizontal_dilation` behavior: both
 /// candidate expansions are derived from the original relation maps and boxes,
 /// each side is capped at 15% of the actual PDF page width, and rejection of
-/// either candidate leaves the block entirely unchanged.
+/// either candidate leaves the block entirely unchanged. So does a widened box
+/// that would overlap any other block, which would pull it into another column.
 #[cfg(feature = "layout-detection")]
 fn dilate_horizontally(
     blocks: &[OrderBlock],
@@ -248,7 +256,12 @@ fn dilate_horizontally(
                 right = dilated_right;
             }
 
-            OrderBlock { left, right, ..*block }
+            let widened = OrderBlock { left, right, ..*block };
+            let overlaps_other = blocks
+                .iter()
+                .enumerate()
+                .any(|(other, neighbour)| other != index && neighbour.overlaps(&widened));
+            if overlaps_other { *block } else { widened }
         })
         .collect()
 }
@@ -1663,6 +1676,37 @@ mod tests {
 
         order.sort_unstable();
         assert_eq!(order, (0..blocks.len()).collect::<Vec<_>>());
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn horizontal_dilation_skips_a_widening_that_overlaps_a_neighbour() {
+        // Centred title, left heading and two paragraphs, and a right block that
+        // starts above the first left paragraph.
+        let blocks = vec![
+            order_block(240.0, 740.0, 360.0, 760.0),
+            order_block(60.0, 705.0, 220.0, 720.0),
+            order_block(40.0, 600.0, 290.0, 690.0),
+            order_block(40.0, 500.0, 290.0, 590.0),
+            order_block(310.0, 640.0, 560.0, 730.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 3, 4]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn horizontal_dilation_skips_a_widening_to_a_wide_caption_below() {
+        let blocks = vec![
+            order_block(40.0, 600.0, 290.0, 700.0),
+            order_block(40.0, 480.0, 290.0, 590.0),
+            order_block(310.0, 620.0, 560.0, 700.0),
+            order_block(310.0, 540.0, 560.0, 610.0),
+            order_block(350.0, 450.0, 560.0, 530.0),
+            order_block(40.0, 420.0, 340.0, 440.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 3, 4, 5]);
     }
 
     #[cfg(feature = "layout-detection")]
