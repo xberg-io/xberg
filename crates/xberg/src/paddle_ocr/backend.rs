@@ -242,6 +242,7 @@ struct PaddleOcrExecution {
 }
 
 impl PaddleModelContext {
+    #[cfg(all(test, feature = "paddle-ocr-ort"))]
     fn new(cache_dir: PathBuf) -> Self {
         Self::new_for_pid(crate::fork_safety::current_pid(), cache_dir)
     }

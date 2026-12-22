@@ -585,9 +585,8 @@ fn devicen_image_routes_each_channel_to_its_named_plate() {
 /// `jpeg-encoder`'s `ColorType::Cmyk` path inverts on encode (stores
 /// `255 - input` in the entropy stream) and writes an Adobe APP14
 /// `color_transform = 0` marker, so we feed it the per-channel complement to
-/// land the intended raw samples in the stream. On the read side jpeg-decoder
-/// applies its own `255 - x` for the Adobe marker, which
-/// `decode_cmyk_jpeg_to_raw_cmyk` undoes, yielding `raw_cmyk` back.
+/// land the intended raw samples in the stream. On the read side zune-jpeg
+/// returns those raw samples, which `decode_cmyk_jpeg_to_raw_cmyk` yields back.
 fn encode_cmyk_jpeg(raw_cmyk: &[u8], width: u16, height: u16) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder};
     let inverted: Vec<u8> = raw_cmyk.iter().map(|b| 255 - *b).collect();
@@ -635,10 +634,9 @@ fn build_pdf_with_cmyk_jpeg(jpeg: &[u8], width: u32, height: u32) -> Vec<u8> {
     finalize_pdf(buf, offsets)
 }
 
-/// CMYK JPEG with an Adobe APP14 marker (color_transform = 0). jpeg-decoder
-/// applies a `255 - x` inversion to every Adobe-marked CMYK JPEG; poppler /
-/// Ghostscript instead treat the raw DCT samples as straight CMYK ink, so
-/// `decode_cmyk_jpeg_to_raw_cmyk` undoes that inversion. This test builds a
+/// CMYK JPEG with an Adobe APP14 marker (color_transform = 0). zune-jpeg
+/// returns the raw DCT samples; poppler / Ghostscript treat those as
+/// straight CMYK ink, which `decode_cmyk_jpeg_to_raw_cmyk` returns. This test builds a
 /// straight-CMYK pure-cyan image (raw DCT samples C=255, M=Y=K=0 - the
 /// real-world Distiller / Quark convention) and checks it lands on the Cyan
 /// plate. Without the inversion-undo the samples would read M = Y = K high

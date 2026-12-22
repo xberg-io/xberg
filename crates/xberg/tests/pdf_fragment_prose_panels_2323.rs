@@ -319,6 +319,7 @@ fn default_plain_preserves_panel_rows_and_boundaries_in_a_mixed_document() {
         "application/pdf",
         &ExtractionConfig {
             use_cache: false,
+            output_format: OutputFormat::Plain,
             ocr_mode: xberg::OcrMode::Disabled,
             pages: Some(xberg::core::config::PageConfig {
                 extract_pages: true,

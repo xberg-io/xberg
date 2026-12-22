@@ -790,17 +790,6 @@ impl NaiveAttnGateUpDownMLPBlock {
     }
 }
 
-/// Whether CUDA K/V operands may skip the dense copy.
-///
-/// Reading Candle 0.11's `cuda_backend::gemm_config` says CUDA accepts exactly the layouts
-/// [`has_strided_matmul_layout`] describes: it passes cuBLAS a leading dimension of `head_dim`
-/// (no row padding) and one batch stride derived from `stride[1]`, and returns
-/// `MatMulNonContiguous` otherwise (an error, unlike Metal's silent misread). Nothing has run
-/// on a CUDA device yet, so this stays `false` until the `cuda_strided_kv_*` tests in this
-/// file's `tests::cuda` module (`ci-gpu.yaml`, job `candle-ops-gpu-tests`) pass on hardware.
-/// Flip it to `true` then, and delete the copy for good.
-const CUDA_STRIDED_KV_VERIFIED: bool = false;
-
 /// Whether `t`, a `(batch, heads, kv_len, head_dim)` tensor, has the layout a [`KvCache`] view
 /// has: dense rows of `head_dim` and evenly spaced heads, which a single-stride batched GEMM
 /// reads correctly (Candle's CPU `ab_skip`/`gemm` checks and Metal match). The `transpose(1, 2)` layout of the cache-free attention paths, and a
@@ -817,15 +806,11 @@ fn has_strided_matmul_layout(t: &Tensor) -> Result<bool> {
 /// Return `t`, a `(batch, heads, kv_len, head_dim)` K or V tensor, in a layout the
 /// device's matmul accepts, copying only when it has to.
 ///
-/// CPU and Metal take a [`KvCache`] view as it is (see [`has_strided_matmul_layout`]); the CPU
-/// matmul errors on anything else and the Metal one misreads it, so the `transpose(1, 2)` layout
-/// of the cache-free attention paths is copied. CUDA is unverified (see
-/// [`CUDA_STRIDED_KV_VERIFIED`]), so it always gets a dense tensor.
+/// CPU, Metal and CUDA take a [`KvCache`] view as it is when [`has_strided_matmul_layout`]
+/// accepts it; the CPU matmul errors on anything else and Metal or CUDA may misread it, so the
+/// `transpose(1, 2)` layout of the cache-free attention paths is copied.
 fn matmul_operand(t: &Tensor) -> Result<Tensor> {
-    let device = t.device();
-    let strided_ok = (device.is_cpu() || device.is_metal() || (device.is_cuda() && CUDA_STRIDED_KV_VERIFIED))
-        && has_strided_matmul_layout(t)?;
-    if strided_ok {
+    if has_strided_matmul_layout(t)? {
         return Ok(t.clone());
     }
     t.contiguous().map_err(CandleOcrError::Candle)
@@ -1281,8 +1266,7 @@ mod tests {
     }
 
     /// CUDA counterpart of the Metal checks below. These tests drive `Tensor::matmul` with K and
-    /// V as stored, so they verify the strided kernel itself, whatever
-    /// [`CUDA_STRIDED_KV_VERIFIED`] says. Run on a GPU:
+    /// V as stored, so they verify the strided kernel itself. Run on a GPU:
     /// `cargo test -p xberg-candle-ocr --features cuda --lib cuda_strided_kv -- --ignored --nocapture`
     #[cfg(feature = "cuda")]
     mod cuda {
@@ -1347,8 +1331,7 @@ mod tests {
             }
         }
 
-        /// End to end through [`eager_attention_forward`], which copies on CUDA until
-        /// [`CUDA_STRIDED_KV_VERIFIED`] is flipped; stays valid after.
+        /// End to end through [`eager_attention_forward`], which reads cache views as stored.
         #[test]
         #[ignore = "needs a CUDA device"]
         fn cuda_strided_kv_eager_attention_matches_dense() {

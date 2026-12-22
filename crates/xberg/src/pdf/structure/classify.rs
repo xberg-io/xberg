@@ -2471,8 +2471,9 @@ pub(super) fn reads_vertically(para: &PdfParagraph) -> bool {
     text_segments.peek().is_some() && text_segments.all(|segment| reads_up_or_down(segment.rotation_degrees))
 }
 
-/// True when a paragraph sits in a page margin and is not already page furniture.
-fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: f32) -> bool {
+/// Which margin band a paragraph reaches, as a candidate for cross-page repeated-text removal:
+/// `Some(true)` top, `Some(false)` bottom, `None` when it is not a margin candidate.
+fn margin_candidate_band(para: &PdfParagraph, frame: super::pipeline::PageBandFrame) -> Option<bool> {
     if para.is_page_furniture
         || reads_vertically(para)
         || matches!(
@@ -2480,10 +2481,10 @@ fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: 
             Some(LayoutHintClass::PageHeader | LayoutHintClass::PageFooter)
         )
     {
-        return false;
+        return None;
     }
-    para.block_bbox
-        .is_some_and(|(_, bottom, _, top)| top > top_margin_y || bottom < bottom_margin_y)
+    let (_, bottom, _, top) = para.block_bbox?;
+    super::pipeline::margin_band_reached_by_extent(bottom, top, frame)
 }
 
 /// The frame of page `page_idx`, or a page that starts at zero with the fallback height when
@@ -2526,11 +2527,10 @@ pub(super) fn mark_cross_page_repeating_text(
 
     for (page_idx, page) in all_pages.iter().enumerate() {
         let frame = page_frame_or_fallback(page_frames, page_idx);
-        let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
         for para in page {
-            if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
+            if margin_candidate_band(para, frame).is_none() {
                 continue;
             }
             let normalized = paragraph_plain_text(para).trim().to_lowercase();
@@ -2567,17 +2567,15 @@ pub(super) fn mark_cross_page_repeating_text(
 
     for (page_idx, page) in all_pages.iter_mut().enumerate() {
         let frame = page_frame_or_fallback(page_frames, page_idx);
-        let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         for para in page.iter_mut() {
-            if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
+            let Some(header) = margin_candidate_band(para, frame) else {
                 continue;
-            }
-            // The inclusion flags are decided by margin position, not by key eligibility:
-            // `running_margin_key` rejects headings as repetition evidence, but a heading in
-            // the kept band must still survive when the caller asked to keep that band.
-            let keeps_band = super::pipeline::running_margin_band(para, frame)
-                .is_some_and(|header| if header { include_headers } else { include_footers });
+            };
+            // The inclusion flags are decided by the same margin test as the candidate pass, so
+            // `include_headers` / `include_footers` keeps every line the filter would remove as
+            // that band's furniture, including one straddling the band edge.
+            let keeps_band = if header { include_headers } else { include_footers };
             if keeps_band {
                 continue;
             }
@@ -4118,6 +4116,70 @@ mod tests {
         assert!(
             stripped[1][1].is_page_furniture,
             "the default must still strip the repeated footer"
+        );
+    }
+
+    #[test]
+    fn include_headers_keeps_a_repeated_title_across_the_top_margin_edge() {
+        let page_heights = vec![842.0; 5];
+        let build = || -> Vec<Vec<PdfParagraph>> {
+            (0..5)
+                .map(|index| {
+                    // The baseline sits below the top margin edge (757.8pt) while the top of the
+                    // line reaches into the margin, as a 18pt title 86pt from the page top does.
+                    let mut title = margin_line_at("Northwind Harbour Limited", 744.0, 760.0);
+                    title.heading_level = Some(1);
+                    vec![title, make_body_center(&format!("Body {index}"))]
+                })
+                .collect()
+        };
+
+        let mut kept = build();
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), true, false);
+        assert!(
+            kept.iter().all(|page| !page[0].is_page_furniture),
+            "include_headers keeps a title straddling the top margin edge on every page"
+        );
+        assert!(
+            kept.iter().all(|page| page[0].heading_level == Some(1)),
+            "the kept title keeps its heading role"
+        );
+
+        let mut stripped = build();
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
+        assert!(!stripped[0][0].is_page_furniture, "the first copy stays");
+        assert!(
+            stripped[1..].iter().all(|page| page[0].is_page_furniture),
+            "the default removes the repeated title copies after the first"
+        );
+    }
+
+    #[test]
+    fn include_footers_keeps_a_repeated_footer_across_the_bottom_margin_edge() {
+        let page_heights = vec![792.0; 5];
+        let build = || -> Vec<Vec<PdfParagraph>> {
+            (0..5)
+                .map(|index| {
+                    // Bottom edge is 70pt below the bottom margin edge (79.2pt), top reaches above it.
+                    let footer = margin_line_at("Confidential internal use", 70.0, 85.0);
+                    vec![make_body_center(&format!("Body {index}")), footer]
+                })
+                .collect()
+        };
+
+        let mut kept = build();
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), false, true);
+        assert!(
+            kept.iter().all(|page| !page[1].is_page_furniture),
+            "include_footers keeps a footer straddling the bottom margin edge on every page"
+        );
+
+        let mut stripped = build();
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
+        assert!(!stripped[0][1].is_page_furniture, "the first copy stays");
+        assert!(
+            stripped[1..].iter().all(|page| page[1].is_page_furniture),
+            "the default removes the repeated footer copies after the first"
         );
     }
 

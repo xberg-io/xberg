@@ -1,6 +1,5 @@
 //! Bounded orientation recovery for low-confidence whole-page PDF OCR.
 
-#[cfg(auto_rotate)]
 mod prose;
 mod recognition;
 #[cfg(auto_rotate)]
@@ -168,9 +167,8 @@ impl OrientationRetry {
         cancel: Option<&CancellationToken>,
         recovery: RecognitionRecovery,
     ) -> crate::Result<ExtractedDocument> {
-        let mut result = self
-            .after_ocr_unscrubbed(backend, raster, configs, original, cancel, recovery)
-            .await?;
+        let mut result =
+            Box::pin(self.after_ocr_unscrubbed(backend, raster, configs, original, cancel, recovery)).await?;
         result
             .metadata
             .additional
@@ -195,9 +193,7 @@ impl OrientationRetry {
         let original = original?;
         check_cancelled(cancel)?;
         if self.recognition_config.is_some() {
-            let result = self
-                .after_recognition(backend, raster, configs, original, cancel, recovery)
-                .await?;
+            let result = Box::pin(self.after_recognition(backend, raster, configs, original, cancel, recovery)).await?;
             check_cancelled(cancel)?;
             // ~keep The words captured for recognition give way to this read's own element
             // policy, as a read without the recognition retry would have returned them: page
@@ -261,10 +257,7 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         let confidence = backend.capabilities().confidence_semantics;
         let empty = original.content.trim().is_empty();
-        if !original.tables.is_empty()
-            || !original.formulas.is_empty()
-            || (!empty && !self.noise(&original, confidence).low_confidence)
-        {
+        if !original.formulas.is_empty() || (!empty && !self.noise(&original, confidence).low_confidence) {
             return Ok(original);
         }
         let probe = async {
@@ -374,40 +367,15 @@ impl OrientationRetry {
         {
             return Ok(original);
         }
+        let prose_only = recovery.prose_only();
+        let tables_only = matches!(recovery, RecognitionRecovery::MixedPage { .. });
         let probe = lookup_osd_directory(config.clone());
         let Some(directory) = self.prepare_recognition(cancel, probe).await? else {
-            if recovery.prose_only() || !recognition::plain_primary(&original) {
+            if prose_only {
                 return Ok(original);
             }
-            // Without a cached OSD model the omitted policy takes the classifier route that
-            // extraction without an `ocr` block uses. The plain-primary check above already
-            // excludes tables and formulas, so `after_implicit`'s own early return on them
-            // agrees with it. ~keep
-            #[cfg(auto_rotate)]
-            {
-                // A read kept because the classifier is not installed yet must not be served
-                // after it is: the cache context tracks OSD readiness, not the classifier's. ~keep
-                if !self.can_attempt() {
-                    return Ok(original);
-                }
-                if !self.classifier_ready().await {
-                    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-                    crate::core::extractor::cacheability::invalidate_current();
-                    return Ok(original);
-                }
-                return self
-                    .after_implicit(
-                        backend,
-                        raster,
-                        configs,
-                        original,
-                        cancel,
-                        matches!(recovery, RecognitionRecovery::MixedPage { .. }),
-                    )
-                    .await;
-            }
-            #[cfg(not(auto_rotate))]
-            return Ok(original);
+            // Without a cached OSD model take the classifier route extraction without an `ocr` block uses. ~keep
+            return Box::pin(self.implicit_fallback(backend, raster, configs, original, cancel, tables_only)).await;
         };
         check_cancelled(cancel)?;
         let mut retry_config = recognition::capture_words(config);
@@ -417,17 +385,8 @@ impl OrientationRetry {
         check_cancelled(cancel)?;
         match candidate {
             Ok(mut candidate) => {
-                let page_down = candidate
-                    .metadata
-                    .additional
-                    .remove(OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY)
-                    .is_some();
-                let turned = candidate
-                    .metadata
-                    .additional
-                    .remove(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY)
-                    .is_some();
-                if (!recovery.prose_only() || candidate.tables.is_empty())
+                let (page_down, turned) = take_recognition_state(&mut candidate);
+                if (!prose_only || candidate.tables.is_empty())
                     && recognition::accepts_candidate(
                         &original,
                         &candidate,
@@ -438,22 +397,75 @@ impl OrientationRetry {
                         turned,
                     )
                 {
-                    Ok(recognition::adopt(original, candidate))
-                } else if page_down && !recovery.prose_only() {
+                    return Ok(recognition::adopt(original, candidate));
+                }
+                if page_down && !prose_only {
                     // Page-down reads can fail the ordinary word checks before a half-turn. ~keep
                     let witness = recognition::witness_tokens(&candidate);
-                    self.after_half_turn(backend, raster, config, original, &witness, cancel)
-                        .await
-                } else {
-                    Ok(original)
+                    if let Some(recovered) =
+                        Box::pin(self.after_half_turn(backend, raster.clone(), config, &original, &witness, cancel))
+                            .await?
+                    {
+                        return Ok(recovered);
+                    }
                 }
+                if prose_only {
+                    return Ok(original);
+                }
+                // A sparse 180-degree page can report upright blocks, and headings or ruled tables defeat
+                // the recognition-frame table certificate; take the classifier route instead.
+                Box::pin(self.implicit_fallback(backend, raster, configs, original, cancel, tables_only)).await
             }
             Err(crate::XbergError::Cancelled) => Err(crate::XbergError::Cancelled),
             Err(error) => {
                 tracing::warn!(error = %error.pdf_ocr_trace_category(), "Optional recognition-orientation OCR failed; retaining primary OCR");
-                Ok(original)
+                if prose_only {
+                    return Ok(original);
+                }
+                Box::pin(self.implicit_fallback(backend, raster, configs, original, cancel, tables_only)).await
             }
         }
+    }
+
+    /// Take the classifier route that extraction without an `ocr` block uses. Only the built-in
+    /// Tesseract route has the classifier model; scripted and custom backends keep their read.
+    #[cfg(auto_rotate)]
+    async fn implicit_fallback(
+        &self,
+        backend: &Arc<dyn OcrBackend>,
+        raster: OcrPage,
+        configs: (&OcrConfig, &OcrConfig),
+        original: ExtractedDocument,
+        cancel: Option<&CancellationToken>,
+        tables_only: bool,
+    ) -> crate::Result<ExtractedDocument> {
+        if backend.backend_type() != crate::plugins::OcrBackendType::Tesseract {
+            return Ok(original);
+        }
+        // A read kept because the classifier is not installed yet must not be served after it is:
+        // the cache context tracks OSD readiness, not the classifier's. ~keep
+        if !self.can_attempt() {
+            return Ok(original);
+        }
+        if !self.classifier_ready().await {
+            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+            crate::core::extractor::cacheability::invalidate_current();
+            return Ok(original);
+        }
+        Box::pin(self.after_implicit(backend, raster, configs, original, cancel, tables_only)).await
+    }
+
+    #[cfg(not(auto_rotate))]
+    async fn implicit_fallback(
+        &self,
+        _backend: &Arc<dyn OcrBackend>,
+        _raster: OcrPage,
+        _configs: (&OcrConfig, &OcrConfig),
+        original: ExtractedDocument,
+        _cancel: Option<&CancellationToken>,
+        _tables_only: bool,
+    ) -> crate::Result<ExtractedDocument> {
+        Ok(original)
     }
 
     async fn after_half_turn(
@@ -461,13 +473,13 @@ impl OrientationRetry {
         backend: &Arc<dyn OcrBackend>,
         raster: OcrPage,
         config: &OcrConfig,
-        original: ExtractedDocument,
+        original: &ExtractedDocument,
         witness: &[String],
         cancel: Option<&CancellationToken>,
-    ) -> crate::Result<ExtractedDocument> {
+    ) -> crate::Result<Option<ExtractedDocument>> {
         check_cancelled(cancel)?;
         if self.attempts.lock().step().is_err() {
-            return Ok(original);
+            return Ok(None);
         }
         let limits = config.security_limits.clone().unwrap_or_default();
         let permit = HALF_TURN_PREPARE
@@ -489,7 +501,7 @@ impl OrientationRetry {
         drop(permit);
         check_cancelled(cancel)?;
         let Some(half_turned) = half_turned else {
-            return Ok(original);
+            return Ok(None);
         };
         // The half-turned page is upright, so it is read the way the primary was: the caller's page
         // segmentation and tessdata, not the recognition read's forced PSM 1 and OSD directory (PSM 1
@@ -499,7 +511,7 @@ impl OrientationRetry {
             .await;
         check_cancelled(cancel)?;
         match candidate {
-            Ok(candidate) => Ok(recognition::select_half_turned(
+            Ok(candidate) => Ok(recognition::select_half_turned_optional(
                 original,
                 candidate,
                 &self.thresholds,
@@ -510,7 +522,7 @@ impl OrientationRetry {
             Err(crate::XbergError::Cancelled) => Err(crate::XbergError::Cancelled),
             Err(error) => {
                 tracing::warn!(error = %error.pdf_ocr_trace_category(), "Optional half-turn OCR failed; retaining primary OCR");
-                Ok(original)
+                Ok(None)
             }
         }
     }
@@ -546,7 +558,7 @@ impl OrientationRetry {
             &result.content
         } else {
             let Some(text) = complete_table_text(result, row_threshold, table_matches_iterator_rows)
-                .or_else(|| prose::complete_text(result, row_threshold))
+                .or_else(|| prose::complete_text(result, row_threshold).map(|(text, _)| text))
             else {
                 return false;
             };
@@ -562,6 +574,20 @@ impl OrientationRetry {
         let noise = ocr_recognition_noise_decision(text, &self.thresholds, confidence, mean_confidence);
         !noise.low_confidence && !noise.fragmented_noise && mean_confidence.is_some()
     }
+}
+
+fn take_recognition_state(candidate: &mut ExtractedDocument) -> (bool, bool) {
+    let page_down = candidate
+        .metadata
+        .additional
+        .remove(OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY)
+        .is_some();
+    let turned = candidate
+        .metadata
+        .additional
+        .remove(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY)
+        .is_some();
+    (page_down, turned)
 }
 
 async fn lookup_osd_directory(config: OcrConfig) -> crate::Result<Option<String>> {
@@ -1250,6 +1276,7 @@ mod tests {
         };
         let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
         let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Custom,
             replies: parking_lot::Mutex::new(Default::default()),
             rasters: Default::default(),
             configs: Default::default(),
@@ -1593,6 +1620,7 @@ mod tests {
     }
 
     struct ScriptedBackend {
+        kind: crate::plugins::OcrBackendType,
         replies: parking_lot::Mutex<std::collections::VecDeque<ExtractedDocument>>,
         rasters: parking_lot::Mutex<Vec<Vec<u8>>>,
         configs: parking_lot::Mutex<Vec<OcrConfig>>,
@@ -1619,7 +1647,7 @@ mod tests {
     #[async_trait::async_trait]
     impl OcrBackend for ScriptedBackend {
         fn backend_type(&self) -> crate::plugins::OcrBackendType {
-            crate::plugins::OcrBackendType::Custom
+            self.kind
         }
 
         fn supports_language(&self, _lang: &str) -> bool {
@@ -1701,6 +1729,7 @@ mod tests {
         };
         let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
         let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Custom,
             replies: parking_lot::Mutex::new(replies.into()),
             rasters: Default::default(),
             configs: Default::default(),
@@ -1736,6 +1765,7 @@ mod tests {
         };
         let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
         let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Custom,
             replies: parking_lot::Mutex::new(vec![table_candidate()].into()),
             rasters: Default::default(),
             configs: Default::default(),
@@ -1815,6 +1845,7 @@ mod tests {
         for (read_config, keeps_words) in [(&requested, false), (&read_with_words, true)] {
             let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
             let backend: Arc<dyn OcrBackend> = Arc::new(ScriptedBackend {
+                kind: crate::plugins::OcrBackendType::Custom,
                 replies: parking_lot::Mutex::new(vec![marked_recognition_read(), table_candidate()].into()),
                 rasters: Default::default(),
                 configs: Default::default(),
@@ -1948,6 +1979,163 @@ mod tests {
         read.content = "| Cash 100 | 31,290 |\n| --- | --- |\n| Rent 107 | 77,078 |\n| Fuel 114 | 71,433 |".into();
         let (result, _, _) = run_recognition_retry_with(inverted_primary(), vec![read, table_candidate()], None).await;
         assert_eq!(result.tables.len(), 1);
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_table_bearing_low_confidence_primary_takes_the_classifier_route() {
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+        retry
+            .cached_model_ready
+            .set(true)
+            .expect("model cache starts uninitialized");
+        let mut primary = table_candidate();
+        std::sync::Arc::make_mut(&mut primary.tables[0]).cells[0][0] = "garbled".into();
+        primary.content = crate::table_to_markdown(&primary.tables[0]);
+        primary.metadata.additional.insert("mean_text_conf".into(), 10.into());
+        let candidate = table_candidate();
+        let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Custom,
+            replies: parking_lot::Mutex::new(vec![candidate.clone()].into()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let config = OcrConfig::default();
+        let result = retry
+            .after_implicit(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&config, &config),
+                primary,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            scripted.rasters.lock().len(),
+            1,
+            "the classifier read ran for the table primary"
+        );
+        assert_eq!(result.tables[0].cells, candidate.tables[0].cells);
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_table_bearing_confident_primary_is_not_reread() {
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+        retry.cached_model_ready.set(true).unwrap();
+        let primary = table_candidate();
+        let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Custom,
+            replies: Default::default(),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let config = OcrConfig::default();
+        let result = retry
+            .after_implicit(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&config, &config),
+                primary.clone(),
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(scripted.rasters.lock().is_empty());
+        assert_eq!(result.content, primary.content);
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn an_unproved_osd_read_falls_back_to_the_classifier_route() {
+        let models = tempfile::tempdir().unwrap();
+        for language in ["eng", "osd"] {
+            std::fs::write(models.path().join(format!("{language}.traineddata")), b"fixture").unwrap();
+        }
+        let ocr = OcrConfig {
+            tessdata_path: Some(models.path().into()),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            ..Default::default()
+        };
+        let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+        retry.cached_model_ready.set(true).unwrap();
+        let mut unproved = inverted_primary();
+        unproved.content = "qzx zzq".into();
+        let candidate = table_candidate();
+        let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Tesseract,
+            replies: parking_lot::Mutex::new(vec![unproved, candidate.clone()].into()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let result = retry
+            .after_ocr(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&ocr, &ocr),
+                Ok(inverted_primary()),
+                None,
+                RecognitionRecovery::TableOrProse,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            scripted.rasters.lock().len(),
+            2,
+            "the OSD read and the classifier read both ran"
+        );
+        assert_eq!(result.tables[0].cells, candidate.tables[0].cells);
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_table_bearing_primary_without_osd_takes_the_classifier_route() {
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(models.path().join("eng.traineddata"), b"fixture").unwrap();
+        let ocr = OcrConfig {
+            tessdata_path: Some(models.path().into()),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            ..Default::default()
+        };
+        let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+        retry.cached_model_ready.set(true).unwrap();
+        let mut primary = table_candidate();
+        std::sync::Arc::make_mut(&mut primary.tables[0]).cells[0][0] = "garbled".into();
+        primary.content = crate::table_to_markdown(&primary.tables[0]);
+        primary.metadata.additional.insert("mean_text_conf".into(), 10.into());
+        let candidate = table_candidate();
+        let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Tesseract,
+            replies: parking_lot::Mutex::new(vec![candidate.clone()].into()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let result = retry
+            .after_ocr(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&ocr, &ocr),
+                Ok(primary),
+                None,
+                RecognitionRecovery::TableOrProse,
+            )
+            .await
+            .unwrap();
+        assert_eq!(scripted.rasters.lock().len(), 1);
+        assert_eq!(result.tables[0].cells, candidate.tables[0].cells);
     }
 
     #[test]

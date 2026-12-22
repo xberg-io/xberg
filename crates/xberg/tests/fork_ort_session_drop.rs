@@ -5,6 +5,7 @@
 //! must exit within the alarm deadline.
 
 #![cfg(all(unix, feature = "layout-detection"))]
+#![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(unsafe_code)] // ~keep: fork, alarm, _exit and waitpid have no safe wrapper in this crate
 
 use xberg::layout::LayoutEngine;

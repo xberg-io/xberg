@@ -6,7 +6,8 @@
     "strict": true,
     "strictNullChecks": false,
     "esModuleInterop": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["node"]
   },
   "include": ["tests/**/*.ts", "vitest.config.ts"]
 }
