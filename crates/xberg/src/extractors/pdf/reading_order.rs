@@ -148,6 +148,20 @@ fn reading_order_cmp(a: &OrderBlock, b: &OrderBlock) -> std::cmp::Ordering {
     }
 }
 
+/// Stable insertion sort of block indices.
+///
+/// [`reading_order_cmp`] is not transitive, so `slice::sort_by` may panic on it.
+#[cfg(feature = "layout-detection")]
+fn insertion_sort_by(indices: &mut [usize], compare: impl Fn(usize, usize) -> std::cmp::Ordering) {
+    for end in 1..indices.len() {
+        let mut position = end;
+        while position > 0 && compare(indices[position], indices[position - 1]).is_lt() {
+            indices.swap(position, position - 1);
+            position -= 1;
+        }
+    }
+}
+
 /// Is there a block strictly between `i` and `j` that horizontally overlaps
 /// either, interrupting the `i → j` reading-order edge?
 ///
@@ -321,11 +335,11 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
     };
 
     for children in dn.iter_mut() {
-        children.sort_by(|&a, &b| reading_order_cmp(&blocks[a], &blocks[b]));
+        insertion_sort_by(children, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
     }
 
     let mut heads: Vec<usize> = (0..n).filter(|&k| up[k].is_empty()).collect();
-    heads.sort_by(|&a, &b| reading_order_cmp(&blocks[a], &blocks[b]));
+    insertion_sort_by(&mut heads, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
 
     let mut visited = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -1625,6 +1639,30 @@ mod tests {
                 "invalid page width {invalid_width:?} must preserve the legacy graph"
             );
         }
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn graph_order_does_not_panic_on_an_intransitive_layout() {
+        // Every block reaches the common top, so all are heads, and their
+        // staggered bottoms make `reading_order_cmp` cyclic.
+        let mut state = 0u32;
+        let mut next = |modulus: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            ((state >> 16) % modulus) as f32
+        };
+        let blocks: Vec<OrderBlock> = (0..32)
+            .map(|_| {
+                let left = next(500);
+                let width = 10.0 + next(90);
+                order_block(left, next(100), left + width, 200.0)
+            })
+            .collect();
+
+        let mut order = order_blocks_by_graph(&blocks, None);
+
+        order.sort_unstable();
+        assert_eq!(order, (0..blocks.len()).collect::<Vec<_>>());
     }
 
     #[cfg(feature = "layout-detection")]
