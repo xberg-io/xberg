@@ -469,8 +469,20 @@ fn time_reversed_page(rows: usize) -> (String, std::time::Duration) {
         .collect();
     let ocr: Vec<String> = layer.iter().rev().cloned().collect();
     let layer_rows: Vec<&str> = layer.iter().map(String::as_str).collect();
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let kept = written(&layer_rows, &layer.join("\n"), &ocr.join("\n"), &[]);
+    (kept, started.elapsed())
+}
+
+/// A page of `rows` equal rows of `words` words each, every row with its copy in the OCR text in
+/// the same place. Returns the rows that the check writes and how long it took. ~keep
+fn time_equal_page(rows: usize, words: usize) -> (String, std::time::Duration) {
+    let row = (0..words).map(|at| format!("w{at}")).collect::<Vec<_>>().join(" ");
+    let layer = vec![row; rows];
+    let layer_rows: Vec<&str> = layer.iter().map(String::as_str).collect();
+    let page = layer.join("\n");
+    let started = web_time::Instant::now();
+    let kept = written(&layer_rows, &page, &page, &[]);
     (kept, started.elapsed())
 }
 
@@ -478,13 +490,12 @@ fn time_reversed_page(rows: usize) -> (String, std::time::Duration) {
 /// as long; a check that compares each row with every OCR word takes sixteen times as long. Both
 /// sizes run in one process, so the machine speed cancels. The bound is ten times, and each size
 /// keeps its fastest of two runs, so one slow moment of a shared runner does not decide. ~keep
-#[test]
-fn a_page_of_thousands_of_rows_is_checked_in_time_that_grows_with_the_page() {
+fn assert_time_grows_with_the_page(page: impl Fn(usize) -> (String, std::time::Duration)) {
     let (small_rows, large_rows) = (750, 3_000);
     let mut fastest = [std::time::Duration::MAX; 2];
     for _ in 0..2 {
         for (at, rows) in [small_rows, large_rows].into_iter().enumerate() {
-            let (kept, took) = time_reversed_page(rows);
+            let (kept, took) = page(rows);
             assert_eq!(kept, "", "every row of {rows} has its copy");
             fastest[at] = fastest[at].min(took);
         }
@@ -494,6 +505,16 @@ fn a_page_of_thousands_of_rows_is_checked_in_time_that_grows_with_the_page() {
         large < small.max(std::time::Duration::from_millis(5)) * 10,
         "{large_rows} rows took {large:?} and {small_rows} rows took {small:?}: more than ten times as long"
     );
+}
+
+#[test]
+fn a_page_of_thousands_of_rows_is_checked_in_time_that_grows_with_the_page() {
+    assert_time_grows_with_the_page(time_reversed_page);
+}
+
+#[test]
+fn a_page_of_thousands_of_equal_rows_is_checked_in_time_that_grows_with_the_page() {
+    assert_time_grows_with_the_page(|rows| time_equal_page(rows, 10));
 }
 
 #[test]
@@ -688,5 +709,41 @@ fn n14_a_word_that_a_later_restored_row_holds_is_no_foreign_word_at_a_leader() {
         let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
         let source = format!("{leader}\n{}", d.foreign);
         check(&d, "N14", &[&leader, d.foreign], Some(&source), &ocr, &[&leader]);
+    }
+}
+
+/// The tokens that stand alone between two words of a row. One rule sign is no leader. ~keep
+const LONE_RULE_SIGNS: [&str; 8] = ["-", "=", "*", "|", "~", "_", "—", "–"];
+
+#[test]
+fn n15_one_rule_sign_between_two_words_never_takes_a_foreign_word() {
+    for d in domains() {
+        for sign in LONE_RULE_SIGNS {
+            let row = format!("{} {sign} {}", d.left, d.right);
+            let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
+            check(&d, &format!("N15 {sign}"), &[&row], None, &ocr, &[&row]);
+        }
+    }
+}
+
+#[test]
+fn n16_a_run_of_two_rule_signs_is_a_leader_that_takes_a_foreign_word() {
+    for d in domains() {
+        for run in ["--", "==", "__", "~~", "**", "||", "—-", "- -", "= ="] {
+            let row = format!("{} {run} {}", d.left, d.right);
+            let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
+            check(&d, &format!("N16 {run}"), &[&row], None, &ocr, &[]);
+        }
+    }
+}
+
+#[test]
+fn n17_one_dot_or_bullet_between_two_words_is_a_leader_that_takes_a_foreign_word() {
+    for d in domains() {
+        for mark in [".", "·", "…", "•", "▪", "●", "■", "□", "◦", "○"] {
+            let row = format!("{} {mark} {}", d.left, d.right);
+            let ocr = format!("{} {} {}\n{}", d.left, d.foreign, d.right, d.other);
+            check(&d, &format!("N17 {mark}"), &[&row], None, &ocr, &[]);
+        }
     }
 }
