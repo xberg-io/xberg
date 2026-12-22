@@ -1550,6 +1550,17 @@ fn prose_tail_without_a_mark_still_joins_across_the_corridor() {
     assert!(joined, "the paragraph runs on into the right column, got {texts:?}");
 }
 
+/// #4499: a heading set at the size of its paragraph is a short line one row above it, with no full
+/// stop. The paragraph opens with a capital, so the heading is not a wrapped line that stopped short.
+#[test]
+fn a_heading_at_body_size_is_not_a_short_wrapped_line_of_its_paragraph() {
+    let mut left = vec![left_line("B. Purpose", 58.0, 151.0)];
+    left.extend(wrapped_paragraph_with_a_short_tail());
+    let (joined, texts) = left_column_joins_right(left, 140.0);
+
+    assert!(joined, "the paragraph runs on into the right column, got {texts:?}");
+}
+
 /// #4499: a last line of icon glyphs holds no letter or digit, so the join stands as it did.
 #[test]
 fn column_of_icon_glyphs_beside_prose_abstains() {
@@ -1670,14 +1681,15 @@ fn column_break_needs_a_rise_of_one_font_size() {
     assert!(above, "12pt above the foot is over it, got {texts:?}");
 }
 
-/// #4499: a heading above the paragraph is set larger, so it is not a wrapped line of the block.
+/// #4499: a running header above text that carries on from the page before is set larger, so it is not
+/// a wrapped line of the block.
 #[test]
 fn a_line_set_in_another_size_above_the_block_is_not_one_of_its_wrapped_lines() {
     let (joined, texts) = left_column_joins_right(
         vec![
             heading_seg("Words by kind", 38.0, 90.0, 151.0),
             left_line(
-                "The pump housing is filled with oil and then the",
+                "the pump housing is filled with oil and then the",
                 COLUMN_JOIN_FULL,
                 140.0,
             ),
@@ -1699,9 +1711,9 @@ fn a_line_set_in_another_size_above_the_block_is_not_one_of_its_wrapped_lines() 
 fn a_line_listed_before_the_block_that_stands_below_it_is_not_one_of_its_wrapped_lines() {
     let (joined, texts) = left_column_joins_right(
         vec![
-            left_line("a caption set under the figure", 120.0, 100.0),
+            left_line("A caption set under the figure", 120.0, 100.0),
             left_line(
-                "The pump housing is filled with oil and then the",
+                "the pump housing is filled with oil and then the",
                 COLUMN_JOIN_FULL,
                 140.0,
             ),
@@ -1722,9 +1734,9 @@ fn a_line_listed_before_the_block_that_stands_below_it_is_not_one_of_its_wrapped
 fn a_line_a_paragraph_gap_above_the_block_is_not_one_of_its_wrapped_lines() {
     let (joined, texts) = left_column_joins_right(
         vec![
-            left_line("the end of the paragraph before the gap", 120.0, 200.0),
+            left_line("The end of the paragraph before the gap", 120.0, 200.0),
             left_line(
-                "The pump housing is filled with oil and then the",
+                "the pump housing is filled with oil and then the",
                 COLUMN_JOIN_FULL,
                 140.0,
             ),
@@ -1763,6 +1775,23 @@ fn a_sentence_that_ends_above_the_block_is_not_one_of_its_wrapped_lines() {
     assert!(joined, "the sentence before the block is not tested, got {texts:?}");
 }
 
+/// #4499: the last line of another column, listed before the block and one row above its first line,
+/// shares no horizontal extent with the block and is not one of its wrapped lines.
+#[test]
+fn a_line_of_another_column_above_the_block_is_not_one_of_its_wrapped_lines() {
+    let left = [
+        column_seg("tide tables", 38.0, 60.0, 151.0),
+        column_seg("the pump housing is filled with", 240.0, 150.0, 140.0),
+        column_seg("vent plug is fitted", 240.0, 90.0, 129.0),
+    ];
+    let line = &right_column(151.0)[0];
+
+    assert!(
+        column_join::carries_on_across_corridor(&left, &left[2], line, 390.0),
+        "the short line of the other column is not tested"
+    );
+}
+
 /// #4499: a list item opens a block. The line above it is the end of another paragraph.
 #[test]
 fn a_line_above_a_list_item_is_not_one_of_the_wrapped_lines_of_its_block() {
@@ -1770,7 +1799,7 @@ fn a_line_above_a_list_item_is_not_one_of_the_wrapped_lines_of_its_block() {
         vec![
             left_line("Pump housing parts", 100.0, 151.0),
             left_line(
-                "- the pump housing is filled with oil and then",
+                "a) the pump housing is filled with oil and then",
                 COLUMN_JOIN_FULL,
                 140.0,
             ),
@@ -2051,17 +2080,18 @@ fn a_short_first_line_of_a_block_declines_the_join_though_the_next_one_is_full()
     assert!(!joined, "the short first line keeps the columns apart, got {texts:?}");
 }
 
-/// #4499: a last line of digits is not a column of icon glyphs. A column of figures under a list
-/// holds a digit, so the join is tested, and the list above it declines.
+/// #4499: a last line of digits is not a column of icon glyphs. It holds a digit, so the join is tested,
+/// and a line that starts level with the digits is beside them.
 #[test]
 fn a_last_line_of_digits_does_not_abstain_from_the_join_test() {
     let (joined, texts) = left_column_joins_right(
         vec![
+            heading_seg("Words by kind", 38.0, 90.0, 152.0),
             left_line("harbor meadow lantern orchard compass thimble", COLUMN_JOIN_FULL, 140.0),
             left_line("granite willow ferry quarry timber", 150.0, 129.0),
             left_line("2023", 30.0, 118.0),
         ],
-        140.0,
+        119.5,
     );
 
     assert!(!joined, "the digits do not abstain, got {texts:?}");

@@ -1,6 +1,6 @@
 use super::loose_entries::SAME_SIZE_TOLERANCE_PT;
 use super::{INLINE_STYLE_BASELINE_TOLERANCE, SegmentData, heading_line_ran_out_of_room, looks_like_list_item};
-use crate::pdf::structure::paragraphs::{text_ends_sentence, text_starts_lowercase};
+use crate::pdf::structure::paragraphs::text_starts_lowercase;
 
 /// How far above the foot of the left column, in font sizes of its last line, the right column's first
 /// line must start for the two to be a column break. A side note, a diagram cell or an index column
@@ -111,9 +111,10 @@ pub(super) fn right_column_runs_on_under(
 /// The block is read from the lines of the left column, not from the paragraph the grouper has open:
 /// lines of the other column that lie between two baselines of this one cut that paragraph into pieces.
 /// Going up from the line of `prev`, a line belongs to the block while it shares `prev`'s horizontal
-/// extent, is set at `prev`'s size, lies one row up, is carried on by the line under it as the
-/// continuation merge reads it, and no list item starts on the line under it. Each line of the block
-/// above `prev` is a wrapped line. `prev`, the last line, is not tested: it ends the paragraph. ~keep
+/// extent, is set at `prev`'s size, lies one row up, the line under it opens in lowercase, and no list
+/// item starts on the line under it. A line under a heading opens with a capital, so a short heading
+/// is not a wrapped line of the paragraph it heads. Each line of the block above `prev` is a wrapped
+/// line. `prev`, the last line, is not tested: it ends the paragraph. ~keep
 fn block_has_short_wrapped_line(lines: &[SegmentData], prev: &SegmentData, edge: f32) -> bool {
     let left = printed_lines(
         lines
@@ -144,13 +145,12 @@ fn block_has_short_wrapped_line(lines: &[SegmentData], prev: &SegmentData, edge:
 }
 
 /// Whether `above` and `below`, two lines of the left column, belong to one block of `prev`'s size: set
-/// at that size, one row apart, `below` carrying on `above`, and no list item starting on `below`.
+/// at that size, one row apart, `below` opening in lowercase, and no list item starting on `below`.
 fn continues_block(above: &PrintedLine<'_>, below: &PrintedLine<'_>, prev: &SegmentData) -> bool {
     let pitch = above.first.upright_baseline() - below.first.upright_baseline();
-    let carries_on = !text_ends_sentence(&above.last.text) || text_starts_lowercase(&below.first.text);
     (above.last.font_size - prev.font_size).abs() < SAME_SIZE_TOLERANCE_PT
         && pitch > 0.0
         && pitch <= BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size
-        && carries_on
+        && text_starts_lowercase(&below.first.text)
         && !looks_like_list_item(&below.first.text)
 }
