@@ -172,33 +172,33 @@ url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/8
 provenance = "github-attestations"
 
 [[tools."github:xberg-io/alef"]]
-version = "0.135.24"
+version = "1.0.0"
 backend = "github:xberg-io/alef"
-specifiers = ["0.135.24"]
+specifiers = ["1.0.0"]
 
 [tools."github:xberg-io/alef"."platforms.linux-arm64"]
-checksum = "sha256:658118e34573539515c32fa346eac10cea61e218a777565f8ddc49231974fabf"
+checksum = "sha256:d89a1592c20bf290ba1c5d4491aa57ae3630b5284347cda1868a5ea47eec8e0e"
 checksum_source = "mise-versions"
-url = "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/884672365"
+url = "https://github.com/xberg-io/alef/releases/download/v1.0.0/alef-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/920043550"
 
 [tools."github:xberg-io/alef"."platforms.linux-x64"]
-checksum = "sha256:80d7ae07e1e1acb0d8df0cd4aa1f0017e17d5be6075bbc475140843b947aae8c"
+checksum = "sha256:a34c2881907d87c7cdb2662de8f3329a0778813851bc0db6d1d7888b2952a5aa"
 checksum_source = "mise-versions"
-url = "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/884672151"
+url = "https://github.com/xberg-io/alef/releases/download/v1.0.0/alef-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/920043194"
 
 [tools."github:xberg-io/alef"."platforms.macos-arm64"]
-checksum = "sha256:622511b4bbd4c33c871eb9329acc19f885a587d62c7e09c491fb57dda075a3c5"
+checksum = "sha256:f8107804908881949c9b3e8ed14cbd3ff65e7defa06aa2501085fc9bd443e9b0"
 checksum_source = "mise-versions"
-url = "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/884673007"
+url = "https://github.com/xberg-io/alef/releases/download/v1.0.0/alef-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/920044454"
 
 [tools."github:xberg-io/alef"."platforms.windows-x64"]
-checksum = "sha256:f5164cd65793eda648582f3a3a3fd3c786330c297c7ec6b5f31e95dab29013a3"
+checksum = "sha256:ce0acbeec81a6e2f92c770f864a8a29ff3e2498e4f13f39a00ee0568404d18a2"
 checksum_source = "mise-versions"
-url = "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/884673210"
+url = "https://github.com/xberg-io/alef/releases/download/v1.0.0/alef-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/xberg-io/alef/releases/assets/920044799"
 
 [[tools.go]]
 version = "1.27.4"

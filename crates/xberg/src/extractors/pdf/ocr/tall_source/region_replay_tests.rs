@@ -3,6 +3,76 @@ use crate::{ExtractInput, ExtractionConfig};
 use sha2::{Digest, Sha256};
 
 #[test]
+fn certified_raster_charges_only_the_raster_encoded_copy() {
+    use crate::extractors::pdf::ocr::rendering::PageSource;
+    use crate::types::formats::{RetainedHocrOccurrence, RetainedHocrRead};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    crate::plugins::ensure_ocr_backends_initialized();
+    let backend = crate::plugins::registry::get_ocr_backend_registry()
+        .read()
+        .get("tesseract")
+        .unwrap();
+    let mut document = InternalDocument::new("pdf");
+    let element = InternalElement::text(ElementKind::Paragraph, "word", 0);
+    let element_id = element.id.clone();
+    document.push_element(element);
+    let read = RetainedHocrRead {
+        transcript: "word".to_owned(),
+        dimensions: (8, 10),
+        occurrences: vec![RetainedHocrOccurrence {
+            id: 0,
+            element: element_id,
+            element_bytes: 0..4,
+            owner_bytes: 0..4,
+            owner_bounds: None,
+            transcript_bytes: 0..4,
+            bounds: [1, 1, 2, 2],
+        }],
+        inline_page: None,
+        plain_document: None,
+    };
+    let mut output = crate::types::ExtractedDocument {
+        content: "word".to_owned(),
+        ocr_internal_document: Some(document),
+        ..Default::default()
+    };
+    output.metadata.format = Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata::default()));
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
+    let ocr = crate::core::config::OcrConfig {
+        tesseract_config: Some(crate::types::TesseractConfig {
+            preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                deskew: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let page = PageSource::from_rgb8(vec![0; 8 * 10 * 3], 8, 10).unwrap();
+    assert_eq!(
+        certified_raster(&read, &output, &(0, page, 8, 10), &config, (&ocr, &backend), 0),
+        Some((8, 10, 0))
+    );
+    let lazy = PageSource::from_rgb8(vec![0; 8 * 10 * 3], 8, 10).unwrap();
+    let encoded = lazy.png().unwrap();
+    let encoded_capacity = encoded.capacity();
+    assert_ne!(encoded_capacity, 0);
+    assert_eq!(
+        certified_raster(&read, &output, &(0, lazy, 8, 10), &config, (&ocr, &backend), 0),
+        Some((8, 10, encoded_capacity))
+    );
+    let stored = PageSource::Png(encoded);
+    assert_eq!(
+        certified_raster(&read, &output, &(0, stored, 8, 10), &config, (&ocr, &backend), 0),
+        Some((8, 10, encoded_capacity))
+    );
+}
+
+#[test]
 fn projected_ranges_follow_full_token_order_and_reject_an_omitted_owner() {
     let words = [StockWord {
         text: "same",

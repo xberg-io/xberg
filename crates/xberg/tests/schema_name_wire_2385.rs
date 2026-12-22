@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 use xberg::llm::structured::complete_with_json_schema;
-use xberg::{ExtractInput, ExtractionConfig, LlmConfig, StructuredExtractionConfig, extract};
+use xberg::{ExtractInput, ExtractionConfig, LlmConfig, OutputFormat, StructuredExtractionConfig, extract};
 
 const DOCUMENT: &str = "payload admission control";
 const SCHEMA_NAME_LIMIT: usize = 64;
@@ -59,6 +59,7 @@ async fn call_shared(config: &LlmConfig, original: &str, original_schema: &Value
 
 async fn call_pipeline(config: LlmConfig, original: &str, original_schema: &Value) {
     let extraction = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         structured_extraction: Some(StructuredExtractionConfig {
             schema: original_schema.clone(),
             schema_name: original.to_owned(),

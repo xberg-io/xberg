@@ -157,7 +157,13 @@ fn expected_markdown() -> Vec<String> {
 
 #[test]
 fn default_plain_pairs_all_amounts_with_their_labels_on_both_pages() {
-    let result = extract(Painting::Rows, ExtractionConfig::default());
+    let result = extract(
+        Painting::Rows,
+        ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        },
+    );
     let page = expected_plain();
     assert_eq!(
         nonempty_lines(&result.content),
@@ -202,6 +208,7 @@ fn plain_pages_and_structured_grids_preserve_the_exact_body_rows() {
         Painting::Rows,
         ExtractionConfig {
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             pages: Some(PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -272,7 +279,13 @@ fn column_painting_and_independent_caption_read_each_row_with_its_amounts() {
             .into_iter()
             .chain(expected_plain())
             .collect();
-        let result = extract(painting, ExtractionConfig::default());
+        let result = extract(
+            painting,
+            ExtractionConfig {
+                output_format: OutputFormat::Plain,
+                ..Default::default()
+            },
+        );
         assert_eq!(
             nonempty_lines(&result.content),
             [page.as_slice(), page.as_slice()].concat()

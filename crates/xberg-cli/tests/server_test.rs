@@ -235,13 +235,13 @@ fn test_serve_command_warm_flag_overrides_invalid_env_and_opens_ready() {
             let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
             panic!("serve exited before /ready ({status})\nstdout:\n{stdout}\nstderr:\n{stderr}");
         }
-        if let Ok(response) = ureq::get(&ready_url).call() {
-            if response.status() == 200 {
-                let mut response = response;
-                let body: serde_json::Value = response.body_mut().read_json().expect("parse /ready body");
-                assert_eq!(body["status"], "ready");
-                break;
-            }
+        if let Ok(response) = ureq::get(&ready_url).call()
+            && response.status() == 200
+        {
+            let mut response = response;
+            let body: serde_json::Value = response.body_mut().read_json().expect("parse /ready body");
+            assert_eq!(body["status"], "ready");
+            break;
         }
         if started.elapsed() >= Duration::from_secs(30) {
             child.kill().ok();

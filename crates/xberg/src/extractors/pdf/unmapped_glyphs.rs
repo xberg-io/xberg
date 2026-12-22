@@ -155,6 +155,8 @@ pub(super) fn strip_document(doc: &mut InternalDocument) -> usize {
             annotation.end = runs.map(annotation.end as usize) as u32;
         }
         element.text = runs.apply(&element.text);
+        // A run that covered a marker now covers the space the marker left, or ends beside it.
+        crate::pdf::structure::pipeline::trim_style_annotations(element);
         removed += runs.count();
     }
     for table in &mut doc.tables {
@@ -368,6 +370,35 @@ mod tests {
             (doc.elements[0].annotations[0].start, doc.elements[0].annotations[0].end),
             (2, 4)
         );
+    }
+
+    #[test]
+    fn strip_document_ends_a_colour_run_on_its_letters_when_a_marker_becomes_a_space() {
+        let mut doc = InternalDocument::new("application/pdf");
+        let mut element = InternalElement::text(ElementKind::Paragraph, format!("a{MARK}b"), 0);
+        // One run covers "a" and the marker, the next the marker and "b".
+        element.annotations = [(0, 4), (1, 5)]
+            .into_iter()
+            .map(|(start, end)| TextAnnotation {
+                start,
+                end,
+                kind: AnnotationKind::Color {
+                    value: "#ff0000".to_string(),
+                },
+            })
+            .collect();
+        doc.elements.push(element);
+
+        strip_document(&mut doc);
+
+        let element = &doc.elements[0];
+        assert_eq!(element.text, "a b");
+        let slices: Vec<_> = element
+            .annotations
+            .iter()
+            .map(|a| &element.text[a.start as usize..a.end as usize])
+            .collect();
+        assert_eq!(slices, ["a", "b"]);
     }
 
     #[test]
