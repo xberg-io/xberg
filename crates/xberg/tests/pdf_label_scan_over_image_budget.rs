@@ -53,6 +53,7 @@ fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> Extract
     }
     let mut config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false,
+        "output_format": "plain",
         "ocr": ocr,
         "pages": {"extract_pages": true},
         "concurrency": {"max_threads": 1},

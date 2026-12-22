@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use xberg::{ExtractInput, ExtractionConfig, LlmConfig, StructuredExtractionConfig, extract};
+use xberg::{ExtractInput, ExtractionConfig, LlmConfig, OutputFormat, StructuredExtractionConfig, extract};
 
 const DOCUMENT: &str = "Synthetic invoice INV-17. Vendor Example. Total amount 42.50. Payment is due next month.";
 const PRIVATE_VALUE: &str = "SYNTHETIC_PRIVATE_RESPONSE_MARKER";
@@ -50,6 +50,7 @@ async fn mount_response(server: &MockServer, text: &str) {
 fn structured_config(server: &MockServer, schema: Value, strict: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         structured_extraction: Some(StructuredExtractionConfig {
             schema,
             schema_name: "invoice".into(),
