@@ -335,6 +335,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** ligatures and other multi-character ToUnicode `bfrange` destinations are no longer dropped, and long destinations keep surrogate pairs.
 - **pdf:** ToUnicode `bfrange` and `notdefrange` entries wider than 10,001 codes are no longer truncated, so text set with high CIDs (CJK) is no longer lost.
 - **security:** caller extraction config may no longer set LLM transport or credential fields under `redaction.ner.llm` (`api_key`, `base_url`, `load_env`, `headers`, `providers`, `bedrock`, `credential_provider`), and a remote REST or MCP caller may not add, change or wake that stage unless the server operator defines it unchanged or sets `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`.
 - **extract:** plain-text extraction runs its decode and paragraph build on the blocking pool for inputs at or above `OFFLOAD_MIN_TEXT_BYTES` and checks cancellation while it builds, so `extraction_timeout_secs` returns `Timeout` near the limit on bytes, file and batch routes instead of running synchronously past it; large plain-text inputs now stop promptly when the deadline arrives (GHSA-gf6x-xfm2-phfc).

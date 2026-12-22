@@ -679,3 +679,50 @@ fn should_bound_expansion_work_when_ranges_redefine_the_same_codes() {
     let offered = CMAP_INSERT_CALLS.get();
     assert!(offered <= MAX_CMAP_CHAR_MAPPINGS, "{offered} mappings expanded");
 }
+
+#[test]
+fn should_decode_a_multi_unit_bfrange_destination_and_count_up_its_last_character() {
+    let cmap =
+        parse_tounicode_cmap(b"beginbfrange\n<01> <01> <00660069>\n<02> <03> <006600660069>\nendbfrange").unwrap();
+    assert_eq!(cmap.get(&0x01).as_deref(), Some("fi"));
+    assert_eq!(cmap.get(&0x02).as_deref(), Some("ffi"));
+    assert_eq!(cmap.get(&0x03).as_deref(), Some("ffj"));
+}
+
+#[test]
+fn should_keep_surrogate_pairs_in_long_destinations() {
+    // "A" followed by U+1D70C, written as three UTF-16 units. ~keep
+    for data in [
+        &b"beginbfchar\n<01> <0041D835DF0C>\nendbfchar"[..],
+        b"beginbfrange\n<01> <01> <0041D835DF0C>\nendbfrange",
+        b"beginbfrange\n<01> <01> [<0041D835DF0C>]\nendbfrange",
+    ] {
+        let cmap = parse_tounicode_cmap(data).unwrap();
+        assert_eq!(
+            cmap.get(&0x01).as_deref(),
+            Some("A\u{1D70C}"),
+            "{}",
+            String::from_utf8_lossy(data)
+        );
+    }
+}
+
+#[test]
+fn should_bound_the_memory_of_multi_unit_bfrange_destinations() {
+    // ISO 32000-1 §9.10.3 caps a destination string at 512 bytes (1,024 hex digits). ~keep
+    let too_long = "0041".repeat(257);
+    let data = format!("beginbfrange\n<0000> <00FF> <{too_long}>\nendbfrange");
+    assert!(parse_tounicode_cmap(data.as_bytes()).unwrap().is_empty());
+
+    let longest = "0041".repeat(256);
+    let ranges: String = (0..100u32)
+        .map(|i| format!("<{:04X}> <{:04X}> <{longest}>\n", i * 0x100, i * 0x100 + 0xFF))
+        .collect();
+    let cmap = parse_tounicode_cmap(format!("beginbfrange\n{ranges}endbfrange").as_bytes()).unwrap();
+
+    let chars: usize = cmap.chars.values().map(|s| s.chars().count()).sum();
+    assert!(
+        chars > 0 && chars <= MAX_CMAP_CHAR_MAPPINGS,
+        "{chars} characters stored"
+    );
+}

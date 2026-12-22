@@ -10,6 +10,21 @@ use regex::Regex;
 /// within its last byte, but producers write wider ones (`<4E00> <9FA5>`). ~keep
 const MAX_RANGE_CODES: u32 = 1 << 16;
 
+/// Longest destination a sequential `bfrange` repeats per code: 512 bytes, the ISO 32000-1 §9.10.3 limit for a
+/// destination string. ~keep
+const MAX_RANGE_DESTINATION_DIGITS: usize = 1024;
+
+/// Decode a destination of UTF-16BE code units, four hex digits each. A half surrogate pair with no partner is
+/// skipped; `None` when nothing is left. ~keep
+fn decode_utf16_hex(hex: &str) -> Option<String> {
+    let units = hex
+        .as_bytes()
+        .chunks(4)
+        .filter_map(|unit| u16::from_str_radix(std::str::from_utf8(unit).ok()?, 16).ok());
+    let text: String = char::decode_utf16(units).filter_map(Result::ok).collect();
+    (!text.is_empty()).then_some(text)
+}
+
 /// How many codes of `start..=end` to expand, spending `cost` of the CMap-wide `budget` on each. The budget bounds
 /// the work and memory of ranges that redefine each other. `None` for a reversed range. ~keep
 fn take_range_codes(start: u32, end: u32, cost: usize, budget: &mut usize) -> Option<u32> {
@@ -130,19 +145,7 @@ pub(super) fn parse_bfchar_line(line: &str) -> Vec<(u32, String)> {
                         result
                     }
                 } else {
-                    let mut result = String::new();
-                    for i in (0..dst_hex.len()).step_by(4) {
-                        let end = (i + 4).min(dst_hex.len());
-                        if let Ok(code) = u32::from_str_radix(&dst_hex[i..end], 16)
-                            && let Some(ch) = char::from_u32(code)
-                        {
-                            result.push(ch);
-                        }
-                    }
-                    if result.is_empty() {
-                        return None;
-                    }
-                    result
+                    decode_utf16_hex(&dst_hex)?
                 }
             };
 
@@ -353,20 +356,7 @@ fn decode_bfrange_array_entry(dst_hex: &str) -> Option<Option<String>> {
         });
     }
 
-    let mut unicode_string = String::new();
-    for chunk_start in (0..dst_hex.len()).step_by(4) {
-        let chunk_end = (chunk_start + 4).min(dst_hex.len());
-        if let Ok(code) = u32::from_str_radix(&dst_hex[chunk_start..chunk_end], 16)
-            && let Some(ch) = char::from_u32(code)
-        {
-            unicode_string.push(ch);
-        }
-    }
-    Some(if unicode_string.is_empty() {
-        None
-    } else {
-        Some(unicode_string)
-    })
+    Some(decode_utf16_hex(dst_hex))
 }
 
 /// Parse the `<start> <end> <dst>` bfrange form: a sequential mapping
@@ -379,7 +369,14 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures, budget: &mut usize) -> 
     let dst_start_str = caps[3].trim().replace(char::is_whitespace, "");
     let start = u32::from_str_radix(&start_str, 16).ok()?;
     let end = u32::from_str_radix(&end_str, 16).ok()?;
-    let dst_start = u32::from_str_radix(&dst_start_str, 16).ok()?;
+    // Eight digits or fewer that name a character or a surrogate pair are one destination that counts up as a
+    // code point. Anything longer, or past U+10FFFF, is a string of code units. ~keep
+    let dst_start = u32::from_str_radix(&dst_start_str, 16)
+        .ok()
+        .filter(|&value| value <= u32::from(char::MAX) || decode_utf16_surrogate_pair(value).is_some());
+    let Some(dst_start) = dst_start else {
+        return parse_bfrange_multi_unit(start, end, &dst_start_str, budget);
+    };
 
     let mut result = Vec::new();
     let codes = take_range_codes(start, end, 1, budget)?;
@@ -387,26 +384,32 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures, budget: &mut usize) -> 
     // For surrogate pair destinations (8 hex digits), decode to Unicode code point
     // first, then increment the code point. Naively incrementing the raw u32 would
     // overflow across the low surrogate boundary (0xDFFF → 0xE000). ~keep
-    let base_codepoint = if dst_start > 0xFFFF {
-        if let Some(decoded) = decode_utf16_surrogate_pair(dst_start) {
-            decoded.chars().next().map(|c| c as u32)
-        } else {
-            Some(dst_start)
-        }
-    } else {
-        Some(dst_start)
-    };
+    let base_cp = decode_utf16_surrogate_pair(dst_start)
+        .and_then(|decoded| decoded.chars().next())
+        .map_or(dst_start, u32::from);
 
-    if let Some(base_cp) = base_codepoint {
-        for i in 0..codes {
-            let src = start + i;
-            let cp = base_cp.wrapping_add(i);
-            if let Some(ch) = char::from_u32(cp) {
-                result.push((src, ch.to_string()));
-            }
+    for i in 0..codes {
+        if let Some(ch) = char::from_u32(base_cp + i) {
+            result.push((start + i, ch.to_string()));
         }
     }
     Some(result)
+}
+
+/// A sequential `bfrange` whose destination is several characters (a ligature, or surrogate pairs): §9.10.3 counts
+/// up the end of the string, here its last character. Each code costs the budget one unit per character. ~keep
+fn parse_bfrange_multi_unit(start: u32, end: u32, dst: &str, budget: &mut usize) -> Option<Vec<(u32, String)>> {
+    if dst.len() > MAX_RANGE_DESTINATION_DIGITS || !is_ascii_hex_digits(dst) {
+        return None;
+    }
+    let text = decode_utf16_hex(dst)?;
+    let mut chars = text.chars();
+    let last = u32::from(chars.next_back()?);
+    let prefix = chars.as_str();
+
+    let codes = take_range_codes(start, end, prefix.chars().count() + 1, budget)?;
+    let mappings = (0..codes).filter_map(|i| Some((start + i, format!("{prefix}{}", char::from_u32(last + i)?))));
+    Some(mappings.collect())
 }
 
 /// Parse a notdefrange line: `<start> <end> <dst>`
