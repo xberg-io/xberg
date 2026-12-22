@@ -791,6 +791,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }];
 
@@ -851,6 +852,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }];
 
@@ -1419,6 +1421,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }];
         let lines = vec![super::super::types::PdfLine {

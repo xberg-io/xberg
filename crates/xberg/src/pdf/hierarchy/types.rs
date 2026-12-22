@@ -110,6 +110,9 @@ pub struct SegmentData {
     pub(crate) heading_text: Option<Box<str>>,
     /// Where the segment's visible glyphs lie along x, read through [`Self::upright_ink_extent`].
     pub(crate) ink_extent: Option<InkExtent>,
+    /// The fill colour and font of each run of the segment's characters, set only when the caller
+    /// asked for style annotations.
+    pub(crate) text_style: Option<xberg_native_pdf::layout::TextStyles>,
 }
 
 /// The x range of a segment's visible glyphs, without the character and word spacing and the padding
@@ -300,6 +303,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }
     }

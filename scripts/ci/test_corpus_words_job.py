@@ -78,7 +78,7 @@ TRIGGER_PATHS = (
 RUN_GATE = "steps.select.outputs.run == 'true'"
 FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
 TESSDATA_STEP = "Stage the pinned Tesseract data"
-WORD_LISTS_STEP = "Install the word lists"
+READERS_STEP = "Install pdftotext and the encoding detector"
 STAGE_STEP = "Stage the CLI"
 BUILD_STEP = "Build the release CLI"
 ONNX_STEP = "Setup ONNX Runtime"
@@ -101,7 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (FETCH_FULL_STEP, FETCH_ACTION, "full"),
     (LIBRARIES_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
-    (WORD_LISTS_STEP, None, "run"),
+    (READERS_STEP, None, "run"),
     (RUN_STEP, None, "run"),
     (UPLOAD_STEP, UPLOAD_ACTION, "kept"),
 )
@@ -115,8 +115,10 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("cargo", BUILD_STEP),
     ("ldd", LIBRARIES_STEP),
     ("tessdata", TESSDATA_STEP),
-    ("venv", WORD_LISTS_STEP),
-    ("pip", WORD_LISTS_STEP),
+    ("apt-get:update", READERS_STEP),
+    ("apt-get:install", READERS_STEP),
+    ("venv", READERS_STEP),
+    ("pip", READERS_STEP),
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
@@ -174,6 +176,9 @@ if os.environ.get("STUB_FAIL") == "baseline":
 # The run reads the pinned Tesseract data only when an earlier step exported the folder that it staged.
 if os.environ.get("TESSDATA_PREFIX") != os.environ["RUNNER_TEMP"] + "/tessdata":
     sys.exit(3)
+# The encoding detector is installed in the venv, so the run must start with the python3 of the venv.
+if os.environ.get("STUB_VENV") != "1":
+    sys.exit(4)
 """
 MAP_TEST_STUB = """import os, pathlib, unittest
 
@@ -185,6 +190,21 @@ class MapTest(unittest.TestCase):
 """
 TESSDATA_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = tessdata && exit 1\necho "$1"\n'
 CARGO_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = cargo && exit 1\necho "$@" >> cargo.log\n'
+# The install of the readers: `sudo apt-get <verb>` installs nothing, and `python3 -m venv DIR` makes a venv whose
+# `python -m pip` installs nothing and whose `python3` is the real one with a mark (`STUB_VENV`). Each call fails alone
+# by its key; any other python3 call runs the real one.
+SUDO_STUB = '#!/bin/sh\ntest "$1" = apt-get && test "$STUB_FAIL" = "apt-get:$2" && exit 1\necho "$@" >> sudo.log\n'
+VENV_STUB = """#!/bin/sh
+if [ "$1 $2" = "-m venv" ]; then
+  test "$STUB_FAIL" = venv && exit 1
+  mkdir -p "$3/bin"
+  printf '#!/bin/sh\\ntest "$STUB_FAIL" = pip && exit 1\\necho "$@" >> pip.log\\n' > "$3/bin/python"
+  printf '#!/bin/sh\\nSTUB_VENV=1 exec "%s" "$@"\\n' {real} > "$3/bin/python3"
+  chmod +x "$3/bin/python" "$3/bin/python3"
+  exit 0
+fi
+exec {real} "$@"
+"""
 # A real tool that a test can make fail: it ends 1 when `STUB_FAIL` names it, or names it with a glob that its first
 # argument matches (`cp:ort-libs/*`), and runs the real tool otherwise.
 WRAPPER_STUB = """#!/bin/sh
@@ -194,19 +214,7 @@ case "$STUB_FAIL" in
 esac
 exec {real} "$@"
 """
-# `python3 -m venv DIR` makes DIR/bin/python, which logs its arguments and ends 1 when `STUB_FAIL` is pip. Any other
-# call of python3 runs the real one, so the map test and the script stubs run as they are. ~keep
-PYTHON3_STUB = """#!/bin/sh
-if [ "$1 $2" = "-m venv" ]; then
-  test "$STUB_FAIL" = venv && exit 1
-  mkdir -p "$3/bin"
-  printf '#!/bin/sh\\ntest "$STUB_FAIL" = pip && exit 1\\necho "$@" >> pip.log\\n' > "$3/bin/python"
-  chmod +x "$3/bin/python"
-  exit 0
-fi
-exec {real} "$@"
-"""
-WORD_LISTS_PIP = "-m pip install --disable-pip-version-check -r scripts/ci/corpus-baseline/python-requirements.txt"
+DETECTOR_PIP = "-m pip install --disable-pip-version-check -r scripts/ci/corpus-baseline/python-requirements.txt"
 WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
 ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
 # A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument. A tool
@@ -510,9 +518,10 @@ class Sandbox(unittest.TestCase):
         ):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / rel).write_text(text, encoding="utf-8")
-        for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB)):
+        python = VENV_STUB.format(real=shlex.quote(shutil.which("python3") or "python3"))
+        for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB), ("sudo", SUDO_STUB)):
             self.stub(name, text)
-        self.stub("python3", PYTHON3_STUB.format(real=shlex.quote(shutil.which("python3") or "python3")))
+        self.stub("python3", python)
         for name in WRAPPED_TOOLS:
             self.stub(name, WRAPPER_STUB.format(name=name, real=shlex.quote(shutil.which(name) or name)))
         artifacts = self.tmp / "artifacts.json"
@@ -530,8 +539,8 @@ class Sandbox(unittest.TestCase):
             "DL_MANIFEST": "a.txt\tok\t1\t0\t0\t1\ttext/plain\n",
             "DL_COMMIT": commit,
         }
-        (self.tmp / "github-env").write_text("", encoding="utf-8")
-        (self.tmp / "github-path").write_text("", encoding="utf-8")
+        for file in ("github-env", "github-path"):
+            (self.tmp / file).write_text("", encoding="utf-8")
         outcome.path = self.tmp / "github-path"
         for number, step in enumerate(job["steps"]):
             label = step.get("name") or step.get("uses")
@@ -548,6 +557,8 @@ class Sandbox(unittest.TestCase):
                 for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
                     key, _, value = line.partition("=")
                     env[key] = value
+                for folder in (self.tmp / "github-path").read_text(encoding="utf-8").splitlines():
+                    env["PATH"] = f"{folder}{os.pathsep}{env['PATH']}"
                 passed = bash(step["run"], self.repo, env, step_shell(job, step)).returncode == 0
                 if "id" in step:
                     context["steps"][step["id"]] = {"outputs": self.outputs(out)}
@@ -1020,9 +1031,9 @@ class WiringTests(Sandbox):
                 "reference",
             )
             expect("a some verdict: the map test", some.read("map-test.ran"), "yes")
-            expect("a some verdict: the word lists", some.read("pip.log").strip(), WORD_LISTS_PIP)
+            expect("a some verdict: the encoding detector", some.read("pip.log").strip(), DETECTOR_PIP)
             expect(
-                "a some verdict: the folder of the word lists on the path",
+                "a some verdict: the folder of the encoding detector on the path",
                 some.path.read_text(encoding="utf-8").strip(),
                 str(self.tmp / "runner" / "venv" / "bin"),
             )
@@ -1090,8 +1101,12 @@ class WiringTests(Sandbox):
                 'echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"', "true"
             ),
             "the tessdata folder is exported under another name": replace_in_run("TESSDATA_PREFIX=", "TESSDATA="),
-            "the word lists come from another file": replace_in_run("python-requirements.txt", "requirements.txt"),
-            "the word lists leave the path": replace_in_run('echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"', "true"),
+            "the encoding detector comes from another file": replace_in_run(
+                "python-requirements.txt", "requirements.txt"
+            ),
+            "the encoding detector leaves the path": replace_in_run(
+                'echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"', "true"
+            ),
             "the compare command ends in true": replace_in_run(
                 'corpus-baseline.py run "${args[@]}"', 'corpus-baseline.py run "${args[@]}" || true'
             ),

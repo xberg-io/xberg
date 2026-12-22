@@ -23,6 +23,7 @@ fn segment(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> Segme
         heading_text: None,
         ink_extent: None,
         inferred_space_offsets: Vec::new(),
+        text_style: None,
     };
     segment.set_leading_word(leading);
     segment
