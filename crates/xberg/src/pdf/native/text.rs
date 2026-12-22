@@ -4521,7 +4521,7 @@ mod tests {
     /// A quantity symbol with a lowered or raised index, such as `c` with subscript `B`, `I` with
     /// subscript `v` or `m` with a raised `3`, reads as one token.
     #[test]
-    fn fragmented_rebuild_keeps_a_script_on_its_symbol() {
+    fn a_script_stays_on_its_symbol() {
         let mut raised = span_with_width("3", 107.6, 500.0, 4.0, 8.0, 8.0);
         raised.text_rise = 0.33;
         for (index, expected) in [

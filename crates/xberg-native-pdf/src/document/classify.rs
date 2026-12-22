@@ -103,7 +103,7 @@ impl PdfDocument {
         Ok(crate::extractors::auto::ScanTextSignals {
             text_glyph_count,
             text_area_ratio,
-            invisible_text_ratio: self.compute_invisible_text_ratio(page),
+            invisible_text_ratio: self.invisible_text_ratio(page),
             producer_prior: self.classify_producer_prior(),
         })
     }
