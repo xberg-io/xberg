@@ -957,19 +957,7 @@ pub(crate) const HOCR_BASELINE_SLOPE_ATTRIBUTE: &str = "baseline_slope";
 /// (pixels, as a decimal string).
 pub(crate) const HOCR_BASELINE_CONST_ATTRIBUTE: &str = "baseline_const";
 
-/// Attribute key holding one average word font size (points) per physical
-/// text line, comma-separated in the same order as the `\n`-separated lines
-/// of the element's `text`. A line with no word reporting `x_fsize` is
-/// rendered as an empty field so field position still lines up with `text`.
-/// Lets a downstream consumer compute a line-level (not just paragraph-mean)
-/// font size without carrying every word's bounding box.
-pub(crate) const HOCR_LINE_FONT_SIZES_ATTRIBUTE: &str = "line_font_sizes";
-
-/// Attribute key holding one line x-height (pixels, from `x_size`) per
-/// physical text line, comma-separated in the same order as the
-/// `\n`-separated lines of the element's `text`, with the same empty-field
-/// alignment rule as [`HOCR_LINE_FONT_SIZES_ATTRIBUTE`].
-pub(crate) const HOCR_LINE_X_HEIGHTS_ATTRIBUTE: &str = "line_x_heights";
+pub(crate) use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 
 /// Attribute key holding the fraction (0.0-1.0, as a decimal string) of the
 /// paragraph's words that Tesseract reported as bold via `x_bold`. Only

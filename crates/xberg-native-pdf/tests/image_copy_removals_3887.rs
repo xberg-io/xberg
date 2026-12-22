@@ -66,7 +66,7 @@ fn cmyk_jpeg_decode_reuses_the_decoded_plane() {
     assert_eq!(rgb.len(), rgb_bytes);
     assert_eq!(
         cmyk_allocations, 1,
-        "jpeg-decoder allocates its CMYK raster once; conversion must not copy it"
+        "zune-jpeg allocates its CMYK raster once; conversion must not copy it"
     );
     assert_eq!(
         rgb_allocations, 0,

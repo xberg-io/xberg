@@ -3,12 +3,10 @@
 //!
 //! A DCTDecode `/DeviceCMYK` image whose JPEG carries an Adobe APP14 marker
 //! with `color_transform = 0` (Photoshop / Distiller default - the common
-//! born-print case) is decoded by `jpeg-decoder` 0.3 with an internal
-//! `255 - x` inversion (`color_convert_line_cmyk`). PDF renderers (poppler,
-//! Ghostscript) do NOT invert - they use the raw DCT samples as straight
-//! CMYK ink. So xberg-native-pdf must undo jpeg-decoder's inversion before the
-//! CMYK->RGB conversion, otherwise the raw low-ink samples come out as heavy
-//! ink and the image renders near-black.
+//! born-print case) is decoded by `zune-jpeg` to its raw stored CMYK samples.
+//! PDF renderers (poppler, Ghostscript) treat those raw DCT samples as straight
+//! CMYK ink, so xberg-native-pdf applies the CMYK->RGB conversion without any
+//! decoder-side inversion.
 //!
 //! Regression: govdocs1 00959_003971 p0 (three cover-page CMYK JPEGs) used
 //! to decode to mean RGB ~[1.5, 1.5, 3.7] instead of poppler's cream
@@ -18,9 +16,8 @@
 //! APP14 marker with `color_transform = 0` and stores `255 - param` in the
 //! entropy stream (the raw DCT sample plane). So passing a CMYK pixel
 //! `param` here produces a JPEG whose raw DCT samples are `255 - param` -
-//! exactly the straight-CMYK-ink convention poppler decodes. Round-tripping
-//! through jpeg-decoder returns `param`, and xberg-native-pdf's Adobe inversion then
-//! recovers the raw `255 - param` sample plane before applying sec 10.3.5.
+//! exactly the straight-CMYK-ink convention poppler decodes. zune-jpeg
+//! returns those raw samples, which xberg-native-pdf maps through sec 10.3.5.
 
 use jpeg_encoder::{ColorType, Encoder};
 use xberg_native_pdf::extractors::images::{ColorSpace, ImageData, PdfImage};

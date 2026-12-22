@@ -6,7 +6,7 @@ use image::{ImageEncoder, RgbImage};
 use lopdf::{Document, Object, Stream, dictionary};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
-use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PageConfig};
 use xberg::types::{ExtractedDocument, ExtractionMethod, TesseractConfig};
 use xberg_native_pdf::{PdfDocument, rendering};
 
@@ -137,6 +137,7 @@ fn pinned_tessdata() -> tempfile::TempDir {
 fn configuration(tessdata: &std::path::Path, known_dpi: Option<u32>) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         pages: Some(PageConfig {
             extract_pages: true,
             keep_native_content: true,

@@ -5,7 +5,7 @@ mod probe_capture;
 
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use std::fmt::Write;
-use xberg::core::config::{ExtractInput, ExtractionConfig, OcrConfig};
+use xberg::core::config::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg_native_pdf::{PdfDocument, rendering};
 
@@ -232,6 +232,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             &pdf,
             &ExtractionConfig {
                 ocr_mode: xberg::OcrMode::Disabled,
+                output_format: OutputFormat::Plain,
                 ..default_tesseract()
             },
         )
@@ -242,12 +243,20 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             &pdf,
             &ExtractionConfig {
                 ocr_mode: xberg::OcrMode::Force,
+                output_format: OutputFormat::Plain,
                 ..default_tesseract()
             },
         )
         .await;
         assert_exact_word_inventory(&forced);
-        let automatic = extract(&pdf, &default_tesseract()).await;
+        let automatic = extract(
+            &pdf,
+            &ExtractionConfig {
+                output_format: OutputFormat::Plain,
+                ..default_tesseract()
+            },
+        )
+        .await;
         if words(&automatic) != expected(COMPLETE) {
             missing.push((percent, words(&automatic).len()));
         } else {
