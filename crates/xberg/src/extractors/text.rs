@@ -43,17 +43,76 @@ impl PlainTextExtractor {
     /// `convert_internal_elements_to_elements` path, which never reaches that module's
     /// paragraph splitter. Without this, `\r\n\r\n` and `\r\r` never match the `"\n\n"`
     /// boundary and the whole document collapses into one paragraph (#227).
-    fn build_internal_document(text: &str) -> InternalDocument {
-        let mut builder = InternalDocumentBuilder::new("text");
+    fn build_internal_document(
+        text: &str,
+        cancel: Option<&crate::cancellation::CancellationToken>,
+    ) -> Result<InternalDocument> {
+        crate::cancellation::check_cancelled(cancel)?;
         let normalized = normalize_line_endings(text);
+        let mut builder = InternalDocumentBuilder::new("text");
         for paragraph in normalized.split("\n\n") {
+            crate::cancellation::check_cancelled(cancel)?;
             let trimmed = paragraph.trim();
             if !trimmed.is_empty() {
                 builder.push_paragraph(trimmed, vec![], None, None);
             }
         }
-        builder.build()
+        Ok(builder.build())
     }
+}
+
+fn extract_plain_text_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    let cancel = config.cancel_token.as_ref();
+    crate::cancellation::check_cancelled(cancel)?;
+    // Both builds must answer "was any content actually lost?" the same way (#171,
+    // #395). Inspecting the decoded string for U+FFFD only works without `quality`:
+    // there `String::from_utf8_lossy` substitutes one per undecodable byte, and the
+    // extra `from_utf8` check keeps a document that legitimately *contains* U+FFFD
+    // from being reported as damaged. Under `quality` that check is structurally
+    // blind, because `safe_decode`'s mojibake cleanup strips every replacement
+    // character before returning. So take the answer from the decoder itself, which
+    // records it at the point of loss.
+    //
+    // Note the deliberate asymmetry with `fell_back`: reinterpreting bytes under a
+    // detected single-byte encoding is not data loss (windows-1252 and iso-8859-1
+    // map every byte 0x00-0xFF and can never fail), so only `replaced_characters`
+    // warrants a warning. ~keep
+    let outcome = crate::utils::decode_with_provenance(content, None);
+    let decoded_lossily = outcome.replaced_characters;
+    let decoded = outcome.text;
+
+    let text = crate::utils::strip_bom(&decoded)
+        .trim_end_matches('\n')
+        .trim_end_matches('\r')
+        .to_string();
+    let line_count = text.lines().count();
+    let word_count = text.split_whitespace().count();
+    let character_count = text.chars().count();
+    crate::cancellation::check_cancelled(cancel)?;
+
+    let mut doc = PlainTextExtractor::build_internal_document(&text, cancel)?;
+    if decoded_lossily {
+        crate::core::diagnostics::push_lossy_decode_warning(
+            &mut doc.processing_warnings,
+            TEXT_WARNING_SOURCE,
+            "text source",
+        );
+    }
+
+    doc.metadata = Metadata {
+        format: Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata {
+            line_count: line_count as u32,
+            word_count: word_count as u32,
+            character_count: character_count as u32,
+            headers: None,
+            links: None,
+            code_blocks: None,
+        })),
+        ..Default::default()
+    };
+    doc.mime_type = mime_type.to_string();
+
+    Ok(doc)
 }
 
 impl Plugin for PlainTextExtractor {
@@ -86,7 +145,7 @@ impl Plugin for PlainTextExtractor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for PlainTextExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
-        skip(self, content, _config),
+        skip(self, content, config),
         fields(
             extractor.name = self.name(),
             content.size_bytes = content.len(),
@@ -96,56 +155,28 @@ impl InternalDocumentExtractor for PlainTextExtractor {
         &self,
         content: &[u8],
         mime_type: &str,
-        _config: &ExtractionConfig,
+        config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        // Both builds must answer "was any content actually lost?" the same way (#171,
-        // #395). Inspecting the decoded string for U+FFFD only works without `quality`:
-        // there `String::from_utf8_lossy` substitutes one per undecodable byte, and the
-        // extra `from_utf8` check keeps a document that legitimately *contains* U+FFFD
-        // from being reported as damaged. Under `quality` that check is structurally
-        // blind, because `safe_decode`'s mojibake cleanup strips every replacement
-        // character before returning. So take the answer from the decoder itself, which
-        // records it at the point of loss.
-        //
-        // Note the deliberate asymmetry with `fell_back`: reinterpreting bytes under a
-        // detected single-byte encoding is not data loss (windows-1252 and iso-8859-1
-        // map every byte 0x00-0xFF and can never fail), so only `replaced_characters`
-        // warrants a warning. ~keep
-        let outcome = crate::utils::decode_with_provenance(content, None);
-        let decoded_lossily = outcome.replaced_characters;
-        let decoded = outcome.text;
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_plain_text_sync).await
+    }
 
-        let text = crate::utils::strip_bom(&decoded)
-            .trim_end_matches('\n')
-            .trim_end_matches('\r')
-            .to_string();
-        let line_count = text.lines().count();
-        let word_count = text.split_whitespace().count();
-        let character_count = text.chars().count();
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_plain_text_sync).await
+    }
 
-        let mut doc = Self::build_internal_document(&text);
-        if decoded_lossily {
-            crate::core::diagnostics::push_lossy_decode_warning(
-                &mut doc.processing_warnings,
-                TEXT_WARNING_SOURCE,
-                "text source",
-            );
-        }
-
-        doc.metadata = Metadata {
-            format: Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata {
-                line_count: line_count as u32,
-                word_count: word_count as u32,
-                character_count: character_count as u32,
-                headers: None,
-                links: None,
-                code_blocks: None,
-            })),
-            ..Default::default()
-        };
-        doc.mime_type = mime_type.to_string();
-
-        Ok(doc)
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_plain_text_sync).await
     }
 
     /// Plain text, plus unparsed source code when the code extractor is unavailable.

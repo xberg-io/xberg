@@ -58,6 +58,8 @@ const MAX_SOURCE_PIXELS: usize = 24_000_000;
 const MAX_STRIPS: usize = 16;
 const MIN_BLANK_ROWS: u32 = 20;
 const MIN_LIGHT_SAMPLE: u8 = 210;
+const MIN_STRIP_MEAN_CONFIDENCE: f64 = 85.0;
+const MAX_CONFIDENT_STRIP_DICTIONARY_INVALID: f64 = 0.10;
 const MAX_LINE_ROWS: u32 = 80;
 const MAX_COLUMN_GAP: usize = 48;
 const MAX_CERTIFIED_SOURCE_LINES: usize = 256;
@@ -87,6 +89,8 @@ struct StripPlan {
 struct Attempt<'a> {
     document: &'a PdfDocument,
     page: usize,
+    /// Render `(width, height, encoded bytes)`. Decoded pixels are charged as `width * height * 4`;
+    /// this third value is only the encoded form kept beside them. ~keep
     raster: Option<(u32, u32, usize)>,
     read_width: Option<u32>,
     byte_limit: usize,
@@ -157,7 +161,7 @@ pub(super) async fn try_replace(
     let mut attempt = Attempt::new(
         document,
         page,
-        Some((*width, *height, png.retained_bytes())),
+        Some((*width, *height, png.retained_encoded_bytes())),
         config,
         ocr,
     );
@@ -291,7 +295,13 @@ pub(super) async fn probe_anchored_occurrences(
         tracing::trace!("anchored OCR discovery declined selected raster geometry");
         return Ok(());
     }
-    let attempt = Attempt::new(pdf, page, Some((*width, *height, png.retained_bytes())), config, ocr);
+    let attempt = Attempt::new(
+        pdf,
+        page,
+        Some((*width, *height, png.retained_encoded_bytes())),
+        config,
+        ocr,
+    );
     let (source, collapsed_only) = if let Some(source) = indexed::IndexedSource::load(&attempt) {
         (source, false)
     } else {
@@ -401,19 +411,6 @@ fn dictionary_ratio_is_diagnostic(ocr: &OcrConfig) -> bool {
         .all(|language| language == "eng")
 }
 
-/// The tokens of `text`, scaled by the share of its measured words that the engine was sure of.
-///
-/// The text of a poor page holds the words of two reads, but the word counts describe the first
-/// read alone. A plain token count lets a long garbled text outweigh the page's real words, so
-/// the measured share stands for the whole text. With no measured word every token counts. ~keep
-fn sure_tokens(text: &str, words: u32, low_confidence_words: u32) -> u64 {
-    let tokens = text.split_whitespace().count() as u64;
-    if words == 0 {
-        return tokens;
-    }
-    tokens * u64::from(words.saturating_sub(low_confidence_words)) / u64::from(words)
-}
-
 fn should_replace_with_source_evidence(
     original_text: &str,
     quality: RecognitionQuality,
@@ -423,14 +420,32 @@ fn should_replace_with_source_evidence(
 ) -> bool {
     recovered.psm == Some(quality.psm)
         && recovered.words > quality.words
-        && sure_tokens(&recovered.text, recovered.words, recovered.low_confidence_words)
-            > sure_tokens(original_text, quality.words, quality.low_confidence_words)
         && recovered.confidence_sum > quality.mean_confidence * f64::from(recovered.words)
         && (!dictionary_diagnostic
             || recovered.worst_dictionary_invalid <= quality.dictionary_invalid
-            || recovered_bilevel_lines_are_clean(original_text, &quality, recovered, thresholds))
+            || recovered_bilevel_lines_are_clean(original_text, &quality, recovered, thresholds)
+            || confident_strips_replace_low_confidence_read(&quality, recovered, thresholds))
         && u64::from(recovered.low_confidence_words) * u64::from(quality.words)
             <= u64::from(quality.low_confidence_words) * u64::from(recovered.words)
+}
+
+/// A read below the confidence floor for recognition noise is replaced by complete strips
+/// whose every strip is confidently legible, even when the dictionary-invalid ratio of the
+/// clean text is above the uncalibrated strip ceiling, within a bounded ceiling and the
+/// configured threshold. The scaled-down read's text may carry words merged from an extra
+/// read without raising its counted word count, so the counted words, not the text length,
+/// compare the reads. ~keep
+fn confident_strips_replace_low_confidence_read(
+    quality: &RecognitionQuality,
+    recovered: &TextAccumulator,
+    thresholds: &crate::core::config::OcrQualityThresholds,
+) -> bool {
+    recovered.complete_source_rows
+        && quality.mean_confidence < thresholds.min_ocr_mean_confidence
+        && recovered.lowest_strip_confidence >= MIN_STRIP_MEAN_CONFIDENCE.max(thresholds.min_ocr_mean_confidence)
+        && !super::scoring::is_ocr_recognition_noise(&recovered.text, thresholds)
+        && recovered.worst_dictionary_invalid <= MAX_CONFIDENT_STRIP_DICTIONARY_INVALID
+        && recovered.worst_dictionary_invalid <= thresholds.max_ocr_output_dict_invalid_word_ratio
 }
 
 fn recovered_bilevel_lines_are_clean(
@@ -439,7 +454,6 @@ fn recovered_bilevel_lines_are_clean(
     recovered: &TextAccumulator,
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) -> bool {
-    const MIN_STRIP_MEAN_CONFIDENCE: f64 = 85.0;
     const MAX_STRIP_DICTIONARY_INVALID: f64 = 0.05;
     recovered.complete_source_rows
         && quality.mean_confidence < thresholds.min_ocr_mean_confidence
@@ -669,11 +683,13 @@ fn prepare(
     if attempt.max_strips < 2 {
         return None;
     }
-    let normal_bytes = if let Some((width, height, encoded)) = attempt.raster {
+    let normal_bytes = if let Some((width, height, encoded_bytes)) = attempt.raster {
+        // The decoded frame's work allowance covers a raw raster's own RGB8 pixels; only its
+        // encoded bytes (a stored PNG or a lazy PNG copy) are charged beside it. ~keep
         (width as usize)
             .checked_mul(height as usize)?
             .checked_mul(4)?
-            .checked_add(encoded)?
+            .checked_add(encoded_bytes)?
     } else {
         0
     };
@@ -1115,12 +1131,66 @@ impl TextAccumulator {
 mod tests {
     use super::super::hidden_layer::decode_exact_flate;
     use super::*;
+    use crate::core::config::OcrQualityThresholds;
+    use crate::extractors::pdf::ocr::rendering::PageSource;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use std::io::Write;
 
     const TALL_FIXTURE: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/repros/tall-scan-strips/strict-tall.pdf"
     ));
+
+    fn repeated_words(prefix: &str, count: usize) -> String {
+        (0..count)
+            .map(|index| format!("{prefix}{index}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn confident_recovered(content: &str, invalid: f64, words: u32) -> TextAccumulator {
+        let mut recovered = TextAccumulator::default();
+        recovered.lowest_strip_confidence = 100.0;
+        assert!(recovered.add(recognized(content, 95.0, invalid, words)));
+        recovered.complete_source_rows = true;
+        recovered
+    }
+
+    struct StripBackend;
+
+    impl Plugin for StripBackend {
+        fn name(&self) -> &str {
+            "tall-source-strip-test"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_owned()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for StripBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            Ok(recognized(
+                "alpha bravo charlie delta echo foxtrot golf hotel india juliet \
+                 kilo lima mike november oscar papa quebec romeo sierra tango",
+                95.0,
+                0.0,
+                20,
+            ))
+        }
+    }
 
     fn recognized(content: &str, mean: f64, invalid: f64, words: u32) -> ExtractedDocument {
         let mut result = ExtractedDocument {
@@ -1163,31 +1233,6 @@ mod tests {
         }
     }
 
-    /// The text holds more tokens than the engine measured words, as the merged text of two reads
-    /// does. Only the share of low-confidence words differs between the two cases.
-    #[test]
-    fn a_longer_text_blocks_the_strips_only_when_the_engine_was_sure_of_its_words() {
-        let longer = "one two three four five six seven eight";
-        for (low_confidence_words, replaced) in [(3, true), (0, false)] {
-            let mut original = recognized(longer, 40.0, 0.3, 4);
-            original
-                .metadata
-                .additional
-                .insert(Cow::Borrowed("low_conf_word_count"), low_confidence_words.into());
-            let mut recovered = TextAccumulator::default();
-            assert!(recovered.add(recognized("The clean source has six words", 96.0, 0.0, 6)));
-            assert_eq!(
-                should_replace(
-                    &original.content,
-                    RecognitionQuality::from_result(&original).unwrap(),
-                    &recovered
-                ),
-                replaced,
-                "{low_confidence_words} of 4 measured words are of low confidence"
-            );
-        }
-    }
-
     #[test]
     fn strip_reports_incomplete_word_iteration_and_is_rejected() {
         let mut result = recognized("The clean original has more words", 98.0, 0.0, 6);
@@ -1198,6 +1243,127 @@ mod tests {
         let mut recovered = TextAccumulator::default();
         assert!(!recovered.add(result));
         assert!(recovered.text.is_empty());
+    }
+
+    #[test]
+    fn uncounted_extra_words_in_downscaled_text_do_not_veto_better_strips() {
+        let original = recognized(&repeated_words("garbage", 728), 39.0, 0.0, 347);
+        let mut recovered = TextAccumulator::default();
+        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440)));
+        assert!(
+            should_replace(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &recovered
+            ),
+            "strips with more counted words win even when merged extra reads lengthen the original text"
+        );
+    }
+
+    #[test]
+    fn confident_complete_strips_replace_a_low_confidence_dictionary_noisy_read() {
+        let original = recognized(&repeated_words("ab", 728), 39.0, 0.0, 347);
+        let candidate_text = repeated_words("Source", 440);
+        let mut accepted = TextAccumulator::default();
+        accepted.lowest_strip_confidence = 100.0;
+        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440)));
+        accepted.complete_source_rows = true;
+        assert!(should_replace(
+            &original.content,
+            RecognitionQuality::from_result(&original).unwrap(),
+            &accepted
+        ));
+        accepted.complete_source_rows = false;
+        assert!(
+            !should_replace(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &accepted
+            ),
+            "an incomplete strip certificate must not replace the downscaled read"
+        );
+        let mut low_confidence = TextAccumulator::default();
+        low_confidence.lowest_strip_confidence = 100.0;
+        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440)));
+        low_confidence.complete_source_rows = true;
+        assert!(
+            !should_replace(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &low_confidence
+            ),
+            "strips below the per-strip confidence floor must not replace the downscaled read"
+        );
+    }
+
+    #[test]
+    fn confident_strips_respect_a_lowered_dictionary_threshold_and_bounded_ceiling() {
+        let original = recognized(&repeated_words("ab", 728), 39.0, 0.0, 347);
+        let content = repeated_words("Source", 440);
+        let recovered = confident_recovered(&content, 0.061, 440);
+        let lowered = OcrQualityThresholds {
+            max_ocr_output_dict_invalid_word_ratio: 0.05,
+            ..Default::default()
+        };
+        assert!(
+            !should_replace_with_source_evidence(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &recovered,
+                &lowered,
+                true,
+            ),
+            "a lowered configured dictionary threshold must reject confident strips"
+        );
+        let garbage = confident_recovered(&content, MAX_CONFIDENT_STRIP_DICTIONARY_INVALID + 0.01, 440);
+        assert!(
+            !should_replace_with_source_evidence(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &garbage,
+                &OcrQualityThresholds::default(),
+                true,
+            ),
+            "dictionary-garbage strips must not bypass the bounded strip ceiling"
+        );
+    }
+
+    #[test]
+    fn a_legible_downscaled_read_keeps_the_fallback_against_confident_strips() {
+        let original = recognized(&repeated_words("clean", 728), 75.0, 0.0, 347);
+        let recovered = confident_recovered(&repeated_words("Source", 440), 0.061, 440);
+        assert!(
+            !should_replace_with_source_evidence(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &recovered,
+                &OcrQualityThresholds::default(),
+                true,
+            ),
+            "a downscaled read at the confidence floor must keep the fallback"
+        );
+    }
+
+    #[test]
+    fn fragmented_confident_strip_text_does_not_replace_a_low_confidence_read() {
+        let original = recognized(&repeated_words("ab", 728), 39.0, 0.0, 347);
+        let fragmented = "ab ".repeat(440);
+        let recovered = confident_recovered(&fragmented, 0.061, 440);
+        let thresholds = OcrQualityThresholds::default();
+        assert!(
+            super::super::scoring::is_ocr_recognition_noise(&recovered.text, &thresholds),
+            "the fixture candidate must be fragmented recognition noise"
+        );
+        assert!(
+            !should_replace_with_source_evidence(
+                &original.content,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &recovered,
+                &thresholds,
+                true,
+            ),
+            "fragmented confident candidates must not replace the downscaled read"
+        );
     }
 
     #[test]
@@ -1636,6 +1802,115 @@ mod tests {
         assert!(peak <= attempt.byte_limit);
         attempt.byte_limit = 32 * 1024 * 1024;
         assert!(prepare(&attempt, || false, &mut None).is_none());
+    }
+
+    fn synthetic_neutral_rgb_scan(width: u32, height: u32, dpi: f64) -> (PdfDocument, usize) {
+        let mut samples = vec![255_u8; width as usize * height as usize * 3];
+        for y in 0..height {
+            if (10..20).contains(&(y % 40)) {
+                let row = y as usize * width as usize * 3;
+                for x in 32..width - 32 {
+                    samples[row + x as usize * 3..row + x as usize * 3 + 3].fill(0);
+                }
+            }
+        }
+        let compressed = strip_fixture::flate(&samples);
+        let compressed_len = compressed.len();
+        let document = strip_fixture::scan_flate_pdf_at(
+            (width, height),
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8",
+            &compressed,
+            dpi,
+        );
+        (document, compressed_len)
+    }
+
+    #[tokio::test]
+    async fn raw_raster_try_replace_admits_strips_at_the_decode_boundary_and_charges_encoded_copies() {
+        const WIDTH: u32 = 300;
+        const HEIGHT: u32 = 4400;
+        const RENDER: (u32, u32) = (260, 3850);
+        const DPI: f64 = 150.0;
+        let (document, compressed_len) = synthetic_neutral_rgb_scan(WIDTH, HEIGHT, DPI);
+        let pixels = WIDTH as usize * HEIGHT as usize;
+        let packed_bytes = pixels * 3;
+        let retained = compressed_len + pixels + 1;
+        let decoded_peak = retained + packed_bytes;
+        let render_work = RENDER.0 as usize * RENDER.1 as usize * 4;
+        let byte_limit = FIXED_WORK_BYTES + render_work + decoded_peak;
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: byte_limit,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let ocr = OcrConfig::default();
+        let backend: Arc<dyn OcrBackend> = Arc::new(StripBackend);
+        let raster_len = RENDER.0 as usize * RENDER.1 as usize * 3;
+        let encoded_page = |page: PageSource| (0, page, RENDER.0, RENDER.1);
+
+        let fresh = PageSource::from_rgb8(vec![0; raster_len], RENDER.0, RENDER.1).unwrap();
+        assert_eq!(fresh.retained_encoded_bytes(), 0);
+        let mut original = recognized("one two three", 39.0, 0.0, 3);
+        let replaced = try_replace(
+            &mut original,
+            &backend,
+            &config,
+            &ocr,
+            (&document, 0),
+            &encoded_page(fresh.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            replaced,
+            "a raw raster must leave its pixels charged once and recover the strips: warnings={:?} content={:?}",
+            original.processing_warnings, original.content
+        );
+        assert!(original.content.starts_with("alpha bravo"));
+        assert!(
+            original
+                .processing_warnings
+                .iter()
+                .any(|warning| warning.message.contains("source-image strips.")),
+            "{:?}",
+            original.processing_warnings
+        );
+
+        let lazy = PageSource::from_rgb8(vec![0; raster_len], RENDER.0, RENDER.1).unwrap();
+        let encoded = lazy.png().unwrap();
+        assert!(!encoded.is_empty());
+        assert_eq!(lazy.retained_encoded_bytes(), encoded.capacity());
+        let mut stored_read = recognized("one two three", 39.0, 0.0, 3);
+        assert!(
+            !try_replace(
+                &mut stored_read,
+                &backend,
+                &config,
+                &ocr,
+                (&document, 0),
+                &encoded_page(PageSource::Png(encoded)),
+            )
+            .await
+            .unwrap(),
+            "a stored PNG's encoded bytes must exceed the exact decode boundary"
+        );
+        let mut lazy_read = recognized("one two three", 39.0, 0.0, 3);
+        assert!(
+            !try_replace(
+                &mut lazy_read,
+                &backend,
+                &config,
+                &ocr,
+                (&document, 0),
+                &encoded_page(lazy),
+            )
+            .await
+            .unwrap(),
+            "a raster's lazily encoded PNG copy must also exceed the exact decode boundary"
+        );
     }
 
     #[tokio::test]

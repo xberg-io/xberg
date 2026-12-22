@@ -8,7 +8,13 @@ fn extract_embedded_files(document: &Document) -> Vec<EmbeddedFile> {
         max_ratio: usize::MAX,
         max_embedded_file_bytes: None,
     };
-    collect_attachment_sources(document)
+    let collection_limits = AttachmentCollectionLimits {
+        max_entries: usize::MAX,
+        max_encoded_bytes: usize::MAX,
+    };
+    let (sources, warning) = collect_attachment_sources(document, collection_limits);
+    assert!(warning.is_none(), "{warning:?}");
+    sources
         .into_iter()
         .filter_map(|source| decode_attachment(source, &limits).ok())
         .collect()
@@ -558,4 +564,114 @@ async fn user_password_attachment_extracts_with_configured_password() {
         "without the password the encrypted attachment must not be extracted"
     );
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+fn pdf_with_attachments(attachments: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let mut names_arr = Vec::new();
+    for &(name, payload) in attachments {
+        let fs_id = build_filespec(&mut doc, name, payload);
+        names_arr.push(Object::string_literal(name));
+        names_arr.push(Object::Reference(fs_id));
+    }
+    let root = doc.add_object(dictionary! { "Names" => names_arr });
+    attach_embedded_files_root(&mut doc, root);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).expect("save pdf");
+    buf
+}
+
+fn pdf_with_shared_stream_attachments(names: &[&str], payload: &[u8]) -> Vec<u8> {
+    use lopdf::{Dictionary, Stream};
+
+    let mut doc = Document::with_version("1.5");
+    let mut stream_dict = Dictionary::new();
+    stream_dict.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
+    stream_dict.set("Length", Object::Integer(payload.len() as i64));
+    let stream_id = doc.add_object(Stream::new(stream_dict, payload.to_vec()));
+    let ef_dict_id = doc.add_object(dictionary! { "F" => Object::Reference(stream_id) });
+
+    let mut names_arr = Vec::new();
+    for &name in names {
+        let fs_id = doc.add_object(dictionary! {
+            "F" => Object::string_literal(name),
+            "EF" => Object::Reference(ef_dict_id),
+        });
+        names_arr.push(Object::string_literal(name));
+        names_arr.push(Object::Reference(fs_id));
+    }
+    let root = doc.add_object(dictionary! { "Names" => names_arr });
+    attach_embedded_files_root(&mut doc, root);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).expect("save pdf");
+    buf
+}
+
+#[tokio::test]
+async fn multiple_attachments_within_limits_all_extract() {
+    let pdf = pdf_with_attachments(&[("alpha.txt", b"alpha body"), ("beta.txt", b"beta body")]);
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0].path, "alpha.txt");
+    assert!(children[0].result.content.contains("alpha body"));
+    assert_eq!(children[1].path, "beta.txt");
+    assert!(children[1].result.content.contains("beta body"));
+}
+
+/// Every `/Names` pair counts toward `max_files_in_archive` before its filespec is resolved, and
+/// hitting the cap stops the walk with one warning while keeping the attachments already found.
+#[tokio::test]
+async fn name_tree_entry_cap_stops_the_walk_with_one_warning() {
+    let pdf = pdf_with_attachments(&[
+        ("one.txt", b"first body"),
+        ("two.txt", b"second body"),
+        ("three.txt", b"third body"),
+        ("four.txt", b"fourth body"),
+        ("five.txt", b"fifth body"),
+    ]);
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_files_in_archive: 2,
+            ..SecurityLimits::default()
+        }),
+        ..Default::default()
+    };
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &config).await;
+    assert_eq!(children.len(), 2, "only the first two pairs fit the cap");
+    assert_eq!(children[0].path, "one.txt");
+    assert_eq!(children[1].path, "two.txt");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].message.contains("max_files_in_archive (2)"),
+        "warning must name the entry cap: {}",
+        warnings[0].message
+    );
+}
+
+/// Repeated `/Names` entries pointing at one stream are charged per entry against
+/// `max_archive_size` before the stream content is cloned, so they cannot multiply memory.
+#[tokio::test]
+async fn repeated_stream_references_hit_the_aggregate_encoded_byte_cap() {
+    let payload = vec![b'a'; 40];
+    let names: Vec<String> = (0..6).map(|i| format!("copy-{i}.txt")).collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let pdf = pdf_with_shared_stream_attachments(&name_refs, &payload);
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_archive_size: 80,
+            ..SecurityLimits::default()
+        }),
+        ..Default::default()
+    };
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &config).await;
+    assert_eq!(children.len(), 2, "two 40-byte references fit the 80-byte budget");
+    assert_eq!(children[0].path, "copy-0.txt");
+    assert_eq!(children[1].path, "copy-1.txt");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].message.contains("max_archive_size (80 bytes)"),
+        "warning must name the byte cap: {}",
+        warnings[0].message
+    );
 }

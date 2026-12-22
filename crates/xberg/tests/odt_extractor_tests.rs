@@ -18,7 +18,7 @@
 #![cfg(feature = "office")]
 
 use std::path::PathBuf;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::{extract_uri_document, get_test_file_path, skip_if_missing};
@@ -329,7 +329,10 @@ async fn test_odt_formula_extraction_produces_real_latex() {
         return;
     };
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let result = extract_uri_document(&test_file, None, &config)
         .await
         .expect("Should extract formula successfully");

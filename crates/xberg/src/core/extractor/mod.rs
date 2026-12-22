@@ -9,6 +9,7 @@ mod bytes;
 pub(crate) mod cache_context;
 pub(crate) mod cacheability;
 mod document_slot;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use document_slot::inherit_slot;
 mod file;
 mod helpers;

@@ -5,7 +5,7 @@ mod helpers;
 use sha2::{Digest, Sha256};
 use xberg::core::config::OcrQualityThresholds;
 use xberg::types::{OcrBoundingGeometry, OcrElementConfig, OcrElementLevel, TesseractConfig};
-use xberg::{ExtractionConfig, OcrConfig, PageConfig};
+use xberg::{ExtractionConfig, OcrConfig, OutputFormat, PageConfig};
 
 #[test]
 fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
@@ -18,6 +18,7 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
     );
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         ocr: Some(OcrConfig {
             element_config: Some(OcrElementConfig {
                 include_elements: true,

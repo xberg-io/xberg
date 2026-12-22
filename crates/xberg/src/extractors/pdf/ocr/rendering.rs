@@ -86,6 +86,19 @@ impl PageSource {
         }
     }
 
+    /// Encoded bytes this page keeps live beside its working pixels.
+    ///
+    /// A raw raster's RGB8 pixels are the page's decoded pixels, already covered by the
+    /// normal read's working reservation; only its lazily encoded PNG form is added. A stored
+    /// PNG has no pixel working copy, so all its bytes are charged. ~keep
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(super) fn retained_encoded_bytes(&self) -> usize {
+        match self {
+            Self::Png(png) => png.capacity(),
+            Self::Raster(raster) => raster.encoded_len(),
+        }
+    }
+
     /// An RGB8 raster page from pixels already in hand.
     pub(super) fn from_rgb8(rgb: Vec<u8>, width: u32, height: u32) -> crate::Result<Self> {
         Ok(Self::Raster(std::sync::Arc::new(crate::plugins::OcrRaster::from_rgb8(

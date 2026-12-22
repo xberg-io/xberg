@@ -58,6 +58,13 @@ fn config() -> ExtractionConfig {
     }
 }
 
+fn config_plain() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..config()
+    }
+}
+
 fn input() -> ExtractInput {
     ExtractInput::from_bytes(native_pdf(), "application/pdf", Some("selected.pdf".to_string()))
 }
@@ -352,6 +359,13 @@ async fn region_text_opt_in_preserves_legacy_result_for_an_unselected_native_pag
 }
 
 async fn extract_selected_chart(request: ExtractInput) -> crate::engine::LayoutRegionTextExtraction {
+    extract_selected_chart_with_config(request, config()).await
+}
+
+async fn extract_selected_chart_with_config(
+    request: ExtractInput,
+    config: ExtractionConfig,
+) -> crate::engine::LayoutRegionTextExtraction {
     use super::layout_runner::TEST_SELECTED_PAGE_DETECTIONS;
     use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
 
@@ -367,7 +381,7 @@ async fn extract_selected_chart(request: ExtractInput) -> crate::engine::LayoutR
     TEST_SELECTED_PAGE_DETECTIONS
         .scope(detection, async {
             Engine::new_default()
-                .extract_with_layout_region_text(request, &config(), vec![1])
+                .extract_with_layout_region_text(request, &config, vec![1])
                 .await
                 .unwrap()
         })
@@ -593,7 +607,7 @@ async fn selected_chart_refuses_crop_that_only_equals_media_after_f32_rounding()
         .unwrap();
     bytes[start..start + sentinel.len()].copy_from_slice(b"611.99999");
     let request = ExtractInput::from_bytes(bytes, "application/pdf", Some("selected.pdf".to_string()));
-    let output = extract_selected_chart(request).await;
+    let output = extract_selected_chart_with_config(request, config_plain()).await;
     assert_eq!(output.extraction.results.len(), 1);
     assert_eq!(
         output.extraction.results[0].pages.as_ref().unwrap()[0].content,
