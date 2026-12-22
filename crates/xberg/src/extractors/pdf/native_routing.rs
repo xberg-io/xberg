@@ -129,14 +129,30 @@ pub(super) async fn route_native_text(
         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered())
     {
         route_scanned_pages(route, routing, native_text, scanned_pages).await
-    } else if near_empty_ocr_fallback_applies(config, &native_text) {
-        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::Full).await
-    } else if route.outlined_ocr_pages.has_pages() {
-        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::ProsePictures)
-            .await
     } else {
-        Ok((native_text, ExtractionMethod::Native))
+        route_auto_or_native(route, routing, native_text).await
     }
+}
+
+/// The automatic route: the quality gate, or the pages a detector or an empty-of-text layer selects.
+async fn route_auto_or_native(
+    route: &mut OcrRouteInputs<'_>,
+    routing: &mut OcrRoutingState,
+    native_text: String,
+) -> Result<(String, ExtractionMethod)> {
+    use native_auto_route::{GateScope, route_auto_fallback};
+
+    let config = route.config;
+    let scanned_pages = route.pdf_metadata.pdf_specific.scanned_pages.as_deref().unwrap_or(&[]);
+    let no_text = native_auto_route::no_text_pages(config, scanned_pages, route.boundaries, &native_text);
+    let scope = if near_empty_ocr_fallback_applies(config, &native_text) {
+        GateScope::Full
+    } else if route.outlined_ocr_pages.has_pages() || (!no_text.is_empty() && automatic_ocr_backend_is_registered()) {
+        GateScope::ProsePictures
+    } else {
+        return Ok((native_text, ExtractionMethod::Native));
+    };
+    route_auto_fallback(route, routing, native_text, scope, &no_text).await
 }
 
 async fn route_force_ocr(

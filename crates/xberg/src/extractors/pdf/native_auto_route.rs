@@ -26,6 +26,7 @@ use super::{
     with_native_page_acceptance,
 };
 use crate::Result;
+use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
@@ -57,11 +58,13 @@ pub(super) async fn route_auto_fallback(
     routing: &mut OcrRoutingState,
     native_text: String,
     scope: GateScope,
+    no_text: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
-    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, (decision, thresholds)).await?;
+    let independent = (decision, thresholds);
+    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {
@@ -158,6 +161,7 @@ async fn evaluate_auto_gate(
     native_text: &str,
     scope: GateScope,
     (mut decision, thresholds): (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds),
+    no_text: &[u32],
 ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
     let boundaries = route.boundaries;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -183,6 +187,10 @@ async fn evaluate_auto_gate(
             &[],
             has_boundaries,
         );
+    }
+    if !decision.whole_doc_failure {
+        let page_count = route.pdf_metadata.pdf_specific.page_count;
+        ocr::apply_flagged_pages(&mut decision, no_text, !no_text.is_empty(), page_count);
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
@@ -213,6 +221,53 @@ async fn evaluate_auto_gate(
             picture_candidates: script.picture_candidates,
         },
     ))
+}
+
+/// The pages the scan detector lists whose text layer holds no text, so the picture is the only source of
+/// their words. Empty when the caller switched the near-empty fallback off.
+pub(super) fn no_text_pages(
+    config: &ExtractionConfig,
+    scanned_pages: &[u32],
+    boundaries: Option<&[crate::types::PageBoundary]>,
+    native_text: &str,
+) -> Vec<u32> {
+    if config.ocr_near_empty_fallback == Some(false) {
+        return Vec::new();
+    }
+    boundaries
+        .unwrap_or(&[])
+        .iter()
+        .filter(|boundary| scanned_pages.contains(&boundary.page_number))
+        .filter(|boundary| {
+            native_text
+                .get(boundary.byte_start..boundary.byte_end)
+                .is_some_and(layer_holds_no_text)
+        })
+        .map(|boundary| boundary.page_number)
+        .collect()
+}
+
+/// Whether letters and digits are under a tenth of the layer's non-whitespace characters. A run of four or
+/// more equal leader characters is a ruled line of a form and does not count. An empty layer is not judged
+/// here: the blank-text route covers it.
+fn layer_holds_no_text(layer: &str) -> bool {
+    const LEADERS: &str = "._-·…–—=";
+    let (mut counted, mut alphanumeric) = (0_usize, 0_usize);
+    let mut rest = layer.chars().peekable();
+    while let Some(c) = rest.next() {
+        let mut run = 1;
+        while rest.next_if_eq(&c).is_some() {
+            run += 1;
+        }
+        if c.is_whitespace() || (run >= 4 && LEADERS.contains(c)) {
+            continue;
+        }
+        counted += run;
+        if c.is_alphanumeric() {
+            alphanumeric += run;
+        }
+    }
+    counted > 0 && alphanumeric * 10 < counted
 }
 
 struct ScriptProbe {
@@ -1400,6 +1455,86 @@ mod held_inputs_tests {
     #[test]
     fn the_automatic_route_holds_nothing_when_no_page_keeps_native_text() {
         assert_eq!(held_provider(Vec::new()), None);
+    }
+}
+
+#[cfg(test)]
+mod no_text_pages_tests {
+    use super::*;
+
+    const SYMBOLS: &str = "#$% &*+ <=> ?@[ ]^_ {|} ~!# $%&";
+
+    fn pages_of(layers: &[&str]) -> (String, Vec<crate::types::PageBoundary>) {
+        let mut text = String::new();
+        let boundaries = (1..)
+            .zip(layers)
+            .map(|(page_number, layer)| {
+                let byte_start = text.len();
+                text.push_str(layer);
+                crate::types::PageBoundary {
+                    byte_start,
+                    byte_end: text.len(),
+                    page_number,
+                }
+            })
+            .collect();
+        (text, boundaries)
+    }
+
+    #[test]
+    fn a_layer_of_symbols_holds_no_text() {
+        assert!(layer_holds_no_text(SYMBOLS));
+        assert!(layer_holds_no_text(&format!("A{SYMBOLS}{SYMBOLS}")), "one stray letter");
+        assert!(
+            !layer_holds_no_text(&format!("Page 12 {SYMBOLS}")),
+            "a label among symbols"
+        );
+        assert!(
+            layer_holds_no_text(&"#".repeat(40)),
+            "a run of a symbol that is no leader"
+        );
+        assert!(layer_holds_no_text("$%...&*"), "a run of three leaders counts");
+        assert!(!layer_holds_no_text(""), "an empty layer");
+        assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
+        assert!(!layer_holds_no_text("abcdefghi#"), "ordinary text");
+    }
+
+    #[test]
+    fn a_layer_of_leaders_and_field_names_holds_text() {
+        for leader in "._-·…–—=".chars() {
+            let rule = String::from(leader).repeat(110);
+            let form = format!("Surname {rule}\nBirthplace {rule}\n");
+            assert!(!layer_holds_no_text(&form), "a form ruled with {leader:?}");
+            assert!(
+                !layer_holds_no_text(&format!("{rule}\n{rule}")),
+                "only rules of {leader:?}"
+            );
+        }
+        assert!(!layer_holds_no_text("S u r n a m e"), "letter-spaced text");
+    }
+
+    #[test]
+    fn a_symbol_page_the_scan_detector_does_not_list_is_not_selected() {
+        let (text, boundaries) = pages_of(&[SYMBOLS, SYMBOLS, "A page of ordinary words."]);
+        let config = ExtractionConfig::default();
+        assert_eq!(no_text_pages(&config, &[2, 3], Some(&boundaries), &text), vec![2]);
+        assert!(no_text_pages(&config, &[], Some(&boundaries), &text).is_empty());
+        assert!(no_text_pages(&config, &[1, 2], None, &text).is_empty());
+    }
+
+    #[test]
+    fn near_empty_fallback_false_selects_no_symbol_page() {
+        let (text, boundaries) = pages_of(&[SYMBOLS]);
+        let selected = |ocr_near_empty_fallback| {
+            let config = ExtractionConfig {
+                ocr_near_empty_fallback,
+                ..Default::default()
+            };
+            no_text_pages(&config, &[1], Some(&boundaries), &text)
+        };
+        assert_eq!(selected(None), vec![1]);
+        assert_eq!(selected(Some(true)), vec![1]);
+        assert!(selected(Some(false)).is_empty());
     }
 }
 

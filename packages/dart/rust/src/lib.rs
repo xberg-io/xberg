@@ -457,7 +457,9 @@ pub struct ExtractionConfig {
     /// text-quality gate decides, using [`OcrConfig::default`]'s thresholds when no block is
     /// present, and an automatic OCR backend must be registered.
     ///
-    /// `Some(false)` suppresses the fallback even when an `ocr` block is present.
+    /// `Some(false)` suppresses the fallback even when an `ocr` block is present. It also stops the
+    /// read of a scanned page whose text layer holds no text, where letters and digits are under a
+    /// tenth of the layer's characters.
     pub ocr_near_empty_fallback: Option<bool>,
     /// Whether [`OcrMode::ScannedPages`] folds the per-page text-quality gate into its
     /// page selection, on top of the pages scan detection flagged (GH#1752).

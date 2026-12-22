@@ -1,0 +1,134 @@
+//! A scanned page whose hidden layer holds only symbols is read by OCR under a default config. If the
+//! OCR backend fails, the extraction still succeeds, keeps the native text and reports the failure
+//! (see <https://github.com/xberg-io/xberg/issues/4720>).
+
+#![cfg(all(feature = "pdf", feature = "ocr"))]
+
+mod helpers;
+
+use async_trait::async_trait;
+use helpers::extract_bytes_document_blocking;
+use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+use std::sync::Arc;
+use xberg::ExtractedDocument;
+use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+
+const FAILURE: &str = "stub backend failure";
+
+struct FailingBackend;
+
+impl Plugin for FailingBackend {
+    fn name(&self) -> &str {
+        "tesseract"
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OcrBackend for FailingBackend {
+    async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        Err(xberg::XbergError::Ocr {
+            message: FAILURE.to_string(),
+            source: None,
+        })
+    }
+    fn supports_language(&self, _language: &str) -> bool {
+        true
+    }
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+}
+
+/// One page: a full-page grey raster under an invisible layer of symbols.
+fn symbol_layer_scan() -> Vec<u8> {
+    let mut document = Document::with_version("1.4");
+    let pages = document.new_object_id();
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+    });
+    let raster = document.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+            "Width" => 612, "Height" => 792,
+        },
+        vec![0xA0; 612 * 792],
+    ));
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\nBT /F1 11 Tf 3 Tr\n".to_owned();
+    for line in 0..8 {
+        let y = 740 - 16 * line;
+        operators.push_str(&format!(
+            "1 0 0 1 36 {y} Tm (#$% &*+ <=> ?@[ ]^_ {{|}} ~!# $%& *+< =>?) Tj\n"
+        ));
+    }
+    operators.push_str("ET\n");
+    let content = document.add_object(Stream::new(Dictionary::new(), operators.into_bytes()));
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! {
+            "Font" => dictionary! { "F1" => font },
+            "XObject" => dictionary! { "Scan" => raster },
+        },
+        "Contents" => content,
+    });
+    document.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
+    );
+    let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    document.trailer.set("Root", root);
+    document.compress();
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("serialize synthetic PDF");
+    bytes
+}
+
+#[test]
+fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
+    let _ = unregister_ocr_backend("tesseract");
+    register_ocr_backend(Arc::new(FailingBackend)).expect("the stub backend registers");
+    let config = ExtractionConfig {
+        use_cache: false,
+        pages: Some(PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
+    unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
+    let document = result.expect("a failed read of a symbol layer must not fail the extraction");
+
+    assert!(
+        document.content.contains("?@["),
+        "the native text was lost: {:?}",
+        document.content
+    );
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains(FAILURE)),
+        "the failure must be reported: {:?}",
+        document.processing_warnings
+    );
+    assert_eq!(
+        document
+            .ocr_page_failures
+            .iter()
+            .flatten()
+            .map(|failure| (failure.page, failure.recovered))
+            .collect::<Vec<_>>(),
+        vec![(1, false)]
+    );
+}
