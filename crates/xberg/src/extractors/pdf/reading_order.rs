@@ -212,7 +212,16 @@ fn build_updown_maps(blocks: &[OrderBlock]) -> (Vec<Vec<usize>>, Vec<Vec<usize>>
     (up, dn)
 }
 
-/// Expand each block horizontally toward its first predecessor and successor.
+/// `lower` is the only successor of `upper` and `upper` its only predecessor.
+///
+/// Port of docling `_is_one_to_one_vertical_edge`.
+#[cfg(feature = "layout-detection")]
+fn is_one_to_one_edge(up: &[Vec<usize>], down: &[Vec<usize>], upper: usize, lower: usize) -> bool {
+    down[upper] == [lower] && up[lower] == [upper]
+}
+
+/// Expand each block horizontally toward its predecessor and successor, only
+/// along one-to-one edges.
 ///
 /// This mirrors Docling's effective `_do_horizontal_dilation` behavior: both
 /// candidate expansions are derived from the original relation maps and boxes,
@@ -234,7 +243,9 @@ fn dilate_horizontally(
             let mut left = block.left;
             let mut right = block.right;
 
-            if let Some(&predecessor_index) = up[index].first() {
+            if let Some(&predecessor_index) = up[index].first()
+                && is_one_to_one_edge(up, down, predecessor_index, index)
+            {
                 let predecessor = &blocks[predecessor_index];
                 let dilated_left = left.min(predecessor.left);
                 let dilated_right = right.max(predecessor.right);
@@ -245,7 +256,9 @@ fn dilate_horizontally(
                 right = dilated_right;
             }
 
-            if let Some(&successor_index) = down[index].first() {
+            if let Some(&successor_index) = down[index].first()
+                && is_one_to_one_edge(up, down, index, successor_index)
+            {
                 let successor = &blocks[successor_index];
                 let dilated_left = left.min(successor.left);
                 let dilated_right = right.max(successor.right);
@@ -1560,7 +1573,7 @@ mod tests {
         let accepted = dilate_horizontally(
             &accepted_blocks,
             &[vec![1], Vec::new()],
-            &[Vec::new(), Vec::new()],
+            &[Vec::new(), vec![0]],
             1_000.0,
         );
         assert_eq!(accepted[0].left, -50.0, "widening exactly 15% must be accepted");
@@ -1570,7 +1583,7 @@ mod tests {
         let rejected = dilate_horizontally(
             &rejected_blocks,
             &[vec![1], Vec::new()],
-            &[Vec::new(), Vec::new()],
+            &[Vec::new(), vec![0]],
             1_000.0,
         );
         assert_eq!(
@@ -1589,8 +1602,8 @@ mod tests {
 
         let dilated = dilate_horizontally(
             &blocks,
-            &[vec![1], Vec::new(), Vec::new()],
-            &[vec![2], Vec::new(), Vec::new()],
+            &[vec![1], Vec::new(), vec![0]],
+            &[vec![2], vec![0], Vec::new()],
             1_000.0,
         );
 
@@ -1609,31 +1622,10 @@ mod tests {
         ];
         let original = blocks.clone();
 
-        let dilated = dilate_horizontally(&blocks, &[vec![1], Vec::new()], &[Vec::new(), Vec::new()], 1_000.0);
+        let dilated = dilate_horizontally(&blocks, &[vec![1], Vec::new()], &[Vec::new(), vec![0]], 1_000.0);
 
         assert_eq!(blocks, original, "dilation must not mutate the raw geometry");
         assert_ne!(dilated[0], blocks[0], "the copied geometry should be widened");
-    }
-
-    #[cfg(feature = "layout-detection")]
-    #[test]
-    fn horizontal_dilation_uses_only_first_neighbors() {
-        let blocks = vec![
-            order_block(40.0, 40.0, 50.0, 50.0),
-            order_block(35.0, 60.0, 50.0, 70.0),
-            order_block(20.0, 80.0, 50.0, 90.0),
-            order_block(40.0, 20.0, 55.0, 30.0),
-            order_block(40.0, 0.0, 70.0, 10.0),
-        ];
-        let mut up = vec![Vec::new(); blocks.len()];
-        let mut down = vec![Vec::new(); blocks.len()];
-        up[0] = vec![1, 2];
-        down[0] = vec![3, 4];
-
-        let dilated = dilate_horizontally(&blocks, &up, &down, 100.0);
-
-        assert_eq!(dilated[0].left, 35.0);
-        assert_eq!(dilated[0].right, 55.0);
     }
 
     #[cfg(feature = "layout-detection")]
@@ -1720,6 +1712,20 @@ mod tests {
             order_block(230.0, 500.0, 370.0, 700.0),
             order_block(50.0, 500.0, 190.0, 700.0),
             order_block(50.0, 400.0, 550.0, 450.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [2, 1, 0, 3]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn horizontal_dilation_skips_a_branching_edge() {
+        // Block 2 has two successors, so neither successor is widened toward it.
+        let blocks = vec![
+            order_block(250.0, 160.0, 330.0, 260.0),
+            order_block(110.0, 240.0, 190.0, 300.0),
+            order_block(40.0, 300.0, 290.0, 400.0),
+            order_block(310.0, 560.0, 560.0, 600.0),
         ];
 
         assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [2, 1, 0, 3]);
