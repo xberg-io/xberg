@@ -49,6 +49,8 @@ and in the upstream project itself.
 - **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
 - **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
 - **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
+- **pdf:** an in-use xref offset at or past the end of the file falls back to a header scan instead of failing with `UnexpectedEof`.
+- **pdf:** xref streams apply every filter in `/Filter` with its own `/DecodeParms` entry.
 
 ## [1.0.1] - 2026-08-20
 

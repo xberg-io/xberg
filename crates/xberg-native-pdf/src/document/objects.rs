@@ -1407,6 +1407,22 @@ impl PdfDocument {
                 .read_until(b'\n', &mut header_bytes)?;
 
             if bytes_read == 0 {
+                // The offset is at or past the end of the file, so look for the header itself. ~keep
+                if !already_corrected
+                    && let Ok(scan_offset) = self.scan_for_object(obj_ref)
+                    && scan_offset != offset
+                {
+                    tracing::warn!(target: LOG_TARGET,
+                        operation = "load_uncompressed_object",
+                        error_code = "xref_offset_past_end",
+                        error_offset = offset,
+                        recovered_offset = scan_offset,
+                        object_id = obj_ref.id,
+                        generation = obj_ref.generation,
+                        "retrying PDF object load at scan-reported offset"
+                    );
+                    return self.read_uncompressed_object(obj_ref, scan_offset, true, cache);
+                }
                 let msg = format!("Unexpected EOF while reading object {} header", obj_ref.id);
                 tracing::warn!(target: LOG_TARGET, "{}", msg);
                 // also push into structured sink so

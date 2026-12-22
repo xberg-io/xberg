@@ -1,8 +1,12 @@
-//! Cross-reference and trailer reading: one-line `trailer<<...>>` (ISO 32000-1 §7.5.5) and the
-//! trailer entries of a reconstructed xref-stream file (§7.5.8.2).
+//! Cross-reference and trailer reading: one-line `trailer<<...>>` (ISO 32000-1 §7.5.5),
+//! trailer entries of a reconstructed xref-stream file (§7.5.8.2), an in-use entry whose
+//! offset is past the end of the file, and a multi-filter xref stream.
 
-use std::io::Cursor;
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+use std::io::{Cursor, Write};
 use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::object::ObjectRef;
 use xberg_native_pdf::xref::parse_xref;
 use xberg_native_pdf::xref_reconstruction::reconstruct_xref;
 
@@ -91,4 +95,67 @@ fn reconstruction_keeps_xref_stream_dictionary_entries() {
     for key in ["W", "Length", "Type"] {
         assert!(!trailer.contains_key(key), "stream-only /{key} leaked: {trailer:?}");
     }
+}
+
+#[test]
+fn in_use_offset_past_end_of_file_falls_back_to_header_scan() {
+    for past in [0usize, 1000] {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let catalog = push_object(&mut pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+        let pages = push_object(&mut pdf, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+        push_object(&mut pdf, 3, "<< /Marker 42 >>");
+        let xref = pdf.len();
+        let tail = |bad: usize| {
+            format!(
+                "xref\n0 4\n0000000000 65535 f \n{catalog:010} 00000 n \n{pages:010} 00000 n \n{bad:010} 00000 n \n\
+                 trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+            )
+        };
+        let file_len = xref + tail(0).len();
+        pdf.extend_from_slice(tail(file_len + past).as_bytes());
+
+        let object = PdfDocument::from_bytes(pdf)
+            .unwrap()
+            .load_object(ObjectRef::new(3, 0))
+            .unwrap();
+
+        let marker = object
+            .as_dict()
+            .and_then(|d| d.get("Marker"))
+            .and_then(|m| m.as_integer());
+        assert_eq!(marker, Some(42), "offset {past} bytes past EOF gave {object:?}");
+    }
+}
+
+#[test]
+fn xref_stream_applies_the_whole_filter_chain() {
+    // Three /W [1 2 1] rows behind the PNG "Up" predictor, then Flate, then ASCIIHex.
+    let rows: [[u8; 4]; 3] = [[0, 0, 0, 0], [1, 0, 9, 0], [1, 0, 60, 0]];
+    let mut previous = [0u8; 4];
+    let mut predicted = Vec::new();
+    for row in rows {
+        predicted.push(2);
+        predicted.extend(row.iter().zip(previous).map(|(byte, up)| byte.wrapping_sub(up)));
+        previous = row;
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&predicted).unwrap();
+    let mut data: String = encoder.finish().unwrap().iter().map(|b| format!("{b:02X}")).collect();
+    data.push('>');
+
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    let offset = push_object(
+        &mut pdf,
+        5,
+        &format!(
+            "<< /Type /XRef /Size 3 /W [1 2 1] /Root 1 0 R /Filter [/ASCIIHexDecode /FlateDecode] \
+             /DecodeParms [null << /Predictor 12 /Columns 4 >>] /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        ),
+    );
+
+    let xref = parse_xref(&mut Cursor::new(&pdf), offset as u64).unwrap();
+
+    assert_eq!(xref.get(1).map(|e| e.offset), Some(9));
+    assert_eq!(xref.get(2).map(|e| e.offset), Some(60));
 }

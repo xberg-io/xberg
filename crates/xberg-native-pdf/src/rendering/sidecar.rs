@@ -2475,14 +2475,13 @@ mod tests {
         Object::Dictionary(HashMap::from([("ca".to_string(), Object::Real(0.5))]))
     }
 
-    /// A document whose object 4 has an xref offset past the end of the file, so loading it
-    /// fails. Returns the document and a reference to that object, which the shared parser refuses.
+    /// A document whose object 4 has an xref offset past the end of the file and no header in the
+    /// body, so loading it fails. Returns the document and a reference to that object, which the shared parser refuses.
     fn doc_with_unreadable_state() -> (PdfDocument, Object) {
         let objects = [
             "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
             "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
             "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>\nendobj\n",
-            "4 0 obj\n<< /Type /ExtGState /ca 0.5 >>\nendobj\n",
         ];
         let mut buf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
