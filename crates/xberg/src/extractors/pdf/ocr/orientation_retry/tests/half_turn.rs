@@ -163,7 +163,9 @@ async fn a_garbled_table_primary_is_replaced_by_its_half_turned_table() {
 #[tokio::test]
 async fn a_garbled_table_with_a_heading_is_replaced_by_its_half_turned_table() {
     let candidate = table_with_heading();
-    let witness_text = super::super::prose::complete_text(&candidate, 0.5).expect("the heading and table are complete");
+    let witness_text = super::super::prose::complete_text(&candidate, 0.5)
+        .map(|(text, _)| text)
+        .expect("the heading and table are complete");
     let result = retry(
         garbled_table_primary(),
         vec![turned_read(&witness_text), candidate.clone()],

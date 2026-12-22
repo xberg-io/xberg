@@ -1,6 +1,6 @@
 //! A sideways read of one table with text above or below it, accepted only word by word.
 
-use super::{iterator_word, single_table, table_matches_words};
+use super::{single_table, table_matches_words};
 use crate::extractors::pdf::ocr::scoring::word_count_of;
 /// Same limits as the orientation-evidence capture, kept local so this prose proof also
 /// compiles without the `auto-rotate` ORT feature.
@@ -9,10 +9,22 @@ const MAX_WORDS: usize = 1024;
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
 use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
-/// Returns the page text when every word of `result.content` is owned by the table or by
-/// a row of independently read words wholly above or below it, in geometric reading order.
-pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> Option<String> {
-    let (table, bbox, (width, height)) = single_table(result)?;
+/// Returns the page text and the corresponding region when every word of `result.content` is owned
+/// by the table or by a row of independently read words wholly above or below it, in geometric
+/// reading order. The region covers the table and those surrounding words.
+pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> Option<(String, BoundingBox)> {
+    complete_text_oriented(result, row_threshold, 0)
+}
+
+/// Proves the text in the source-raster frame and reports its region back in that frame, projecting
+/// table and word geometry through `angle` into the upright frame when the source is turned.
+pub(super) fn complete_text_oriented(
+    result: &ExtractedDocument,
+    row_threshold: f64,
+    angle: u16,
+) -> Option<(String, BoundingBox)> {
+    let (table, source_bbox, source_dims) = single_table(result)?;
+    let upright_dims = upright_dimensions(source_dims, angle)?;
     let markdown = crate::table_to_markdown(table);
     let markdown = markdown.trim();
     let content = result.content.trim();
@@ -33,39 +45,152 @@ pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> O
     {
         return None;
     }
+    let bbox = project_box(source_bbox, source_dims, angle);
+    let ProseWords {
+        inside,
+        above,
+        below,
+        mut region,
+    } = classify_words(evidence, source_dims, bbox, angle)?;
+    if !table_matches_words(&table.cells, &inside, row_threshold)
+        || !words_read_in_order(&above, before, row_threshold)
+        || !words_read_in_order(&below, after, row_threshold)
+    {
+        return None;
+    }
+    let text = before
+        .split_whitespace()
+        .chain(table_words)
+        .chain(after.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    region = project_box(region, upright_dims, (360 - angle) % 360);
+    Some((text, region))
+}
+
+struct ProseWords {
+    inside: Vec<HocrWord>,
+    above: Vec<HocrWord>,
+    below: Vec<HocrWord>,
+    region: BoundingBox,
+}
+
+fn classify_words(
+    evidence: &[OcrElement],
+    source_dims: (u32, u32),
+    bbox: BoundingBox,
+    angle: u16,
+) -> Option<ProseWords> {
     let (mut inside, mut above, mut below) = (Vec::new(), Vec::new(), Vec::new());
+    let mut region = bbox;
     for element in evidence.iter().filter(|element| element.level == OcrElementLevel::Word) {
-        let rect = word_rect(element, (width, height))?;
+        let _ = word_rect(element, source_dims)?;
+        let OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        } = element.geometry
+        else {
+            return None;
+        };
+        let (left, top, width, height) = project_rect((left, top, width, height), source_dims, angle)?;
+        let rect = BoundingBox {
+            x0: f64::from(left),
+            y0: f64::from(top),
+            x1: f64::from(left + width),
+            y1: f64::from(top + height),
+        };
+        let word = HocrWord {
+            text: element.text.clone(),
+            left,
+            top,
+            width,
+            height,
+            confidence: element.confidence.recognition,
+        };
         if bbox.x0 <= rect.x0 && rect.x1 <= bbox.x1 && bbox.y0 <= rect.y0 && rect.y1 <= bbox.y1 {
-            inside.push(element);
+            inside.push(word);
         } else if rect.y1 <= bbox.y0 {
-            above.push(element);
+            above.push(word);
+            region = union_box(region, rect);
         } else if rect.y0 >= bbox.y1 {
-            below.push(element);
+            below.push(word);
+            region = union_box(region, rect);
         } else {
             return None;
         }
     }
-    let inside = inside
-        .into_iter()
-        .map(|element| iterator_word(element, bbox))
-        .collect::<Option<Vec<_>>>()?;
-    if !table_matches_words(&table.cells, &inside, row_threshold)
-        || !reads_in_order(&above, before, row_threshold)
-        || !reads_in_order(&below, after, row_threshold)
-    {
-        return None;
-    }
-    Some(
-        before
-            .split_whitespace()
-            .chain(table_words)
-            .chain(after.split_whitespace())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    Some(ProseWords {
+        inside,
+        above,
+        below,
+        region,
+    })
 }
 
+fn upright_dimensions((width, height): (u32, u32), angle: u16) -> Option<(u32, u32)> {
+    match angle {
+        0 | 180 => Some((width, height)),
+        90 | 270 => Some((height, width)),
+        _ => None,
+    }
+}
+
+fn project_rect(
+    (left, top, width, height): (u32, u32, u32, u32),
+    (source_width, source_height): (u32, u32),
+    angle: u16,
+) -> Option<(u32, u32, u32, u32)> {
+    let right = left.checked_add(width)?;
+    let bottom = top.checked_add(height)?;
+    if width == 0 || height == 0 || right > source_width || bottom > source_height {
+        return None;
+    }
+    match angle {
+        0 => Some((left, top, width, height)),
+        90 => Some((source_height - bottom, left, height, width)),
+        180 => Some((source_width - right, source_height - bottom, width, height)),
+        270 => Some((top, source_width - right, height, width)),
+        _ => None,
+    }
+}
+
+fn project_box(bbox: BoundingBox, (source_width, source_height): (u32, u32), angle: u16) -> BoundingBox {
+    let (width, height) = (f64::from(source_width), f64::from(source_height));
+    match angle {
+        90 => BoundingBox {
+            x0: height - bbox.y1,
+            y0: bbox.x0,
+            x1: height - bbox.y0,
+            y1: bbox.x1,
+        },
+        180 => BoundingBox {
+            x0: width - bbox.x1,
+            y0: height - bbox.y1,
+            x1: width - bbox.x0,
+            y1: height - bbox.y0,
+        },
+        270 => BoundingBox {
+            x0: bbox.y0,
+            y0: width - bbox.x1,
+            x1: bbox.y1,
+            y1: width - bbox.x0,
+        },
+        _ => bbox,
+    }
+}
+
+fn union_box(left: BoundingBox, right: BoundingBox) -> BoundingBox {
+    BoundingBox {
+        x0: left.x0.min(right.x0),
+        y0: left.y0.min(right.y0),
+        x1: left.x1.max(right.x1),
+        y1: left.y1.max(right.y1),
+    }
+}
+
+#[cfg(auto_rotate)]
 pub(super) fn reads_in_order(elements: &[&OcrElement], text: &str, row_threshold: f64) -> bool {
     let mut words = Vec::with_capacity(elements.len());
     for element in elements {
@@ -87,9 +212,13 @@ pub(super) fn reads_in_order(elements: &[&OcrElement], text: &str, row_threshold
             confidence: element.confidence.recognition,
         });
     }
-    let rows = detect_rows(&words, row_threshold);
+    words_read_in_order(&words, text, row_threshold)
+}
+
+fn words_read_in_order(words: &[HocrWord], text: &str, row_threshold: f64) -> bool {
+    let rows = detect_rows(words, row_threshold);
     let mut keyed = Vec::with_capacity(words.len());
-    for word in &words {
+    for word in words {
         let Some(row) = find_row_index(&rows, word) else {
             return false;
         };
@@ -169,7 +298,7 @@ mod tests {
     fn accepts_text_above_and_below_a_proven_table_in_reading_order() {
         let candidate = candidate();
         assert_eq!(
-            complete_text(&candidate, 0.5).as_deref(),
+            complete_text(&candidate, 0.5).map(|(text, _)| text).as_deref(),
             Some("Ledger Summary Cash 100 31,290 Rent 107 77,078 Fuel 114 71,433 Total 9")
         );
     }
@@ -500,6 +629,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(auto_rotate)]
     fn the_implicit_retry_accepts_text_around_a_table_only_with_a_consistent_word_count() {
         use crate::core::config::{ExtractionConfig, OcrQualityThresholds};
         use crate::plugins::ConfidenceSemantics;

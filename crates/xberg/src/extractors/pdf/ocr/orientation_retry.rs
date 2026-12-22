@@ -558,7 +558,7 @@ impl OrientationRetry {
             &result.content
         } else {
             let Some(text) = complete_table_text(result, row_threshold, table_matches_iterator_rows)
-                .or_else(|| prose::complete_text(result, row_threshold))
+                .or_else(|| prose::complete_text(result, row_threshold).map(|(text, _)| text))
             else {
                 return false;
             };
