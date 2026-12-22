@@ -485,8 +485,9 @@ impl TextSpan {
     /// text that is physically tall and narrow.
     ///
     /// This rotates those extents about the run origin into the same frame
-    /// `bbox` lives in. At `rotation_degrees == 0` it returns `bbox`
-    /// unchanged, so upright pages cannot move; free angles get the
+    /// `bbox` lives in. At `rotation_degrees == 0` an unmirrored run gets
+    /// `bbox` unchanged, so upright pages cannot move, and a mirrored run gets
+    /// the box below its baseline; free angles get the
     /// axis-aligned hull of the rotated box. On a `/Rotate`d page, where span
     /// postprocessing already rewrote `bbox` into the displayed frame
     /// ([`Self::page_rotation_applied`]), the hull is built in that displayed
