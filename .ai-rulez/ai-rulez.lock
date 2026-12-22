@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:25159dcefa2ef45efba7a0e6ab09cc4c1ac3fe10dbeefa083fd14fe9ef507f2a'
+tree = 'sha256:056f740ae812f995814d4eedcff93c92cfc5400473d9a5c6a3601674cd3e151d'
 
 [[include]]
 name = 'xberg-bindings'
@@ -107,7 +107,7 @@ digest = 'sha256:eb41348cdeb82cef385f3230b33bb436011ef32813fd0876ea80c5e7c0449dc
 name = 'alef-generated-bindings'
 source = '.ai-rulez/skills/alef-generated-bindings/SKILL.md'
 commit = ''
-digest = 'sha256:eab01d6de7f176f6b0c534dca686c08ec0501c54889417d2e3c40d4e167c4d2d'
+digest = 'sha256:05ce7d2dfd8e64e3d0b3f3f7a5749ed6579d0a5cdc3024f33218dd909713adcf'
 
 [[served]]
 name = 'api-server-mcp'
@@ -670,7 +670,7 @@ digest = 'sha256:0c3ec1142275bddbddcc03caadc03358528d1b6a97aca401bc75e4471ba346c
 kind = 'skill'
 id = 'alef-generated-bindings'
 path = 'skills/alef-generated-bindings'
-digest = 'sha256:ca15c92b4f222585ae4034c70e7cac73d28d9e89d77b0a2d7e28f48b12b744b0'
+digest = 'sha256:ed2544b70f2a8cfbbbc6e14a3f3d25b40977c63f311b53260a9790a1d01faece'
 
 [[item]]
 kind = 'skill'

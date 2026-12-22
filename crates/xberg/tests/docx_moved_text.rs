@@ -11,7 +11,7 @@ mod helpers;
 use helpers::extract_bytes_document_blocking;
 
 use std::io::Write;
-use xberg::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 const WORD_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -164,6 +164,7 @@ fn a_move_inside_a_text_box_is_kept_once() {
     );
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         ..Default::default()
     };
 

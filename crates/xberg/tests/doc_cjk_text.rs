@@ -10,16 +10,23 @@
 mod helpers;
 use helpers::extract_bytes_document_blocking;
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 #[test]
 fn mixed_swedish_and_chinese_text_comes_back_whole() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/office/doc_cjk_text.doc");
     let bytes = std::fs::read(&path).expect("Word 97 CJK fixture must be present");
 
-    let content = extract_bytes_document_blocking(&bytes, "application/msword", &ExtractionConfig::default())
-        .expect("extraction must succeed")
-        .content;
+    let content = extract_bytes_document_blocking(
+        &bytes,
+        "application/msword",
+        &ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        },
+    )
+    .expect("extraction must succeed")
+    .content;
 
     assert_eq!(
         content,

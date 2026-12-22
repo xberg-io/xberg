@@ -4,7 +4,7 @@
 
 #![cfg(feature = "html")]
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::extract_bytes_document;
@@ -16,7 +16,11 @@ fn page(head: &str) -> String {
 }
 
 async fn extract(bytes: &[u8]) -> (String, Vec<String>) {
-    let result = extract_bytes_document(bytes, "text/html", &ExtractionConfig::default())
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(bytes, "text/html", &config)
         .await
         .expect("the page extracts");
     let sources = result
