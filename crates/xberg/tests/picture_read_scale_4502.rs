@@ -88,7 +88,8 @@ fn pdf_with_raster(raster: &[u8]) -> Vec<u8> {
     assert_eq!(raster.len(), (RASTER_WIDTH_PX * RASTER_HEIGHT_PX) as usize);
     let (width, height) = PLACED_AT_300;
     let content = format!(
-        "BT /F1 14 Tf 20 380 Td (The quick brown fox jumps over the lazy dog) Tj ET\nq {width} 0 0 {height} 20 20 cm /Im0 Do Q\n"
+        "BT /F1 14 Tf 20 380 Td (The quick brown fox jumps over the lazy dog) Tj ET\n\
+         q {width} 0 0 {height} 20 20 cm /Im0 Do Q\n"
     );
     let mut buf = Vec::<u8>::new();
     buf.extend_from_slice(b"%PDF-1.4\n");
@@ -139,14 +140,16 @@ fn pdf_with_raster(raster: &[u8]) -> Vec<u8> {
 
 /// The resolutions the reads of the one picture of the PDF that holds `raster` carry, sorted.
 fn stamps_of(raster: &[u8]) -> Vec<f64> {
-    read_of(raster).0
+    read_of(raster, None).0
 }
 
-/// The stamps of the reads of the picture, and the text the extraction of the PDF returns.
-fn read_of(raster: &[u8]) -> (Vec<f64>, String) {
+/// The stamps of the reads of the picture, and the text the extraction of the PDF returns. The
+/// caller states `stated_dpi` in the OCR config when it is given.
+fn read_of(raster: &[u8], stated_dpi: Option<f64>) -> (Vec<f64>, String) {
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
+            backend_options: stated_dpi.map(|dpi| serde_json::json!({ "source_dpi": dpi })),
             ..Default::default()
         }),
         ocr_embedded_images: Some(true),
@@ -174,12 +177,12 @@ fn read_of(raster: &[u8]) -> (Vec<f64>, String) {
 #[test]
 #[serial_test::serial]
 fn the_words_of_both_reads_reach_the_extracted_text() {
-    let (_, content) = read_of(&raster_of_two_sizes(33, 6, 8, 12));
+    let (_, content) = read_of(&raster_of_two_sizes(33, 6, 8, 12), None);
     assert!(
         content.contains("largeword") && content.contains("tinylabel"),
         "got {content:?}"
     );
-    let (_, content) = read_of(&raster_of_two_sizes(33, 6, 33, 0));
+    let (_, content) = read_of(&raster_of_two_sizes(33, 6, 33, 0), None);
     assert!(
         content.contains("largeword") && !content.contains("tinylabel"),
         "got {content:?}"
@@ -200,6 +203,15 @@ fn a_picture_with_two_text_sizes_is_read_at_both_resolutions() {
         (stamps[1] - 275.0).abs() < 1.0,
         "one read keeps about 275 ppi, got {stamps:?}"
     );
+}
+
+/// A resolution the caller states is the resolution of every read, so there is one read.
+#[test]
+#[serial_test::serial]
+fn a_picture_is_read_once_at_the_resolution_the_caller_states() {
+    let (stamps, content) = read_of(&raster_of_two_sizes(33, 6, 8, 12), Some(150.0));
+    assert_eq!(stamps, [150.0]);
+    assert!(content.contains("largeword"), "got {content:?}");
 }
 
 /// One text size: one read, at the resolution of that size, as before.

@@ -1,15 +1,51 @@
 //! The union of two reads of one picture.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::types::{OcrElement, OcrElementLevel};
+use crate::ocr_metadata_keys::{
+    OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
+    OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+};
+use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
 /// The lowest recognition confidence, from 0 to 1, at which a word of the second read joins the text.
 ///
 /// The second read runs at the low resolution of the smallest text, where the engine also reads
-/// diagram strokes and icons as letters. Those words come back at 0.27 or less in the measured
-/// pages; the small labels and tick numbers the read exists for come back at 0.77 or more.
-pub(super) const MIN_ADDED_WORD_CONFIDENCE: f64 = 0.5;
+/// diagram strokes and icons as letters. No value separates all of them from the labels: on the
+/// measured pages most strokes score under 0.5 and most small labels and tick numbers score 0.77 or
+/// more, but a few blurred labels score 0.46 or less and stay out.
+const MIN_ADDED_WORD_CONFIDENCE: f64 = 0.5;
+
+/// A word that joins the first read, with the element that reports it when the read has one.
+type AddedWord<'a> = (&'a str, Option<&'a OcrElement>);
+
+/// The joined text, and the words added to it: one run for each line of the second read that adds any.
+struct Union<'a> {
+    content: String,
+    added: Vec<Vec<AddedWord<'a>>>,
+}
+
+/// Add the words of `second` that `first` lacks to the text and to the elements of `first`.
+///
+/// The boxes of the added elements are in the raster of `first`. When the two reads do not share a
+/// frame that a scale relates, the words join the text alone: an element in the wrong place is
+/// worse than none.
+pub(super) fn join_second_read(first: &mut ExtractedDocument, second: &ExtractedDocument) {
+    let elements = second.ocr_elements.as_deref().unwrap_or_default();
+    let scale = scale_between(&second.metadata, &first.metadata);
+    let held = scale.map_or_else(HashMap::new, |(scale_x, scale_y)| {
+        let words = first.ocr_elements.as_deref().unwrap_or_default();
+        word_places(words, (scale_x.recip(), scale_y.recip()), &word_counts(&first.content))
+    });
+    let union = union_of_reads(&first.content, &second.content, Occurrences::new(elements, held));
+    if let Some(scale) = scale {
+        let added = added_elements(&union.added, scale);
+        if !added.is_empty() {
+            first.ocr_elements.get_or_insert_default().extend(added);
+        }
+    }
+    first.content = union.content;
+}
 
 /// A word counts by its lowercase alphanumerics, so punctuation and case do not make a word new.
 fn word_key(token: &str) -> String {
@@ -36,25 +72,118 @@ fn word_counts(text: &str) -> HashMap<String, usize> {
     counts
 }
 
-/// The words of a read that the engine recognized with at least [`MIN_ADDED_WORD_CONFIDENCE`], by
-/// their key, or `None` when the read reports no word confidence and every word stays in play.
-pub(super) fn credible_words(elements: Option<&[OcrElement]>) -> Option<HashSet<String>> {
-    let words: Vec<&OcrElement> = elements?
-        .iter()
-        .filter(|element| element.level == OcrElementLevel::Word)
-        .collect();
-    if words.is_empty() {
-        return None;
+/// What the second read says about one occurrence of a word.
+enum Occurrence<'a> {
+    /// The first read holds this word at this place.
+    Held,
+    /// The engine is not sure of it.
+    Unsure,
+    /// The engine is sure of it, or reports no confidence per word. The element reports it, if any.
+    Sure(Option<&'a OcrElement>),
+}
+
+/// Every occurrence of every word of a read, in reading order.
+struct Occurrences<'a> {
+    by_key: HashMap<String, VecDeque<Occurrence<'a>>>,
+    /// Whether the read reports words. A read that reports only lines has no confidence per word,
+    /// so all its words stay in play.
+    per_word: bool,
+}
+
+impl<'a> Occurrences<'a> {
+    /// The occurrences in `elements`. `held` gives the places of the words of the first read, in the
+    /// raster of `elements`.
+    fn new(elements: &'a [OcrElement], mut held: HashMap<String, Vec<Extent>>) -> Self {
+        let per_word = elements.iter().any(|element| element.level == OcrElementLevel::Word);
+        let level = if per_word {
+            OcrElementLevel::Word
+        } else {
+            OcrElementLevel::Line
+        };
+        let mut by_key: HashMap<String, VecDeque<Occurrence<'a>>> = HashMap::new();
+        for element in elements.iter().filter(|element| element.level == level) {
+            for key in element.text.split_whitespace().map(word_key) {
+                let occurrence = if !per_word {
+                    Occurrence::Sure(Some(element))
+                } else if takes_place(held.get_mut(&key), extent(element, (1.0, 1.0))) {
+                    Occurrence::Held
+                } else if is_sure(element) {
+                    Occurrence::Sure(Some(element))
+                } else {
+                    Occurrence::Unsure
+                };
+                by_key.entry(key).or_default().push_back(occurrence);
+            }
+        }
+        Self { by_key, per_word }
     }
-    Some(
-        words
-            .into_iter()
-            .filter(|word| {
-                !word.has_recognition_confidence() || word.confidence.recognition >= MIN_ADDED_WORD_CONFIDENCE
-            })
-            .map(|word| word_key(&word.text))
-            .collect(),
-    )
+
+    /// How many occurrences of `key` the first read holds at the same place.
+    fn held(&self, key: &str) -> usize {
+        let occurrences = self.by_key.get(key).into_iter().flatten();
+        occurrences
+            .filter(|occurrence| matches!(occurrence, Occurrence::Held))
+            .count()
+    }
+
+    /// Use up the next occurrence of `key`.
+    fn next(&mut self, key: &str) -> Occurrence<'a> {
+        let next = self.by_key.get_mut(key).and_then(VecDeque::pop_front);
+        next.unwrap_or(if self.per_word {
+            Occurrence::Unsure
+        } else {
+            Occurrence::Sure(None)
+        })
+    }
+}
+
+fn is_sure(word: &OcrElement) -> bool {
+    !word.has_recognition_confidence() || word.confidence.recognition >= MIN_ADDED_WORD_CONFIDENCE
+}
+
+/// The left, top, right and bottom of a box.
+type Extent = [f64; 4];
+
+fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
+    let (left, top, width, height) = element.geometry.to_aabb();
+    let (left, top) = (f64::from(left), f64::from(top));
+    [
+        left * scale_x,
+        top * scale_y,
+        (left + f64::from(width)) * scale_x,
+        (top + f64::from(height)) * scale_y,
+    ]
+}
+
+/// Whether one of `places` overlaps `extent`. That place is then used up.
+fn takes_place(places: Option<&mut Vec<Extent>>, extent: Extent) -> bool {
+    let Some(places) = places else { return false };
+    let overlaps =
+        |place: &Extent| place[0] < extent[2] && extent[0] < place[2] && place[1] < extent[3] && extent[1] < place[3];
+    let found = places.iter().position(overlaps);
+    found.map(|index| places.swap_remove(index)).is_some()
+}
+
+/// The places of the words that `elements` reports, by their key, with the boxes scaled by `scale`.
+///
+/// A word has at most as many places as `counts`, the words of the text, holds of it: a word that an
+/// element reports and the text left out is not held.
+fn word_places(
+    elements: &[OcrElement],
+    scale: (f64, f64),
+    counts: &HashMap<String, usize>,
+) -> HashMap<String, Vec<Extent>> {
+    let mut places: HashMap<String, Vec<Extent>> = HashMap::new();
+    for element in elements.iter().filter(|element| element.level == OcrElementLevel::Word) {
+        for key in element.text.split_whitespace().map(word_key) {
+            let limit = counts.get(&key).copied().unwrap_or_default();
+            let of_word = places.entry(key).or_default();
+            if of_word.len() < limit {
+                of_word.push(extent(element, scale));
+            }
+        }
+    }
+    places
 }
 
 /// The words of `line` that `available` no longer holds. A word that `available` holds is used up
@@ -62,17 +191,20 @@ pub(super) fn credible_words(elements: Option<&[OcrElement]>) -> Option<HashSet<
 fn missing_words<'a>(
     line: &'a str,
     available: &mut HashMap<String, usize>,
-    credible: Option<&HashSet<String>>,
-) -> Vec<&'a str> {
+    occurrences: &mut Occurrences<'a>,
+) -> Vec<AddedWord<'a>> {
     let mut missing = Vec::new();
     for token in line.split_whitespace() {
         let key = word_key(token);
-        if key.is_empty() || credible.is_some_and(|credible| !credible.contains(&key)) {
+        if key.is_empty() {
             continue;
         }
+        let Occurrence::Sure(element) = occurrences.next(&key) else {
+            continue;
+        };
         match available.get_mut(&key) {
             Some(count) if *count > 0 => *count -= 1,
-            _ => missing.push(token),
+            _ => missing.push((token, element)),
         }
     }
     missing
@@ -94,44 +226,183 @@ fn best_line(first_keys: &[HashSet<String>], line: &HashSet<String>, anchor: usi
 ///
 /// Each added run of words goes after the line of `first` that its line of `second` shares most
 /// words with, so the added words stay near their neighbours. A word that `first` holds is not
-/// added again, and the text of `first` is never changed or reordered. When `credible` is given,
-/// only a word of `second` that it holds is added.
-pub(super) fn union_of_reads(first: &str, second: &str, credible: Option<&HashSet<String>>) -> String {
-    let first_lines: Vec<&str> = first.lines().collect();
+/// added again, and the bytes of `first`, line ends included, are never changed or reordered. When
+/// `occurrences` holds the words of `second`, a word joins only when the engine is sure of that
+/// occurrence and `first` does not hold it at that place.
+fn union_of_reads<'a>(first: &str, second: &'a str, mut occurrences: Occurrences<'a>) -> Union<'a> {
+    let first_lines: Vec<&str> = first.split_inclusive('\n').collect();
     let first_keys: Vec<HashSet<String>> = first_lines.iter().map(|line| line_keys(line)).collect();
     let mut available = word_counts(first);
+    for (key, count) in &mut available {
+        *count = count.saturating_sub(occurrences.held(key));
+    }
     let mut inserts: Vec<Vec<String>> = vec![Vec::new(); first_lines.len() + 1];
+    let mut added = Vec::new();
     let mut anchor = 0;
     for line in second.lines() {
-        let missing = missing_words(line, &mut available, credible);
+        let missing = missing_words(line, &mut available, &mut occurrences);
         if let Some(index) = best_line(&first_keys, &line_keys(line), anchor) {
             anchor = index + 1;
         }
         if !missing.is_empty() {
-            inserts[anchor.min(first_lines.len())].push(missing.join(" "));
+            let tokens: Vec<&str> = missing.iter().map(|&(token, _)| token).collect();
+            inserts[anchor].push(tokens.join(" "));
+            added.push(missing);
         }
     }
-    if inserts.iter().all(Vec::is_empty) {
-        return first.to_string();
+    Union {
+        content: insert_lines(&first_lines, &inserts),
+        added,
     }
-    let mut merged: Vec<String> = Vec::with_capacity(first_lines.len() + 1);
-    for (index, line) in first_lines.iter().enumerate() {
-        merged.append(&mut inserts[index]);
-        merged.push((*line).to_string());
+}
+
+/// `lines` with the lines of `inserts[index]` before line `index`, and the last ones at the end. An
+/// inserted line ends as the lines of `lines` do, and the text ends with a line end only if it did.
+fn insert_lines(lines: &[&str], inserts: &[Vec<String>]) -> String {
+    let line_end = if lines.first().is_some_and(|line| line.ends_with("\r\n")) {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut text = String::new();
+    for (line, before) in lines.iter().zip(inserts) {
+        for insert in before {
+            text.push_str(insert);
+            text.push_str(line_end);
+        }
+        text.push_str(line);
     }
-    merged.append(&mut inserts[first_lines.len()]);
-    merged.join("\n")
+    let ends_open = !text.ends_with('\n');
+    for insert in &inserts[lines.len()] {
+        if ends_open && !text.is_empty() {
+            text.push_str(line_end);
+        }
+        text.push_str(insert);
+        if !ends_open {
+            text.push_str(line_end);
+        }
+    }
+    text
+}
+
+/// The elements of the added words, with their boxes scaled by `scale`: one line for each run,
+/// then its words, as a Tesseract read reports them. A read that reports only lines gives each line
+/// cut down to its added words.
+fn added_elements(added: &[Vec<AddedWord<'_>>], scale: (f64, f64)) -> Vec<OcrElement> {
+    let mut words: Vec<(usize, OcrElement)> = Vec::new();
+    let mut lines: Vec<OcrElement> = Vec::new();
+    for (run, tokens) in added.iter().enumerate() {
+        let mut previous: Option<&OcrElement> = None;
+        for &(token, element) in tokens {
+            let Some(element) = element else { continue };
+            let repeats = previous.is_some_and(|previous| std::ptr::eq(previous, element));
+            previous = Some(element);
+            if element.level == OcrElementLevel::Word {
+                if !repeats {
+                    words.push((run, scaled(element, scale)));
+                }
+            } else if let Some(line) = lines.last_mut().filter(|_| repeats) {
+                line.text.push(' ');
+                line.text.push_str(token);
+            } else {
+                lines.push(OcrElement {
+                    text: token.to_string(),
+                    ..scaled(element, scale)
+                });
+            }
+        }
+    }
+    let unmeasured: Vec<bool> = words
+        .chunk_by(|(left, _), (right, _)| left == right)
+        .map(|run| run.iter().any(|(_, word)| !word.has_recognition_confidence()))
+        .collect();
+    let mut elements = crate::ocr::conversion::tesseract_elements_with_lines(words);
+    for (line, unmeasured) in elements.iter_mut().zip(unmeasured) {
+        if unmeasured {
+            line.mark_recognition_confidence_unavailable();
+        }
+    }
+    elements.extend(lines);
+    elements
+}
+
+/// `element` with its box scaled by `(scale_x, scale_y)`.
+fn scaled(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> OcrElement {
+    let x = |value: u32| (f64::from(value) * scale_x).round() as u32;
+    let y = |value: u32| (f64::from(value) * scale_y).round() as u32;
+    let mut element = element.clone();
+    match &mut element.geometry {
+        OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        } => {
+            let (right, bottom) = (x(left.saturating_add(*width)), y(top.saturating_add(*height)));
+            (*left, *top) = (x(*left), y(*top));
+            (*width, *height) = (right.saturating_sub(*left), bottom.saturating_sub(*top));
+        }
+        OcrBoundingGeometry::Quadrilateral { points } => {
+            for point in points {
+                (point.x, point.y) = (x(point.x), y(point.y));
+            }
+        }
+    }
+    element
+}
+
+/// The scale from the raster of the read `from` to the raster of the read `to`. Two reads that
+/// report no raster size share the raster of the picture. There is no scale when only one read
+/// reports its size, or when the engine turned the picture differently for each read.
+fn scale_between(from: &Metadata, to: &Metadata) -> Option<(f64, f64)> {
+    if applied_turn(from) != applied_turn(to) {
+        return None;
+    }
+    match (raster_size(from), raster_size(to)) {
+        (Some((from_width, from_height)), Some((to_width, to_height))) => {
+            Some((to_width / from_width, to_height / from_height))
+        }
+        (None, None) => Some((1.0, 1.0)),
+        _ => None,
+    }
+}
+
+fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
+    let side = |key: &str| {
+        let value = metadata.additional.get(key).and_then(serde_json::Value::as_f64);
+        value.filter(|side| *side > 0.0)
+    };
+    Some((
+        side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
+        side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
+    ))
+}
+
+/// The turn, in degrees, that the boxes of a read still carry.
+fn applied_turn(metadata: &Metadata) -> Option<i64> {
+    let is_set = |key: &str| metadata.additional.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if !is_set(OCR_AUTO_ROTATED_METADATA_KEY) || is_set(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY) {
+        return None;
+    }
+    let degrees = metadata.additional.get(OCR_ORIENTATION_DEGREES_METADATA_KEY);
+    degrees.and_then(serde_json::Value::as_i64)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_ADDED_WORD_CONFIDENCE, credible_words, union_of_reads};
-    use crate::types::{OcrConfidence, OcrElement, OcrElementLevel};
+    use super::*;
+    use crate::types::OcrConfidence;
 
     fn word(text: &str, recognition: f64) -> OcrElement {
         OcrElement {
             text: text.to_string(),
             level: OcrElementLevel::Word,
+            geometry: OcrBoundingGeometry::Rectangle {
+                left: 40,
+                top: 80,
+                width: 21,
+                height: 10,
+            },
             confidence: OcrConfidence {
                 detection: None,
                 recognition,
@@ -140,52 +411,102 @@ mod tests {
         }
     }
 
+    fn line(text: &str) -> OcrElement {
+        OcrElement {
+            level: OcrElementLevel::Line,
+            ..word(text, 0.0)
+        }
+    }
+
+    fn joined(first: &str, second: &str, elements: &[OcrElement]) -> String {
+        union_of_reads(first, second, Occurrences::new(elements, HashMap::new())).content
+    }
+
+    fn read(
+        content: &str,
+        elements: Vec<OcrElement>,
+        metadata: &[(&'static str, serde_json::Value)],
+    ) -> ExtractedDocument {
+        let mut document = ExtractedDocument {
+            content: content.to_string(),
+            ocr_elements: Some(elements),
+            ..Default::default()
+        };
+        for (key, value) in metadata {
+            document.metadata.additional.insert((*key).into(), value.clone());
+        }
+        document
+    }
+
+    fn sized(width: u32, height: u32) -> [(&'static str, serde_json::Value); 2] {
+        [
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, width.into()),
+            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, height.into()),
+        ]
+    }
+
+    fn texts(document: &ExtractedDocument) -> Vec<&str> {
+        let elements = document.ocr_elements.iter().flatten();
+        elements.map(|element| element.text.as_str()).collect()
+    }
+
     #[test]
     fn the_union_of_two_reads_adds_only_the_words_the_first_lacks_in_reading_order() {
         let first = "SCHEMATIC\nSTART STOP\nOUTPUT";
         let second = "START STOP\nPROTECTION ACTIVE\nOUTPUT";
         assert_eq!(
-            union_of_reads(first, second, None),
+            joined(first, second, &[]),
             "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE\nOUTPUT"
         );
     }
 
     #[test]
     fn the_union_of_two_equal_reads_is_the_first_read() {
-        assert_eq!(
-            union_of_reads("one two\nthree", "ONE two.\nthree", None),
-            "one two\nthree"
-        );
-    }
-
-    #[test]
-    fn the_union_of_two_equal_reads_keeps_the_bytes_of_the_first_read() {
-        assert_eq!(union_of_reads("one two\n", "one two", None), "one two\n");
+        for first in ["one two\nthree", "one two\nthree\n", "one two\r\nthree\r\n\r\n", ""] {
+            assert_eq!(joined(first, &first.to_uppercase(), &[]), first);
+        }
     }
 
     #[test]
     fn the_union_keeps_a_word_the_first_read_holds_once_and_adds_a_repeat_the_second_holds_twice() {
-        assert_eq!(
-            union_of_reads("open valve", "valve open valve", None),
-            "open valve\nvalve"
-        );
+        assert_eq!(joined("open valve", "valve open valve", &[]), "open valve\nvalve");
     }
 
     #[test]
     fn the_union_adds_the_words_of_a_second_read_to_a_first_read_with_no_text() {
-        assert_eq!(union_of_reads("", "START STOP", None), "START STOP");
+        assert_eq!(joined("", "START STOP\nOUTPUT", &[]), "START STOP\nOUTPUT");
     }
 
     #[test]
     fn the_union_puts_a_line_that_shares_no_word_after_the_last_anchor() {
-        let first = "alpha beta\ngamma";
-        let second = "alpha beta\nlonely";
-        assert_eq!(union_of_reads(first, second, None), "alpha beta\nlonely\ngamma");
+        assert_eq!(
+            joined("alpha beta\ngamma", "alpha beta\nlonely", &[]),
+            "alpha beta\nlonely\ngamma"
+        );
+    }
+
+    #[test]
+    fn the_union_puts_a_word_after_the_nearest_of_two_lines_that_share_as_many_words() {
+        assert_eq!(
+            joined("valve a\nmiddle\nvalve b", "middle\nvalve new", &[]),
+            "valve a\nmiddle\nvalve b\nnew"
+        );
+    }
+
+    #[test]
+    fn an_added_line_ends_as_the_lines_of_the_first_read_do() {
+        for (first, expected) in [
+            ("one\ntwo", "one\nnew\ntwo\nlast"),
+            ("one\ntwo\n", "one\nnew\ntwo\nlast\n"),
+            ("one\r\ntwo", "one\r\nnew\r\ntwo\r\nlast"),
+            ("one\r\ntwo\r\n", "one\r\nnew\r\ntwo\r\nlast\r\n"),
+        ] {
+            assert_eq!(joined(first, "one new\ntwo last", &[]), expected);
+        }
     }
 
     #[test]
     fn the_union_adds_only_the_words_the_engine_read_with_confidence() {
-        let second = "START STOP\nnoisy glyphs\nPROTECTION";
         let elements = [
             word("START", 0.9),
             word("STOP", 0.9),
@@ -193,31 +514,171 @@ mod tests {
             word("glyphs", MIN_ADDED_WORD_CONFIDENCE - 0.01),
             word("PROTECTION", MIN_ADDED_WORD_CONFIDENCE),
         ];
-        let credible = credible_words(Some(&elements));
         assert_eq!(
-            union_of_reads("SCHEMATIC\nSTART STOP", second, credible.as_ref()),
+            joined(
+                "SCHEMATIC\nSTART STOP",
+                "START STOP\nnoisy glyphs\nPROTECTION",
+                &elements
+            ),
             "SCHEMATIC\nSTART STOP\nPROTECTION"
         );
     }
 
+    /// An unsure occurrence does not use up the word of the first read: the sure one does.
     #[test]
-    fn a_read_with_no_word_confidence_leaves_every_word_in_play() {
-        assert!(credible_words(None).is_none());
-        let lines_only = [OcrElement {
-            level: OcrElementLevel::Line,
-            ..word("START STOP", 0.0)
-        }];
-        assert!(credible_words(Some(&lines_only)).is_none());
+    fn each_occurrence_of_a_word_joins_by_its_own_confidence() {
+        for (confidences, expected) in [
+            ([0.1, 0.9, 0.9], "valve\nvalve"),
+            ([0.9, 0.1, 0.9], "valve\nvalve"),
+            ([0.9, 0.9, 0.9], "valve\nvalve\nvalve"),
+            ([0.9, 0.1, 0.1], "valve"),
+            ([0.1, 0.1, 0.1], "valve"),
+        ] {
+            let elements = confidences.map(|recognition| word("valve", recognition));
+            assert_eq!(
+                joined("valve", "valve\nvalve\nvalve", &elements),
+                expected,
+                "{confidences:?}"
+            );
+        }
+    }
+
+    /// `text` read at `(left, top)` of a raster of 1000 x 1000 pixels.
+    fn placed(text: &str, recognition: f64, (left, top): (u32, u32)) -> OcrElement {
+        OcrElement {
+            geometry: OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width: 80,
+                height: 20,
+            },
+            ..word(text, recognition)
+        }
+    }
+
+    /// The first read holds one label. The second read is unsure of that label or sure of it, and
+    /// reads the same word at a second place: only a sure word at the second place is new.
+    #[test]
+    fn a_word_at_a_place_the_first_read_lacks_joins_only_when_the_engine_is_sure_of_it() {
+        for (at_first_place, at_second_place, expected) in [
+            (0.1, 0.9, "START\nSTART"),
+            (0.9, 0.9, "START\nSTART"),
+            (0.9, 0.1, "START"),
+            (0.1, 0.1, "START"),
+        ] {
+            let mut first = read("START", vec![placed("START", 0.9, (100, 100))], &sized(1000, 1000));
+            let mut words = vec![
+                placed("START", at_first_place, (404, 390)),
+                placed("START", at_second_place, (2000, 2000)),
+            ];
+            for reversed in [false, true] {
+                let mut joined = first.clone();
+                let second = read("START\nSTART", words.clone(), &sized(4000, 4000));
+                join_second_read(&mut joined, &second);
+                assert_eq!(
+                    joined.content, expected,
+                    "{at_first_place} {at_second_place} {reversed}"
+                );
+                words.reverse();
+            }
+            first.ocr_elements = None;
+            let second = read("START\nSTART", words, &sized(4000, 4000));
+            join_second_read(&mut first, &second);
+            let sure = [at_first_place, at_second_place].iter().filter(|c| **c > 0.5).count();
+            assert_eq!(
+                first.content.lines().count(),
+                sure.max(1),
+                "without places the count decides"
+            );
+        }
+    }
+
+    /// The first read reports `START` as an element and its text lacks it: the second read adds it.
+    #[test]
+    fn a_word_the_text_of_the_first_read_left_out_still_joins() {
+        let left_out = vec![placed("START", 0.2, (100, 100)), placed("STOP", 0.9, (300, 100))];
+        let mut first = read("STOP", left_out, &sized(1000, 1000));
+        let words = vec![placed("START", 0.9, (400, 400)), placed("STOP", 0.9, (1200, 400))];
+        join_second_read(&mut first, &read("START\nSTOP", words, &sized(4000, 4000)));
+        assert_eq!(first.content, "START\nSTOP");
     }
 
     #[test]
     fn a_word_without_a_measured_confidence_stays_credible() {
         let mut unmeasured = word("VALVE", 0.0);
-        unmeasured.backend_metadata.insert(
-            "recognition_confidence_unavailable".to_string(),
-            serde_json::Value::Bool(true),
+        unmeasured.mark_recognition_confidence_unavailable();
+        let second = read("VALVE junk", vec![unmeasured, word("junk", 0.0)], &[]);
+        let mut first = read("", Vec::new(), &[]);
+        join_second_read(&mut first, &second);
+        assert_eq!(first.content, "VALVE");
+        let elements = first.ocr_elements.expect("the word is an element");
+        assert_eq!(elements.len(), 2, "a line and its word");
+        assert!(elements.iter().all(|element| !element.has_recognition_confidence()));
+    }
+
+    #[test]
+    fn a_read_that_reports_only_lines_adds_each_line_cut_down_to_its_added_words() {
+        let second = read(
+            "START valve open\nOUTPUT",
+            vec![line("START valve open"), line("OUTPUT")],
+            &[],
         );
-        let credible = credible_words(Some(&[unmeasured, word("junk", 0.0)])).unwrap();
-        assert!(credible.contains("valve") && !credible.contains("junk"));
+        let mut first = read("START", vec![line("START")], &[]);
+        join_second_read(&mut first, &second);
+        assert_eq!(first.content, "START\nvalve open\nOUTPUT");
+        assert_eq!(texts(&first), ["START", "valve open", "OUTPUT"]);
+    }
+
+    #[test]
+    fn the_boxes_of_the_added_words_are_in_the_raster_of_the_first_read() {
+        let quadrilateral = OcrElement {
+            geometry: OcrBoundingGeometry::Quadrilateral {
+                points: [(40, 80), (60, 80), (60, 90), (40, 90)].map(Into::into).to_vec(),
+            },
+            ..word("ACTIVE", 0.9)
+        };
+        let second = read(
+            "VALVE\nACTIVE",
+            vec![word("VALVE", 0.9), quadrilateral],
+            &sized(400, 800),
+        );
+        let mut first = read("", Vec::new(), &sized(200, 200));
+        join_second_read(&mut first, &second);
+        let words: Vec<_> = first
+            .ocr_elements
+            .iter()
+            .flatten()
+            .filter(|element| element.level == OcrElementLevel::Word)
+            .map(|element| element.geometry.to_aabb())
+            .collect();
+        assert_eq!(words, [(20, 20, 11, 3), (20, 20, 10, 3)]);
+    }
+
+    /// The word joins the text in each case; it is an element only when the two rasters are related.
+    #[test]
+    fn a_word_whose_box_has_no_place_in_the_first_raster_joins_the_text_alone() {
+        let turned = |degrees: i64| {
+            let [width, height] = sized(400, 800);
+            let turn = (OCR_ORIENTATION_DEGREES_METADATA_KEY, degrees.into());
+            vec![width, height, (OCR_AUTO_ROTATED_METADATA_KEY, true.into()), turn]
+        };
+        let undone = |degrees: i64| {
+            let mut metadata = turned(degrees);
+            metadata.push((OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, true.into()));
+            metadata
+        };
+        let upright = sized(400, 800).to_vec();
+        for (first, second, related) in [
+            (upright.clone(), Vec::new(), false),
+            (upright.clone(), turned(90), false),
+            (turned(180), turned(90), false),
+            (turned(90), turned(90), true),
+            (upright, undone(90), true),
+        ] {
+            let mut document = read("START", vec![word("START", 0.9)], &first);
+            join_second_read(&mut document, &read("VALVE", vec![word("VALVE", 0.9)], &second));
+            assert!(document.content.contains("VALVE"));
+            assert_eq!(texts(&document).contains(&"VALVE"), related, "{first:?} {second:?}");
+        }
     }
 }

@@ -321,34 +321,48 @@ fn build_pending_ocr_tasks(
         let (read_dpi, small_dpi) = placed_dpi
             .map(|placed| read_resolution(&image.data, placed, ocr_config, builtin_tesseract))
             .unwrap_or((None, None));
-        let second_dpi =
-            small_dpi.filter(|small| read_dpi.is_none_or(|first| (small - first).abs() > SECOND_READ_MIN_DPI_GAP));
         let read_config = |dpi: Option<f64>| {
             let mut clone = crate::core::config::ocr::with_source_dpi(ocr_config, dpi).into_owned();
             clone.inherit_output_format(&config.output_format);
             clone.acceleration = acceleration.clone();
             clone
         };
-        groups.entry(key).or_default().push(pending.len());
-        pending.push_back(PendingOcrTask {
-            indices: vec![idx],
-            data: image.data.clone(),
-            config: read_config(read_dpi),
-            second_read: second_dpi.map(|dpi| {
-                let mut clone = read_config(Some(dpi));
-                // The words of the second read join the text only at a confidence the engine
-                // reports per word. ~keep
-                clone.element_config = Some(crate::types::OcrElementConfig {
+        let mut first_config = read_config(read_dpi);
+        let mut second_read = small_dpi
+            .map(|dpi| read_config(Some(dpi)))
+            .filter(|second| reads_differ(&first_config, second));
+        if let Some(second_config) = second_read.as_mut() {
+            // The union needs the place of each word of both reads, and the confidence of each word
+            // of the second. The caller's own element settings apply to the joined result. ~keep
+            for read in [&mut first_config, second_config] {
+                read.element_config = Some(crate::types::OcrElementConfig {
                     include_elements: true,
                     min_level: crate::types::OcrElementLevel::Word,
                     ..Default::default()
                 });
-                clone
-            }),
+            }
+        }
+        groups.entry(key).or_default().push(pending.len());
+        pending.push_back(PendingOcrTask {
+            indices: vec![idx],
+            data: image.data.clone(),
+            config: first_config,
+            second_read,
             backend: backend.clone(),
         });
     }
     pending
+}
+
+/// Whether two configs read a picture at different resolutions. The comparison takes the resolution
+/// each config carries: one that the caller states replaces both stamps, and then the reads are equal.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn reads_differ(first: &crate::core::config::OcrConfig, second: &crate::core::config::OcrConfig) -> bool {
+    let carried = crate::extraction::image::explicit_source_dpi_from_ocr_config;
+    match (carried(first), carried(second)) {
+        (Some(first), Some(second)) => (second - first).abs() > SECOND_READ_MIN_DPI_GAP,
+        (first, second) => first != second,
+    }
 }
 
 /// The resolutions the read of a placed picture takes: the lower of its placed resolution and the
@@ -474,8 +488,8 @@ async fn read_picture(
 /// Spawn one OCR task onto `join_set`, reading with the backend the task was prepared with.
 ///
 /// A task with a second read reads the picture again at the second resolution and adds the words
-/// the first read lacks. The first read stands whole when the second one fails, and the failure
-/// keeps the extraction out of the cache: its text is not the complete one.
+/// the first read lacks to its text and its elements. The first read stands whole when the second
+/// one fails, and the failure keeps the extraction out of the cache: its text is not the complete one.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: PendingOcrTask, repair_rows: bool) {
     let PendingOcrTask {
@@ -496,10 +510,7 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, &ocr_config).await;
         if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
             match read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, second_config).await {
-                (Ok(second), _) => {
-                    let credible = read_union::credible_words(second.ocr_elements.as_deref());
-                    first.content = read_union::union_of_reads(&first.content, &second.content, credible.as_ref());
-                }
+                (Ok(second), _) => read_union::join_second_read(first, &second),
                 (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
             }
         }
@@ -642,10 +653,11 @@ mod tests {
     const BACKEND_NAME: &str = "thread-budget-concurrency-test-backend";
     const POLICY_BACKEND_NAME: &str = "embedded-image-element-policy-test-backend";
 
-    /// A white 900 x 600 picture with a row of six large black squares and a row of twelve small ones.
-    fn two_text_sizes_png() -> Vec<u8> {
-        let mut raster = image::GrayImage::from_pixel(900, 600, image::Luma([0xFF]));
-        for (row_top, size, count) in [(40u32, 33u32, 6u32), (300, 8, 12)] {
+    /// A picture on `paper` with a row of six large black squares (33 px) and a row of `small_count`
+    /// small ones (`small` px): two text sizes.
+    fn text_sizes_png((width, height): (u32, u32), paper: u8, small: u32, small_count: u32) -> Vec<u8> {
+        let mut raster = image::GrayImage::from_pixel(width, height, image::Luma([paper]));
+        for (row_top, size, count) in [(40u32, 33u32, 6u32), (300, small, small_count)] {
             for glyph in 0..count {
                 let left = 20 + glyph * size * 4;
                 for y in row_top..row_top + size {
@@ -664,7 +676,12 @@ mod tests {
 
     #[test]
     fn the_built_in_backend_gets_the_resolution_of_each_text_size_when_neither_read_shrinks() {
-        let (first, small) = read_resolution(&two_text_sizes_png(), 300.0, &OcrConfig::default(), true);
+        let (first, small) = read_resolution(
+            &text_sizes_png((900, 600), 255, 8, 12),
+            300.0,
+            &OcrConfig::default(),
+            true,
+        );
         let (first, small) = (
             first.expect("the first read is stamped"),
             small.expect("the second read is stamped"),
@@ -677,6 +694,52 @@ mod tests {
             (small - 72.0).abs() < 1.0,
             "the second read takes 72 ppi from the labels, got {small}"
         );
+    }
+
+    /// 850 x 1100 pixels is a letter page at 100 ppi: the raster states its own resolution, so
+    /// neither read is stamped.
+    #[test]
+    fn a_raster_that_states_its_resolution_gets_no_second_resolution() {
+        let page = text_sizes_png((850, 1100), 255, 8, 12);
+        assert_eq!(read_resolution(&page, 300.0, &OcrConfig::default(), true), (None, None));
+    }
+
+    /// On a dark paper the built-in backend reads the raster as it is, and both text sizes still
+    /// give their resolution.
+    #[test]
+    fn a_picture_read_without_preprocessing_gets_the_resolution_of_each_text_size() {
+        let picture = text_sizes_png((900, 600), 90, 8, 12);
+        let rgb = image::load_from_memory(&picture).expect("decode PNG").into_rgb8();
+        let decided = crate::ocr::processor::ocr_preprocessing_decision(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            None,
+            false,
+            OcrConfig::default().effective_tessdata_model(),
+        );
+        assert!(decided.is_none(), "the fixture must take the pass-through read");
+        let (first, small) = read_resolution(&picture, 300.0, &OcrConfig::default(), true);
+        let (first, small) = (first.expect("first stamp"), small.expect("second stamp"));
+        assert!(
+            (first - 275.0).abs() < 1.0 && (small - 72.0).abs() < 1.0,
+            "got {first} and {small}"
+        );
+    }
+
+    /// A config without a resolution leaves the engine its own choice, which is not the stated one.
+    #[test]
+    fn two_configs_read_differently_when_the_resolutions_they_carry_differ() {
+        let base = OcrConfig::default();
+        let at = |dpi: Option<f64>| crate::core::config::ocr::with_source_dpi(&base, dpi).into_owned();
+        for (first, second, differ) in [
+            (Some(275.0), Some(72.0), true),
+            (Some(72.4), Some(72.0), false),
+            (None, Some(72.0), true),
+            (None, None, false),
+        ] {
+            assert_eq!(reads_differ(&at(first), &at(second)), differ, "{first:?} {second:?}");
+        }
     }
 
     struct RegistrationGuard(&'static str);
@@ -1943,10 +2006,13 @@ mod tests {
     }
 
     /// Answers each read by the resolution it is stamped with: the words of the large text at a
-    /// high resolution, the words of the small labels at a low one. It records every stamp it served.
+    /// high resolution, the words of the small labels at a low one. It records every stamp it
+    /// served, and like a real engine it reports only the elements its config selects.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     struct ByResolutionBackend {
-        fail_low: bool,
+        high: ExtractedDocument,
+        /// `None` makes the low-resolution read fail.
+        low: Option<ExtractedDocument>,
         reads: Reads,
     }
 
@@ -1979,48 +2045,17 @@ mod tests {
                 .and_then(|options| options.get("source_dpi"))
                 .and_then(serde_json::Value::as_f64);
             self.reads.lock().unwrap().push(dpi);
-            let low = dpi.is_some_and(|dpi| dpi < 100.0);
-            if low && self.fail_low {
-                return Err(crate::XbergError::Ocr {
-                    message: "the low-resolution read fails".to_string(),
-                    source: None,
-                });
-            }
-            let content = if low {
-                "START STOP\nPROTECTION ACTIVE\nGLYPH NOISE"
+            let read = if dpi.is_some_and(|dpi| dpi < 100.0) {
+                self.low.as_ref()
             } else {
-                "SCHEMATIC\nSTART STOP"
+                Some(&self.high)
             };
-            // A low-resolution read that is asked for elements also reports a word per token, with
-            // the engine's confidence: the strokes of a diagram come back as letters it is unsure of.
-            let word = |text: &str, recognition: f64| crate::types::OcrElement {
-                text: text.to_string(),
-                level: crate::types::OcrElementLevel::Word,
-                confidence: crate::types::OcrConfidence {
-                    detection: None,
-                    recognition,
-                },
-                ..Default::default()
-            };
-            let asked_for_words = config
-                .element_config
-                .as_ref()
-                .is_some_and(|elements| elements.include_elements);
-            let ocr_elements = (low && asked_for_words).then(|| {
-                vec![
-                    word("START", 0.9),
-                    word("STOP", 0.9),
-                    word("PROTECTION", 0.8),
-                    word("ACTIVE", 0.8),
-                    word("GLYPH", 0.1),
-                    word("NOISE", 0.2),
-                ]
-            });
-            Ok(ExtractedDocument {
-                content: content.to_string(),
-                ocr_elements,
-                ..Default::default()
-            })
+            let mut document = read.cloned().ok_or_else(|| crate::XbergError::Ocr {
+                message: "the low-resolution read fails".to_string(),
+                source: None,
+            })?;
+            config.apply_public_element_policy(&mut document);
+            Ok(document)
         }
 
         fn supports_language(&self, _lang: &str) -> bool {
@@ -2032,51 +2067,107 @@ mod tests {
         }
     }
 
-    /// A PNG with a row of large squares (33 px) and a row of small ones (`small` px): two text sizes.
+    /// A word the engine read with confidence `recognition` in the box `[left, top, width, height]`.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
-    fn picture_of_text_sizes(small: u32, small_count: u32) -> [ExtractedImage; 1] {
-        let mut raster = image::GrayImage::from_pixel(900, 600, image::Luma([255]));
-        for (top, size, count) in [(40u32, 33u32, 6u32), (300, small, small_count)] {
-            for glyph in 0..count {
-                let left = 20 + glyph * size * 4;
-                for y in top..top + size {
-                    for x in left..left + size {
-                        raster.put_pixel(x, y, image::Luma([0]));
-                    }
-                }
-            }
-        }
-        let mut png = Vec::new();
-        raster
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .expect("encode PNG");
-        [ExtractedImage {
-            data: Bytes::from(png),
-            image_index: 0,
+    fn word(text: &str, recognition: f64, [left, top, width, height]: [u32; 4]) -> crate::types::OcrElement {
+        crate::types::OcrElement {
+            text: text.to_string(),
+            level: crate::types::OcrElementLevel::Word,
+            geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            },
+            confidence: crate::types::OcrConfidence {
+                detection: None,
+                recognition,
+            },
             ..Default::default()
-        }]
+        }
     }
 
-    /// The text of the one picture read at 300 ppi placed, the stamps the backend served, and
-    /// whether the extraction that holds the read may still be cached.
+    /// A read with the text `content` and the elements `words`, whose boxes are in a raster of `frame` pixels.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
-    async fn read_placed_picture(
-        small: u32,
-        small_count: u32,
-        fail_low: bool,
-    ) -> (crate::Result<String>, Vec<Option<f64>>, bool) {
+    fn read_of(content: &str, words: Vec<crate::types::OcrElement>, frame: (u32, u32)) -> ExtractedDocument {
+        use crate::ocr_metadata_keys::{
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+        };
+        let mut document = ExtractedDocument {
+            content: content.to_string(),
+            ocr_elements: Some(words),
+            ..Default::default()
+        };
+        for (key, size) in [
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, frame.0),
+            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, frame.1),
+        ] {
+            document.metadata.additional.insert(Cow::Borrowed(key), size.into());
+        }
+        document
+    }
+
+    /// The read of the large words, in a raster of 900 x 600 pixels.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    fn large_words_read() -> ExtractedDocument {
+        let words = vec![
+            word("SCHEMATIC", 0.9, [20, 40, 200, 30]),
+            word("START", 0.9, [20, 100, 90, 30]),
+            word("STOP", 0.9, [120, 100, 80, 30]),
+        ];
+        read_of("SCHEMATIC\nSTART STOP", words, (900, 600))
+    }
+
+    /// The read of the small labels, in a raster four times as large. The strokes of a diagram come
+    /// back as letters the engine is unsure of.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    fn small_labels_read() -> ExtractedDocument {
+        let words = vec![
+            word("START", 0.9, [80, 400, 360, 120]),
+            word("STOP", 0.9, [480, 400, 320, 120]),
+            word("PROTECTION", 0.8, [80, 1200, 400, 40]),
+            word("ACTIVE", 0.8, [500, 1200, 240, 40]),
+            word("GLYPH", 0.1, [80, 2000, 40, 40]),
+            word("NOISE", 0.2, [160, 2000, 40, 40]),
+        ];
+        read_of("START STOP\nPROTECTION ACTIVE\nGLYPH NOISE", words, (3600, 2400))
+    }
+
+    /// What the reads of one placed picture gave: the published result, the stamps the backend
+    /// served in ascending order, and whether the extraction that holds the read may be cached.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    struct PlacedRead {
+        document: crate::Result<ExtractedDocument>,
+        stamps: Vec<Option<f64>>,
+        cacheable: bool,
+    }
+
+    /// Read `picture`, placed at `placed_dpi`, with a backend that answers `high` and `low`.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    async fn read_placed(
+        picture: Vec<u8>,
+        placed_dpi: f64,
+        ocr: OcrConfig,
+        high: ExtractedDocument,
+        low: Option<ExtractedDocument>,
+    ) -> PlacedRead {
         let reads: Reads = Arc::default();
         let backend = Arc::new(ByResolutionBackend {
-            fail_low,
+            high,
+            low,
             reads: Arc::clone(&reads),
         });
         let ocr = OcrConfig {
             backend: "by-resolution-test-backend".to_string(),
-            ..Default::default()
+            ..ocr
         };
-        let images = picture_of_text_sizes(small, small_count);
-        let placed = std::collections::HashMap::from([(0, 300.0)]);
-        let (content, cacheable) = crate::plugins::registry::with_test_ocr_backend(backend, async {
+        let images = [ExtractedImage {
+            data: Bytes::from(picture),
+            image_index: 0,
+            ..Default::default()
+        }];
+        let placed = std::collections::HashMap::from([(0, placed_dpi)]);
+        let (document, cacheable) = crate::plugins::registry::with_test_ocr_backend(backend, async {
             crate::core::extractor::cacheability::scope(async {
                 let tasks = pending_ocr_tasks(
                     &images,
@@ -2088,18 +2179,82 @@ mod tests {
                 for task in tasks {
                     spawn_ocr_task(&mut join_set, task, false);
                 }
-                let (_indices, read, _assembled) = join_set.join_next().await.unwrap().expect("task must not panic");
-                (
-                    read.map(|document| document.content),
-                    crate::core::extractor::cacheability::is_cacheable(),
-                )
+                let (_indices, mut read, _assembled) =
+                    join_set.join_next().await.unwrap().expect("task must not panic");
+                if let Ok(document) = &mut read {
+                    ocr.apply_public_element_policy(document);
+                }
+                (read, crate::core::extractor::cacheability::is_cacheable())
             })
             .await
         })
         .await;
         let mut stamps = reads.lock().unwrap().clone();
         stamps.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        (content, stamps, cacheable)
+        PlacedRead {
+            document,
+            stamps,
+            cacheable,
+        }
+    }
+
+    /// The text of the picture placed at 300 ppi, the stamps, and whether the read may be cached.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    async fn read_placed_picture(
+        small: u32,
+        small_count: u32,
+        fail_low: bool,
+    ) -> (crate::Result<String>, Vec<Option<f64>>, bool) {
+        let picture = text_sizes_png((900, 600), 255, small, small_count);
+        let low = (!fail_low).then(small_labels_read);
+        let read = read_placed(picture, 300.0, OcrConfig::default(), large_words_read(), low).await;
+        (
+            read.document.map(|document| document.content),
+            read.stamps,
+            read.cacheable,
+        )
+    }
+
+    /// The published result of a picture with two text sizes whose reads answer `high` and `low`.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    async fn joined_reads(
+        elements: Option<crate::types::OcrElementConfig>,
+        high: ExtractedDocument,
+        low: ExtractedDocument,
+    ) -> ExtractedDocument {
+        let ocr = OcrConfig {
+            element_config: elements,
+            ..Default::default()
+        };
+        let picture = text_sizes_png((900, 600), 255, 8, 12);
+        let read = read_placed(picture, 300.0, ocr, high, Some(low)).await;
+        assert_eq!(read.stamps.len(), 2, "two reads, got {:?}", read.stamps);
+        read.document.expect("both reads succeed")
+    }
+
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    fn elements_from(min_level: crate::types::OcrElementLevel) -> Option<crate::types::OcrElementConfig> {
+        Some(crate::types::OcrElementConfig {
+            include_elements: true,
+            min_level,
+            ..Default::default()
+        })
+    }
+
+    /// The text of an element, and its left, top, width and height.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    type TextBox<'a> = (&'a str, (u32, u32, u32, u32));
+
+    /// The text and box of every element of `level`.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    fn boxes_of(document: &ExtractedDocument, level: crate::types::OcrElementLevel) -> Vec<TextBox<'_>> {
+        document
+            .ocr_elements
+            .iter()
+            .flatten()
+            .filter(|element| element.level == level)
+            .map(|element| (element.text.as_str(), element.geometry.to_aabb()))
+            .collect()
     }
 
     /// A picture with large words and small labels is read at both resolutions, and the words of
@@ -2131,6 +2286,138 @@ mod tests {
         assert_eq!(stamps.len(), 2, "the second read ran, got {stamps:?}");
         assert!(!cacheable, "a text that lacks the second read is not the complete one");
         assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP");
+    }
+
+    /// A resolution the caller states goes to every read, so a second read would repeat the first.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_picture_is_read_once_when_the_caller_states_a_resolution() {
+        // The last value is no object, so no resolution can be added to it.
+        for (options, stamp) in [
+            (serde_json::json!({"source_dpi": 150.0}), Some(150.0)),
+            (serde_json::json!(["not", "options"]), None),
+        ] {
+            let ocr = OcrConfig {
+                backend_options: Some(options.clone()),
+                ..Default::default()
+            };
+            let picture = text_sizes_png((900, 600), 255, 8, 12);
+            let read = read_placed(picture, 300.0, ocr, large_words_read(), Some(small_labels_read())).await;
+            assert_eq!(read.stamps, [stamp], "one read with {options}");
+            assert_eq!(read.document.unwrap().content, "SCHEMATIC\nSTART STOP");
+        }
+    }
+
+    /// Two resolutions less than 50 ppi apart still make two reads.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_picture_placed_near_the_resolution_of_its_labels_is_read_twice() {
+        let picture = text_sizes_png((900, 600), 255, 8, 12);
+        let (high, low) = (large_words_read(), Some(small_labels_read()));
+        let read = read_placed(picture, 100.0, OcrConfig::default(), high, low).await;
+        assert_eq!(read.stamps, [Some(72.0), Some(100.0)]);
+    }
+
+    /// The words the second read adds to the text are also elements, with their boxes in the
+    /// raster of the first read. A word that stays out of the text stays out of the elements.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn the_words_of_the_second_read_reach_the_text_and_the_elements() {
+        use crate::types::OcrElementLevel::{Line, Word};
+        let read = joined_reads(elements_from(Word), large_words_read(), small_labels_read()).await;
+        assert_eq!(read.content, "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE");
+        assert_eq!(
+            boxes_of(&read, Word),
+            [
+                ("SCHEMATIC", (20, 40, 200, 30)),
+                ("START", (20, 100, 90, 30)),
+                ("STOP", (120, 100, 80, 30)),
+                ("PROTECTION", (20, 300, 100, 10)),
+                ("ACTIVE", (125, 300, 60, 10)),
+            ]
+        );
+        assert_eq!(boxes_of(&read, Line), [("PROTECTION ACTIVE", (20, 300, 165, 10))]);
+    }
+
+    /// Lines are the default element level: the added words reach a caller who asks for lines only.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn the_words_of_the_second_read_reach_a_caller_who_asks_for_lines() {
+        use crate::types::OcrElementLevel::{Line, Word};
+        let read = joined_reads(elements_from(Line), large_words_read(), small_labels_read()).await;
+        assert!(boxes_of(&read, Word).is_empty());
+        assert_eq!(boxes_of(&read, Line), [("PROTECTION ACTIVE", (20, 300, 165, 10))]);
+    }
+
+    /// The second read asks for elements for its own use: a caller who asks for none gets none.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn the_second_read_adds_no_elements_for_a_caller_who_asks_for_none() {
+        let read = joined_reads(None, large_words_read(), small_labels_read()).await;
+        assert_eq!(read.content, "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE");
+        assert!(read.ocr_elements.is_none());
+    }
+
+    /// The bytes of the first read stay as they are, and an added line ends like its lines do.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn the_second_read_keeps_the_line_ends_of_the_first() {
+        for (first, joined) in [
+            ("SCHEMATIC\nSTART STOP\n", "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE\n"),
+            (
+                "SCHEMATIC\r\nSTART STOP\r\n\r\nEND\r\n",
+                "SCHEMATIC\r\nSTART STOP\r\nPROTECTION ACTIVE\r\n\r\nEND\r\n",
+            ),
+        ] {
+            let high = ExtractedDocument {
+                content: first.to_string(),
+                ..large_words_read()
+            };
+            assert_eq!(joined_reads(None, high, small_labels_read()).await.content, joined);
+        }
+    }
+
+    /// The engine is sure of one `VALVE` and unsure of the other: only the sure one joins.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn an_unsure_occurrence_of_a_word_stays_out_beside_a_sure_one() {
+        use crate::types::OcrElementLevel::Word;
+        for (above, below, joined, top) in [
+            (0.9, 0.1, "VALVE\nSCHEMATIC\nSTART STOP", 10),
+            (0.1, 0.9, "SCHEMATIC\nSTART STOP\nVALVE", 300),
+        ] {
+            let words = vec![
+                word("VALVE", above, [80, 40, 200, 40]),
+                word("START", 0.9, [80, 400, 360, 120]),
+                word("STOP", 0.9, [480, 400, 320, 120]),
+                word("VALVE", below, [80, 1200, 200, 40]),
+            ];
+            let low = read_of("VALVE\nSTART STOP\nVALVE", words, (3600, 2400));
+            let read = joined_reads(elements_from(Word), large_words_read(), low).await;
+            assert_eq!(read.content, joined);
+            let valves: Vec<_> = boxes_of(&read, Word)
+                .into_iter()
+                .filter(|(text, _)| *text == "VALVE")
+                .collect();
+            assert_eq!(valves, [("VALVE", (20, top, 50, 10))]);
+        }
+    }
+
+    /// The picture shows `START` twice. The first read holds one of them, and the second read is
+    /// unsure of that one and sure of the other: the other joins, whatever elements the caller wants.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn a_label_joins_when_the_engine_is_unsure_only_of_the_one_the_first_read_holds() {
+        for elements in [None, elements_from(crate::types::OcrElementLevel::Line)] {
+            let words = vec![
+                word("START", 0.1, [80, 400, 360, 120]),
+                word("STOP", 0.9, [480, 400, 320, 120]),
+                word("START", 0.9, [80, 1200, 200, 40]),
+            ];
+            let low = read_of("START STOP\nSTART", words, (3600, 2400));
+            let read = joined_reads(elements, large_words_read(), low).await;
+            assert_eq!(read.content, "SCHEMATIC\nSTART STOP\nSTART");
+        }
     }
 
     /// The read runs on the backend the tasks were prepared with: a backend that replaces the
