@@ -275,9 +275,8 @@ where
 }
 
 /// Unified extraction input for all public extraction entry points.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-#[serde(default)]
 pub struct ExtractInput {
     /// Source kind. `bytes` requires `bytes`; `uri` requires `uri`.
     pub kind: ExtractInputKind,
@@ -285,32 +284,120 @@ pub struct ExtractInput {
     ///
     /// JSON serialization keeps the 1.x integer-array shape; deserialization also
     /// accepts a base64-encoded string.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_optional_bytes",
-        serialize_with = "serialize_optional_bytes",
-        skip_serializing_if = "Option::is_none"
-    )]
     #[cfg_attr(feature = "api", schema(value_type = Option<Vec<u8>>))]
     pub bytes: Option<bytes::Bytes>,
     /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
     /// MIME type hint.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
     /// Filename hint used for MIME detection and metadata.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     /// Per-input extraction overrides.
     #[cfg_attr(feature = "api", schema(value_type = Option<serde_json::Value>))]
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<super::FileExtractionConfig>,
     /// Override `ExtractionConfig::use_layout_for_markdown` for this input.
     ///
     /// `None` inherits the containing batch or base configuration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_layout_for_markdown: Option<bool>,
+}
+
+/// Wire shape for deserializing [`ExtractInput`] with its custom byte codecs.
+///
+/// Kept off the public struct: alef refuses to emit the split-bytes factory helper
+/// when the byte field carries `serde(serialize_with = ...)`, even though metadata
+/// JSON still omits the field (alef#1220). Manual serde impls leave
+/// `ExtractInput.bytes` a plain optional `Bytes` field. ~keep
+#[derive(Deserialize)]
+#[serde(default)]
+struct ExtractInputWire {
+    kind: ExtractInputKind,
+    #[serde(default, deserialize_with = "deserialize_optional_bytes")]
+    bytes: Option<bytes::Bytes>,
+    uri: Option<String>,
+    mime_type: Option<String>,
+    filename: Option<String>,
+    config: Option<super::FileExtractionConfig>,
+    use_layout_for_markdown: Option<bool>,
+}
+
+impl Default for ExtractInputWire {
+    fn default() -> Self {
+        Self {
+            kind: ExtractInputKind::Uri,
+            bytes: None,
+            uri: None,
+            mime_type: None,
+            filename: None,
+            config: None,
+            use_layout_for_markdown: None,
+        }
+    }
+}
+
+impl Serialize for ExtractInput {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct as _;
+
+        struct OptionalBytes<'a>(&'a Option<bytes::Bytes>);
+
+        impl Serialize for OptionalBytes<'_> {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                serialize_optional_bytes(self.0, serializer)
+            }
+        }
+
+        let present = usize::from(self.bytes.is_some())
+            + usize::from(self.uri.is_some())
+            + usize::from(self.mime_type.is_some())
+            + usize::from(self.filename.is_some())
+            + usize::from(self.config.is_some())
+            + usize::from(self.use_layout_for_markdown.is_some());
+        let mut state = serializer.serialize_struct("ExtractInput", 1 + present)?;
+        state.serialize_field("kind", &self.kind)?;
+        if self.bytes.is_some() {
+            state.serialize_field("bytes", &OptionalBytes(&self.bytes))?;
+        }
+        if let Some(uri) = &self.uri {
+            state.serialize_field("uri", uri)?;
+        }
+        if let Some(mime_type) = &self.mime_type {
+            state.serialize_field("mime_type", mime_type)?;
+        }
+        if let Some(filename) = &self.filename {
+            state.serialize_field("filename", filename)?;
+        }
+        if let Some(config) = &self.config {
+            state.serialize_field("config", config)?;
+        }
+        if let Some(use_layout_for_markdown) = &self.use_layout_for_markdown {
+            state.serialize_field("use_layout_for_markdown", use_layout_for_markdown)?;
+        }
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for ExtractInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = ExtractInputWire::deserialize(deserializer)?;
+        Ok(Self {
+            kind: wire.kind,
+            bytes: wire.bytes,
+            uri: wire.uri,
+            mime_type: wire.mime_type,
+            filename: wire.filename,
+            config: wire.config,
+            use_layout_for_markdown: wire.use_layout_for_markdown,
+        })
+    }
 }
 
 impl Default for ExtractInput {
