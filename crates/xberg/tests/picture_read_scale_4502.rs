@@ -12,9 +12,9 @@ mod helpers;
 use async_trait::async_trait;
 use helpers::extract_bytes_document_blocking;
 use std::sync::{Arc, Mutex};
-use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 
 const PAGE_PT: u32 = 400;
 const RASTER_WIDTH_PX: u32 = 900;
@@ -22,7 +22,10 @@ const RASTER_HEIGHT_PX: u32 = 600;
 /// 900 x 600 pixels over 216 x 144 points: 300 ppi.
 const PLACED_AT_300: (u32, u32) = (216, 144);
 
+/// Answers `high`, or `low` under 100 ppi.
 struct RecordingBackend {
+    high: ExtractedDocument,
+    low: ExtractedDocument,
     dpis: Arc<Mutex<Vec<Option<f64>>>>,
 }
 
@@ -50,14 +53,8 @@ impl OcrBackend for RecordingBackend {
             .and_then(|options| options.get("source_dpi"))
             .and_then(serde_json::Value::as_f64);
         self.dpis.lock().expect("calls lock").push(dpi);
-        let content = if dpi.is_some_and(|dpi| dpi < 100.0) {
-            "tinylabel"
-        } else {
-            "largeword"
-        };
-        let mut document = ExtractedDocument::default();
-        document.content = content.to_string();
-        Ok(document)
+        let is_low = dpi.is_some_and(|dpi| dpi < 100.0);
+        Ok(if is_low { &self.low } else { &self.high }.clone())
     }
     fn supports_language(&self, _language: &str) -> bool {
         true
@@ -146,6 +143,43 @@ fn stamps_of(raster: &[u8]) -> Vec<f64> {
 /// The stamps of the reads of the picture, and the text the extraction of the PDF returns. The
 /// caller states `stated_dpi` in the OCR config when it is given.
 fn read_of(raster: &[u8], stated_dpi: Option<f64>) -> (Vec<f64>, String) {
+    read_with(raster, stated_dpi, read("largeword", &[]), read("tinylabel", &[]))
+}
+
+/// A read with the text `content` and its words: the text, the confidence, the left and the top of each.
+fn read(content: &str, words: &[(&str, f64, u32, u32)]) -> ExtractedDocument {
+    let words = words.iter().map(|&(text, recognition, left, top)| {
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width: 50,
+            height: 12,
+        };
+        let confidence = OcrConfidence {
+            detection: None,
+            recognition,
+        };
+        OcrElement {
+            text: text.to_string(),
+            geometry,
+            confidence,
+            level: OcrElementLevel::Word,
+            ..Default::default()
+        }
+    });
+    let mut document = ExtractedDocument::default();
+    document.content = content.to_string();
+    document.ocr_elements = Some(words.collect());
+    document
+}
+
+/// As [`read_of`], with a backend that answers `high` and `low`.
+fn read_with(
+    raster: &[u8],
+    stated_dpi: Option<f64>,
+    high: ExtractedDocument,
+    low: ExtractedDocument,
+) -> (Vec<f64>, String) {
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
@@ -158,7 +192,12 @@ fn read_of(raster: &[u8], stated_dpi: Option<f64>) -> (Vec<f64>, String) {
     };
     let dpis = Arc::new(Mutex::new(Vec::new()));
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(RecordingBackend { dpis: dpis.clone() })).expect("the stub backend registers");
+    let backend = RecordingBackend {
+        high,
+        low,
+        dpis: dpis.clone(),
+    };
+    register_ocr_backend(Arc::new(backend)).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(&pdf_with_raster(raster), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     let content = result.expect("extraction of the fixture must not error").content;
@@ -187,6 +226,51 @@ fn the_words_of_both_reads_reach_the_extracted_text() {
         content.contains("largeword") && !content.contains("tinylabel"),
         "got {content:?}"
     );
+}
+
+/// How often `48V` is in the text of a page whose picture gives the reads `high` and `low`.
+fn copies_of_48v(high: ExtractedDocument, low: ExtractedDocument) -> usize {
+    let (stamps, content) = read_with(&raster_of_two_sizes(33, 6, 8, 12), None, high, low);
+    assert_eq!(stamps.len(), 2, "two reads, got {stamps:?}");
+    content.split_whitespace().filter(|word| *word == "48V").count()
+}
+
+/// Two devices carry the label `48V`. The engine is unsure of the second one, and the first read has no
+/// word there.
+#[test]
+#[serial_test::serial]
+fn a_label_on_two_devices_is_kept_for_each_device() {
+    let low = read(
+        "48V CHARGER\n48V INVERTER",
+        &[
+            ("48V", 0.9, 20, 300),
+            ("CHARGER", 0.9, 80, 300),
+            ("48V", 0.2, 20, 400),
+            ("INVERTER", 0.9, 80, 400),
+        ],
+    );
+    assert_eq!(copies_of_48v(read("SCHEMATIC", &[("SCHEMATIC", 0.9, 20, 40)]), low), 2);
+}
+
+/// The second `48V` stands alone: no word is near it.
+#[test]
+#[serial_test::serial]
+fn an_isolated_repeat_of_a_label_is_kept() {
+    let low = read(
+        "48V CHARGER\n\n48V",
+        &[("48V", 0.9, 20, 300), ("CHARGER", 0.9, 80, 300), ("48V", 0.2, 700, 560)],
+    );
+    assert_eq!(copies_of_48v(read("SCHEMATIC", &[("SCHEMATIC", 0.9, 20, 40)]), low), 2);
+}
+
+/// The first read holds the only `48V`. The second read gives it twice at that place, the second time
+/// unsure.
+#[test]
+#[serial_test::serial]
+fn a_label_read_twice_at_one_place_is_kept_once() {
+    let high = read("SCHEMATIC\n48V", &[("SCHEMATIC", 0.9, 20, 40), ("48V", 0.9, 20, 300)]);
+    let low = read("48V 48V", &[("48V", 0.9, 21, 300), ("48V", 0.2, 24, 302)]);
+    assert_eq!(copies_of_48v(high, low), 1);
 }
 
 /// Large words (33 px) and small labels (8 px): the labels imply 72 ppi and the words 275. Both reads run.

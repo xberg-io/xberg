@@ -8,12 +8,13 @@ use crate::ocr_metadata_keys::{
 };
 use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
-/// The lowest recognition confidence, from 0 to 1, at which a word of the second read joins the text.
+/// The lowest recognition confidence, from 0 to 1, at which the engine is sure of a word.
 ///
 /// The second read runs at the low resolution of the smallest text, where the engine also reads
 /// diagram strokes and icons as letters. No value separates all of them from the labels: on the
 /// measured pages most strokes score under 0.5 and most small labels and tick numbers score 0.77 or
-/// more, but a few blurred labels score 0.46 or less and stay out.
+/// more, but a few blurred labels score 0.46 or less. A word under this value joins the text only
+/// when the engine is sure of the same word elsewhere and the first read does not hold it at its place.
 const MIN_ADDED_WORD_CONFIDENCE: f64 = 0.5;
 
 /// A word that joins the first read, with the element that reports it when the read has one.
@@ -76,10 +77,12 @@ fn word_counts(text: &str) -> HashMap<String, usize> {
 enum Occurrence<'a> {
     /// The first read holds this word at this place.
     Held,
-    /// The engine is not sure of it.
-    Unsure,
-    /// The engine is sure of it, or reports no confidence per word. The element reports it, if any.
-    Sure(Option<&'a OcrElement>),
+    /// The engine is not sure of it. Either it is sure of no other occurrence of the word, or the
+    /// first read holds the word at this place.
+    Doubtful,
+    /// The engine is sure of it or of the same word elsewhere, or reports no confidence per word. The
+    /// element reports it, if any.
+    Credible(Option<&'a OcrElement>),
 }
 
 /// Every occurrence of every word of a read, in reading order.
@@ -100,17 +103,28 @@ impl<'a> Occurrences<'a> {
         } else {
             OcrElementLevel::Line
         };
+        let words = || elements.iter().filter(|element| element.level == level);
+        let sure_keys: HashSet<String> = words()
+            .filter(|word| is_sure(word))
+            .flat_map(|word| word.text.split_whitespace().map(word_key))
+            .collect();
+        let first_places = held.clone();
+        let is_repeat_at = |key: &str, place: &Extent| {
+            let mut same_word = first_places.get(key).into_iter().flatten();
+            same_word.any(|other| overlaps(other, place))
+        };
         let mut by_key: HashMap<String, VecDeque<Occurrence<'a>>> = HashMap::new();
-        for element in elements.iter().filter(|element| element.level == level) {
+        for element in words() {
+            let place = extent(element, (1.0, 1.0));
             for key in element.text.split_whitespace().map(word_key) {
                 let occurrence = if !per_word {
-                    Occurrence::Sure(Some(element))
-                } else if takes_place(held.get_mut(&key), extent(element, (1.0, 1.0))) {
+                    Occurrence::Credible(Some(element))
+                } else if takes_place(held.get_mut(&key), &place) {
                     Occurrence::Held
-                } else if is_sure(element) {
-                    Occurrence::Sure(Some(element))
+                } else if is_sure(element) || (sure_keys.contains(&key) && !is_repeat_at(&key, &place)) {
+                    Occurrence::Credible(Some(element))
                 } else {
-                    Occurrence::Unsure
+                    Occurrence::Doubtful
                 };
                 by_key.entry(key).or_default().push_back(occurrence);
             }
@@ -130,9 +144,9 @@ impl<'a> Occurrences<'a> {
     fn next(&mut self, key: &str) -> Occurrence<'a> {
         let next = self.by_key.get_mut(key).and_then(VecDeque::pop_front);
         next.unwrap_or(if self.per_word {
-            Occurrence::Unsure
+            Occurrence::Doubtful
         } else {
-            Occurrence::Sure(None)
+            Occurrence::Credible(None)
         })
     }
 }
@@ -155,12 +169,14 @@ fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
     ]
 }
 
+fn overlaps(one: &Extent, other: &Extent) -> bool {
+    one[0] < other[2] && other[0] < one[2] && one[1] < other[3] && other[1] < one[3]
+}
+
 /// Whether one of `places` overlaps `extent`. That place is then used up.
-fn takes_place(places: Option<&mut Vec<Extent>>, extent: Extent) -> bool {
+fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
     let Some(places) = places else { return false };
-    let overlaps =
-        |place: &Extent| place[0] < extent[2] && extent[0] < place[2] && place[1] < extent[3] && extent[1] < place[3];
-    let found = places.iter().position(overlaps);
+    let found = places.iter().position(|place| overlaps(place, extent));
     found.map(|index| places.swap_remove(index)).is_some()
 }
 
@@ -199,7 +215,7 @@ fn missing_words<'a>(
         if key.is_empty() {
             continue;
         }
-        let Occurrence::Sure(element) = occurrences.next(&key) else {
+        let Occurrence::Credible(element) = occurrences.next(&key) else {
             continue;
         };
         match available.get_mut(&key) {
@@ -227,8 +243,8 @@ fn best_line(first_keys: &[HashSet<String>], line: &HashSet<String>, anchor: usi
 /// Each added run of words goes after the line of `first` that its line of `second` shares most
 /// words with, so the added words stay near their neighbours. A word that `first` holds is not
 /// added again, and the bytes of `first`, line ends included, are never changed or reordered. When
-/// `occurrences` holds the words of `second`, a word joins only when the engine is sure of that
-/// occurrence and `first` does not hold it at that place.
+/// `occurrences` holds the words of `second`, a word joins only when that occurrence is credible and
+/// `first` does not hold it at that place.
 fn union_of_reads<'a>(first: &str, second: &'a str, mut occurrences: Occurrences<'a>) -> Union<'a> {
     let first_lines: Vec<&str> = first.split_inclusive('\n').collect();
     let first_keys: Vec<HashSet<String>> = first_lines.iter().map(|line| line_keys(line)).collect();
@@ -524,14 +540,12 @@ mod tests {
         );
     }
 
-    /// An unsure occurrence does not use up the word of the first read: the sure one does.
+    /// Without places, one sure occurrence speaks for every occurrence, and the count decides.
     #[test]
-    fn each_occurrence_of_a_word_joins_by_its_own_confidence() {
+    fn a_sure_occurrence_speaks_for_the_unsure_ones_when_no_places_are_known() {
         for (confidences, expected) in [
-            ([0.1, 0.9, 0.9], "valve\nvalve"),
-            ([0.9, 0.1, 0.9], "valve\nvalve"),
-            ([0.9, 0.9, 0.9], "valve\nvalve\nvalve"),
-            ([0.9, 0.1, 0.1], "valve"),
+            ([0.1, 0.9, 0.9], "valve\nvalve\nvalve"),
+            ([0.9, 0.1, 0.1], "valve\nvalve\nvalve"),
             ([0.1, 0.1, 0.1], "valve"),
         ] {
             let elements = confidences.map(|recognition| word("valve", recognition));
@@ -557,20 +571,20 @@ mod tests {
     }
 
     /// The first read holds one label. The second read is unsure of that label or sure of it, and
-    /// reads the same word at a second place: only a sure word at the second place is new. The second
-    /// place is away from the first on both axes, below it, or beside it.
+    /// reads the same word at a second place, which is new when the engine is sure of either one. The
+    /// second place is away from the first on both axes, below it, or beside it.
     #[test]
-    fn a_word_at_a_place_the_first_read_lacks_joins_only_when_the_engine_is_sure_of_it() {
+    fn a_word_at_a_place_the_first_read_lacks_joins_when_the_engine_is_sure_of_the_word() {
         for second_place in [(2000, 2000), (404, 2000), (2000, 390)] {
-            assert_only_a_sure_word_at_the_second_place_joins(second_place);
+            assert_a_word_the_engine_is_sure_of_joins_at(second_place);
         }
     }
 
-    fn assert_only_a_sure_word_at_the_second_place_joins(second_place: (u32, u32)) {
+    fn assert_a_word_the_engine_is_sure_of_joins_at(second_place: (u32, u32)) {
         for (at_first_place, at_second_place, expected) in [
             (0.1, 0.9, "START\nSTART"),
             (0.9, 0.9, "START\nSTART"),
-            (0.9, 0.1, "START"),
+            (0.9, 0.1, "START\nSTART"),
             (0.1, 0.1, "START"),
         ] {
             let mut first = read("START", vec![placed("START", 0.9, (100, 100))], &sized(1000, 1000));
@@ -591,12 +605,7 @@ mod tests {
             first.ocr_elements = None;
             let second = read("START\nSTART", words, &sized(4000, 4000));
             join_second_read(&mut first, &second);
-            let sure = [at_first_place, at_second_place].iter().filter(|c| **c > 0.5).count();
-            assert_eq!(
-                first.content.lines().count(),
-                sure.max(1),
-                "without places the count decides"
-            );
+            assert_eq!(first.content, expected, "without places the count decides");
         }
     }
 
@@ -607,6 +616,43 @@ mod tests {
         let words = vec![placed("START", 0.9, (404, 390)), placed("START", 0.9, (600, 390))];
         join_second_read(&mut first, &read("START\nSTART", words, &sized(4000, 4000)));
         assert_eq!(first.content, "START\nSTART");
+    }
+
+    /// The first read holds `48V`. A second reading of the same letters and digits at that place stays
+    /// out, whatever its case and punctuation. One other letter makes another word: it joins when the
+    /// engine is sure of it, here or elsewhere.
+    #[test]
+    fn only_a_second_reading_of_the_same_word_at_its_place_stays_out() {
+        for (reading, recognition, sure_elsewhere, expected) in [
+            ("48V", 0.1, Some("48V"), "48V\n48V"),
+            ("|48v,", 0.1, Some("48V"), "48V\n48V"),
+            ("4BV", 0.1, Some("4BV"), "48V\n4BV\n4BV"),
+            ("4BV", 0.1, Some("48V"), "48V\n48V"),
+            ("4BV", 0.9, None, "48V\n4BV"),
+            ("4BV", 0.1, None, "48V"),
+        ] {
+            let mut first = read("48V", vec![placed("48V", 0.9, (100, 100))], &sized(1000, 1000));
+            let mut words = vec![placed("48V", 0.9, (404, 390)), placed(reading, recognition, (420, 410))];
+            words.extend(sure_elsewhere.map(|text| placed(text, 0.9, (2000, 2000))));
+            let content: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+            let second = read(&content.join("\n"), words.clone(), &sized(4000, 4000));
+            join_second_read(&mut first, &second);
+            assert_eq!(first.content, expected, "{reading} {recognition} {sure_elsewhere:?}");
+        }
+    }
+
+    /// The first read garbled the label: the second read of it joins beside the garbled word.
+    #[test]
+    fn an_unsure_repeat_of_a_sure_word_joins_over_another_word_of_the_first_read() {
+        let mut first = read("4arade", vec![placed("4arade", 0.1, (100, 100))], &sized(1000, 1000));
+        let words = vec![placed("Grade", 0.9, (3000, 400)), placed("Grade", 0.1, (404, 390))];
+        join_second_read(&mut first, &read("Grade\nGrade", words, &sized(4000, 4000)));
+        assert_eq!(first.content, "Grade\nGrade\n4arade");
+    }
+
+    #[test]
+    fn a_word_of_the_text_that_no_element_reports_stays_out() {
+        assert_eq!(joined("", "VALVE ghost VALVE", &[word("VALVE", 0.9)]), "VALVE");
     }
 
     /// The first read reports `START` as an element and its text lacks it: the second read adds it.

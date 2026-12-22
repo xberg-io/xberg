@@ -2377,29 +2377,32 @@ mod tests {
         }
     }
 
-    /// The engine is sure of one `VALVE` and unsure of the other: only the sure one joins.
+    /// The engine is sure of the first `VALVE` and `START` and unsure of the last word. That word joins,
+    /// also over `SCHEMATIC`, unless the first read holds the same word at its place.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     #[tokio::test]
-    async fn an_unsure_occurrence_of_a_word_stays_out_beside_a_sure_one() {
+    async fn an_unsure_repeat_of_a_label_joins_unless_the_first_read_holds_the_label_there() {
         use crate::types::OcrElementLevel::Word;
-        for (above, below, joined, top) in [
-            (0.9, 0.1, "VALVE\nSCHEMATIC\nSTART STOP", 10),
-            (0.1, 0.9, "SCHEMATIC\nSTART STOP\nVALVE", 300),
+        for (repeat, top, joined, tops) in [
+            ("VALVE", 1200, "VALVE\nSCHEMATIC\nSTART STOP\nVALVE", vec![10, 300]),
+            ("VALVE", 160, "VALVE\nSCHEMATIC\nSTART STOP\nVALVE", vec![10, 40]),
+            ("START", 440, "VALVE\nSCHEMATIC\nSTART STOP", vec![10]),
         ] {
             let words = vec![
-                word("VALVE", above, [80, 40, 200, 40]),
+                word("VALVE", 0.9, [80, 40, 200, 40]),
                 word("START", 0.9, [80, 400, 360, 120]),
                 word("STOP", 0.9, [480, 400, 320, 120]),
-                word("VALVE", below, [80, 1200, 200, 40]),
+                word(repeat, 0.1, [80, top, 200, 40]),
             ];
-            let low = read_of("VALVE\nSTART STOP\nVALVE", words, (3600, 2400));
+            let low = read_of(&format!("VALVE\nSTART STOP\n{repeat}"), words, (3600, 2400));
             let read = joined_reads(elements_from(Word), large_words_read(), low).await;
             assert_eq!(read.content, joined);
             let valves: Vec<_> = boxes_of(&read, Word)
                 .into_iter()
                 .filter(|(text, _)| *text == "VALVE")
                 .collect();
-            assert_eq!(valves, [("VALVE", (20, top, 50, 10))]);
+            let expected: Vec<_> = tops.into_iter().map(|top| ("VALVE", (20, top, 50, 10))).collect();
+            assert_eq!(valves, expected);
         }
     }
 
