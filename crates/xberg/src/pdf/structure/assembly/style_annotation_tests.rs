@@ -501,6 +501,36 @@ fn a_style_that_crosses_a_formula_leaves_the_formula_math() {
     }
 }
 
+/// A colour run that continues into a formula with no space before it ends before the opening `$`, not on it.
+#[test]
+fn a_style_that_continues_into_a_formula_ends_before_its_delimiter() {
+    let text = "then (x = 0 is true.";
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    builder.set_inline_math(true);
+    let red = TextAnnotation {
+        start: 0,
+        end: 8,
+        kind: AnnotationKind::Color {
+            value: "#ff0000".to_string(),
+        },
+    };
+    push_text_with_inline_math(&mut builder, text, vec![red], None, None);
+    let document = builder.build();
+
+    let element = &document.elements[0];
+    assert_eq!(
+        element.text, "then ($x = 0$ is true.",
+        "the premise: the formula is math"
+    );
+    let coloured: Vec<_> = element
+        .annotations
+        .iter()
+        .filter(|annotation| is_colour(annotation))
+        .map(|annotation| covered(&element.text, annotation))
+        .collect();
+    assert_eq!(coloured, ["then ("]);
+}
+
 /// A cut at the edge of a style leaves the style whole: no piece is empty, and a cut outside it or an
 /// annotation that is not a style changes nothing.
 #[test]
