@@ -140,6 +140,67 @@ fn test_ocr_page_content_matches_top_level_content() {
     }
 }
 
+/// The OCR elements of a page that two Tesseract reads give hold the words that the page prints (#4683).
+///
+/// Page 10 of this file is a poor scan, so the text is the merge of a sparse-text read and an automatic
+/// read. The engine that gives the elements holds the first read only. ~keep
+#[cfg(feature = "pdf")]
+#[test]
+fn test_ocr_elements_of_a_merged_page_hold_the_words_that_the_page_prints() {
+    const MERGED_PAGE: u32 = 10;
+    if skip_if_missing("pdf/pdfa_010.pdf") {
+        return;
+    }
+
+    let file_path = get_test_file_path("pdf/pdfa_010.pdf");
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: "tesseract".to_string(),
+            language: vec!["eng".to_string()],
+            element_config: Some(xberg::OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        pages: Some(PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction must succeed");
+
+    let sorted = |text: &str| {
+        // The page is Markdown: its heading marks and escapes are no words of the scan. ~keep
+        let mut words: Vec<String> = text
+            .split_whitespace()
+            .filter(|word| word.chars().any(|c| c != '#'))
+            .map(|word| word.replace('\\', ""))
+            .collect();
+        words.sort_unstable();
+        words
+    };
+    let page = result
+        .pages
+        .iter()
+        .flatten()
+        .find(|page| page.page_number == MERGED_PAGE)
+        .expect("the page is in the result");
+    let lines: Vec<&str> = result
+        .ocr_elements
+        .iter()
+        .flatten()
+        .filter(|element| element.page_number == MERGED_PAGE)
+        .map(|element| element.text.as_str())
+        .collect();
+    let printed = sorted(&page.content);
+    assert!(!printed.is_empty(), "OCR must read the scan page");
+    assert_eq!(sorted(&lines.join(" ")), printed);
+}
+
 /// A detected table's text must not also survive as ordinary paragraph text (issue #1571).
 ///
 /// `hocr_document` is parsed from the raw hOCR before table detection runs, so nothing
