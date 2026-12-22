@@ -93,3 +93,31 @@ fn cmyk_jpeg_icc_transform_preserves_the_decoded_color() {
         );
     }
 }
+
+/// JPEG decoders skip extraneous bytes between marker segments; the frame header scan
+/// must do the same so CMYK images with such bytes still decode.
+#[test]
+fn cmyk_jpeg_with_extraneous_bytes_between_markers_decodes() {
+    use xberg_native_pdf::extractors::images::decode_cmyk_jpeg_to_rgb;
+
+    let mut cmyk = Vec::with_capacity(8 * 8 * 4);
+    for _ in 0..(8 * 8) {
+        cmyk.extend_from_slice(&[255, 0, 0, 0]);
+    }
+    let mut jpeg = Vec::new();
+    Encoder::new(&mut jpeg, 95)
+        .encode(&cmyk, 8, 8, ColorType::Cmyk)
+        .expect("encode CMYK JPEG");
+    let sof = jpeg
+        .windows(2)
+        .position(|pair| pair == [0xFF, 0xC0])
+        .expect("baseline JPEG has an SOF0 marker");
+    let mut with_extraneous = Vec::with_capacity(jpeg.len() + 7);
+    with_extraneous.extend_from_slice(&jpeg[..sof]);
+    with_extraneous.extend_from_slice(b"junk!#?");
+    with_extraneous.extend_from_slice(&jpeg[sof..]);
+
+    let expected = decode_cmyk_jpeg_to_rgb(&jpeg).expect("plain CMYK JPEG decodes");
+    let decoded = decode_cmyk_jpeg_to_rgb(&with_extraneous).expect("CMYK JPEG with extraneous bytes decodes");
+    assert_eq!(decoded, expected);
+}

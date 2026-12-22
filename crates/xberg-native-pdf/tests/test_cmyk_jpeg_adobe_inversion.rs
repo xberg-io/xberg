@@ -47,3 +47,23 @@ fn cmyk_jpeg_with_adobe_marker_decodes_to_bright_rgb() {
         );
     }
 }
+
+#[test]
+fn adobe_ycck_app14_marker_with_fill_byte_decodes_like_the_unfilled_one() {
+    let jpeg = adobe_all_zero_cmyk_jpeg();
+    let app14 = jpeg
+        .windows(2)
+        .position(|pair| pair == [0xFF, 0xEE])
+        .expect("Adobe CMYK fixture carries an APP14 marker");
+    let mut filled = Vec::with_capacity(jpeg.len() + 1);
+    filled.extend_from_slice(&jpeg[..app14]);
+    filled.push(0xFF);
+    filled.extend_from_slice(&jpeg[app14..]);
+
+    let expected = decode_cmyk_jpeg_to_rgb(&jpeg).expect("unfilled YCCK JPEG should decode");
+    let decoded = decode_cmyk_jpeg_to_rgb(&filled).expect("YCCK JPEG with APP14 fill byte should decode");
+    assert_eq!(
+        decoded, expected,
+        "fill bytes before APP14 must not hide the YCCK transform"
+    );
+}

@@ -2261,7 +2261,7 @@ fn decode_devicen_jpeg(jpeg: &[u8], inks: usize, (width, height): (u32, u32)) ->
     if inks == 4 {
         return decode_cmyk_jpeg_to_raw_cmyk(jpeg);
     }
-    let decoded = if frame.process.needs_legacy_decoder() {
+    let decoded = if frame.needs_legacy_decoder() {
         jpeg_codec::decode_legacy(jpeg)
     } else {
         match inks {
@@ -3227,26 +3227,31 @@ pub(crate) fn decode_cmyk_jpeg_to_raw_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> 
     decode_cmyk_jpeg_to_straight_cmyk(jpeg_data)
 }
 
+/// Decode a four-component JPEG through `jpeg-decoder` and undo its Adobe inversion.
+fn decode_cmyk_jpeg_to_straight_cmyk_legacy(jpeg_data: &[u8], expected: usize) -> Result<Vec<u8>> {
+    let mut raw =
+        jpeg_codec::decode_legacy(jpeg_data).map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {e}")))?;
+    if raw.len() < expected {
+        return Err(Error::Decode(format!(
+            "CMYK JPEG decoded {} bytes, expected {expected}",
+            raw.len()
+        )));
+    }
+    raw.truncate(expected);
+    if cmyk_jpeg_samples_are_inverted(jpeg_data) {
+        for byte in &mut raw {
+            *byte = 255 - *byte;
+        }
+    }
+    Ok(raw)
+}
+
 /// Decode a four-component JPEG to straight 8-bpc CMYK samples.
 fn decode_cmyk_jpeg_to_straight_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> {
     let (pixel_count, frame) = checked_cmyk_jpeg_frame(jpeg_data)?;
     let expected = pixel_count * 4;
-    if frame.process.needs_legacy_decoder() {
-        let mut raw = jpeg_codec::decode_legacy(jpeg_data)
-            .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {e}")))?;
-        if raw.len() < expected {
-            return Err(Error::Decode(format!(
-                "CMYK JPEG decoded {} bytes, expected {expected}",
-                raw.len()
-            )));
-        }
-        raw.truncate(expected);
-        if cmyk_jpeg_samples_are_inverted(jpeg_data) {
-            for byte in &mut raw {
-                *byte = 255 - *byte;
-            }
-        }
-        return Ok(raw);
+    if frame.needs_legacy_decoder() {
+        return decode_cmyk_jpeg_to_straight_cmyk_legacy(jpeg_data, expected);
     }
     if frame.precision != 8 || frame.components != 4 {
         return Err(Error::Decode(format!(
@@ -3254,7 +3259,7 @@ fn decode_cmyk_jpeg_to_straight_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> {
             frame.precision, frame.components
         )));
     }
-    let mut straight = match scan_app14_color_transform(jpeg_data) {
+    let decoded = match scan_app14_color_transform(jpeg_data) {
         Some(2) => jpeg_codec::decode_ycck_to_straight_cmyk(jpeg_data),
         None | Some(0) => jpeg_codec::decode_cmyk_raw(jpeg_data),
         Some(_) => {
@@ -3262,8 +3267,14 @@ fn decode_cmyk_jpeg_to_straight_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> {
                 "Failed to decode CMYK JPEG: unsupported Adobe color transform".to_string(),
             ));
         }
-    }
-    .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {e}")))?;
+    };
+    let mut straight = match decoded {
+        Ok(straight) => straight,
+        Err(error) => {
+            return decode_cmyk_jpeg_to_straight_cmyk_legacy(jpeg_data, expected)
+                .map_err(|_| Error::Decode(format!("Failed to decode CMYK JPEG: {error}")));
+        }
+    };
     if straight.len() < expected {
         return Err(Error::Decode(format!(
             "CMYK JPEG decoded {} bytes, expected {expected}",
@@ -3308,14 +3319,17 @@ pub fn decode_cmyk_jpeg_to_rgb_with_profile(
 /// (Photoshop), 1 for YCbCr (3-channel), 2 for YCCK (Adobe Illustrator).
 fn scan_app14_color_transform(jpeg_data: &[u8]) -> Option<u8> {
     let mut i = 0;
-    while i + 1 < jpeg_data.len() {
+    while i < jpeg_data.len() {
         if jpeg_data[i] != 0xFF {
             i += 1;
             continue;
         }
-        let marker = jpeg_data[i + 1];
-        i += 2;
-        if marker == 0x00 || marker == 0xFF {
+        while i < jpeg_data.len() && jpeg_data[i] == 0xFF {
+            i += 1;
+        }
+        let marker = *jpeg_data.get(i)?;
+        i += 1;
+        if marker == 0x00 {
             continue;
         }
         if matches!(marker, 0xD0..=0xD9) || marker == 0x01 {
@@ -3560,7 +3574,9 @@ fn decode_jbig2_image(
 
 #[cfg(test)]
 mod cmyk_jpeg_budget_tests {
-    use super::{decode_cmyk_jpeg_to_raw_cmyk, decode_cmyk_jpeg_to_rgb_with_profile, decode_devicen_jpeg};
+    use super::{
+        decode_cmyk_jpeg_to_raw_cmyk, decode_cmyk_jpeg_to_rgb_with_profile, decode_devicen_jpeg, jpeg_tuple_frame,
+    };
 
     fn jpeg_with_oversized_cmyk_frame() -> Vec<u8> {
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x14, 8, 0xFF, 0xFF, 0xFF, 0xFF, 4];
@@ -3627,6 +3643,43 @@ mod cmyk_jpeg_budget_tests {
         ] {
             assert!(error.contains("pixel bytes"), "{error}");
         }
+    }
+
+    #[test]
+    fn sampling_factor_three_devicen_jpeg_falls_back_to_legacy_decoder() {
+        const JPEG: &[u8] = include_bytes!("../../tests/fixtures/sampling_h3_rgb_16x8.jpg");
+        assert_eq!(jpeg_tuple_frame(JPEG), Some((16, 8, 3)));
+        let decoded = decode_devicen_jpeg(JPEG, 3, (16, 8)).expect("4:1:1 RGB DeviceN JPEG decodes");
+        assert_eq!(decoded.len(), 16 * 8 * 3);
+        let sample = |x: usize, y: usize| {
+            let start = (y * 16 + x) * 3;
+            [decoded[start], decoded[start + 1], decoded[start + 2]]
+        };
+        let left = sample(2, 2);
+        let right = sample(13, 2);
+        assert!(left[0] > 180 && left[1] > 150 && left[2] < 100, "left sample {left:?}");
+        assert!(
+            right[0] < 80 && right[1] > 150 && right[2] < 100,
+            "right sample {right:?}"
+        );
+    }
+
+    #[test]
+    fn devicen_jpeg_header_skips_extraneous_bytes_between_markers() {
+        let mut rgb = Vec::new();
+        let pixels: Vec<u8> = [200u8, 100, 50].repeat(8 * 8);
+        image::codecs::jpeg::JpegEncoder::new(&mut rgb)
+            .encode(&pixels, 8, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let sof = rgb.windows(2).position(|pair| pair == [0xFF, 0xC0]).unwrap();
+        let mut with_extraneous = Vec::with_capacity(rgb.len() + 5);
+        with_extraneous.extend_from_slice(&rgb[..sof]);
+        with_extraneous.extend_from_slice(b"junk!");
+        with_extraneous.extend_from_slice(&rgb[sof..]);
+
+        let decoded = decode_devicen_jpeg(&with_extraneous, 3, (8, 8))
+            .expect("RGB DeviceN JPEG with extraneous header bytes decodes");
+        assert_eq!(decoded.len(), 8 * 8 * 3);
     }
 }
 
