@@ -192,7 +192,9 @@ impl PdfDocument {
         (image_area_ratio, Self::image_codec_class(&images), images.len())
     }
 
-    fn compute_invisible_text_ratio(&self, page: usize) -> f32 {
+    /// The share of the text bytes of a page's content stream that render mode 3 (invisible) shows, 0.0 for a page
+    /// that shows none. A share of a half or more marks the text layer of a scan. ~keep
+    pub fn invisible_text_ratio(&self, page: usize) -> f32 {
         let _warnings = self.warning_scope();
         let mut invisible = 0usize;
         let mut glyph_bytes = 0usize;
@@ -301,7 +303,7 @@ impl PdfDocument {
         let (glyphs, text_area_ratio, garbled_ratio, fragmented_word_ratio, consecutive_repeat_ratio, word_text) =
             self.accumulate_text_signals(page, bbox, page_area);
         let (image_area_ratio, codec, images_len) = self.classify_page_images(page, bbox, page_area);
-        let invisible_text_ratio = self.compute_invisible_text_ratio(page);
+        let invisible_text_ratio = self.invisible_text_ratio(page);
         let path_count = self.extract_paths(page).map(|p| p.len()).unwrap_or(0);
         let vector_path_density = {
             let denom = (path_count + glyphs + images_len).max(1) as f32;
