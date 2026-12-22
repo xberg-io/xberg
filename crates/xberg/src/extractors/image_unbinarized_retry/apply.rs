@@ -1,7 +1,7 @@
 use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-use crate::types::{ExtractedDocument, OcrConfidence, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 use std::collections::HashMap;
 
 pub(super) fn apply_changes(
@@ -252,24 +252,47 @@ fn updated_line_text<'a>(line_index: usize, primary_lines: &'a [TextLine], chang
         })
 }
 
-/// Locate the document element holding the primary line at `line_index`, using the line's text
-/// and geometry so a repeated line resolves to its own occurrence rather than the first match.
-fn element_index_for_line(
+#[derive(Clone, Copy)]
+struct LineAnchor {
+    element_index: usize,
+    line_offset: usize,
+    line_count: usize,
+}
+
+#[derive(Clone, Copy)]
+enum InsertionAnchor {
+    After(LineAnchor),
+    Before(LineAnchor),
+}
+
+fn line_anchor(line_offset: usize, line_count: usize, element_index: usize) -> LineAnchor {
+    LineAnchor {
+        element_index,
+        line_offset,
+        line_count,
+    }
+}
+
+/// Locate the document element and line offset holding the primary line at `line_index`, using
+/// the line's text and geometry so a repeated line resolves to its own occurrence rather than the
+/// first match.
+fn resolve_line_anchor(
     doc: &InternalDocument,
     primary_lines: &[TextLine],
     changes: &[LineChange],
     line_index: usize,
-) -> Option<usize> {
+) -> Option<LineAnchor> {
     let line = &primary_lines[line_index];
     let expected = updated_line_text(line_index, primary_lines, changes).trim_end();
     if expected.is_empty() {
         return None;
     }
-    let mut best_overlap: Option<(usize, f64)> = None;
+    let mut best_overlap: Option<(LineAnchor, f64)> = None;
     for (element_index, element) in doc.elements.iter().enumerate() {
-        if !element.text.lines().any(|text| text.trim_end() == expected) {
+        let lines: Vec<&str> = element.text.split('\n').collect();
+        let Some(line_offset) = lines.iter().position(|text| text.trim_end() == expected) else {
             continue;
-        }
+        };
         let overlap = element.bbox.map_or(0.0, |bbox| {
             let bounds = BoxBounds {
                 left: bbox.x0,
@@ -279,28 +302,200 @@ fn element_index_for_line(
             };
             bounds.intersection_area(&line.bounds)
         });
+        let anchor = line_anchor(line_offset, lines.len(), element_index);
         if overlap > 0.0 && best_overlap.is_none_or(|(_, best)| overlap > best) {
-            best_overlap = Some((element_index, overlap));
+            best_overlap = Some((anchor, overlap));
         }
     }
-    if let Some((element_index, _)) = best_overlap {
-        return Some(element_index);
+    if let Some((anchor, _)) = best_overlap {
+        return Some(anchor);
     }
     let occurrence = (0..=line_index)
         .filter(|index| updated_line_text(*index, primary_lines, changes).trim_end() == expected)
         .count();
     let mut seen = 0;
     for (element_index, element) in doc.elements.iter().enumerate() {
-        for text in element.text.lines() {
+        let lines: Vec<&str> = element.text.split('\n').collect();
+        for (line_offset, text) in lines.iter().enumerate() {
             if text.trim_end() == expected {
                 seen += 1;
                 if seen == occurrence {
-                    return Some(element_index);
+                    return Some(line_anchor(line_offset, lines.len(), element_index));
                 }
             }
         }
     }
     None
+}
+
+fn element_bounds_of(element: &InternalElement) -> Option<BoxBounds> {
+    element.bbox.map(|bbox| BoxBounds {
+        left: bbox.x0,
+        top: bbox.y0,
+        right: bbox.x1,
+        bottom: bbox.y1,
+    })
+}
+
+fn gap_within_or_outside(inner: &BoxBounds, outer: &BoxBounds) -> f64 {
+    let horizontal = (outer.left - inner.right).max(inner.left - outer.right).max(0.0);
+    let vertical = (outer.top - inner.bottom).max(inner.top - outer.bottom).max(0.0);
+    horizontal * horizontal + vertical * vertical
+}
+
+fn anchor_distance(doc: &InternalDocument, anchor: LineAnchor, bounds: &BoxBounds) -> f64 {
+    doc.elements
+        .get(anchor.element_index)
+        .and_then(element_bounds_of)
+        .map_or(f64::INFINITY, |element_bounds| {
+            gap_within_or_outside(bounds, &element_bounds)
+        })
+}
+
+fn choose_anchor(
+    doc: &InternalDocument,
+    after: Option<LineAnchor>,
+    before: Option<LineAnchor>,
+    bounds: &BoxBounds,
+) -> Option<InsertionAnchor> {
+    match (after, before) {
+        (Some(after), Some(before)) => {
+            if anchor_distance(doc, before, bounds) < anchor_distance(doc, after, bounds) {
+                Some(InsertionAnchor::Before(before))
+            } else {
+                Some(InsertionAnchor::After(after))
+            }
+        }
+        (Some(after), None) => Some(InsertionAnchor::After(after)),
+        (None, Some(before)) => Some(InsertionAnchor::Before(before)),
+        (None, None) => None,
+    }
+}
+
+const HOCR_LINE_FONT_SIZES_ATTRIBUTE: &str = "line_font_sizes";
+const HOCR_LINE_X_HEIGHTS_ATTRIBUTE: &str = "line_x_heights";
+
+fn insert_line_attribute_placeholders(
+    element: &mut InternalElement,
+    key: &str,
+    original_line_count: usize,
+    inserted_counts: &[usize],
+) {
+    let Some(attributes) = element.attributes.as_mut() else {
+        return;
+    };
+    let Some(raw) = attributes.get(key).cloned() else {
+        return;
+    };
+    let fields: Vec<&str> = raw.split(',').collect();
+    if fields.len() != original_line_count {
+        return;
+    }
+    let mut updated = Vec::with_capacity(fields.len() + inserted_counts.iter().sum::<usize>());
+    for (offset, inserted) in inserted_counts.iter().enumerate() {
+        for _ in 0..*inserted {
+            updated.push("");
+        }
+        if let Some(field) = fields.get(offset) {
+            updated.push(*field);
+        }
+    }
+    attributes.insert(key.to_owned(), updated.join(","));
+}
+
+fn union_ocr_geometry(element: &mut InternalElement, bounds: BoxBounds) {
+    let Some(OcrBoundingGeometry::Rectangle {
+        left,
+        top,
+        width,
+        height,
+    }) = element.ocr_geometry.as_ref()
+    else {
+        return;
+    };
+    let existing = BoxBounds {
+        left: f64::from(*left),
+        top: f64::from(*top),
+        right: f64::from(left.saturating_add(*width)),
+        bottom: f64::from(top.saturating_add(*height)),
+    };
+    element.ocr_geometry = Some(existing.union(bounds).to_u32_geometry());
+}
+
+fn apply_inside_insertions(element: &mut InternalElement, insertions: &[(usize, String, BoxBounds)]) {
+    let original_lines: Vec<&str> = element.text.split('\n').collect();
+    let original_line_count = original_lines.len();
+    let mut buckets: Vec<Vec<&str>> = vec![Vec::new(); original_line_count + 1];
+    let mut buckets_bounds: Vec<Vec<BoxBounds>> = vec![Vec::new(); original_line_count + 1];
+    let mut inserted_counts = vec![0usize; original_line_count + 1];
+    for (line_offset, text, bounds) in insertions {
+        let offset = (*line_offset).min(original_line_count);
+        buckets[offset].push(text.as_str());
+        buckets_bounds[offset].push(*bounds);
+        inserted_counts[offset] += 1;
+    }
+    let mut lines = Vec::with_capacity(original_line_count + insertions.len());
+    for offset in 0..=original_line_count {
+        lines.extend(buckets[offset].iter().copied());
+        if let Some(line) = original_lines.get(offset) {
+            lines.push(*line);
+        }
+    }
+    element.text = lines.join("\n");
+    insert_line_attribute_placeholders(
+        element,
+        HOCR_LINE_FONT_SIZES_ATTRIBUTE,
+        original_line_count,
+        &inserted_counts,
+    );
+    insert_line_attribute_placeholders(
+        element,
+        HOCR_LINE_X_HEIGHTS_ATTRIBUTE,
+        original_line_count,
+        &inserted_counts,
+    );
+    for bounds in buckets_bounds.into_iter().flatten() {
+        let inserted = BoundingBox {
+            x0: bounds.left,
+            y0: bounds.top,
+            x1: bounds.right,
+            y1: bounds.bottom,
+        };
+        element.bbox = Some(match element.bbox {
+            Some(existing) => BoundingBox {
+                x0: existing.x0.min(inserted.x0),
+                y0: existing.y0.min(inserted.y0),
+                x1: existing.x1.max(inserted.x1),
+                y1: existing.y1.max(inserted.y1),
+            },
+            None => inserted,
+        });
+        union_ocr_geometry(element, bounds);
+    }
+}
+
+fn new_top_level_line_element(new_line: &NewLine, fallback_page: Option<u32>, index: usize) -> InternalElement {
+    let mut element = InternalElement::text(
+        ElementKind::OcrText {
+            level: OcrElementLevel::Block,
+        },
+        new_line.text.clone(),
+        0,
+    );
+    element.bbox = Some(BoundingBox {
+        x0: new_line.bounds.left,
+        y0: new_line.bounds.top,
+        x1: new_line.bounds.right,
+        y1: new_line.bounds.bottom,
+    });
+    element.ocr_geometry = Some(new_line.bounds.to_u32_geometry());
+    element.page = new_line
+        .words
+        .first()
+        .map(|word| word.original.page_number)
+        .filter(|page| *page > 0)
+        .or(fallback_page);
+    element.with_index(index as u32)
 }
 
 fn insert_internal_new_lines(
@@ -309,42 +504,94 @@ fn insert_internal_new_lines(
     changes: &[LineChange],
     new_lines: &[NewLine],
 ) {
-    let mut insertions: Vec<(usize, NewLine)> = Vec::new();
-    for new_line in new_lines {
-        let after = new_line.after_line.and_then(|line_index| {
-            element_index_for_line(doc, primary_lines, changes, line_index).map(|index| index + 1)
-        });
+    let fallback_page = doc.elements.iter().find_map(|element| element.page);
+    let mut inside_by_element: HashMap<usize, Vec<(usize, String, BoxBounds)>> = HashMap::new();
+    let mut top_level_by_position: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (new_line_index, new_line) in new_lines.iter().enumerate() {
+        let after = new_line
+            .after_line
+            .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
         let before = new_line
             .before_line
-            .and_then(|line_index| element_index_for_line(doc, primary_lines, changes, line_index));
-        let position = after.or(before).unwrap_or(doc.elements.len());
-        insertions.push((position, new_line.clone()));
+            .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
+        match choose_anchor(doc, after, before, &new_line.bounds) {
+            Some(InsertionAnchor::After(anchor)) if anchor.line_count > 1 => {
+                inside_by_element.entry(anchor.element_index).or_default().push((
+                    anchor.line_offset + 1,
+                    new_line.text.clone(),
+                    new_line.bounds,
+                ));
+            }
+            Some(InsertionAnchor::Before(anchor)) if anchor.line_count > 1 => {
+                inside_by_element.entry(anchor.element_index).or_default().push((
+                    anchor.line_offset,
+                    new_line.text.clone(),
+                    new_line.bounds,
+                ));
+            }
+            Some(InsertionAnchor::After(anchor)) => {
+                top_level_by_position
+                    .entry(anchor.element_index + 1)
+                    .or_default()
+                    .push(new_line_index);
+            }
+            Some(InsertionAnchor::Before(anchor)) => {
+                top_level_by_position
+                    .entry(anchor.element_index)
+                    .or_default()
+                    .push(new_line_index);
+            }
+            None => {
+                top_level_by_position
+                    .entry(doc.elements.len())
+                    .or_default()
+                    .push(new_line_index);
+            }
+        }
     }
-    for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
-        let position = (position + offset).min(doc.elements.len());
-        let mut element = InternalElement::text(
-            ElementKind::OcrText {
-                level: OcrElementLevel::Block,
-            },
-            new_line.text.clone(),
-            0,
-        );
-        element.bbox = Some(BoundingBox {
-            x0: new_line.bounds.left,
-            y0: new_line.bounds.top,
-            x1: new_line.bounds.right,
-            y1: new_line.bounds.bottom,
-        });
-        element.ocr_geometry = Some(new_line.bounds.to_u32_geometry());
-        element.page = new_line
-            .words
-            .first()
-            .map(|word| word.original.page_number)
-            .filter(|page| *page > 0)
-            .or_else(|| doc.elements.iter().find_map(|element| element.page));
-        let element = element.with_index(position as u32);
-        doc.elements.insert(position, element);
+    for (element_index, insertions) in inside_by_element {
+        if let Some(element) = doc.elements.get_mut(element_index) {
+            apply_inside_insertions(element, &insertions);
+        }
     }
+    rebuild_with_top_level_lines(doc, new_lines, fallback_page, top_level_by_position);
+}
+
+fn append_top_level_lines(
+    rebuilt: &mut Vec<InternalElement>,
+    new_lines: &[NewLine],
+    fallback_page: Option<u32>,
+    line_indices: Vec<usize>,
+) {
+    for line_index in line_indices {
+        let position = rebuilt.len();
+        rebuilt.push(new_top_level_line_element(
+            &new_lines[line_index],
+            fallback_page,
+            position,
+        ));
+    }
+}
+
+fn rebuild_with_top_level_lines(
+    doc: &mut InternalDocument,
+    new_lines: &[NewLine],
+    fallback_page: Option<u32>,
+    mut top_level_by_position: HashMap<usize, Vec<usize>>,
+) {
+    let old_elements = std::mem::take(&mut doc.elements);
+    let element_count = old_elements.len();
+    let mut rebuilt = Vec::with_capacity(element_count + new_lines.len());
+    for (index, element) in old_elements.into_iter().enumerate() {
+        if let Some(line_indices) = top_level_by_position.remove(&index) {
+            append_top_level_lines(&mut rebuilt, new_lines, fallback_page, line_indices);
+        }
+        rebuilt.push(element);
+    }
+    if let Some(line_indices) = top_level_by_position.remove(&element_count) {
+        append_top_level_lines(&mut rebuilt, new_lines, fallback_page, line_indices);
+    }
+    doc.elements = rebuilt;
 }
 
 fn content_line_positions(lines: &[String], primary_lines: &[TextLine]) -> Vec<Option<usize>> {

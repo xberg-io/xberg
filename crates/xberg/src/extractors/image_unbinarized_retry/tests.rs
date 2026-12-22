@@ -254,11 +254,11 @@ const REPEATED_PROSE: [&str; 4] = [
 /// Repeated paragraphs like a page of repeated minutes, optionally missing one word from
 /// `primary` to model a word only the unbinarized read recovered, or missing one whole line to
 /// model a line only that read holds.
-fn repeated_prose_document(
+fn repeated_prose_lines(
     repeats: usize,
     missing_word: Option<(usize, usize)>,
     missing_line: Option<usize>,
-) -> ExtractedDocument {
+) -> Vec<OwnedLineSpec> {
     let mut lines = Vec::new();
     let mut top = 40u32;
     for repeat in 0..repeats {
@@ -291,7 +291,75 @@ fn repeated_prose_document(
         }
         top += 30;
     }
-    document_owned(&lines)
+    lines
+}
+
+fn repeated_prose_document(
+    repeats: usize,
+    missing_word: Option<(usize, usize)>,
+    missing_line: Option<usize>,
+) -> ExtractedDocument {
+    document_owned(&repeated_prose_lines(repeats, missing_word, missing_line))
+}
+
+fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>) -> ExtractedDocument {
+    let specs = repeated_prose_lines(repeats, None, missing_line);
+    let mut spec_iter = specs.into_iter();
+    let mut elements = Vec::new();
+    let mut internal = InternalDocument::new("ocr");
+    for repeat in 0..repeats {
+        let mut paragraph_lines = Vec::new();
+        let mut paragraph_bounds: Option<BoundingBox> = None;
+        for line_in_paragraph in 0..REPEATED_PROSE.len() {
+            let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
+            if missing_line == Some(line_index) {
+                continue;
+            }
+            let (text, bounds, words) = spec_iter.next().expect("one spec per retained line");
+            elements.push(line(&text, bounds));
+            for (word_text, word_bounds) in &words {
+                elements.push(word(word_text, *word_bounds));
+            }
+            paragraph_lines.push(text);
+            let line_bbox = BoundingBox {
+                x0: f64::from(bounds[0]),
+                y0: f64::from(bounds[1]),
+                x1: f64::from(bounds[2]),
+                y1: f64::from(bounds[3]),
+            };
+            paragraph_bounds = Some(match paragraph_bounds {
+                Some(existing) => BoundingBox {
+                    x0: existing.x0.min(line_bbox.x0),
+                    y0: existing.y0.min(line_bbox.y0),
+                    x1: existing.x1.max(line_bbox.x1),
+                    y1: existing.y1.max(line_bbox.y1),
+                },
+                None => line_bbox,
+            });
+        }
+        let mut element = InternalElement::text(
+            ElementKind::OcrText {
+                level: OcrElementLevel::Block,
+            },
+            paragraph_lines.join("\n"),
+            0,
+        );
+        element.bbox = paragraph_bounds;
+        element.ocr_geometry = paragraph_bounds.map(|bbox| OcrBoundingGeometry::Rectangle {
+            left: bbox.x0 as u32,
+            top: bbox.y0 as u32,
+            width: (bbox.x1 - bbox.x0).max(0.0) as u32,
+            height: (bbox.y1 - bbox.y0).max(0.0) as u32,
+        });
+        internal.push_element(element);
+    }
+    let content = crate::rendering::render_plain(&internal);
+    ExtractedDocument {
+        content,
+        ocr_elements: Some(elements),
+        ocr_internal_document: Some(internal),
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -356,6 +424,45 @@ fn repeated_paragraphs_add_a_middle_line_only_the_second_read_holds_at_its_own_p
     assert_eq!(
         elements, expected_elements,
         "the structured content agrees with the text"
+    );
+}
+
+#[test]
+fn repeated_multi_line_paragraphs_add_a_middle_line_inside_its_own_paragraph() {
+    let missing_line = REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_paragraph_document(3, Some(missing_line));
+    let candidate = repeated_prose_paragraph_document(3, None);
+    let expected_content = candidate.content.clone();
+    let expected_elements: Vec<String> = candidate
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(
+        primary.content, expected_content,
+        "the recovered middle line stays between its own paragraph lines"
+    );
+    assert_eq!(words_of(&primary), expected_words);
+    let internal = primary.ocr_internal_document.as_ref().unwrap();
+    let elements: Vec<String> = internal.elements.iter().map(|element| element.text.clone()).collect();
+    assert_eq!(
+        elements, expected_elements,
+        "each repeated paragraph keeps its lines in one structured element"
+    );
+    assert_eq!(elements.len(), 3, "no extra top-level element is inserted");
+    let target_lines: Vec<&str> = internal.elements[1].text.split('\n').collect();
+    assert_eq!(target_lines, REPEATED_PROSE);
+    assert!(
+        primary.content.contains(&format!(
+            "{}\n{}\n{}",
+            REPEATED_PROSE[0], REPEATED_PROSE[1], REPEATED_PROSE[2]
+        )),
+        "the rendered middle paragraph keeps the recovered line in place"
     );
 }
 
