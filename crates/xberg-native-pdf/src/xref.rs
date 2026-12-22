@@ -599,11 +599,14 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
         line_idx += 1;
     }
 
+    // ISO 32000-1 §7.5.5 does not require a line break after the keyword: `trailer<<...>>` is valid. ~keep
+    let mut trailer_rest = "";
     while line_idx < lines.len() {
         let trimmed = lines[line_idx].trim();
         line_idx += 1;
 
-        if trimmed.starts_with("trailer") {
+        if let Some(rest) = trimmed.strip_prefix("trailer") {
+            trailer_rest = rest;
             break;
         }
 
@@ -714,7 +717,7 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
     // After the "trailer" keyword, the lines contain the trailer dict (e.g., "<< /Size 100 /Root 1 0 R /Prev 12345 >>").
     // We concatenate remaining lines and parse the dictionary so that /Prev and other
     // trailer entries are available via xref.trailer(). ~keep
-    let remaining_text: String = lines[line_idx..].join("\n");
+    let remaining_text = format!("{trailer_rest}\n{}", lines[line_idx..].join("\n"));
     if !remaining_text.trim().is_empty() {
         let trimmed = remaining_text.trim();
         if (trimmed.starts_with("<<")
@@ -1140,12 +1143,12 @@ fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<Str
 
         if let Some(trailer_pos) = find_bytes(&data, b"trailer") {
             let after_trailer = &data[trailer_pos + 7..];
-            if let Some(dict_end) = find_bytes(after_trailer, b">>") {
-                let after_dict = &after_trailer[dict_end + 2..];
+            if let Some(dict_end) = crate::xref_reconstruction::dictionary_end(after_trailer) {
+                let after_dict = &after_trailer[dict_end..];
                 if find_bytes(after_dict, b"startxref").is_some() || after_dict.len() > 20 {
                     found_end = true;
                     // Truncate to just past the trailer dict + a bit more ~keep
-                    let end_pos = trailer_pos + 7 + dict_end + 2 + 50.min(after_dict.len());
+                    let end_pos = trailer_pos + 7 + dict_end + 50.min(after_dict.len());
                     data.truncate(end_pos);
                     break;
                 }

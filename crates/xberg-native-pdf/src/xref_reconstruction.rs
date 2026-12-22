@@ -213,9 +213,9 @@ pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable
     Ok((xref, trailer, synthetic))
 }
 
-/// Whether the outermost `<<` of `bytes` is closed by a `>>` inside it, skipping
+/// The position just past the `>>` that closes the outermost `<<` of `bytes`, skipping
 /// strings, hex strings and comments so a nested dictionary's `>>` does not count.
-fn dictionary_closes(bytes: &[u8]) -> bool {
+pub(crate) fn dictionary_end(bytes: &[u8]) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = 0;
     while i < bytes.len() {
@@ -251,14 +251,14 @@ fn dictionary_closes(bytes: &[u8]) -> bool {
             b'>' if bytes.get(i + 1) == Some(&b'>') => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    return true;
+                    return Some(i + 2);
                 }
                 i += 2;
             }
             _ => i += 1,
         }
     }
-    false
+    None
 }
 
 /// Parse one `trailer` keyword match: if it parses to a /Root-bearing
@@ -287,7 +287,7 @@ fn process_trailer_match(
 
     // The lenient parser treats the window edge as end of input, so a dictionary cut off
     // there parses "successfully" without its closing `>>`. ~keep
-    if window_end < contents.len() && !dictionary_closes(&input[..input.len() - rest.len()]) {
+    if window_end < contents.len() && dictionary_end(&input[..input.len() - rest.len()]).is_none() {
         tracing::debug!(
             offset = trailer_start,
             "trailer dictionary exceeds the parse window; skipping"

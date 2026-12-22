@@ -47,6 +47,7 @@ and in the upstream project itself.
 - **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
 - **pdf:** a dictionary with one unparsable value keeps its other entries.
 - **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
+- **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
 
 ## [1.0.1] - 2026-08-20
 
