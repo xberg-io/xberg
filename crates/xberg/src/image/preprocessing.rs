@@ -505,7 +505,12 @@ mod tests {
         );
         let error = bounded_picture_stamps_dpi(&rgb, 400, 200, 300, peak - 1).unwrap_err();
         assert!(error.to_string().contains("DPI estimation workspace"));
-        assert_eq!(bounded_picture_stamps_dpi(&rgb, 400, 200, 72, 0).unwrap(), (72.0, 72.0));
+        for target_dpi in [50, 72] {
+            assert_eq!(
+                bounded_picture_stamps_dpi(&rgb, 400, 200, target_dpi, 0).unwrap(),
+                (72.0, 72.0)
+            );
+        }
     }
 
     fn normalize_unknown(glyph_height: usize, config: &ExtractionConfig) -> NormalizeResult {
