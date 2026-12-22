@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.18.0'
+ai_rulez_version = '5.19.0'
 scope = 'all'
-tree = 'sha256:fba69c678ce6e20dba2c2591902a3e56c0bad051d7157bcfba24b939824d6562'
+tree = 'sha256:7cad3e296c24990726a7ffcb0f63e3f2bdc1a4a6f89bf46852a75c11c92c6526'
 
 [[include]]
 name = 'xberg-bindings'
@@ -107,7 +107,7 @@ digest = 'sha256:eb41348cdeb82cef385f3230b33bb436011ef32813fd0876ea80c5e7c0449dc
 name = 'alef-generated-bindings'
 source = '.ai-rulez/skills/alef-generated-bindings/SKILL.md'
 commit = ''
-digest = 'sha256:eab01d6de7f176f6b0c534dca686c08ec0501c54889417d2e3c40d4e167c4d2d'
+digest = 'sha256:05ce7d2dfd8e64e3d0b3f3f7a5749ed6579d0a5cdc3024f33218dd909713adcf'
 
 [[served]]
 name = 'api-server-mcp'
@@ -670,7 +670,7 @@ digest = 'sha256:0c3ec1142275bddbddcc03caadc03358528d1b6a97aca401bc75e4471ba346c
 kind = 'skill'
 id = 'alef-generated-bindings'
 path = 'skills/alef-generated-bindings'
-digest = 'sha256:ca15c92b4f222585ae4034c70e7cac73d28d9e89d77b0a2d7e28f48b12b744b0'
+digest = 'sha256:ed2544b70f2a8cfbbbc6e14a3f3d25b40977c63f311b53260a9790a1d01faece'
 
 [[item]]
 kind = 'skill'

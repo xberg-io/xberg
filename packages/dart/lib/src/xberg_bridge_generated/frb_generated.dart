@@ -702,8 +702,8 @@ abstract class RustLibApi extends BaseApi {
     )
     extract,
     required FutureOr<List<String>> Function() supportedMimeTypes,
-    required FutureOr<PlatformInt64> Function() priority,
-    required FutureOr<bool> Function(String, String) canHandle,
+    FutureOr<PlatformInt64> Function()? priority,
+    FutureOr<bool> Function(String, String)? canHandle,
   });
 
   Future<DocumentMetadata> crateCreateDocumentMetadataFromJson({
@@ -1137,21 +1137,18 @@ abstract class RustLibApi extends BaseApi {
     required String pluginVersion,
     required FutureOr<ExtractedDocument> Function(Uint8List, OcrConfig)
     processImage,
-    required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-    processImageFile,
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? processImageFile,
     required FutureOr<bool> Function(String) supportsLanguage,
     required FutureOr<OcrBackendType> Function() backendType,
-    required FutureOr<List<String>> Function() supportedLanguages,
-    required FutureOr<List<String>> Function(OcrConfig) supportedLanguagesFor,
-    required FutureOr<bool> Function(OcrConfig, String) supportsLanguageFor,
-    required FutureOr<bool> Function() supportsTableDetection,
-    required FutureOr<bool> Function() supportsDocumentProcessing,
-    required FutureOr<bool> Function() emitsStructuredMarkdown,
-    required FutureOr<ConfidenceSemantics> Function() confidenceSemantics,
-    required FutureOr<PageOrientationHandling> Function()
-    pageOrientationHandling,
-    required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-    processDocument,
+    FutureOr<List<String>> Function()? supportedLanguages,
+    FutureOr<List<String>> Function(OcrConfig)? supportedLanguagesFor,
+    FutureOr<bool> Function(OcrConfig, String)? supportsLanguageFor,
+    FutureOr<bool> Function()? supportsTableDetection,
+    FutureOr<bool> Function()? supportsDocumentProcessing,
+    FutureOr<bool> Function()? emitsStructuredMarkdown,
+    FutureOr<ConfidenceSemantics> Function()? confidenceSemantics,
+    FutureOr<PageOrientationHandling> Function()? pageOrientationHandling,
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? processDocument,
   });
 
   Future<OcrBackendType> crateCreateOcrBackendTypeFromJson({
@@ -1354,10 +1351,9 @@ abstract class RustLibApi extends BaseApi {
     required FutureOr<void> Function(ExtractedDocument, ExtractionConfig)
     process,
     required FutureOr<ProcessingStage> Function() processingStage,
-    required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
-    shouldProcess,
-    required FutureOr<BigInt> Function(ExtractedDocument) estimatedDurationMs,
-    required FutureOr<PlatformInt64> Function() priority,
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? shouldProcess,
+    FutureOr<BigInt> Function(ExtractedDocument)? estimatedDurationMs,
+    FutureOr<PlatformInt64> Function()? priority,
   });
 
   Future<PptxAppProperties> crateCreatePptxAppPropertiesFromJson({
@@ -1467,8 +1463,8 @@ abstract class RustLibApi extends BaseApi {
   Future<RendererDartImpl> crateCreateRendererDartImpl({
     required String pluginName,
     required String pluginVersion,
-    required FutureOr<String> Function(ExtractedDocument) renderResult,
-    required FutureOr<RendererCapabilities> Function() capabilities,
+    FutureOr<String> Function(ExtractedDocument)? renderResult,
+    FutureOr<RendererCapabilities> Function()? capabilities,
   });
 
   Future<RerankedDocument> crateCreateRerankedDocumentFromJson({
@@ -1683,9 +1679,9 @@ abstract class RustLibApi extends BaseApi {
     required String pluginVersion,
     required FutureOr<void> Function(ExtractedDocument, ExtractionConfig)
     validate,
-    required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
     shouldValidate,
-    required FutureOr<PlatformInt64> Function() priority,
+    FutureOr<PlatformInt64> Function()? priority,
   });
 
   Future<VectorColor> crateCreateVectorColorFromJson({required String json});
@@ -6032,8 +6028,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     )
     extract,
     required FutureOr<List<String>> Function() supportedMimeTypes,
-    required FutureOr<PlatformInt64> Function() priority,
-    required FutureOr<bool> Function(String, String) canHandle,
+    FutureOr<PlatformInt64> Function()? priority,
+    FutureOr<bool> Function(String, String)? canHandle,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -6049,11 +6045,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             supportedMimeTypes,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_i_64_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
             priority,
             serializer,
           );
-          sse_encode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
             canHandle,
             serializer,
           );
@@ -10217,21 +10213,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String pluginVersion,
     required FutureOr<ExtractedDocument> Function(Uint8List, OcrConfig)
     processImage,
-    required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-    processImageFile,
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? processImageFile,
     required FutureOr<bool> Function(String) supportsLanguage,
     required FutureOr<OcrBackendType> Function() backendType,
-    required FutureOr<List<String>> Function() supportedLanguages,
-    required FutureOr<List<String>> Function(OcrConfig) supportedLanguagesFor,
-    required FutureOr<bool> Function(OcrConfig, String) supportsLanguageFor,
-    required FutureOr<bool> Function() supportsTableDetection,
-    required FutureOr<bool> Function() supportsDocumentProcessing,
-    required FutureOr<bool> Function() emitsStructuredMarkdown,
-    required FutureOr<ConfidenceSemantics> Function() confidenceSemantics,
-    required FutureOr<PageOrientationHandling> Function()
-    pageOrientationHandling,
-    required FutureOr<ExtractedDocument> Function(String, OcrConfig)
-    processDocument,
+    FutureOr<List<String>> Function()? supportedLanguages,
+    FutureOr<List<String>> Function(OcrConfig)? supportedLanguagesFor,
+    FutureOr<bool> Function(OcrConfig, String)? supportsLanguageFor,
+    FutureOr<bool> Function()? supportsTableDetection,
+    FutureOr<bool> Function()? supportsDocumentProcessing,
+    FutureOr<bool> Function()? emitsStructuredMarkdown,
+    FutureOr<ConfidenceSemantics> Function()? confidenceSemantics,
+    FutureOr<PageOrientationHandling> Function()? pageOrientationHandling,
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? processDocument,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -10243,7 +10236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             processImage,
             serializer,
           );
-          sse_encode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
             processImageFile,
             serializer,
           );
@@ -10255,39 +10248,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             backendType,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_list_String_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
             supportedLanguages,
             serializer,
           );
-          sse_encode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
             supportedLanguagesFor,
             serializer,
           );
-          sse_encode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
             supportsLanguageFor,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
             supportsTableDetection,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
             supportsDocumentProcessing,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
             emitsStructuredMarkdown,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
             confidenceSemantics,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
             pageOrientationHandling,
             serializer,
           );
-          sse_encode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
             processDocument,
             serializer,
           );
@@ -12374,10 +12367,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required FutureOr<void> Function(ExtractedDocument, ExtractionConfig)
     process,
     required FutureOr<ProcessingStage> Function() processingStage,
-    required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
-    shouldProcess,
-    required FutureOr<BigInt> Function(ExtractedDocument) estimatedDurationMs,
-    required FutureOr<PlatformInt64> Function() priority,
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? shouldProcess,
+    FutureOr<BigInt> Function(ExtractedDocument)? estimatedDurationMs,
+    FutureOr<PlatformInt64> Function()? priority,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12393,15 +12385,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             processingStage,
             serializer,
           );
-          sse_encode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
             shouldProcess,
             serializer,
           );
-          sse_encode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
             estimatedDurationMs,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_i_64_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
             priority,
             serializer,
           );
@@ -13450,8 +13442,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<RendererDartImpl> crateCreateRendererDartImpl({
     required String pluginName,
     required String pluginVersion,
-    required FutureOr<String> Function(ExtractedDocument) renderResult,
-    required FutureOr<RendererCapabilities> Function() capabilities,
+    FutureOr<String> Function(ExtractedDocument)? renderResult,
+    FutureOr<RendererCapabilities> Function()? capabilities,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -13459,11 +13451,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(pluginName, serializer);
           sse_encode_String(pluginVersion, serializer);
-          sse_encode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
             renderResult,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
             capabilities,
             serializer,
           );
@@ -15431,9 +15423,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String pluginVersion,
     required FutureOr<void> Function(ExtractedDocument, ExtractionConfig)
     validate,
-    required FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
     shouldValidate,
-    required FutureOr<PlatformInt64> Function() priority,
+    FutureOr<PlatformInt64> Function()? priority,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -15445,11 +15437,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             validate,
             serializer,
           );
-          sse_encode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
             shouldValidate,
             serializer,
           );
-          sse_encode_DartFn_Inputs__Output_i_64_AnyhowException(
+          sse_encode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
             priority,
             serializer,
           );
@@ -19788,6 +19780,123 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FutureOr<bool> Function(String, String)
+  dco_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<bool> Function(String, String);
+  }
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<ExtractedDocument> Function(String, OcrConfig);
+  }
+
+  @protected
+  FutureOr<bool> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<bool> Function();
+  }
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<ConfidenceSemantics> Function();
+  }
+
+  @protected
+  FutureOr<PlatformInt64> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<PlatformInt64> Function();
+  }
+
+  @protected
+  FutureOr<List<String>> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<List<String>> Function();
+  }
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<PageOrientationHandling> Function();
+  }
+
+  @protected
+  FutureOr<RendererCapabilities> Function()
+  dco_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<RendererCapabilities> Function();
+  }
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<String> Function(ExtractedDocument);
+  }
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<BigInt> Function(ExtractedDocument);
+  }
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<bool> Function(ExtractedDocument, ExtractionConfig);
+  }
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)
+  dco_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<List<String>> Function(OcrConfig);
+  }
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)
+  dco_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as FutureOr<bool> Function(OcrConfig, String);
+  }
+
+  @protected
   AccelerationConfig dco_decode_box_autoadd_acceleration_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_acceleration_config(raw);
@@ -20753,8 +20862,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BrowserConfig dco_decode_browser_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return BrowserConfig(
       mode: dco_decode_browser_mode(arr[0]),
       backend: dco_decode_browser_backend(arr[1]),
@@ -20776,6 +20885,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scrollContainers: dco_decode_bool(arr[17]),
       domQuietWindow: dco_decode_i_64(arr[18]),
       domQuietCap: dco_decode_i_64(arr[19]),
+      alefCarriedPrivatePipe: dco_decode_opt_box_autoadd_bool(arr[20]),
     );
   }
 
@@ -22205,8 +22315,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExtractedDocument dco_decode_extracted_document(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 36)
-      throw Exception('unexpected arr length: expect 36 but see ${arr.length}');
+    if (arr.length != 37)
+      throw Exception('unexpected arr length: expect 37 but see ${arr.length}');
     return ExtractedDocument(
       content: dco_decode_String(arr[0]),
       mimeType: dco_decode_String(arr[1]),
@@ -22252,6 +22362,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       formulas: dco_decode_list_formula(arr[33]),
       formFields: dco_decode_list_pdf_form_field(arr[34]),
       ocrPageFailures: dco_decode_opt_list_ocr_page_failure(arr[35]),
+      alefCarriedFormattedContent: dco_decode_opt_list_String(arr[36]),
     );
   }
 
@@ -22315,8 +22426,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExtractionConfig dco_decode_extraction_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 56)
-      throw Exception('unexpected arr length: expect 56 but see ${arr.length}');
+    if (arr.length != 57)
+      throw Exception('unexpected arr length: expect 57 but see ${arr.length}');
     return ExtractionConfig(
       mimeDetectionPolicy: dco_decode_mime_detection_policy(arr[0]),
       useCache: dco_decode_bool(arr[1]),
@@ -22385,6 +22496,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       spreadsheetOptions: dco_decode_opt_box_autoadd_spreadsheet_config(
         arr[55],
       ),
+      alefCarriedSourceName: dco_decode_opt_list_String(arr[56]),
     );
   }
 
@@ -24988,6 +25100,175 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  FutureOr<bool> Function(String, String)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<bool> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<PlatformInt64> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<List<String>> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<RendererCapabilities> Function()?
+  dco_decode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+            raw,
+          );
+  }
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)?
+  dco_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+            raw,
+          );
   }
 
   @protected
@@ -29252,6 +29533,136 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FutureOr<bool> Function(String, String)
+  sse_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<bool> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<PlatformInt64> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<List<String>> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<RendererCapabilities> Function()
+  sse_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)
+  sse_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)
+  sse_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    throw UnimplementedError(
+      'Dart callback decoders are not generated by flutter_rust_bridge',
+    );
+  }
+
+  @protected
   AccelerationConfig sse_decode_box_autoadd_acceleration_config(
     SseDeserializer deserializer,
   ) {
@@ -30429,6 +30840,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_scrollContainers = sse_decode_bool(deserializer);
     var var_domQuietWindow = sse_decode_i_64(deserializer);
     var var_domQuietCap = sse_decode_i_64(deserializer);
+    var var_alefCarriedPrivatePipe = sse_decode_opt_box_autoadd_bool(
+      deserializer,
+    );
     return BrowserConfig(
       mode: var_mode,
       backend: var_backend,
@@ -30450,6 +30864,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scrollContainers: var_scrollContainers,
       domQuietWindow: var_domQuietWindow,
       domQuietCap: var_domQuietCap,
+      alefCarriedPrivatePipe: var_alefCarriedPrivatePipe,
     );
   }
 
@@ -32294,6 +32709,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_ocrPageFailures = sse_decode_opt_list_ocr_page_failure(
       deserializer,
     );
+    var var_alefCarriedFormattedContent = sse_decode_opt_list_String(
+      deserializer,
+    );
     return ExtractedDocument(
       content: var_content,
       mimeType: var_mimeType,
@@ -32331,6 +32749,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       formulas: var_formulas,
       formFields: var_formFields,
       ocrPageFailures: var_ocrPageFailures,
+      alefCarriedFormattedContent: var_alefCarriedFormattedContent,
     );
   }
 
@@ -32527,6 +32946,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_spreadsheetOptions = sse_decode_opt_box_autoadd_spreadsheet_config(
       deserializer,
     );
+    var var_alefCarriedSourceName = sse_decode_opt_list_String(deserializer);
     return ExtractionConfig(
       mimeDetectionPolicy: var_mimeDetectionPolicy,
       useCache: var_useCache,
@@ -32584,6 +33004,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       imageClassification: var_imageClassification,
       qrCodes: var_qrCodes,
       spreadsheetOptions: var_spreadsheetOptions,
+      alefCarriedSourceName: var_alefCarriedSourceName,
     );
   }
 
@@ -36379,6 +36800,214 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<bool> Function(String, String)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<ExtractedDocument> Function(String, OcrConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<bool> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<ConfidenceSemantics> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<PlatformInt64> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<List<String>> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<PageOrientationHandling> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<RendererCapabilities> Function()?
+  sse_decode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<String> Function(ExtractedDocument)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<BigInt> Function(ExtractedDocument)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<List<String>> Function(OcrConfig)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FutureOr<bool> Function(OcrConfig, String)?
+  sse_decode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+        deserializer,
+      ));
     } else {
       return null;
     }
@@ -42256,6 +42885,166 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(String, String) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    FutureOr<ExtractedDocument> Function(String, OcrConfig) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    FutureOr<bool> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_bool_AnyhowException(self, serializer);
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    FutureOr<ConfidenceSemantics> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    FutureOr<PlatformInt64> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_i_64_AnyhowException(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_list_String_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    FutureOr<PageOrientationHandling> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function() self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    FutureOr<String> Function(ExtractedDocument) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function(ExtractedDocument) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function(OcrConfig) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(OcrConfig, String) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+      self,
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_box_autoadd_acceleration_config(
     AccelerationConfig self,
     SseSerializer serializer,
@@ -43610,6 +44399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.scrollContainers, serializer);
     sse_encode_i_64(self.domQuietWindow, serializer);
     sse_encode_i_64(self.domQuietCap, serializer);
+    sse_encode_opt_box_autoadd_bool(self.alefCarriedPrivatePipe, serializer);
   }
 
   @protected
@@ -44949,6 +45739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_formula(self.formulas, serializer);
     sse_encode_list_pdf_form_field(self.formFields, serializer);
     sse_encode_opt_list_ocr_page_failure(self.ocrPageFailures, serializer);
+    sse_encode_opt_list_String(self.alefCarriedFormattedContent, serializer);
   }
 
   @protected
@@ -45099,6 +45890,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.spreadsheetOptions,
       serializer,
     );
+    sse_encode_opt_list_String(self.alefCarriedSourceName, serializer);
   }
 
   @protected
@@ -48177,6 +48969,225 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(String, String)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_String_String_Output_bool_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+    FutureOr<ExtractedDocument> Function(String, OcrConfig)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_String_ocr_config_Output_extracted_document_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+    FutureOr<bool> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_bool_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+    FutureOr<ConfidenceSemantics> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_confidence_semantics_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+    FutureOr<PlatformInt64> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_i_64_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_list_String_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+    FutureOr<PageOrientationHandling> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function()? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+    FutureOr<String> Function(ExtractedDocument)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_String_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function(ExtractedDocument)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+    FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+    FutureOr<List<String>> Function(OcrConfig)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_ocr_config_Output_list_String_AnyhowException(
+        self,
+        serializer,
+      );
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(OcrConfig, String)? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_DartFn_Inputs_ocr_config_String_Output_bool_AnyhowException(
+        self,
+        serializer,
+      );
     }
   }
 
