@@ -1010,4 +1010,225 @@ mod tests {
             .collect();
         assert_eq!(words, ["alpha", "bravo"]);
     }
+
+    /// One paragraph per line with explicit word boxes: `(box of the line, [(word, box, confidence)])`.
+    fn hocr_boxes(lines: &[([u32; 4], &[(&str, [u32; 4], u32)])]) -> String {
+        let mut out = String::from("<div class='ocr_page' id='page_1' title='bbox 0 0 1000 1000; ppageno 0'>");
+        for (n, (bbox, words)) in lines.iter().enumerate() {
+            let [l, t, r, b] = *bbox;
+            out.push_str(&format!(
+                "<div class='ocr_carea' id='block_{n}' title='bbox {l} {t} {r} {b}'>\
+                 <p class='ocr_par' id='par_{n}' lang='eng' title='bbox {l} {t} {r} {b}'>\
+                 <span class='ocr_line' id='line_{n}' title='bbox {l} {t} {r} {b}; baseline 0 0'>"
+            ));
+            for (i, (text, wbox, conf)) in words.iter().enumerate() {
+                out.push_str(&word(n as u32 * 100 + i as u32, *wbox, *conf, text));
+            }
+            out.push_str("</span></p></div>");
+        }
+        out.push_str("</div>");
+        out
+    }
+
+    fn words_of(text: &str) -> Vec<&str> {
+        text.split_whitespace().collect()
+    }
+
+    #[test]
+    fn a_stray_fragment_of_the_first_read_does_not_keep_the_second_reads_row_out_of_the_page() {
+        let first = hocr_boxes(&[
+            ([200, 100, 320, 130], &[("council", [200, 100, 320, 130], 40)]),
+            ([600, 105, 640, 125], &[("xq", [600, 105, 640, 125], 20)]),
+        ]);
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [340, 100, 440, 130], 90),
+                ("tonight", [460, 100, 560, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "council\n\nxq").expect("the second read holds the row");
+        assert_eq!(words_of(&merged.text), ["the", "council", "voted", "tonight", "xq"]);
+    }
+
+    #[test]
+    fn the_words_of_two_second_read_rows_do_not_pour_into_one_tall_first_read_fragment() {
+        let first = hocr_boxes(&[([100, 100, 700, 400], &[("alpha", [100, 100, 700, 400], 30)])]);
+        let second = hocr_boxes(&[
+            (
+                [100, 100, 700, 130],
+                &[
+                    ("alpha", [100, 100, 200, 130], 90),
+                    ("bravo", [220, 100, 320, 130], 90),
+                    ("charlie", [340, 100, 440, 130], 90),
+                ],
+            ),
+            (
+                [100, 300, 700, 330],
+                &[
+                    ("delta", [100, 300, 200, 330], 90),
+                    ("echo", [220, 300, 320, 330], 90),
+                    ("foxtrot", [340, 300, 440, 330], 90),
+                ],
+            ),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha").expect("the second read holds both rows");
+        assert_eq!(
+            words_of(&merged.text),
+            ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"],
+            "each row keeps its words together and the rows keep their order"
+        );
+    }
+
+    #[test]
+    fn every_word_that_either_read_holds_is_in_the_merged_page_in_row_order() {
+        let first = hocr_boxes(&[
+            ([200, 100, 320, 130], &[("council", [200, 100, 320, 130], 40)]),
+            ([600, 105, 640, 125], &[("xq", [600, 105, 640, 125], 20)]),
+            ([240, 150, 300, 180], &[("was", [240, 150, 300, 180], 35)]),
+            ([480, 155, 520, 175], &[("zk", [480, 155, 520, 175], 20)]),
+            ([10, 400, 90, 430], &[("margin", [10, 400, 90, 430], 50)]),
+        ]);
+        let second = hocr_boxes(&[
+            (
+                [100, 100, 700, 130],
+                &[
+                    ("the", [100, 100, 180, 130], 90),
+                    ("council", [200, 100, 320, 130], 90),
+                    ("voted", [340, 100, 440, 130], 90),
+                    ("tonight", [460, 100, 560, 130], 90),
+                ],
+            ),
+            (
+                [100, 150, 700, 180],
+                &[
+                    ("budget", [100, 150, 220, 180], 90),
+                    ("was", [240, 150, 300, 180], 90),
+                    ("approved", [320, 150, 460, 180], 90),
+                ],
+            ),
+            ([100, 500, 700, 530], &[("adjourned", [100, 500, 260, 530], 90)]),
+        ]);
+        let first_text = "council\n\nxq\n\nwas\n\nzk\n\nmargin";
+        let merged = merge_reads(&first, &second, None, 0, first_text).expect("the second read holds the rows");
+        let held = words_of(&merged.text);
+        for want in [
+            "the",
+            "council",
+            "voted",
+            "tonight",
+            "xq",
+            "budget",
+            "was",
+            "approved",
+            "zk",
+            "margin",
+            "adjourned",
+        ] {
+            assert!(held.contains(&want), "the merged page lost {want:?}: {held:?}");
+        }
+        let at = |w: &str| held.iter().position(|h| *h == w).expect("held");
+        assert!(at("tonight") < at("budget") && at("approved") < at("margin") && at("margin") < at("adjourned"));
+    }
+
+    #[test]
+    fn a_word_that_stands_on_two_rows_stays_on_both() {
+        let first = hocr_boxes(&[
+            ([200, 100, 320, 130], &[("council", [200, 100, 320, 130], 40)]),
+            ([600, 105, 640, 125], &[("xq", [600, 105, 640, 125], 20)]),
+            ([200, 150, 320, 180], &[("council", [200, 150, 320, 180], 40)]),
+            ([600, 155, 640, 175], &[("xq", [600, 155, 640, 175], 20)]),
+        ]);
+        let second = hocr_boxes(&[
+            (
+                [100, 100, 700, 130],
+                &[
+                    ("the", [100, 100, 180, 130], 90),
+                    ("council", [200, 100, 320, 130], 90),
+                    ("voted", [340, 100, 440, 130], 90),
+                ],
+            ),
+            (
+                [100, 150, 700, 180],
+                &[
+                    ("the", [100, 150, 180, 180], 90),
+                    ("council", [200, 150, 320, 180], 90),
+                    ("adjourned", [340, 150, 500, 180], 90),
+                ],
+            ),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "council\n\nxq\n\ncouncil\n\nxq")
+            .expect("the second read holds the rows");
+        assert_eq!(
+            words_of(&merged.text),
+            ["the", "council", "voted", "xq", "the", "council", "adjourned", "xq"]
+        );
+    }
+
+    #[test]
+    fn where_the_two_reads_differ_at_one_box_the_first_reading_stands_whatever_the_confidence() {
+        let first = hocr_boxes(&[([200, 100, 320, 130], &[("councii", [200, 100, 320, 130], 30)])]);
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [340, 100, 440, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "councii").expect("the second read reads the row");
+        assert_eq!(words_of(&merged.text), ["the", "councii", "voted"]);
+    }
+
+    #[test]
+    fn a_word_that_both_reads_hold_at_one_place_is_in_the_page_once() {
+        let first = hocr_boxes(&[(
+            [100, 100, 560, 130],
+            &[("the", [100, 100, 180, 130], 40), ("council", [200, 100, 320, 130], 40)],
+        )]);
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [340, 100, 440, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "the council").expect("the second read adds a word");
+        assert_eq!(words_of(&merged.text), ["the", "council", "voted"]);
+    }
+
+    #[test]
+    fn a_field_value_that_only_the_sparse_read_holds_stays_beside_the_paragraph_of_the_other_read() {
+        let first = hocr_boxes(&[
+            ([700, 100, 800, 130], &[("TOTAL", [700, 100, 800, 130], 80)]),
+            ([820, 100, 920, 130], &[("42.50", [820, 100, 920, 130], 80)]),
+        ]);
+        let second = hocr_boxes(&[
+            (
+                [100, 100, 600, 130],
+                &[
+                    ("the", [100, 100, 160, 130], 90),
+                    ("invoice", [180, 100, 300, 130], 90),
+                    ("covers", [320, 100, 420, 130], 90),
+                ],
+            ),
+            (
+                [100, 150, 600, 180],
+                &[
+                    ("payment", [100, 150, 220, 180], 90),
+                    ("is", [240, 150, 270, 180], 90),
+                    ("due", [290, 150, 350, 180], 90),
+                ],
+            ),
+        ]);
+        let merged =
+            merge_reads(&first, &second, None, 0, "TOTAL\n\n42.50").expect("the second read adds the paragraph");
+        let held = words_of(&merged.text);
+        for want in ["TOTAL", "42.50", "the", "invoice", "covers", "payment", "is", "due"] {
+            assert!(held.contains(&want), "the merged page lost {want:?}: {held:?}");
+        }
+    }
 }
