@@ -96,10 +96,26 @@ fn hard_end_keeps_join_when_word_is_wider_than_room_by_a_glyph() {
 }
 
 #[test]
+fn hard_end_keeps_a_sentence_that_goes_on_with_a_digit() {
+    let next = text_line("6 at low speed.", 75.0, Some((5.0, 5.0)));
+    let mut page = three_lines("measured in Experiments 2, 3 and", next);
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false]);
+}
+
+#[test]
+fn hard_end_keeps_a_sentence_that_goes_on_with_inline_math() {
+    for math in ["M = 1.10, the data", "$M = 1.10$, the data"] {
+        let mut page = three_lines("no data exist at speeds beyond", text_line(math, 90.0, Some((10.0, 5.0))));
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false, false], "{math:?}");
+    }
+}
+
+#[test]
 fn hard_end_keeps_pair_when_line_has_no_end_mark() {
-    // The next line starts lowercase, with a name, with a digit and with the letter of a formula: the first
-    // letter does not tell a sentence that goes on from a new entry.
-    for next in ["gamma delta", "Gamma delta", "6, and 8", "M = 1.10, the"] {
+    // The first letter of the next line does not tell a sentence that goes on from a new entry.
+    for next in ["gamma delta", "Gamma delta"] {
         for first in ["Alpha beta", "Alpha beta,"] {
             let mut page = three_lines(first, text_line(next, 55.0, Some((25.0, 5.0))));
             mark_hard_ends(&mut page);
