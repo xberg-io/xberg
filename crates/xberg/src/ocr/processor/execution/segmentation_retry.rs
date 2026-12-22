@@ -42,8 +42,8 @@ const MIN_ALIGNED_SHARE: f64 = 0.5;
 /// A first-read line taller than this multiple of the median first-read line is a display line: a
 /// heading or a title, whose place keeps the lines of the first read. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
-/// A word joins a skeleton line only when the line is at most this many times as tall as the word,
-/// so a tall fragment line never collects the words of several rows. ~keep
+/// A word joins a skeleton line only when the median word of the line is at most this many times as
+/// tall as the word, so a tall fragment line never collects the words of several rows. ~keep
 const MAX_LINE_TO_WORD_HEIGHT: f64 = 2.0;
 
 /// What a second read needs from the page being read.
@@ -271,16 +271,66 @@ impl Line {
 
     /// Whether the line is much taller than the median line of its read.
     fn is_display_line(&self, read: &[Line]) -> bool {
-        let mut heights: Vec<f64> = read.iter().map(|line| line.bottom - line.top).collect();
-        heights.sort_by(f64::total_cmp);
-        let median = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
+        let median = median(read.iter().map(|line| line.bottom - line.top)).unwrap_or(0.0);
         self.bottom - self.top > DISPLAY_LINE_HEIGHT_RATIO * median
+    }
+
+    /// The words of the line, or its marks when it has no word.
+    fn measured_words(&self) -> Vec<&WordReading> {
+        let words: Vec<&WordReading> = self.words.iter().filter(|word| !is_mark(&word.text)).collect();
+        if words.is_empty() {
+            self.words.iter().collect()
+        } else {
+            words
+        }
+    }
+
+    /// The median height of the words. The box of the line is no measure: it holds the ascenders and the
+    /// descenders of all of its words, and it grows with the slope of the line.
+    fn word_height(&self) -> f64 {
+        median(self.measured_words().into_iter().map(height)).unwrap_or(1.0)
+    }
+
+    /// Whether the line holds more than one row of text, as when a read joins a row and the one below it:
+    /// one of its words stands below another. In one row no word does, whatever the slope.
+    fn spans_rows(&self) -> bool {
+        let words = self.measured_words();
+        let below =
+            |a: &WordReading, b: &WordReading| a.bbox[0] < b.bbox[2] && b.bbox[0] < a.bbox[2] && a.bbox[3] <= b.bbox[1];
+        words.iter().any(|a| words.iter().any(|b| below(a, b)))
+    }
+
+    /// The top and the bottom of the line at `x`: those of its nearest word, so a slope does not count.
+    fn extent_at(&self, x: f64) -> (f64, f64) {
+        let distance = |word: &WordReading| (f64::from(word.bbox[0]) - x).max(x - f64::from(word.bbox[2])).max(0.0);
+        let words = self.measured_words().into_iter();
+        words
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .map_or((self.top, self.bottom), |word| {
+                (f64::from(word.bbox[1]), f64::from(word.bbox[3]))
+            })
     }
 
     /// What the line is worth as a reading: its words that are letters, weighted by confidence.
     fn worth(&self) -> f64 {
         alphabetic_words(&self.text) as f64 * self.confidence
     }
+}
+
+/// The middle value, or the upper one of the two in the middle.
+fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let mut values: Vec<f64> = values.collect();
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied()
+}
+
+fn height(word: &WordReading) -> f64 {
+    f64::from(word.bbox[3].saturating_sub(word.bbox[1])).max(1.0)
+}
+
+/// Whether the reading is a mark, such as `=` or `$`: it has no letter and no digit.
+fn is_mark(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
 }
 
 /// Words of two or more characters that are letters only.
@@ -442,23 +492,29 @@ fn sharing(a: &WordReading, b: &WordReading) -> Sharing {
     }
 }
 
-/// The skeleton line that takes a word, or `None` when the word keeps a row of its own. A line takes
-/// the word when the line is at most [`MAX_LINE_TO_WORD_HEIGHT`] times as tall as the word. Of those,
-/// the line that holds the middle of the word wins, else the line beside the word with the nearest
-/// middle height.
-fn hosting_line(word: &WordReading, lines: &[&Line]) -> Option<usize> {
+/// The row that takes a word, or `None` when the word keeps a row of its own. A row takes the word when
+/// its median word is at most [`MAX_LINE_TO_WORD_HEIGHT`] times as tall as it. Of those, the row whose
+/// line holds the middle of the word wins, else the row beside the word with the nearest middle height,
+/// both judged at the place of the word. A line over more than one row of text takes no word.
+fn hosting_row(word: &WordReading, rows: &[Row<'_>]) -> Option<usize> {
     let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
     let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
-    let word_height = f64::from(word.bbox[3].saturating_sub(word.bbox[1])).max(1.0);
-    let gap = |line: &Line| ((line.top + line.bottom) / 2.0 - y).abs();
+    let gap = |line: &Line| {
+        let (top, bottom) = line.extent_at(x);
+        ((top + bottom) / 2.0 - y).abs()
+    };
+    let holds = |line: &Line| {
+        let (top, bottom) = line.extent_at(x);
+        x >= line.left && x <= line.right && y >= top && y <= bottom
+    };
     let fitting = || {
-        lines
-            .iter()
+        rows.iter()
             .enumerate()
-            .filter(|(_, line)| line.bottom - line.top <= MAX_LINE_TO_WORD_HEIGHT * word_height)
+            .filter(|(_, row)| !row.spans_rows && row.word_height <= MAX_LINE_TO_WORD_HEIGHT * height(word))
+            .map(|(slot, row)| (slot, row.line))
     };
     let holding = fitting()
-        .filter(|(_, line)| x >= line.left && x <= line.right && y >= line.top && y <= line.bottom)
+        .filter(|(_, line)| holds(line))
         .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
         .map(|(slot, _)| slot);
     holding.or_else(|| {
@@ -478,11 +534,26 @@ fn hosting_line(word: &WordReading, lines: &[&Line]) -> Option<usize> {
 /// A skeleton line while the words of the other read join it.
 struct Row<'a> {
     line: &'a Line,
+    word_height: f64,
+    spans_rows: bool,
     words: Vec<WordReading>,
     /// The words that joined the row, or took the box of a skeleton word.
     joined: Vec<WordReading>,
     /// The skeleton words that lost their box to a joined word.
     displaced: Vec<WordReading>,
+}
+
+impl<'a> Row<'a> {
+    fn new(line: &'a Line) -> Self {
+        Self {
+            line,
+            word_height: line.word_height(),
+            spans_rows: line.spans_rows(),
+            words: line.words.clone(),
+            joined: Vec::new(),
+            displaced: Vec::new(),
+        }
+    }
 }
 
 fn texts(words: &[WordReading]) -> Vec<String> {
@@ -505,20 +576,14 @@ fn held_word(rows: &[Row<'_>], word: &WordReading, wanted: Sharing) -> Option<(u
     })
 }
 
-/// Puts one word of the other read into the rows of the `skeleton` read, one row for each of its
-/// `lines`. Where the two reads differ at one box, the word of the first read stays: a word that the
-/// page holds without the merge is never lost to another reading of it.
+/// Puts one word of the other read into the rows of the `skeleton` read. Where the two reads differ at
+/// one box, the word of the first read stays: a word that the page holds without the merge is never
+/// lost to another reading of it.
 /// Returns whether a row or a word of the skeleton answers for it: `false` means that the word needs
 /// a row of its own.
-fn place_word(
-    word: &WordReading,
-    skeleton: Reading,
-    lines: &[&Line],
-    rows: &mut [Row<'_>],
-    given_up: &mut Vec<String>,
-) -> bool {
+fn place_word(word: &WordReading, skeleton: Reading, rows: &mut [Row<'_>], given_up: &mut Vec<String>) -> bool {
     // A mark with no letter or digit is no word: nothing is lost when it stays out. ~keep
-    if held_word(rows, word, Sharing::SameWord).is_some() || !word.text.chars().any(char::is_alphanumeric) {
+    if held_word(rows, word, Sharing::SameWord).is_some() || is_mark(&word.text) {
         return true;
     }
     if let Some((slot, position)) = held_word(rows, word, Sharing::SameBox) {
@@ -532,7 +597,7 @@ fn place_word(
         }
         return true;
     }
-    let Some(slot) = hosting_line(word, lines) else {
+    let Some(slot) = hosting_row(word, rows) else {
         return false;
     };
     rows[slot].words.push(word.clone());
@@ -571,19 +636,11 @@ fn union_place(place: &Place, skeleton: Reading, first: &[Line], second: &[Line]
         Reading::First => (first_lines.collect(), second_lines.collect(), first_plan, second_plan),
         Reading::Second => (second_lines.collect(), first_lines.collect(), second_plan, first_plan),
     };
-    let mut rows: Vec<Row<'_>> = host_lines
-        .iter()
-        .map(|&line| Row {
-            line,
-            words: line.words.clone(),
-            joined: Vec::new(),
-            displaced: Vec::new(),
-        })
-        .collect();
+    let mut rows: Vec<Row<'_>> = host_lines.into_iter().map(Row::new).collect();
     let mut page_words: Vec<WordReading> = Vec::new();
     for line in guest_lines {
         let mut own = line.words.clone();
-        own.retain(|word| !place_word(word, skeleton, &host_lines, &mut rows, &mut guest_plan.given_up));
+        own.retain(|word| !place_word(word, skeleton, &mut rows, &mut guest_plan.given_up));
         if !own.is_empty() {
             page_words.extend_from_slice(&own);
             guest_plan.keep_line(line, own);
@@ -1108,11 +1165,31 @@ mod tests {
             confidence: 90.0,
         };
         assert_eq!(
-            hosting_line(&word([120, 140, 220, 170]), &[&tall]),
+            hosting_row(&word([120, 140, 220, 170]), &[Row::new(&tall)]),
             None,
             "a tall line does not take the word"
         );
-        assert_eq!(hosting_line(&word([120, 310, 220, 340]), &[&tall, &body]), Some(1));
+        let rows = [Row::new(&tall), Row::new(&body)];
+        assert_eq!(hosting_row(&word([120, 310, 220, 340]), &rows), Some(1));
+    }
+
+    #[test]
+    fn a_line_over_two_rows_of_text_takes_no_word() {
+        // One line of the read holds the names of the days and the dates below them.
+        let days = line_of(
+            [10, 10, 400, 108],
+            &[
+                ("monday", [10, 10, 110, 38]),
+                ("friday", [300, 10, 400, 38]),
+                ("21", [10, 80, 40, 108]),
+            ],
+        );
+        let word = WordReading {
+            bbox: [200, 80, 230, 108],
+            text: "23".to_owned(),
+            confidence: 90.0,
+        };
+        assert_eq!(hosting_row(&word, &[Row::new(&days)]), None);
     }
 
     #[test]
@@ -1610,6 +1687,91 @@ mod tests {
         )]);
         assert!(merge_reads(&first, &second, None, 0, "alpha ghost").is_none());
         assert!(merge_reads(&first, &second, None, 0, "alpha").is_some());
+    }
+
+    #[test]
+    fn a_word_with_no_ascender_or_descender_joins_its_line_in_serif_proportions() {
+        // The ascender, the descender and the x-height of a sans-serif face and of two serif faces.
+        for (ascender, descender, x_height) in [(36, 10, 26), (34, 11, 22), (35, 12, 20)] {
+            let base = 100 + ascender;
+            let (low, mid) = (base + descender, base - x_height);
+            let line = |some: &[BoxedWord<'_>], conf: u32| {
+                let mut words = vec![
+                    ("The", [100, 100, 170, base], conf),
+                    ("glyph", [190, 100, 300, low], conf),
+                    ("jumps", [320, 100, 430, low], conf),
+                    ("over", [450, mid, 530, base], conf),
+                ];
+                words.extend_from_slice(some);
+                words.push(("moon", [660, mid, 750, base], conf));
+                hocr_boxes(&[([100, 100, 750, low], &words)])
+            };
+            let first = line(&[], 90);
+            let second = line(&[("some", [550, mid, 640, base], 60)], 60);
+            let merged = merge_reads(&first, &second, None, 0, "The glyph jumps over moon")
+                .expect("the second read adds a word");
+            assert_eq!(merged.text, "The glyph jumps over some moon", "x-height {x_height}");
+        }
+    }
+
+    #[test]
+    fn a_word_joins_its_own_line_on_a_page_scanned_at_a_slope() {
+        // Two lines of ten words, 30 tall and 45 apart, over 2,000 of width.
+        let names = [
+            [
+                "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliett",
+            ],
+            [
+                "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango",
+            ],
+        ];
+        for degrees in [-3.0_f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0] {
+            let read = |conf: u32, missing: Option<(usize, usize)>| {
+                let mut lines = Vec::new();
+                for (row, names) in names.iter().enumerate() {
+                    let mut words = Vec::new();
+                    for (slot, &name) in names.iter().enumerate() {
+                        if missing != Some((row, slot)) {
+                            let left = 100 + 200 * slot as u32;
+                            let shift = f64::from(left) * degrees.to_radians().tan();
+                            let top = (400.0 + 45.0 * row as f64 + shift).round() as u32;
+                            words.push((name, [left, top, left + 180, top + 30], conf));
+                        }
+                    }
+                    let top = words.iter().map(|word| word.1[1]).min().expect("the line has words");
+                    let bottom = words.iter().map(|word| word.1[3]).max().expect("the line has words");
+                    lines.push(([words[0].1[0], top, words[words.len() - 1].1[2], bottom], words));
+                }
+                let boxed: Vec<_> = lines.iter().map(|(bbox, words)| (*bbox, words.as_slice())).collect();
+                hocr_boxes(&boxed)
+            };
+            let whole = names.map(|names| names.join(" ")).join("\n\n");
+            for missing in (0..2).flat_map(|row| (0..10).map(move |slot| (row, slot))) {
+                let gone = names[missing.0][missing.1];
+                let first_text = whole.replace(gone, "");
+                let merged = merge_reads(&read(90, Some(missing)), &read(40, None), None, 0, &first_text)
+                    .expect("the second read adds a word");
+                assert_eq!(merged.text, whole, "{gone} at {degrees} degrees");
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_joins_a_line_that_begins_with_a_tall_initial() {
+        let line = |some: &[BoxedWord<'_>], conf: u32| {
+            let mut words = vec![
+                ("W", [100, 100, 180, 190], conf),
+                ("hen", [190, 100, 260, 130], conf),
+                ("rain", [280, 100, 360, 130], conf),
+            ];
+            words.extend_from_slice(some);
+            words.push(("falls", [500, 100, 600, 130], conf));
+            hocr_boxes(&[([100, 100, 600, 190], &words)])
+        };
+        let second = line(&[("heavy", [380, 100, 480, 130], 40)], 40);
+        let merged =
+            merge_reads(&line(&[], 90), &second, None, 0, "W hen rain falls").expect("the second read adds a word");
+        assert_eq!(merged.text, "W hen rain heavy falls");
     }
 
     fn line_elements(elements: &[OcrElement]) -> Vec<&str> {
