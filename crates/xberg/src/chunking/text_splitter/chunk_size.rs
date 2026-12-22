@@ -21,6 +21,12 @@ mod huggingface;
 use super::trim::Trim;
 pub use characters::Characters;
 
+/// Byte multiple of the max capacity a section must exceed before prefixes of it are probed.
+const PROBE_START_BYTE_FACTOR: usize = 8;
+
+/// A prefix over `max + max / PROBE_OVERSHOOT_DIVISOR` proves its whole section is over `max`.
+const PROBE_OVERSHOOT_DIVISOR: usize = 4;
+
 /// Indicates there was an error with the chunk capacity configuration.
 /// The `Display` implementation will provide a human-readable error message to
 /// help debug the issue that caused the error.
@@ -419,34 +425,47 @@ where
             .or_insert_with(|| self.sizer.size(chunk))
     }
 
-    /// Find the best level to start splitting the text
-    pub fn find_correct_level<'text, L: fmt::Debug>(
+    /// Find the best level to start splitting the text.
+    ///
+    /// Each entry carries the next lower level, whose section ends (from `lower_boundaries_for`)
+    /// are where a long section is probed instead of being measured whole.
+    pub fn find_correct_level<'text, L, Boundaries>(
         &mut self,
         offset: usize,
         capacity: &ChunkCapacity,
-        levels_with_first_chunk: impl Iterator<Item = (L, &'text str)>,
+        levels_with_first_chunk: impl Iterator<Item = (L, &'text str, Option<L>)>,
+        mut lower_boundaries_for: impl FnMut(Option<L>, usize) -> Boundaries,
         trim: Trim,
-    ) -> (Option<L>, Option<usize>) {
+    ) -> (Option<L>, Option<usize>)
+    where
+        L: Copy + fmt::Debug,
+        Boundaries: Iterator<Item = usize>,
+    {
         let mut semantic_level = None;
         let mut max_offset = None;
 
-        let levels_with_first_chunk = levels_with_first_chunk.coalesce(|(a_level, a_str), (b_level, b_str)| {
-            if a_str.len() >= b_str.len() {
-                Ok((b_level, b_str))
-            } else {
-                Err(((a_level, a_str), (b_level, b_str)))
-            }
-        });
+        let levels_with_first_chunk =
+            levels_with_first_chunk.coalesce(|a, b| if a.1.len() >= b.1.len() { Ok(b) } else { Err((a, b)) });
 
         // A section is skipped only when the sizer bounds its size within `max` without measuring;
         // a tokenizer has no such bound, since special tokens can exceed a short section's
         // byte count (#3291), so its sections are all measured.
-        for (level, str) in levels_with_first_chunk {
+        for (level, str, lower_level) in levels_with_first_chunk {
             let bounded_fit = self
                 .sizer
                 .max_size_for_bytes(str.len())
                 .is_some_and(|bound| bound <= capacity.max);
-            if !bounded_fit && capacity.fits(self.chunk_size(offset, str, trim)).is_gt() {
+            if !bounded_fit
+                && self
+                    .section_fits(
+                        offset,
+                        str,
+                        capacity,
+                        &mut lower_boundaries_for(lower_level, offset + str.len()),
+                        trim,
+                    )
+                    .is_gt()
+            {
                 max_offset = Some(offset + str.len());
                 break;
             }
@@ -454,6 +473,40 @@ where
         }
 
         (semantic_level, max_offset)
+    }
+
+    /// How `section` compares to the capacity, without measuring all of a long one when a prefix
+    /// ending on a lower boundary is already far enough over. Probes are spaced exponentially.
+    ///
+    /// Assumes a sizer never counts a text much below one of its prefixes.
+    fn section_fits(
+        &mut self,
+        offset: usize,
+        section: &str,
+        capacity: &ChunkCapacity,
+        lower_boundaries: &mut impl Iterator<Item = usize>,
+        trim: Trim,
+    ) -> Ordering {
+        let section_end = offset + section.len();
+        let probe_max = capacity
+            .max
+            .saturating_add((capacity.max / PROBE_OVERSHOOT_DIVISOR).max(1));
+        let probe_start = offset.saturating_add(capacity.max.saturating_mul(PROBE_START_BYTE_FACTOR).max(1));
+
+        if probe_start < section_end {
+            let mut step: usize = 1;
+            let mut next_boundary = lower_boundaries.find(|&boundary| boundary >= probe_start);
+            while let Some(boundary) = next_boundary.filter(|&boundary| boundary < section_end) {
+                let size = self.chunk_size(offset, &section[..boundary - offset], trim);
+                if size > probe_max {
+                    return capacity.fits(size);
+                }
+                next_boundary = lower_boundaries.nth(step - 1);
+                step = step.saturating_mul(2);
+            }
+        }
+
+        capacity.fits(self.chunk_size(offset, section, trim))
     }
 
     /// Clear the cached values. Once we've moved the cursor,
@@ -621,12 +674,22 @@ mod tests {
 
     const FIRST_SECTIONS: [(usize, &str); 4] = [(0, "ab"), (1, "abcde"), (2, "abcdefghi"), (3, "abcdefghijklmnopqrst")];
 
+    fn correct_level<S: ChunkSizer>(sizer: &mut MemoizedChunkSizer<'_, S>) -> (Option<usize>, Option<usize>) {
+        sizer.find_correct_level(
+            0,
+            &10.into(),
+            FIRST_SECTIONS.into_iter().map(|(level, str)| (level, str, None)),
+            |_, _| std::iter::empty(),
+            Trim::All,
+        )
+    }
+
     #[test]
     fn find_correct_level_skips_sections_bounded_within_capacity() {
         let sizer = BoundedCountingSizer::default();
         let mut memoized_sizer = MemoizedChunkSizer::new(&sizer);
 
-        let level = memoized_sizer.find_correct_level(0, &10.into(), FIRST_SECTIONS.into_iter(), Trim::All);
+        let level = correct_level(&mut memoized_sizer);
 
         assert_eq!(level, (Some(2), Some(20)));
         assert_eq!(sizer.calls.load(atomic::Ordering::SeqCst), 1);
@@ -637,7 +700,7 @@ mod tests {
         let sizer = CountingSizer::default();
         let mut memoized_sizer = MemoizedChunkSizer::new(&sizer);
 
-        let level = memoized_sizer.find_correct_level(0, &10.into(), FIRST_SECTIONS.into_iter(), Trim::All);
+        let level = correct_level(&mut memoized_sizer);
 
         assert_eq!(level, (Some(2), Some(20)));
         assert_eq!(sizer.calls.load(atomic::Ordering::SeqCst), 4);
