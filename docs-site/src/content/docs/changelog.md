@@ -650,6 +650,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** plain text output no longer starts a new paragraph where a sentence runs from the foot of one column to the top of the next. A column change keeps the paragraph break when the last line before it ends a sentence or the first line after it is set larger or bolder than the body text of the page. With neither sign, a new paragraph at the top of a column reads as a continuation of the column before. Markdown, HTML and Djot output do not change. (#4205)
 - **ocr:** `OcrRaster::from_rgb8_with_png` rejects a PNG whose header declares other dimensions than the raster.
 
+### Security
+
+- **pdf:** embedded-file collection now bounds the `/EmbeddedFiles` name-tree walk by `security_limits.max_files_in_archive` entries and `security_limits.max_archive_size` aggregate encoded stream bytes before cloning stream content, stopping with one processing warning instead of cloning a stream for every `/Names` entry.
+
 ## [1.5.5] - 2026-11-30
 
 ### Added
