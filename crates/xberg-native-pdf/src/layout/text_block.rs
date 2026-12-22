@@ -450,10 +450,36 @@ impl TextSpan {
     }
 }
 
+/// Whether the text matrix `[a b c d]` mirrors the run: its determinant is negative.
+pub(crate) fn matrix_mirrors(a: f32, b: f32, c: f32, d: f32) -> bool {
+    a * d - b * c < 0.0
+}
+
+/// The angle a run is laid out at, from its raw angle in degrees: within 5 of a quarter turn it is
+/// that quarter turn. A mirrored run is read as level within 5 of 0 and keeps its raw angle
+/// otherwise, so it is never taken for a clean turn. Spans and characters both use this rule. ~keep
+pub(crate) fn snap_run_angle(degrees: f32, mirrored: bool) -> f32 {
+    const SNAP_TOL_DEG: f32 = 5.0;
+    let mut deg = degrees;
+    while deg > 180.0 {
+        deg -= 360.0;
+    }
+    while deg <= -180.0 {
+        deg += 360.0;
+    }
+    if mirrored {
+        return if deg.abs() < SNAP_TOL_DEG { 0.0 } else { deg };
+    }
+    [0.0_f32, 90.0, 180.0, -90.0]
+        .into_iter()
+        .find(|quarter| (deg - quarter).abs() <= SNAP_TOL_DEG)
+        .unwrap_or(deg)
+}
+
 /// Where a run box lies on the page: `run_box` holds the advance as its width and the font size as
 /// its height, and this turns those extents about the run origin. See [`TextSpan::page_bbox`]. ~keep
 fn turned_box(run_box: Rect, rotation_degrees: f32, mirrored: bool, page_rotation_applied: i32) -> Rect {
-    if rotation_degrees == 0.0 {
+    if rotation_degrees == 0.0 && !mirrored {
         return run_box;
     }
     // Conjugate the run frame by the clockwise page rotation already
@@ -655,8 +681,8 @@ impl TextChar {
     /// Where the character lies on the page, for a box still in user space, as the extractor
     /// builds it: [`Self::bbox`] holds the advance as its width, whatever the rotation. ~keep
     pub(crate) fn page_bbox(&self) -> Rect {
-        let mirrored = self.matrix.is_some_and(|[a, b, c, d, ..]| a * d - b * c < 0.0);
-        turned_box(self.bbox, self.rotation_degrees, mirrored, 0)
+        let mirrored = self.matrix.is_some_and(|[a, b, c, d, ..]| matrix_mirrors(a, b, c, d));
+        turned_box(self.bbox, snap_run_angle(self.rotation_degrees, mirrored), mirrored, 0)
     }
 
     /// Get the rotation angle in radians.

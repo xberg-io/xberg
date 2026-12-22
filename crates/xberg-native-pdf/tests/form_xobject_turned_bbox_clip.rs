@@ -20,6 +20,18 @@ fn pdf(placement: &str, outside: Option<(&str, f32, f32)>) -> Vec<u8> {
     if let Some((text, x, y)) = outside {
         form.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"));
     }
+    document(placement, &form)
+}
+
+/// A page that places a form through `placement`. The form draws [`INSIDE`] and one `Q` through the
+/// text matrix `matrix`.
+fn pdf_with_glyph(matrix: &str) -> Vec<u8> {
+    let form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\nBT /F1 10 Tf {matrix} Tm (Q) Tj ET\n");
+    document("1 0 0 1 300 300", &form)
+}
+
+/// A one-page document whose form [`FORM_BOX`] draws `form` and is placed through `placement`.
+fn document(placement: &str, form: &str) -> Vec<u8> {
     let page = format!("q {placement} cm /Fm0 Do Q\n");
 
     let objects = [
@@ -141,4 +153,44 @@ fn a_turned_line_far_from_the_box_is_dropped() {
     ] {
         assert_only_the_inside_line(pdf(placement, Some(("DRAFT COPY", 0.0, 100.0))));
     }
+}
+
+/// Each glyph below stands where the two layers once disagreed, a few tenths of a point from the
+/// edge of the box. Both layers must give the same answer.
+fn assert_glyph_in_both_layers(matrix: &str, kept: bool) {
+    let (spans, characters) = layers(pdf_with_glyph(matrix));
+    let expected = sorted(&format!("{INSIDE}{}", if kept { "Q" } else { "" }));
+    assert_eq!(sorted(&spans), expected, "span layer, {matrix}: {spans:?}");
+    assert_eq!(
+        sorted(&characters),
+        expected,
+        "character layer, {matrix}: {characters:?}"
+    );
+}
+
+/// A turn of 4 degrees reads as level.
+#[test]
+fn both_layers_read_a_turn_of_4_degrees_as_level() {
+    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.9", true);
+    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 6.1", false);
+}
+
+/// A turn of 88 degrees reads as a quarter turn.
+#[test]
+fn both_layers_read_a_turn_of_88_degrees_as_a_quarter_turn() {
+    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.9", true);
+    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 8.1", false);
+}
+
+/// A mirrored glyph that is level hangs below its baseline.
+#[test]
+fn both_layers_hang_a_level_mirrored_glyph_below_its_baseline() {
+    assert_glyph_in_both_layers("1 0 0 -1 170 12", true);
+    assert_glyph_in_both_layers("1 0 0 -1 170 0", false);
+}
+
+#[test]
+fn both_layers_hang_a_nearly_level_mirrored_glyph_below_its_baseline() {
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 12", true);
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 17", false);
 }

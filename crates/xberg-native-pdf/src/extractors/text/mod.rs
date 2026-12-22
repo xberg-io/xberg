@@ -24,6 +24,7 @@ use crate::fonts::unicode_decode::{
 };
 use crate::geometry::Rect;
 use crate::layout::font_name::intern_font_name;
+use crate::layout::text_block::{matrix_mirrors, snap_run_angle};
 use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
@@ -2015,14 +2016,10 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
 
-/// Snap a run's display rotation (from the composed `CTM × T_m` rotation block,
-/// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
-/// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
-/// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
-/// its raw angle, not snapped, so it is never confused with a clean rotation.
+/// The angle a run is laid out at, from the composed `CTM × T_m` rotation block,
+/// `θ = atan2(b, a)`, snapped by [`snap_run_angle`].
 fn snap_run_rotation(combined: &Matrix) -> f32 {
-    const SNAP_TOL_DEG: f32 = 5.0;
-    let (a, b, c, d) = (combined.a, combined.b, combined.c, combined.d);
+    let (a, b, c) = (combined.a, combined.b, combined.c);
     // Pure horizontal/180° fast path: b and c ~ 0 covers both 0° (a,d > 0)
     // and 180° (a,d < 0) — sin(0°) and sin(180°) are both 0, so the
     // off-diagonal terms alone can't tell them apart. Check the sign of
@@ -2030,33 +2027,14 @@ fn snap_run_rotation(combined: &Matrix) -> f32 {
     if b.abs() < 1e-4 && c.abs() < 1e-4 {
         return if a < 0.0 { 180.0 } else { 0.0 };
     }
-    let mut deg = b.atan2(a).to_degrees();
-    while deg > 180.0 {
-        deg -= 360.0;
-    }
-    while deg <= -180.0 {
-        deg += 360.0;
-    }
-    // Mirror (det < 0): leave the raw angle; the reading-order path treats any
-    // non-zero rotation as a separate block regardless, and snapping a mirror to
-    // a quadrant would misrepresent it. ~keep
-    let det = a * d - b * c;
-    if det < 0.0 {
-        return if deg.abs() < SNAP_TOL_DEG { 0.0 } else { deg };
-    }
-    for &q in &[0.0_f32, 90.0, 180.0, -90.0] {
-        if (deg - q).abs() <= SNAP_TOL_DEG {
-            return q;
-        }
-    }
-    deg
+    snap_run_angle(b.atan2(a).to_degrees(), run_is_mirrored(combined))
 }
 
 /// Negative determinant of the composed text rendering matrix: the run is
 /// mirrored, so `rotation_degrees` alone cannot describe its frame (a mirrored
 /// 90° run and a clean 90° run carry the same angle but opposite across-axes).
 fn run_is_mirrored(combined: &Matrix) -> bool {
-    combined.a * combined.d - combined.b * combined.c < 0.0
+    matrix_mirrors(combined.a, combined.b, combined.c, combined.d)
 }
 
 impl TjBuffer {
