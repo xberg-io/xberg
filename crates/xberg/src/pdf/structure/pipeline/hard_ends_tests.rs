@@ -507,9 +507,12 @@ fn hard_end_skips_a_line_that_begins_with_a_mark_of_the_word_before() {
 
 #[test]
 fn hard_end_reads_a_sentence_end_before_a_closing_mark() {
-    let mut page = three_lines("Alpha beta.)", text_line("gamma delta", 55.0, Some((25.0, 5.0))));
-    mark_hard_ends(&mut page);
-    assert_eq!(marks(&page), [false, true, false]);
+    for closer in [")", "]", "}", "\"", "'", "\u{201d}", "\u{2019}", "\u{bb}", "\u{203a}"] {
+        let first = format!("Alpha beta.{closer}");
+        let mut page = three_lines(&first, text_line("gamma delta", 55.0, Some((25.0, 5.0))));
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, true, false], "{closer:?}");
+    }
 }
 
 /// The hyphen repair moves the rest of a word up to the line it began on. The end mark that comes with it
