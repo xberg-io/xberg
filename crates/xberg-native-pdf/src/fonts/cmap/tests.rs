@@ -119,7 +119,7 @@ fn test_parse_bfchar_multiple_pairs_per_line() {
 
 #[test]
 fn test_parse_bfrange_line() {
-    let result = parse_bfrange_line("<0041> <0043> <0041>").unwrap();
+    let result = parse_bfrange_line("<0041> <0043> <0041>", &mut { MAX_CMAP_CHAR_MAPPINGS }).unwrap();
     assert_eq!(result.len(), 3);
     assert_eq!(result[0], (0x41, "A".to_string()));
     assert_eq!(result[1], (0x42, "B".to_string()));
@@ -128,14 +128,14 @@ fn test_parse_bfrange_line() {
 
 #[test]
 fn test_parse_bfrange_line_single_char() {
-    let result = parse_bfrange_line("<0041> <0041> <0041>").unwrap();
+    let result = parse_bfrange_line("<0041> <0041> <0041>", &mut { MAX_CMAP_CHAR_MAPPINGS }).unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result[0], (0x41, "A".to_string()));
 }
 
 #[test]
 fn test_parse_bfrange_line_invalid() {
-    assert!(parse_bfrange_line("invalid").is_none());
+    assert!(parse_bfrange_line("invalid", &mut { MAX_CMAP_CHAR_MAPPINGS }).is_none());
 }
 
 #[test]
@@ -611,13 +611,9 @@ fn test_bfrange_lines_cannot_expand_past_the_total_mapping_cap() {
     CMAP_INSERT_CALLS.set(0);
     let cmap = parse_tounicode_cmap(data.as_bytes()).unwrap();
 
-    // Records stop expanding once the map is full, so at most one record's 10_001 mappings land
-    // past the cap; expanding every record would offer all 12 million.
+    // Expanding every record would offer all 12 million.
     let offered = CMAP_INSERT_CALLS.get();
-    assert!(
-        (MAX_CMAP_CHAR_MAPPINGS..=MAX_CMAP_CHAR_MAPPINGS + 10_001).contains(&offered),
-        "{offered} mappings expanded for a cap of {MAX_CMAP_CHAR_MAPPINGS}"
-    );
+    assert_eq!(offered, MAX_CMAP_CHAR_MAPPINGS);
     assert!(cmap.get(&5).is_some(), "mappings below the cap must survive");
     assert!(
         cmap.get(&((lines - 1) * 10_001 + 5)).is_none(),
@@ -641,4 +637,45 @@ fn test_first_char_matches_get_for_range_char_and_ligature_hits() {
     assert_eq!(cmap.first_char(&0x0200), Some('\u{0600}'));
     assert_eq!(cmap.first_char(&0x0001), Some('f'));
     assert_eq!(cmap.first_char(&0x0301), None);
+}
+
+#[test]
+fn should_map_every_code_of_a_two_byte_bfrange_and_notdefrange() {
+    let bfrange = parse_tounicode_cmap(b"beginbfrange\n<0000> <FFFF> <0000>\nendbfrange").unwrap();
+    assert_eq!(bfrange.get(&0x4E00).as_deref(), Some("\u{4E00}"));
+    assert_eq!(bfrange.get(&0xFFFF).as_deref(), Some("\u{FFFF}"));
+
+    let notdef = parse_tounicode_cmap(b"beginnotdefrange\n<0000> <FFFF> <FFFD>\nendnotdefrange").unwrap();
+    assert_eq!(notdef.get(&0x4E00).as_deref(), Some("\u{FFFD}"));
+}
+
+#[test]
+fn should_map_nothing_for_a_reversed_range() {
+    for data in [
+        &b"beginbfrange\n<0042> <0041> <0041>\nendbfrange"[..],
+        b"beginbfrange\n<0042> <0041> [<0041>]\nendbfrange",
+        b"beginnotdefrange\n<0042> <0041> <0041>\nendnotdefrange",
+    ] {
+        let cmap = parse_tounicode_cmap(data).unwrap();
+        assert!(cmap.is_empty(), "{}", String::from_utf8_lossy(data));
+    }
+}
+
+#[test]
+fn should_cut_one_range_at_the_two_byte_code_space() {
+    let cmap = parse_tounicode_cmap(b"beginbfrange\n<00000000> <FFFFFFFF> <0041>\nendbfrange").unwrap();
+    assert!(cmap.get(&0xFFFF).is_some());
+    assert!(cmap.get(&0x1_0000).is_none());
+}
+
+#[test]
+fn should_bound_expansion_work_when_ranges_redefine_the_same_codes() {
+    let range = "<0000> <FFFF> <0041>\n".repeat(200);
+    let data = format!("beginbfrange\n{range}endbfrange\nbeginnotdefrange\n{range}endnotdefrange");
+
+    CMAP_INSERT_CALLS.set(0);
+    parse_tounicode_cmap(data.as_bytes()).unwrap();
+
+    let offered = CMAP_INSERT_CALLS.get();
+    assert!(offered <= MAX_CMAP_CHAR_MAPPINGS, "{offered} mappings expanded");
 }

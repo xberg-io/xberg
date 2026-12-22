@@ -667,14 +667,15 @@ pub fn parse_tounicode_cmap(data: &[u8]) -> Result<CMap> {
     // Parse bfchar and bfrange sections in document order so that later entries
     // overwrite earlier ones for the same code (ISO 32000-1:2008 §9.10.3).
     // pdf.js, MuPDF, and Poppler all use this last-wins, document-order semantics. ~keep
+    let mut range_budget = MAX_CMAP_CHAR_MAPPINGS;
     for (kind, section) in bf_sections_in_document_order(&content) {
         match kind {
             BfSectionKind::Char => apply_bfchar_section(&mut cmap, section),
-            BfSectionKind::Range => apply_bfrange_section(&mut cmap, section),
+            BfSectionKind::Range => apply_bfrange_section(&mut cmap, section, &mut range_budget),
         }
     }
 
-    apply_notdefrange_sections(&mut cmap, &content);
+    apply_notdefrange_sections(&mut cmap, &content, &mut range_budget);
 
     cmap.compress_sequential_ranges();
     Ok(cmap)
@@ -740,7 +741,7 @@ fn apply_bfchar_section(cmap: &mut CMap, section: &str) {
 /// out of `parse_tounicode_cmap` purely to keep that function within the
 /// repository's line-length guideline; behavior and evaluation order are
 /// unchanged. ~keep
-fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
+fn apply_bfrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
     let mut attempted = 0usize;
     let mut malformed = 0usize;
     let mut capped = false;
@@ -750,7 +751,7 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
             return;
         }
         attempted += 1;
-        let Some(mappings) = parse_bfrange_line(record) else {
+        let Some(mappings) = parse_bfrange_line(record, budget) else {
             malformed += 1;
             return;
         };
@@ -771,9 +772,9 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
 /// mappings to `cmap`. Split out of `parse_tounicode_cmap` purely to keep
 /// that function within the repository's line-length guideline; behavior
 /// and evaluation order are unchanged. ~keep
-fn apply_notdefrange_sections(cmap: &mut CMap, content: &str) {
+fn apply_notdefrange_sections(cmap: &mut CMap, content: &str, budget: &mut usize) {
     for section in extract_sections(content, "beginnotdefrange", "endnotdefrange") {
-        apply_notdefrange_section(cmap, section);
+        apply_notdefrange_section(cmap, section, budget);
     }
 }
 
@@ -781,7 +782,7 @@ fn apply_notdefrange_sections(cmap: &mut CMap, content: &str) {
 /// mappings to `cmap`. Split out of `apply_notdefrange_sections` purely to
 /// keep nesting within the repository's guideline; behavior and evaluation
 /// order are unchanged. ~keep
-fn apply_notdefrange_section(cmap: &mut CMap, section: &str) {
+fn apply_notdefrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
     let mut attempted = 0usize;
     let mut malformed = 0usize;
     for line in significant_lines(section) {
@@ -789,7 +790,7 @@ fn apply_notdefrange_section(cmap: &mut CMap, section: &str) {
             break;
         }
         attempted += 1;
-        let Some(mappings) = parse_notdefrange_line(line) else {
+        let Some(mappings) = parse_notdefrange_line(line, budget) else {
             malformed += 1;
             continue;
         };

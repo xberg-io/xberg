@@ -6,6 +6,22 @@
 use super::{decode_utf16_surrogate_pair, parse_escape_sequence};
 use regex::Regex;
 
+/// Most codes one `bfrange` or `notdefrange` entry maps: every two-byte code. ISO 32000-1 §9.10.3 keeps a range
+/// within its last byte, but producers write wider ones (`<4E00> <9FA5>`). ~keep
+const MAX_RANGE_CODES: u32 = 1 << 16;
+
+/// How many codes of `start..=end` to expand, spending `cost` of the CMap-wide `budget` on each. The budget bounds
+/// the work and memory of ranges that redefine each other. `None` for a reversed range. ~keep
+fn take_range_codes(start: u32, end: u32, cost: usize, budget: &mut usize) -> Option<u32> {
+    let wanted = end.checked_sub(start)?.min(MAX_RANGE_CODES - 1) + 1;
+    let granted = u32::try_from(*budget / cost).map_or(wanted, |affordable| affordable.min(wanted));
+    *budget -= granted as usize * cost;
+    if granted < end.saturating_sub(start).saturating_add(1) {
+        tracing::warn!("ToUnicode range 0x{start:X}-0x{end:X} cut after {granted} codes");
+    }
+    Some(granted)
+}
+
 /// Parse a `begincodespacerange` line and return the maximum code byte-width found.
 ///
 /// Each entry is a pair of hex strings: `<lo> <hi>`.  The number of hex digits
@@ -220,7 +236,7 @@ fn bfrange_array_end(fragment: &str, depth: &mut usize) -> Option<usize> {
 /// 2. `<start> <end> [<dst1> <dst2> ...]` - Array of individual destinations
 ///
 /// This function supports both formats and flexible whitespace within angle brackets.
-pub(super) fn parse_bfrange_line(line: &str) -> Option<Vec<(u32, String)>> {
+pub(super) fn parse_bfrange_line(line: &str, budget: &mut usize) -> Option<Vec<(u32, String)>> {
     static RE_ARRAY: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new(r"<([^>]*)>\s*<([^>]*)>\s*\[((?:\s*<[^>]+>\s*)+)\]").unwrap());
 
@@ -232,7 +248,7 @@ pub(super) fn parse_bfrange_line(line: &str) -> Option<Vec<(u32, String)>> {
     }
 
     if let Some(caps) = BFRANGE_SEQUENTIAL.captures(line) {
-        return parse_bfrange_sequential_form(&caps);
+        return parse_bfrange_sequential_form(&caps, budget);
     }
 
     None
@@ -267,16 +283,8 @@ fn parse_bfrange_array_form(caps: &regex::Captures) -> Option<Vec<(u32, String)>
 
     let mut result = Vec::new();
 
-    // `start`/`end` are attacker-controlled hex from the font's ToUnicode stream, so a
-    // reversed range (`<0100> <0000>`) or `end == u32::MAX` makes the naive
-    // `(end - start + 1)` overflow: a panic under `overflow-checks` (debug and test), a
-    // silent wrap to a bogus count in release, which this crate's profile does not
-    // enable. The sequential branch and `parse_notdefrange_line` clamp with
-    // `end.saturating_sub(start).min(10000)`; here `range_size` is an entry COUNT rather
-    // than a 0-based loop offset, hence the `saturating_add(1)`, and their `.min(10000)`
-    // is unnecessary because this value only bounds a `.take()` over `dst_hexes` (already
-    // sized by the literal array in the stream) instead of driving iteration. ~keep
-    let range_size = end.saturating_sub(start).saturating_add(1) as usize;
+    // Both ends come from the font: a reversed range maps nothing, and `end == u32::MAX` must not overflow. ~keep
+    let range_size = end.checked_sub(start)?.saturating_add(1) as usize;
 
     // SPEC VALIDATION: PDF Spec ISO 32000-1:2008, Section 9.10.3
     // The array must have exactly (end - start + 1) entries.
@@ -365,7 +373,7 @@ fn decode_bfrange_array_entry(dst_hex: &str) -> Option<Option<String>> {
 /// starting at `dst` and incrementing per code in `start..=end`. Split out
 /// of `parse_bfrange_line` purely to keep that function within the
 /// repository's line-length guideline; behavior is unchanged. ~keep
-fn parse_bfrange_sequential_form(caps: &regex::Captures) -> Option<Vec<(u32, String)>> {
+fn parse_bfrange_sequential_form(caps: &regex::Captures, budget: &mut usize) -> Option<Vec<(u32, String)>> {
     let start_str = caps[1].trim().replace(char::is_whitespace, "");
     let end_str = caps[2].trim().replace(char::is_whitespace, "");
     let dst_start_str = caps[3].trim().replace(char::is_whitespace, "");
@@ -374,7 +382,7 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures) -> Option<Vec<(u32, Str
     let dst_start = u32::from_str_radix(&dst_start_str, 16).ok()?;
 
     let mut result = Vec::new();
-    let range_size = end.saturating_sub(start).min(10000);
+    let codes = take_range_codes(start, end, 1, budget)?;
 
     // For surrogate pair destinations (8 hex digits), decode to Unicode code point
     // first, then increment the code point. Naively incrementing the raw u32 would
@@ -390,8 +398,8 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures) -> Option<Vec<(u32, Str
     };
 
     if let Some(base_cp) = base_codepoint {
-        for i in 0..=range_size {
-            let src = start.wrapping_add(i);
+        for i in 0..codes {
+            let src = start + i;
             let cp = base_cp.wrapping_add(i);
             if let Some(ch) = char::from_u32(cp) {
                 result.push((src, ch.to_string()));
@@ -410,7 +418,7 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures) -> Option<Vec<(u32, Str
 ///
 /// Unlike bfrange, notdefrange only supports the sequential format (not arrays).
 /// Notdefrange mappings are applied only to codes not already mapped by bfchar/bfrange.
-pub(super) fn parse_notdefrange_line(line: &str) -> Option<Vec<(u32, String)>> {
+pub(super) fn parse_notdefrange_line(line: &str, budget: &mut usize) -> Option<Vec<(u32, String)>> {
     static RE_SEQ: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new(r"<([^>]*)>\s*<([^>]*)>\s*<([^>]*)>").unwrap());
 
@@ -435,10 +443,8 @@ pub(super) fn parse_notdefrange_line(line: &str) -> Option<Vec<(u32, String)>> {
         };
 
         let mut result = Vec::new();
-        let range_size = end.saturating_sub(start).min(10000);
-        for i in 0..=range_size {
-            let src = start.wrapping_add(i);
-            result.push((src, dst.clone()));
+        for i in 0..take_range_codes(start, end, 1, budget)? {
+            result.push((start + i, dst.clone()));
         }
         return Some(result);
     }
