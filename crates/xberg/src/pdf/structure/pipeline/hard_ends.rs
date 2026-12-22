@@ -8,7 +8,8 @@ use crate::pdf::structure::paragraphs::text_ends_sentence;
 
 use super::loose_entries::{ALIGNED_LEFT_EDGE_FONT_FACTOR, SAME_SIZE_TOLERANCE_PT};
 use super::{
-    HEADING_WRAP_INTERWORD_SPACE_FONT_FACTOR, PdfLine, PdfParagraph, estimated_leading_word_width, page_column_corridor,
+    HEADING_WRAP_INTERWORD_SPACE_FONT_FACTOR, LineEnd, PdfLine, PdfParagraph, estimated_leading_word_width,
+    page_column_corridor,
 };
 
 /// Marks that close a quotation or a bracket, and may trail a sentence end.
@@ -154,7 +155,8 @@ fn ends_with_end_mark(line: &PdfLine) -> bool {
     line_last_word(line).is_some_and(|(word, _)| text_ends_sentence(word.trim_end().trim_end_matches(CLOSERS)))
 }
 
-/// Whether the line `at` of the page ends hard before the line after it.
+/// Whether the line `at` of the page ends hard before the line after it. A line that was printed up to a
+/// hyphen inside a word never does: its last word, and any end mark on it, come from the next line.
 fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) -> bool {
     let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
         return false;
@@ -163,7 +165,8 @@ fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) 
     if side == Side::Across || side != flat[at + 1].side || !aligned(prev, next) {
         return false;
     }
-    ends_with_end_mark(line)
+    line.end != LineEnd::InsideWord
+        && ends_with_end_mark(line)
         && !starts_with_closing_mark(following)
         && room_left(prev, next, region_edge(flat, at, prev, side))
 }
@@ -197,6 +200,6 @@ pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
     }
     drop(flat);
     for (index, at) in marks {
-        paragraphs[index].lines[at].hard_end = true;
+        paragraphs[index].lines[at].end = LineEnd::Hard;
     }
 }

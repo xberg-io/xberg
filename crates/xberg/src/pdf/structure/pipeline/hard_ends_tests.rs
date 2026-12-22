@@ -2,7 +2,7 @@
 //! page ends at 200.
 
 use super::hard_ends::mark_hard_ends;
-use super::{PdfLine, PdfParagraph};
+use super::{LineEnd, PdfLine, PdfParagraph};
 use crate::pdf::hierarchy::SegmentData;
 
 fn segment(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> SegmentData {
@@ -36,7 +36,7 @@ fn line(segments: Vec<SegmentData>) -> PdfLine {
         dominant_font_size: 10.0,
         is_bold: false,
         is_monospace: false,
-        hard_end: false,
+        end: Default::default(),
     }
 }
 
@@ -72,7 +72,7 @@ fn edge_line() -> PdfLine {
 fn marks(paragraphs: &[PdfParagraph]) -> Vec<bool> {
     paragraphs
         .iter()
-        .flat_map(|paragraph| paragraph.lines.iter().map(|line| line.hard_end))
+        .flat_map(|paragraph| paragraph.lines.iter().map(|line| line.end == LineEnd::Hard))
         .collect()
 }
 
@@ -264,7 +264,7 @@ fn at(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> PdfLine {
 }
 
 fn paragraph_marks(paragraph: &PdfParagraph) -> Vec<bool> {
-    paragraph.lines.iter().map(|line| line.hard_end).collect()
+    paragraph.lines.iter().map(|line| line.end == LineEnd::Hard).collect()
 }
 
 /// A column that needs 20 units for its first word and a space.
@@ -491,6 +491,56 @@ fn hard_end_reads_a_sentence_end_before_a_closing_mark() {
     assert_eq!(marks(&page), [false, true, false]);
 }
 
+/// The hyphen repair moves the rest of a word up to the line it began on. The end mark that comes with it
+/// was printed inside the next line.
+#[test]
+fn hard_end_never_marks_a_line_printed_up_to_a_hyphen_inside_a_word() {
+    use super::{TextRepairWitnesses, segments_to_paragraphs};
+
+    let at_line = |text: &str, index: usize, width: f32| {
+        let mut line = segment(text, 72.0, width, None);
+        line.y = 700.0 - 14.0 * index as f32;
+        line.baseline_y = line.y;
+        line
+    };
+    let page = |second: &str, third: &str| {
+        let segments = vec![
+            at_line("A full opening line of the paragraph runs to the right edge.", 0, 300.0),
+            at_line(second, 1, 265.0),
+            at_line(third, 2, 200.0),
+        ];
+        let paragraphs = segments_to_paragraphs(segments, &[], &[], &TextRepairWitnesses::default());
+        let lines: Vec<(String, LineEnd)> = paragraphs
+            .iter()
+            .flat_map(|paragraph| paragraph.lines.iter())
+            .map(|line| (line.segments[0].text.clone(), line.end))
+            .collect();
+        lines[1..].to_vec()
+    };
+    assert_eq!(
+        page(
+            "The counts of all the species at the site were com-",
+            "bined. At some sites the counts differ."
+        ),
+        [
+            (
+                "The counts of all the species at the site were combined.".to_string(),
+                LineEnd::InsideWord
+            ),
+            ("At some sites the counts differ.".to_string(), LineEnd::Wrap),
+        ]
+    );
+    // The same lines with the word printed whole: the room and the end mark make the end hard.
+    assert_eq!(
+        page(
+            "The counts of all the species at the site were combined.",
+            "At some sites the counts differ."
+        )[0]
+        .1,
+        LineEnd::Hard
+    );
+}
+
 /// The page built by the pipeline from segments carries the marks: the pass runs on every page.
 #[test]
 fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
@@ -520,7 +570,7 @@ fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
     let flags: Vec<(String, bool)> = paragraphs
         .iter()
         .flat_map(|paragraph| paragraph.lines.iter())
-        .map(|line| (line.segments[0].text.clone(), line.hard_end))
+        .map(|line| (line.segments[0].text.clone(), line.end == LineEnd::Hard))
         .collect();
     let opening = "A full opening line of the paragraph runs to the right edge.";
     assert_eq!(

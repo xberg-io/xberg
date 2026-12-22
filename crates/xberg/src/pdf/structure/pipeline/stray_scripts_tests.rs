@@ -926,7 +926,7 @@ fn unmarked_exponents_on_a_later_line_of_their_bases_paragraph_join_their_bases(
         dominant_font_size: 6.48,
         is_bold: false,
         is_monospace: false,
-        hard_end: false,
+        end: Default::default(),
     });
     join_stray_scripts(&mut paragraphs);
     assert_eq!(

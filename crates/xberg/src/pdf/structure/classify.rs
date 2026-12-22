@@ -3135,7 +3135,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -3807,7 +3807,7 @@ mod tests {
             dominant_font_size: 18.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -4613,7 +4613,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -5807,7 +5807,7 @@ mod tests {
                 dominant_font_size: 10.0,
                 is_bold: false,
                 is_monospace,
-                hard_end: false,
+                end: Default::default(),
             })
             .collect();
         let word_count = PdfParagraph::compute_word_count("", &lines);

@@ -12,7 +12,7 @@ use super::lines::{
     same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
-use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
+use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, LineEnd, PdfLine, PdfParagraph};
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
@@ -3245,7 +3245,7 @@ fn extract_text_with_breaks(
         }
 
         let previous_end = text.len();
-        if separator == " " && previous_line.hard_end {
+        if separator == " " && previous_line.end == LineEnd::Hard {
             breaks.push(HardBreak {
                 at: previous_end,
                 line: prev_idx,
@@ -4086,7 +4086,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {
@@ -6006,7 +6006,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         let paragraph = PdfParagraph {
@@ -6084,7 +6084,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }];
         let mut paragraph = make_paragraph("", None);
         paragraph.lines = lines;
@@ -6118,7 +6118,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6208,7 +6208,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6292,7 +6292,7 @@ mod tests {
                 dominant_font_size: 24.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             })
             .collect::<Vec<_>>();
         let word_count = PdfParagraph::compute_word_count(text, &lines);
@@ -6404,7 +6404,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6429,7 +6429,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6460,7 +6460,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -6472,7 +6472,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -6496,7 +6496,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -6508,7 +6508,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![first, second];
@@ -6561,7 +6561,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }
     }
 
@@ -6642,7 +6642,7 @@ mod tests {
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut first = single_segment_line("Earlier line", 700.0);
         first.segments[0].width = 150.0;
@@ -6731,7 +6731,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -6743,7 +6743,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -6782,7 +6782,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -6794,7 +6794,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -6823,7 +6823,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6854,7 +6854,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let line2 = PdfLine {
             native_scripts: Vec::new(),
@@ -6866,7 +6866,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line1, line2];
@@ -6887,7 +6887,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6947,7 +6947,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -6959,7 +6959,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         };
         assert_eq!(
             join_line_texts_plain(&[first, second], &Default::default()),
@@ -6982,7 +6982,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: bold,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }
     }
 
@@ -7085,7 +7085,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: true,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7097,7 +7097,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7130,7 +7130,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
-                hard_end: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![wrapped_line(trailing, 700.0), wrapped_line(leading, 686.0)];
@@ -7391,7 +7391,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
-            hard_end: false,
+            end: Default::default(),
         }
     }
 
@@ -8250,7 +8250,7 @@ mod hard_end_join_tests {
         }
     }
 
-    /// A paragraph of one segment per line, each line `(text, hard_end)`, 20 units apart going down.
+    /// A paragraph of one segment per line, each line `(text, ends hard)`, 20 units apart going down.
     fn paragraph(lines: &[(&str, bool)]) -> PdfParagraph {
         let lines: Vec<PdfLine> = lines
             .iter()
@@ -8264,7 +8264,7 @@ mod hard_end_join_tests {
                     dominant_font_size: 12.0,
                     is_bold: false,
                     is_monospace: false,
-                    hard_end: *hard_end,
+                    end: if *hard_end { LineEnd::Hard } else { LineEnd::Wrap },
                 }
             })
             .collect();

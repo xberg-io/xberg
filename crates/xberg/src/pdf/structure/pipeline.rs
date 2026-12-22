@@ -44,7 +44,7 @@ use super::text_repair::{
     normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
     repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -4594,7 +4594,7 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
         dominant_font_size,
         is_bold,
         is_monospace,
-        hard_end: false,
+        end: Default::default(),
     }
 }
 
@@ -8401,6 +8401,7 @@ fn dehyphenate_line_breaks(
         let remainder = continuation[leading_word.len()..].trim_start().to_string();
         let leading_word = leading_word.to_string();
 
+        para.lines[i].end = LineEnd::InsideWord;
         match stem_segment {
             Some(index) => {
                 let line = &mut para.lines[i];
