@@ -21,6 +21,8 @@ struct Button {
     extra: String,
     field_flags: u32,
     rect: &'static str,
+    /// The `/BBox` of the appearance.
+    bbox: &'static str,
 }
 
 impl Default for Button {
@@ -30,6 +32,7 @@ impl Default for Button {
             extra: "/F 4".to_string(),
             field_flags: PUSH_BUTTON,
             rect: "60 640 220 664",
+            bbox: "0 0 160 24",
         }
     }
 }
@@ -41,7 +44,7 @@ fn stream(dictionary: &str, data: &str) -> String {
 /// A PDF of `pages` equal pages: rows above and below y=652, `page_text`, and the buttons.
 ///
 /// Object 5 is the font, object 6 an optional content group that is off by default, object 7
-/// a parent field that holds the type and flags of a push button.
+/// a parent field that holds the type and flags of a push button, object 8 a group that is on.
 fn pdf(pages: usize, page_text: &str, buttons: &[Button]) -> Vec<u8> {
     let font = "<< /Font << /F1 5 0 R >> >>";
     let mut body: String = (0..4)
@@ -60,6 +63,7 @@ fn pdf(pages: usize, page_text: &str, buttons: &[Button]) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         "<< /Type /OCG /Name (Drafts) >>".to_string(),
         format!("<< /FT /Btn /Ff {PUSH_BUTTON} /T (parent) >>"),
+        "<< /Type /OCG /Name (Notes) >>".to_string(),
     ];
     let mut kids = Vec::new();
     for _ in 0..pages {
@@ -93,13 +97,13 @@ fn pdf(pages: usize, page_text: &str, buttons: &[Button]) -> Vec<u8> {
                 painted.push_str(&format!(" BT /F1 10 Tf 8 8 Td ({text}) Tj ET"));
             }
             objects.push(stream(
-                &format!("/Type /XObject /Subtype /Form /BBox [0 0 160 24] /Resources {font}"),
+                &format!("/Type /XObject /Subtype /Form /BBox [{}] /Resources {font}", button.bbox),
                 &painted,
             ));
         }
     }
     objects[0] = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> \
-                  /OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >> >>"
+                  /OCProperties << /OCGs [6 0 R 8 0 R] /D << /OFF [6 0 R] >> >> >>"
         .to_string();
     objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", kids.join(" "));
     objects[2] = "<< >>".to_string();
@@ -151,6 +155,28 @@ fn a_caption_reads_once_at_the_place_of_the_button() {
         let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle}: {text}"));
         assert!(at("Row 1") < at(CAPTION), "{format:?}: {text}");
         assert!(at(CAPTION) < at("Row 2"), "{format:?}: {text}");
+    }
+}
+
+#[test]
+fn a_caption_leaves_the_layout_of_the_page_as_it_is() {
+    // A heading with one button on its line, and two more buttons beside the rows.
+    let heading = "BT /F1 16 Tf 60 744 Td (9. Ferry crossings) Tj ET\n";
+    let buttons = ["300 740 460 764", "380 718 540 742", "380 596 540 620"].map(|rect| Button {
+        rect,
+        ..Default::default()
+    });
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let lines = |buttons: &[Button]| -> Vec<String> {
+            text_of(&pdf(1, heading, buttons), format.clone())
+                .lines()
+                .filter(|line| !line.is_empty() && *line != CAPTION)
+                .map(str::to_string)
+                .collect()
+        };
+        let with_buttons = text_of(&pdf(1, heading, &buttons), format.clone());
+        assert_eq!(count(&with_buttons, CAPTION), 3, "{format:?}: {with_buttons}");
+        assert_eq!(lines(&buttons), lines(&[]), "{format:?}");
     }
 }
 
@@ -257,4 +283,83 @@ fn the_native_text_read_takes_the_caption_from_the_appearance() {
     let text = document.extract_text(0).expect("the page text reads");
     assert_eq!(count(&text, CAPTION), 1, "{text}");
     assert_eq!(count(&text, "dictionary"), 0, "{text}");
+}
+
+fn native_document(page_text: &str, buttons: &[Button]) -> xberg_native_pdf::document::PdfDocument {
+    xberg_native_pdf::document::PdfDocument::from_bytes(pdf(1, page_text, buttons)).expect("the PDF parses")
+}
+
+#[test]
+fn the_native_text_read_applies_the_same_rules() {
+    let printed = format!("BT /F1 10 Tf 68 648 Td ({CAPTION}) Tj ET\n");
+    let off_page = Button {
+        rect: "700 640 860 664",
+        ..Default::default()
+    };
+    let cases = [
+        ("", vec![off_page], 0),
+        (printed.as_str(), vec![Button::default()], 1),
+        ("", vec![Button::default(), Button::default()], 1),
+    ];
+    for (page_text, buttons, expected) in cases {
+        let text = native_document(page_text, &buttons).extract_text(0).expect("the page text reads");
+        assert_eq!(count(&text, CAPTION), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_layer_the_caller_excludes_hides_the_caption() {
+    let button = Button {
+        extra: "/F 4 /OC 8 0 R".to_string(),
+        ..Default::default()
+    };
+    let document = native_document("", &[button]);
+    assert_eq!(document.push_button_captions(0, &Default::default()).len(), 1);
+    let excluded = std::collections::HashSet::from(["Notes".to_string()]);
+    assert!(document.push_button_captions(0, &excluded).is_empty());
+}
+
+#[test]
+fn only_whole_printed_words_replace_a_caption() {
+    let ok = Button {
+        appearance: Some("OK"),
+        ..Default::default()
+    };
+    let inside_a_word = "BT /F1 10 Tf 68 648 Td (BOOK) Tj ET\n";
+    let text = text_of(&pdf(1, inside_a_word, &[ok]), OutputFormat::Plain);
+    assert_eq!(count(&text, "OK"), 2, "{text}");
+    // One run that starts left of the button and ends right of it.
+    let longer = format!("BT /F1 10 Tf 20 648 Td (Use {CAPTION} to go back to the start) Tj ET\n");
+    let text = text_of(&pdf(1, &longer, &[Button::default()]), OutputFormat::Plain);
+    assert_eq!(count(&text, CAPTION), 1, "{text}");
+}
+
+#[test]
+fn text_outside_the_box_of_the_appearance_is_not_a_caption() {
+    // The appearance draws its text from x=8; the box starts at x=200.
+    let clipped = Button {
+        bbox: "200 0 360 24",
+        ..Default::default()
+    };
+    assert_eq!(reads(&[clipped], CAPTION), 0);
+}
+
+#[test]
+fn one_page_reads_at_most_512_push_buttons() {
+    let rects: Vec<String> = (0..600)
+        .map(|index| {
+            let (x, y) = (20 + 28 * (index % 20), 20 + 18 * (index / 20));
+            format!("{x} {y} {} {}", x + 24, y + 14)
+        })
+        .collect();
+    let buttons: Vec<Button> = rects
+        .into_iter()
+        .map(|rect| Button {
+            appearance: Some("Go"),
+            rect: rect.leak(),
+            ..Default::default()
+        })
+        .collect();
+    let captions = native_document("", &buttons).push_button_captions(0, &Default::default());
+    assert_eq!(captions.len(), 512);
 }

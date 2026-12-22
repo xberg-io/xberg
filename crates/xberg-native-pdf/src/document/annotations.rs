@@ -157,23 +157,20 @@ impl PdfDocument {
         }
     }
 
-    /// The caption a push button shows: the text its normal appearance paints.
+    /// The text a push button shows and its font size: what its normal appearance
+    /// paints inside the appearance's `/BBox`.
     ///
     /// The page shows the appearance, not the `/MK /CA` entry it may have been
     /// built from, so a button whose appearance paints no text has no caption. ~keep
-    fn push_button_span(
+    fn push_button_appearance(
         &self,
         dict: &std::collections::HashMap<String, Object>,
-        rect: crate::geometry::Rect,
-        sequence: usize,
-        hidden_layers: &std::collections::HashSet<String>,
-    ) -> Option<TextSpan> {
-        if let Some(layer) = dict.get("OC")
-            && crate::optional_content::annotation_is_excluded(layer, self, hidden_layers)
-        {
-            return None;
+        excluded_layers: &std::collections::HashSet<String>,
+    ) -> Option<(String, f32)> {
+        let mut painted = self.ap_stream_spans(dict, excluded_layers)?;
+        if let Some(clip) = self.appearance_bbox(dict) {
+            painted.retain(|span| holds_centre(&clip, &span.page_bbox()));
         }
-        let painted = self.ap_stream_spans(dict, hidden_layers)?;
         let text = painted
             .iter()
             .map(|span| span.text.as_str())
@@ -183,40 +180,101 @@ impl PdfDocument {
         if text.is_empty() {
             return None;
         }
-        let text = Self::truncate_to_widget_capacity(text.to_string(), &rect);
         let font_size = painted.iter().fold(0.0_f32, |size, span| size.max(span.font_size));
-        Some(Self::widget_span(text, rect, font_size.min(rect.height), sequence))
+        Some((text.to_string(), font_size))
     }
 
-    /// Add the page's push button captions to `spans`, the page's own text.
+    /// The `/BBox` of the normal appearance, in the space its content is drawn in.
+    /// `/Matrix` moves the box and the content together, so it does not change
+    /// which text the box holds. ~keep
+    fn appearance_bbox(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::geometry::Rect> {
+        let ap = self.resolve_borrowed(dict.get("AP")?).ok()?;
+        let normal = self.resolve_borrowed(ap.as_dict()?.get("N")?).ok()?;
+        let bbox = self.resolve_borrowed(normal.as_dict()?.get("BBox")?).ok()?;
+        Self::parse_widget_rect(bbox.as_array()?)
+    }
+
+    /// The captions of the page's push buttons that its content does not print.
     ///
-    /// A caption that the page content already prints inside the button's
-    /// `/Rect`, or that an earlier button printed there, is not added again. ~keep
-    pub(super) fn add_push_button_captions(&self, page_index: usize, spans: &mut Vec<TextSpan>) {
+    /// No content stream holds a caption, so the reading-order reads return none. A
+    /// caller places these spans at their boxes after it has read the page's layout.
+    /// A button the viewer does not show, one in `excluded_layers` or in a layer that
+    /// is off by default, and one outside the page have no caption here. A caption
+    /// whose words the page already prints at the button, or that an earlier button
+    /// printed there, is left out. Only the first 512 push buttons of a page are
+    /// read. ~keep
+    pub fn push_button_captions(
+        &self,
+        page_index: usize,
+        excluded_layers: &std::collections::HashSet<String>,
+    ) -> Vec<TextSpan> {
+        let mut captions = Vec::new();
         let Ok(summary) = self.page_annotation_summary(page_index) else {
-            return;
+            return captions;
         };
-        let mut hidden_layers = None;
-        for entry in summary.entries() {
+        let buttons: Vec<_> = summary
+            .entries()
+            .iter()
+            .filter(|entry| self.is_push_button(entry.dict()))
+            .take(MAX_PUSH_BUTTONS_PER_PAGE)
+            .collect();
+        if buttons.is_empty() {
+            return captions;
+        }
+        let mut hidden = crate::optional_content::compute_default_off_ocgs(self);
+        hidden.extend(excluded_layers.iter().cloned());
+        // Buttons often share one appearance, which is then read once. ~keep
+        let mut appearances = std::collections::HashMap::new();
+        let mut printed = None;
+        for entry in buttons {
             let dict = entry.dict();
-            if !self.is_push_button(dict) {
+            if let Some(layer) = dict.get("OC")
+                && crate::optional_content::annotation_is_excluded(layer, self, &hidden)
+            {
                 continue;
             }
             let Some(rect) = self.visible_widget_rect(dict) else {
                 continue;
             };
-            let hidden_layers =
-                hidden_layers.get_or_insert_with(|| crate::optional_content::compute_default_off_ocgs(self));
-            let Some(caption) = self.push_button_span(dict, rect, 1_000_000 + entry.index(), hidden_layers) else {
+            let shown = match self.appearance_ref(dict) {
+                Some(key) => appearances
+                    .entry(key)
+                    .or_insert_with(|| self.push_button_appearance(dict, &hidden))
+                    .clone(),
+                None => None,
+            };
+            let Some((text, font_size)) = shown else {
                 continue;
             };
+            let text = Self::truncate_to_widget_capacity(text, &rect);
+            let caption = Self::widget_span(text, rect, font_size.min(rect.height), 1_000_000 + entry.index());
             let on_page = self
                 .offpage_span_bounds(page_index)
                 .is_none_or(|bounds| caption.overlaps(bounds));
-            if on_page && !prints_inside(spans, &caption) {
-                spans.push(caption);
+            if !on_page {
+                continue;
+            }
+            let printed = printed.get_or_insert_with(|| {
+                self.extract_spans_filtered_with_reading_order(
+                    page_index,
+                    ReadingOrder::TopToBottom,
+                    hidden.clone(),
+                    Default::default(),
+                )
+                .unwrap_or_default()
+            });
+            if !prints_inside(printed, &caption) {
+                printed.push(caption.clone());
+                captions.push(caption);
             }
         }
+        captions
+    }
+
+    /// The object the normal appearance of an annotation is read from.
+    fn appearance_ref(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::object::ObjectRef> {
+        let ap = self.resolve_borrowed(dict.get("AP")?).ok()?;
+        ap.as_dict()?.get("N")?.as_reference()
     }
 
     /// Whether a widget annotation is a push button field (ISO 32000-1 §12.7.4.2.2).
@@ -252,7 +310,6 @@ impl PdfDocument {
         let base_sequence = 1_000_000;
         // ~keep
 
-        let mut hidden_layers = None;
         for entry in summary.entries() {
             let idx = entry.index();
             let dict = entry.dict();
@@ -285,9 +342,6 @@ impl PdfDocument {
             let ff = ff.unwrap_or(0);
 
             if self.is_push_button(dict) {
-                let hidden_layers =
-                    hidden_layers.get_or_insert_with(|| crate::optional_content::compute_default_off_ocgs(self));
-                spans.extend(self.push_button_span(dict, rect, base_sequence + idx, hidden_layers));
                 continue;
             }
 
@@ -419,6 +473,7 @@ impl PdfDocument {
 
             spans.push(Self::widget_span(text, rect, font_size, base_sequence + idx));
         }
+        spans.extend(self.push_button_captions(page_index, &Default::default()));
 
         spans
     }
@@ -1011,19 +1066,31 @@ impl PdfDocument {
     }
 }
 
-/// Whether the spans whose centre lies in the caption's box already read the caption,
-/// whatever word breaks they were drawn with.
+/// The most push buttons of one page whose captions are read.
+const MAX_PUSH_BUTTONS_PER_PAGE: usize = 512;
+
+/// Whether the centre of `inner` lies in `outer`, give or take a point.
+fn holds_centre(outer: &crate::geometry::Rect, inner: &crate::geometry::Rect) -> bool {
+    let x = inner.x + inner.width / 2.0;
+    let y = inner.y + inner.height / 2.0;
+    x >= outer.x - 1.0 && x <= outer.x + outer.width + 1.0 && y >= outer.y - 1.0 && y <= outer.y + outer.height + 1.0
+}
+
+/// Whether the spans at the caption's box already read its words, whole and in order.
+/// A span is at the box when it shares a column with it and its middle is level with it,
+/// so that a button that only touches the one above or below keeps its caption. ~keep
 fn prints_inside(spans: &[TextSpan], caption: &TextSpan) -> bool {
-    let unspaced = |text: &str| text.split_whitespace().collect::<String>();
     let area = &caption.bbox;
-    let inside: String = spans
+    let at_the_box = |span: &&TextSpan| {
+        let b = &span.bbox;
+        let middle = b.y + b.height / 2.0;
+        b.x < area.x + area.width && b.x + b.width > area.x && middle >= area.y && middle <= area.y + area.height
+    };
+    let printed: Vec<&str> = spans
         .iter()
-        .filter(|span| {
-            let x = span.bbox.x + span.bbox.width / 2.0;
-            let y = span.bbox.y + span.bbox.height / 2.0;
-            x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height
-        })
-        .map(|span| unspaced(&span.text))
+        .filter(at_the_box)
+        .flat_map(|span| span.text.split_whitespace())
         .collect();
-    inside.contains(&unspaced(&caption.text))
+    let wanted: Vec<&str> = caption.text.split_whitespace().collect();
+    printed.windows(wanted.len()).any(|words| words == wanted)
 }

@@ -3770,7 +3770,7 @@ fn prefer_tagged_rtl_structure_order(
     }
 }
 
-fn page_vertical_bounds(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Result<(f32, f32)> {
+pub(crate) fn page_vertical_bounds(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Result<(f32, f32)> {
     let (_, lower_y, _, upper_y) = doc.get_page_media_box(page_index).map_err(|error| {
         PdfError::TextExtractionFailed(format!(
             "Failed to read page {} media box for margin filtering: {error}",
@@ -3935,6 +3935,9 @@ fn extract_page_text_column_aware(
         assemble_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
     };
 
+    let bounds = (page_bottom, page_top);
+    let captions = super::captions::page_captions(doc, page_index, bounds, options.margins, excluded_layers);
+    super::captions::insert_into_text(&mut text, &captions, &page_text_data.spans);
     append_missing_widget_values(&mut text, &widgets);
 
     Ok(NativePageText {

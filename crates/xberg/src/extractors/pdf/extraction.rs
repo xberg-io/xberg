@@ -1402,6 +1402,9 @@ pub(crate) fn extract_all_from_native_document(
                         ),
                         source: None,
                     })?;
+            let bounds = (lower_y.min(upper_y), lower_y.max(upper_y));
+            page.captions =
+                crate::pdf::native::captions::page_captions(&doc.doc, page_index, bounds, margins, &Default::default());
             page.retain_segments(|segment| {
                 crate::pdf::native::text::baseline_is_inside_page_margins(
                     segment.baseline_y,
@@ -1687,7 +1690,7 @@ fn apply_reading_order_reordering(
             reading_order::reorder_spans_by_layout(&spans, hints)
         };
 
-        let text = if page_has_rotated_spans(&spans) {
+        let mut text = if page_has_rotated_spans(&spans) {
             reading_order::assemble_reading_order_text(&spans, &span_order)
         } else if let Some(layout) = region_text_layout.filter(|layout| layout.selection.contains_index(page_idx))
             && let Some(classes) = layout
@@ -1702,6 +1705,9 @@ fn apply_reading_order_reordering(
         } else {
             assemble_upright_layout_text(&doc.doc, page_idx, &native_spans, &span_order)
         };
+        let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins)?;
+        let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
+        crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read);
         reordered_pages.push(text);
     }
 

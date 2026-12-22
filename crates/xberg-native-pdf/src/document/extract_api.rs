@@ -1433,9 +1433,6 @@ impl PdfDocument {
         reading_order: ReadingOrder,
         mut spans: Vec<crate::layout::TextSpan>,
     ) -> Result<Vec<crate::layout::TextSpan>> {
-        // A push button's caption is page text that no content stream holds. It joins
-        // before ordering so that it reads at the button's place. ~keep
-        self.add_push_button_captions(page_index, &mut spans);
         match reading_order {
             ReadingOrder::TopToBottom => {
                 crate::utils::sort_by_visual_rows(
