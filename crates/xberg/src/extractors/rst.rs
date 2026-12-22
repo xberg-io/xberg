@@ -3462,6 +3462,9 @@ Second paragraph.
             ".. a comment\n\n   Text::\n\n.. literalw\n",
             "=====  =====\nA      B\n=====  =====\none    two\n=====  =====\n\n..     literalw\n",
             "=====\nTitle\n=====\n\n.. literalw\n\nA\n\n=====\n",
+            // A border of one column starts no table, and a target that ends in `::` opens no literal block ~keep
+            "Title\n=====\n\n.. literalw\n\nA\n=====\n\nBody.\n",
+            ".. _target::\n\n   .. literalw\n",
         ] {
             assert!(!shows_marked_line(rst), "{rst:?}");
         }
