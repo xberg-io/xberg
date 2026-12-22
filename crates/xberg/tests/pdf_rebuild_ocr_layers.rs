@@ -1,0 +1,415 @@
+//! The page rebuild for out-of-order short strings runs only on a page whose text is an invisible
+//! OCR layer (#4803). There each string is a word, so the rebuild writes a space between any two
+//! strings, except in scripts without spaces, beside CJK characters and before a combining mark.
+//!
+//! Each test builds its own page and compares the text with the lines it drew.
+
+#![cfg(feature = "pdf")]
+
+mod helpers;
+use helpers::extract_bytes_document_blocking;
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use xberg::{ExtractionConfig, OcrMode};
+
+const LABELS: &str = "NORTH METER SOUTH POLE WATER TRENCH STORM HYDRANT DRAIN WALL ROAD BOX FENCE INLET VALVE BASIN \
+                      SEWER POWER MAIN GRADE RAMP CURB PIPE LINE GATE TANK PUMP SLOPE";
+
+const MANUAL: [&str; 10] = [
+    "Switch the boiler off with the main key",
+    "Remove the front cover of the housing",
+    "Put the probe in the measuring point",
+    "Wait until the display shows the letter",
+    "Read the value and write it down",
+    "Close the point with the plastic cap",
+    "Set the boiler to the lowest load",
+    "Compare the value with the table",
+    "Turn the screw when it is too high",
+    "Repeat the check after ten minutes",
+];
+
+const TINY: &str = "The picture part with this relation was not found in the file";
+
+const DRIFT: [f32; 7] = [0.0, 1.2, -0.8, 1.9, 0.4, -0.3, 1.5];
+
+/// Helvetica advance width of a letter; 556 for a digit.
+fn advance(c: char) -> f32 {
+    const LOWER: [u16; 26] = [
+        556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500,
+        722, 500, 500, 500,
+    ];
+    const UPPER: [u16; 26] = [
+        667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667,
+        944, 667, 667, 611,
+    ];
+    match c {
+        'a'..='z' => f32::from(LOWER[c as usize - 'a' as usize]),
+        'A'..='Z' => f32::from(UPPER[c as usize - 'A' as usize]),
+        _ => 556.0,
+    }
+}
+
+fn width(text: &str, size: f32) -> f32 {
+    text.chars().map(advance).sum::<f32>() * size / 1000.0
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)")
+}
+
+#[derive(Default)]
+struct Page {
+    ops: Vec<String>,
+    lines: Vec<String>,
+    marks: Vec<String>,
+    /// The code point that `F2` shows for `A`; `B` to `Z` follow it.
+    base: u32,
+}
+
+impl Page {
+    fn put(&mut self, x: f32, y: f32, text: &str, size: f32) {
+        self.ops.push(format!(
+            "BT /F1 {size} Tf 1 0 0 1 {x:.2} {y:.2} Tm ({}) Tj ET",
+            escaped(text)
+        ));
+    }
+
+    fn line(&mut self, x: f32, y: f32, text: &str, size: f32) {
+        self.lines.push(text.to_owned());
+        self.put(x, y, text, size);
+    }
+
+    /// Four pairs of short marks; in each pair the right one is drawn first and stands 2 pt higher,
+    /// which opens the rebuild gate.
+    fn add_marks(&mut self) {
+        for m in 0..4 {
+            let (a, b) = (format!("{}A", m + 1), format!("{}B", m + 1));
+            self.put(300.0, 122.0 - m as f32 * 30.0, &a, 8.0);
+            self.put(100.0, 120.0 - m as f32 * 30.0, &b, 8.0);
+            self.marks.extend([a, b]);
+        }
+    }
+
+    /// One invisible string, scaled to the box that the engine measured for it.
+    fn hidden(&mut self, font: &str, x: f32, y: f32, text: &str, box_width: f32) {
+        let scale = 100.0 * box_width / width(text, 9.0);
+        self.ops.push(format!(
+            "BT 3 Tr /{font} 9 Tf {scale:.1} Tz 1 0 0 1 {x:.2} {y:.2} Tm ({}) Tj ET",
+            escaped(text)
+        ));
+    }
+
+    fn pdf(&self) -> Vec<u8> {
+        let body = self.ops.join("\n");
+        let cmap = format!(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def 1 begincodespacerange <00> \
+             <FF> endcodespacerange 1 beginbfrange <41> <5A> <{:04X}> endbfrange endcmap end end",
+            self.base
+        );
+        let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R \
+             /F2 6 0 R >> >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+            format!("{font} >>"),
+            format!("{font} /ToUnicode 7 0 R >>"),
+            format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            let _ = write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1);
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 8\n0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = write!(pdf, "{offset:010} 00000 n \n");
+        }
+        let _ = write!(pdf, "trailer << /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        pdf.into_bytes()
+    }
+
+    fn text(&self) -> String {
+        let config = ExtractionConfig {
+            ocr_mode: OcrMode::Disabled,
+            use_cache: false,
+            ..ExtractionConfig::default()
+        };
+        extract_bytes_document_blocking(&self.pdf(), "application/pdf", &config)
+            .expect("the built page extracts")
+            .content
+    }
+}
+
+/// Two-line labels in five columns; each column starts `step` pt lower than the one before.
+fn drawing(step: f32, size: f32) -> Page {
+    let mut page = Page::default();
+    let mut labels = LABELS.split_whitespace().cycle();
+    for row in 0..4 {
+        for col in 0..5 {
+            for line in 0..2 {
+                let y = 700.0 - row as f32 * 20.0 - col as f32 * step - line as f32 * 9.5;
+                page.line(72.0 + col as f32 * 90.0, y, labels.next().expect("cycle"), size);
+            }
+        }
+    }
+    page
+}
+
+/// Body lines of a manual, with a 2.5 pt note right of them, wrapped at three letters in a narrow box.
+fn manual() -> Page {
+    let mut page = Page::default();
+    for (i, line) in MANUAL.iter().enumerate() {
+        page.line(72.0, 700.0 - i as f32 * 12.0, line, 9.0);
+    }
+    let mut y = 703.0;
+    for word in TINY.split_whitespace() {
+        for piece in word.as_bytes().chunks(3) {
+            let piece = std::str::from_utf8(piece).expect("ASCII");
+            page.put(330.0, y, piece, 2.5);
+            page.marks.push(piece.to_owned());
+            y -= 2.5;
+        }
+    }
+    page
+}
+
+/// Two columns of short tokens under the text, the right one drawn first: they open the rebuild gate
+/// of a scan's layer.
+fn add_hidden_marks(page: &mut Page) {
+    for m in 0..5 {
+        let (a, b) = (format!("{}A", m + 1), format!("{}B", m + 1));
+        page.hidden("F1", 300.0, 482.0 - m as f32 * 30.0, &a, 11.0);
+        page.hidden("F1", 100.0, 480.0 - m as f32 * 30.0, &b, 11.0);
+        page.marks.extend([a, b]);
+    }
+}
+
+/// The invisible text layer of a scan: a string for each word at its own box, so the baselines of one
+/// printed line drift, and the boxes of two neighbours overlap by `overlap` pt.
+fn scan(overlap: f32, drift: &[f32]) -> Page {
+    let mut page = Page::default();
+    for (i, line) in MANUAL.iter().enumerate() {
+        let (mut x, y) = (72.0, 700.0 - i as f32 * 16.0);
+        page.lines.push((*line).to_owned());
+        for (k, word) in line.split_whitespace().enumerate() {
+            let word_width = width(word, 9.0);
+            page.hidden("F1", x, y + drift[(k + i) % drift.len()], word, word_width);
+            x += word_width - overlap;
+        }
+    }
+    add_hidden_marks(&mut page);
+    page
+}
+
+/// A layer in a script whose letters `F2` shows from `base` on: touching strings of `letters` characters
+/// on drifting baselines. Each drawn line holds the characters of one manual line.
+fn script_layer(base: u32, letters: usize, gap: f32) -> Page {
+    let mut page = Page {
+        base,
+        ..Page::default()
+    };
+    for (i, line) in MANUAL.iter().enumerate() {
+        let (mut x, y) = (72.0, 700.0 - i as f32 * 16.0);
+        let codes: Vec<char> = line.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()).collect();
+        let shown = |c: &char| char::from_u32(base + u32::from(*c) - u32::from('A')).expect("a letter of the script");
+        let mut drawn = Vec::new();
+        for (k, part) in codes.chunks_exact(letters).enumerate() {
+            let text: String = part.iter().collect();
+            drawn.push(part.iter().map(shown).collect::<String>());
+            let part_width = width(&text, 9.0);
+            page.hidden("F2", x, y + DRIFT[(k + i) % DRIFT.len()], &text, part_width);
+            x += part_width + gap;
+        }
+        page.lines.push(drawn.join(" "));
+    }
+    add_hidden_marks(&mut page);
+    page
+}
+
+/// The drawn lines of a layer with no space between its strings.
+fn unspaced(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|line| line.replace(' ', "")).collect()
+}
+
+fn counts<'a>(words: impl Iterator<Item = &'a str>) -> HashMap<&'a str, usize> {
+    words.fold(HashMap::new(), |mut counts, word| {
+        *counts.entry(word).or_insert(0) += 1;
+        counts
+    })
+}
+
+/// Every drawn word is a token of its own, and no other token appears but the marks.
+fn assert_words(page: &Page, text: &str) {
+    let drawn = counts(page.lines.iter().flat_map(|line| line.split_whitespace()));
+    let marks: std::collections::HashSet<&str> = page.marks.iter().map(String::as_str).collect();
+    let read = counts(text.split_whitespace().filter(|word| !marks.contains(word)));
+    assert_eq!(read, drawn, "{text}");
+}
+
+/// Every drawn line comes out inside one output line, its words in order.
+fn assert_lines(lines: &[String], text: &str) {
+    let read: Vec<String> = text
+        .lines()
+        .map(|line| format!(" {} ", line.split_whitespace().collect::<Vec<_>>().join(" ")))
+        .collect();
+    for line in lines {
+        assert!(
+            read.iter().any(|out| out.contains(&format!(" {line} "))),
+            "{line:?} is broken in:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn short_marks_do_not_join_the_labels_of_a_drawing() {
+    for (step, size) in [(3.5, 8.0), (2.6, 8.0), (4.5, 10.0)] {
+        let mut page = drawing(step, size);
+        page.add_marks();
+        assert_words(&page, &page.text());
+    }
+}
+
+#[test]
+fn short_marks_change_nothing_else_on_the_page() {
+    let mut page = drawing(3.5, 8.0);
+    let plain = page.text();
+    page.add_marks();
+    let marked = page.text();
+    let without_marks = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| {
+                line.split_whitespace()
+                    .filter(|word| !page.marks.iter().any(|mark| mark == word))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|line| !line.is_empty())
+            .collect()
+    };
+    assert_eq!(without_marks(&marked), without_marks(&plain));
+}
+
+#[test]
+fn text_in_a_narrow_box_does_not_join_the_body_lines() {
+    let page = manual();
+    let text = page.text();
+    assert_lines(&page.lines, &text);
+    assert_words(&page, &text);
+}
+
+#[test]
+fn touching_words_of_an_ocr_layer_stay_apart() {
+    let page = scan(0.0, &[0.0, 1.8]);
+    assert_words(&page, &page.text());
+}
+
+#[test]
+fn overlapping_words_of_an_ocr_layer_keep_their_line() {
+    let page = scan(0.6, &DRIFT);
+    let text = page.text();
+    assert_words(&page, &text);
+    assert_lines(&page.lines, &text);
+}
+
+#[test]
+fn an_ocr_layer_in_chinese_or_thai_gets_no_space() {
+    for base in [0x4E00, 0x0E01] {
+        let page = script_layer(base, 2, 0.0);
+        assert_lines(&unspaced(&page.lines), &page.text());
+    }
+}
+
+#[test]
+fn an_ocr_layer_in_fullwidth_forms_gets_no_space() {
+    let page = script_layer(0xFF21, 2, 0.0);
+    assert_lines(&unspaced(&page.lines), &page.text());
+}
+
+/// Korean writes spaces between words, but a Hangul seam keeps the rebuild's test of half the font
+/// size, as Han does: touching strings stay joined, and strings a wider gap apart get a space.
+#[test]
+fn a_korean_ocr_layer_gets_a_space_only_at_a_wide_gap() {
+    let touching = script_layer(0xAC00, 3, 0.0);
+    assert_lines(&unspaced(&touching.lines), &touching.text());
+
+    let apart = script_layer(0xAC00, 3, 6.0);
+    assert_lines(&apart.lines, &apart.text());
+}
+
+/// Arabic and Hebrew write spaces between words, so touching strings of their layers stay apart. The
+/// check reads each word in either direction: the order of the letters is not the subject here.
+#[test]
+fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
+    for base in [0x0628, 0x05D0] {
+        let page = script_layer(base, 3, 0.0);
+        let text = page.text();
+        let either_way = |word: &str| {
+            let reversed: String = word.chars().rev().collect();
+            word.to_owned().min(reversed)
+        };
+        let mut drawn: Vec<String> = page.lines.iter().flat_map(|l| l.split_whitespace()).map(either_way).collect();
+        let mut read: Vec<String> = text
+            .split_whitespace()
+            .filter(|word| !page.marks.iter().any(|mark| mark == word))
+            .map(either_way)
+            .collect();
+        drawn.sort();
+        read.sort();
+        assert_eq!(read, drawn, "{text}");
+    }
+}
+
+/// `text` with each letter and acute accent that has a precomposed form written as that form.
+fn composed(text: &str) -> String {
+    "aceglmnoprsuwyz"
+        .chars()
+        .zip("\u{E1}\u{107}\u{E9}\u{1F5}\u{13A}\u{1E3F}\u{144}\u{F3}\u{1E55}\u{155}\u{15B}\u{FA}\u{1E83}\u{FD}\u{17A}".chars())
+        .fold(text.to_owned(), |text, (letter, accented)| {
+            text.replace(&format!("{letter}\u{301}"), &accented.to_string())
+        })
+}
+
+/// An accent shown as a string of its own stays on its letter, and the words around it stay apart.
+#[test]
+fn a_combining_mark_of_an_ocr_layer_stays_on_its_letter() {
+    let mut page = Page {
+        base: 0x0301,
+        ..Page::default()
+    };
+    for (i, line) in MANUAL.iter().enumerate() {
+        let (mut x, y) = (72.0, 700.0 - i as f32 * 16.0);
+        let mut drawn = Vec::new();
+        for (k, word) in line.split_whitespace().enumerate() {
+            let word_width = width(word, 9.0);
+            let rise = DRIFT[(k + i) % DRIFT.len()];
+            page.hidden("F1", x, y + rise, word, word_width);
+            let last = advance(word.chars().next_back().expect("a word")) * 0.009;
+            page.hidden("F2", x + word_width - last, y + rise, "A", last);
+            drawn.push(format!("{word}\u{0301}"));
+            x += word_width;
+        }
+        page.lines.push(drawn.join(" "));
+    }
+    add_hidden_marks(&mut page);
+    // The text can hold a letter and its accent composed or not.
+    let lines: Vec<String> = page.lines.iter().map(|line| composed(line)).collect();
+    let text = composed(&page.text());
+    assert_lines(&lines, &text);
+}
+
+/// A drawn page with a few invisible strings is not an OCR layer.
+#[test]
+fn a_page_with_few_invisible_bytes_is_not_an_ocr_layer() {
+    let mut page = drawing(3.5, 8.0);
+    page.ops.push("BT 3 Tr ET".to_owned());
+    page.line(72.0, 400.0, "Scanned stamp of the office", 8.0);
+    page.ops.push("BT 0 Tr ET".to_owned());
+    page.add_marks();
+    assert_words(&page, &page.text());
+}
