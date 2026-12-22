@@ -9,7 +9,7 @@ use ndarray::Array4;
 
 use crate::{V2Encoded, encode_v2};
 
-use crate::candle::decode::{MAX_COUNT, MAX_WIDTH, ScorerOutput, build_span_idx};
+use crate::candle::decode::{MAX_WIDTH, ScorerOutput, build_span_idx};
 use crate::candle::heads::schema_gather::SchemaGather;
 use crate::candle::heads::scorer::Scorer;
 use crate::candle::heads::token_gather::TokenGather;
@@ -24,14 +24,19 @@ pub(crate) struct PipelineComponents<'a> {
     pub(crate) heads: &'a crate::candle::heads::AllHeads,
 }
 
+/// Instances decoded for an entity schema. The count head is not consulted:
+/// GLiNER2 never trains it on entity schemas, so it can predict zero and drop
+/// every entity (fastino-ai/GLiNER2 fcdf40d).
+const ENTITY_INSTANCES: usize = 1;
+
 /// Run the full entities-task pipeline for one `(text, labels)` pair.
-/// Returns `(scorer_out, pred_count, encoded)`; `encoded.words` is needed
+/// Returns `(scorer_out, encoded)`; `encoded.words` is needed
 /// by the caller (Task 8's `extract_ner`) to decode byte offsets.
 pub(crate) fn run_pipeline(
     components: PipelineComponents,
     text: &str,
     labels: &[String],
-) -> crate::candle::Result<(ScorerOutput, usize, V2Encoded)> {
+) -> crate::candle::Result<(ScorerOutput, V2Encoded)> {
     let PipelineComponents {
         tokenizer,
         splitter,
@@ -62,20 +67,16 @@ pub(crate) fn run_pipeline(
         .collect();
     let num_words = filtered_positions.len();
     if num_words == 0 {
-        return Ok((empty_scorer_output(), 0, encoded));
+        return Ok((empty_scorer_output(), encoded));
     }
     let span_rep_out = gather_and_span_rep(&hidden, &filtered_positions, num_words, heads, device)?;
 
-    let (pred_count, struct_proj) =
-        compute_pred_count_and_struct_proj(&hidden, &encoded.schema_positions, heads, device)?;
-    let Some(struct_proj) = struct_proj else {
-        return Ok((empty_scorer_output(), 0, encoded));
-    };
+    let struct_proj = compute_struct_proj(&hidden, &encoded.schema_positions, heads, device)?;
 
     let num_labels = labels.len();
-    let scores_arr = score_and_reshape(span_rep_out, struct_proj, pred_count, num_words, num_labels, device)?;
+    let scores_arr = score_and_reshape(span_rep_out, struct_proj, num_words, num_labels)?;
 
-    Ok((ScorerOutput { scores: scores_arr }, pred_count, encoded))
+    Ok((ScorerOutput { scores: scores_arr }, encoded))
 }
 
 /// Steps 3-4: token gather followed by span representation. Split out of [`run_pipeline`] to
@@ -102,16 +103,15 @@ fn gather_and_span_rep(
         .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:4 span_rep] {e}")))
 }
 
-/// Steps 5-7: schema gather, predicted-field-count head, then the count-conditioned struct
-/// projection. Returns `(0, None)` exactly where the original inline code took the
-/// `pred_count == 0` early-return branch, so the caller reproduces it unchanged. Split out of
-/// [`run_pipeline`] to keep that function under the workspace line-count limit. ~keep
-fn compute_pred_count_and_struct_proj(
+/// Steps 5-6: schema gather, then the struct projection for the single entity
+/// instance. Split out of [`run_pipeline`] to keep that function under the
+/// workspace line-count limit. ~keep
+fn compute_struct_proj(
     hidden: &Tensor,
     schema_positions: &[i64],
     heads: &crate::candle::heads::AllHeads,
     device: &candle_core::Device,
-) -> crate::candle::Result<(usize, Option<Tensor>)> {
+) -> crate::candle::Result<Tensor> {
     // 5. Schema gather: `[P]` index first, then per-label `[E]` indices;
     //    exactly `encoded.schema_positions`' order. ~keep
     if schema_positions.is_empty() {
@@ -125,55 +125,34 @@ fn compute_pred_count_and_struct_proj(
         .forward(hidden, &schema_idx_t)
         .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:5 schema_gather] {e}")))?;
 
-    let pred_count = heads
-        .count_pred
-        .forward(&sg_out.pc_emb)
-        .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:6 count_pred] {e}")))?;
-    if pred_count == 0 {
-        return Ok((0, None));
-    }
-
-    let struct_proj = heads
+    heads
         .count_lstm
-        .forward(&sg_out.field_embs, pred_count, device)
-        .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:7 count_lstm] {e}")))?;
-
-    Ok((pred_count, Some(struct_proj)))
+        .forward(&sg_out.field_embs, ENTITY_INSTANCES, device)
+        .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:6 count_lstm] {e}")))
 }
 
-/// Steps 8-10: scorer forward pass, zero-pad to `MAX_COUNT` predictions, then read back to host
-/// as an `Array4<f32>`. Split out of [`run_pipeline`] to keep that function under the workspace
+/// Steps 7-8: scorer forward pass, then read back to host as an `Array4<f32>`. Split out of [`run_pipeline`] to keep that function under the workspace
 /// line-count limit. ~keep
 fn score_and_reshape(
     span_rep_out: Tensor,
     struct_proj: Tensor,
-    pred_count: usize,
     num_words: usize,
     num_labels: usize,
-    device: &candle_core::Device,
 ) -> crate::candle::Result<Array4<f32>> {
     let span_rep_per_sample = span_rep_out.squeeze(0)?;
     let scores = Scorer
         .forward(&span_rep_per_sample, &struct_proj)
-        .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:8 scorer] {e}")))?;
+        .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:7 scorer] {e}")))?;
 
     let scores = scores.permute((0, 2, 3, 1))?.contiguous()?;
-    let scores_padded: Tensor = if pred_count < MAX_COUNT {
-        let pad_shape = (MAX_COUNT - pred_count, num_words, MAX_WIDTH, num_labels);
-        let pad = Tensor::zeros(pad_shape, scores.dtype(), device)?;
-        Tensor::cat(&[&scores, &pad], 0)?
-    } else {
-        scores
-    };
-
-    // 10. Read back to host as Array4<f32>. Scores may be F16 (encoder/heads
+    // 8. Read back to host as Array4<f32>. Scores may be F16 (encoder/heads
     // run at F16 on wasm32 to fit weights in linear memory) -- to_vec1::<f32>
     // requires the tensor's actual dtype to already be F32, so cast first. ~keep
-    let scores_vec: Vec<f32> = scores_padded
+    let scores_vec: Vec<f32> = scores
         .to_dtype(candle_core::DType::F32)?
         .flatten_all()?
         .to_vec1::<f32>()?;
-    Array4::from_shape_vec((MAX_COUNT, num_words, MAX_WIDTH, num_labels), scores_vec)
+    Array4::from_shape_vec((ENTITY_INSTANCES, num_words, MAX_WIDTH, num_labels), scores_vec)
         .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("scores reshape: {e}")))
 }
 
@@ -193,10 +172,24 @@ mod tests {
                 super::PipelineComponents,
                 &str,
                 &[String],
-            ) -> crate::candle::Result<(crate::candle::decode::ScorerOutput, usize, crate::V2Encoded)>,
+            ) -> crate::candle::Result<(crate::candle::decode::ScorerOutput, crate::V2Encoded)>,
         ) {
             let _ = f;
         }
         _assert_signature(super::run_pipeline);
+    }
+
+    #[test]
+    fn entity_schemas_project_one_instance_without_a_count_prediction() {
+        use candle_core::{DType, Device, Tensor};
+        let device = Device::Cpu;
+        // All-zero heads: a count head, if consulted, would predict 0. ~keep
+        let vb = candle_nn::VarBuilder::zeros(DType::F32, &device);
+        let heads = crate::candle::heads::AllHeads::from_var_builder(vb, &device).expect("heads");
+        let hidden = Tensor::zeros((1, 3, 768), DType::F32, &device).expect("hidden");
+
+        let struct_proj = super::compute_struct_proj(&hidden, &[0, 1], &heads, &device).expect("projection");
+
+        assert_eq!(struct_proj.dims(), &[1, 1, 768]);
     }
 }

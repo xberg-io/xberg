@@ -10,10 +10,10 @@ pub(crate) use ndarray::Array4;
 use crate::{Span, Token, decode::greedy_search};
 
 pub(crate) use crate::candle::heads::MAX_WIDTH;
-pub(crate) use crate::candle::heads::count_lstm::MAX_COUNT;
 
-/// Per-instance per-span per-label entity scores. Shape
-/// `[MAX_COUNT, num_words, MAX_WIDTH, num_labels]`. Already-sigmoided.
+/// Per-span per-label entity scores. Shape
+/// `[instances, num_words, MAX_WIDTH, num_labels]`; only instance 0 is read.
+/// Already-sigmoided.
 pub(crate) struct ScorerOutput {
     pub scores: Array4<f32>,
 }
@@ -51,7 +51,7 @@ pub(crate) struct SpanFilterOptions {
     pub(crate) multi_label: bool,
 }
 
-/// Read-only state threaded through the per-`(c_idx, start)` candidate-collection helper, bundled
+/// Read-only state threaded through the per-`start` candidate-collection helper, bundled
 /// so [`collect_candidates_for_start`] stays under the workspace parameter-count limit. ~keep
 struct DecodeContext<'a> {
     text: &'a str,
@@ -61,15 +61,17 @@ struct DecodeContext<'a> {
     threshold: f32,
 }
 
-/// Decode the scorer's `[MAX_COUNT, num_words, MAX_WIDTH, num_labels]` tensor
+/// Decode the scorer's `[instances, num_words, MAX_WIDTH, num_labels]` tensor
 /// into a [`crate::SpanOutput`], applying a single global `threshold`,
 /// then greedy-merging overlaps via `crate::decode::greedy_search`.
+///
+/// An entity schema is one instance: GLiNER2 never trains the count head on
+/// entity schemas, so only instance 0 carries entities.
 pub(crate) fn decode_span_scores(
     text: &str,
     words: &[Token],
     labels: &[String],
     scorer_out: &ScorerOutput,
-    pred_count: usize,
     options: SpanFilterOptions,
 ) -> crate::candle::Result<crate::SpanOutput> {
     let SpanFilterOptions {
@@ -93,10 +95,8 @@ pub(crate) fn decode_span_scores(
     };
 
     let mut candidates: Vec<Span> = Vec::new();
-    for c_idx in 0..pred_count.min(MAX_COUNT) {
-        for start in 0..num_words {
-            collect_candidates_for_start(&mut candidates, &ctx, c_idx, start, num_words)?;
-        }
+    for start in 0..num_words {
+        collect_candidates_for_start(&mut candidates, &ctx, start, num_words)?;
     }
 
     candidates.sort_unstable_by_key(Span::offsets);
@@ -109,13 +109,12 @@ pub(crate) fn decode_span_scores(
     })
 }
 
-/// One `(c_idx, start)` position's contribution to `candidates`: every `(width_idx, label)` pair
+/// One `start` position's contribution to `candidates`: every `(width_idx, label)` pair
 /// whose score clears `ctx.threshold`, pushed as a [`Span`]. Split out of [`decode_span_scores`]
 /// to keep that function's loop nesting under the workspace limit. ~keep
 fn collect_candidates_for_start(
     candidates: &mut Vec<Span>,
     ctx: &DecodeContext,
-    c_idx: usize,
     start: usize,
     num_words: usize,
 ) -> crate::candle::Result<()> {
@@ -126,8 +125,10 @@ fn collect_candidates_for_start(
         }
         let end_word = end_idx + 1; // exclusive ~keep
         for m in 0..ctx.labels.len() {
-            let prob = ctx.scores[[c_idx, start, width_idx, m]];
-            if prob <= ctx.threshold {
+            let prob = ctx.scores[[0, start, width_idx, m]];
+            // Written so that a NaN score never clears the threshold. ~keep
+            let clears_threshold = prob >= ctx.threshold;
+            if !clears_threshold {
                 continue;
             }
             let byte_start = ctx.words[start].start();
@@ -174,14 +175,13 @@ mod tests {
         let text = "\u{130}a";
         let words = vec![Token::new(1, 3, "ia")];
         let labels = vec!["person".to_string()];
-        let mut scores = ndarray::Array4::<f32>::zeros((MAX_COUNT, 1, MAX_WIDTH, 1));
+        let mut scores = ndarray::Array4::<f32>::zeros((1, 1, MAX_WIDTH, 1));
         scores[[0, 0, 0, 0]] = 0.9;
         let out = decode_span_scores(
             text,
             &words,
             &labels,
             &ScorerOutput { scores },
-            1,
             SpanFilterOptions {
                 threshold: 0.5,
                 flat_ner: true,
@@ -206,14 +206,13 @@ mod tests {
             Token::new(8, 13, "three"),
         ];
         let labels = vec!["person".to_string()];
-        let mut scores = ndarray::Array4::<f32>::zeros((MAX_COUNT, 2, MAX_WIDTH, 1));
+        let mut scores = ndarray::Array4::<f32>::zeros((1, 2, MAX_WIDTH, 1));
         scores[[0, 1, 0, 0]] = 0.9;
         let out = decode_span_scores(
             text,
             &words,
             &labels,
             &ScorerOutput { scores },
-            1,
             SpanFilterOptions {
                 threshold: 0.5,
                 flat_ner: true,
@@ -242,13 +241,12 @@ mod tests {
         let text = "Ada Lovelace";
         let words = vec![Token::new(0, 3, "ada"), Token::new(4, 12, "lovelace")];
         let labels = vec!["person".to_string()];
-        let scores = ndarray::Array4::<f32>::zeros((MAX_COUNT, 2, MAX_WIDTH, 1));
+        let scores = ndarray::Array4::<f32>::zeros((1, 2, MAX_WIDTH, 1));
         let out = decode_span_scores(
             text,
             &words,
             &labels,
             &ScorerOutput { scores },
-            1,
             SpanFilterOptions {
                 threshold: 0.5,
                 flat_ner: true,
@@ -258,5 +256,45 @@ mod tests {
         )
         .expect("decode must not error on all-below-threshold scores");
         assert!(out.spans[0].is_empty());
+    }
+
+    /// One word, one label: decode with `scores` set by the caller and return
+    /// the number of spans found at threshold 0.5.
+    fn count_spans(instance: usize, probability: f32) -> usize {
+        use crate::Token;
+        let words = vec![Token::new(0, 3, "ada")];
+        let labels = vec!["person".to_string()];
+        let mut scores = ndarray::Array4::<f32>::zeros((2, 1, MAX_WIDTH, 1));
+        scores[[instance, 0, 0, 0]] = probability;
+        let out = decode_span_scores(
+            "Ada",
+            &words,
+            &labels,
+            &ScorerOutput { scores },
+            SpanFilterOptions {
+                threshold: 0.5,
+                flat_ner: true,
+                dup_label: false,
+                multi_label: false,
+            },
+        )
+        .expect("decode");
+        out.spans[0].len()
+    }
+
+    #[test]
+    fn decode_span_scores_reads_only_the_first_instance() {
+        assert_eq!(count_spans(0, 0.9), 1);
+        assert_eq!(count_spans(1, 0.9), 0);
+    }
+
+    #[test]
+    fn decode_span_scores_keeps_a_score_equal_to_the_threshold() {
+        assert_eq!(count_spans(0, 0.5), 1);
+    }
+
+    #[test]
+    fn decode_span_scores_rejects_nan() {
+        assert_eq!(count_spans(0, f32::NAN), 0);
     }
 }
