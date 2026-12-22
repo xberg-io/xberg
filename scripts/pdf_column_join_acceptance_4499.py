@@ -14,7 +14,8 @@ Row kinds:
   real-keep  a real public page whose sentence runs on across the column break: joined at base, joined at head.
   real-gain  a real public page whose two sides are different items (index, table, side note): joined at base,
              and a change to two blocks is the expected gain. Not required for the issue. The read-back rows
-             of this kind (arxiv p4, the slide list) are apart at base and must stay apart.
+             of this kind must be apart: the slide list is apart at base, and arxiv p4 is not, because the
+             paragraph join of #4697 joins its two lines after the line grouping kept them apart.
 Plain output is another assembly path (issue says Markdown); its cells must equal the recorded base cells.
 
 Usage: python3 -I scripts/pdf_column_join_acceptance_4499.py --bin <xberg> --out <dir>
@@ -750,7 +751,8 @@ REAL = [
         False,
         (
             "pdftotext -layout: 'the user specified-' ends a line of the right column and 'control magnitude' "
-            "opens a line of the left; joined here means the welded word 'specifiedcontrol' is printed"
+            "opens a line of the left; joined here means the welded word 'specifiedcontrol' is printed. "
+            "The paragraph join of #4697 prints it, so this row is red until that join is fixed"
         ),
     ),
     (
