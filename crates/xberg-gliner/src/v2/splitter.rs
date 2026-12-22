@@ -5,14 +5,9 @@ use crate::{Result, Token};
 pub(crate) const V2_SPLITTER_REGEX: &str =
     r"(?i)(?:https?://[^\s]+|www\.[^\s]+)|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|@[a-z0-9_]+|\w+(?:[-_]\w+)*|\S";
 
-/// GLiNER2 word splitter. Lowercases the input before matching, mirroring the
-/// `fastino/gliner2` reference preprocessing the model was trained against.
-///
-/// Byte offsets are taken from the lowercased copy and applied back to the
-/// original text. This holds for ASCII and most Latin-script text. Characters
-/// whose lowercase form changes byte length (e.g. Turkish dotted İ) can yield
-/// misaligned spans; the upstream reference implementation has the same
-/// limitation, so this preserves parity rather than diverging from it.
+/// GLiNER2 word splitter. Matches the original text and lowercases only the
+/// token value, as the `fastino/gliner2` reference preprocessing does, so byte
+/// offsets always index the caller's string.
 pub struct V2Splitter {
     regex: Regex,
 }
@@ -25,10 +20,9 @@ impl V2Splitter {
     }
 
     pub fn split(&self, input: &str) -> Vec<Token> {
-        let lowered = input.to_lowercase();
         self.regex
-            .find_iter(&lowered)
-            .map(|m| Token::new(m.start(), m.end(), m.as_str()))
+            .find_iter(input)
+            .map(|m| Token::new(m.start(), m.end(), &m.as_str().to_lowercase()))
             .collect()
     }
 }
@@ -63,5 +57,23 @@ mod tests {
         let tokens = splitter.split(text);
         let cupertino = tokens.iter().find(|token| token.text() == "cupertino").expect("found");
         assert_eq!(&text[cupertino.start()..cupertino.end()], "Cupertino");
+    }
+
+    #[test]
+    fn offsets_index_the_original_text_when_lowercasing_changes_length() {
+        let splitter = V2Splitter::new().expect("valid regex");
+        // Dotted capital I grows when lowercased; the Kelvin and ohm signs shrink. ~keep
+        for text in [
+            "\u{130}stanbul Ada Lovelace",
+            "\u{212A}elvin Ada",
+            "\u{2126} Ada Lovelace",
+        ] {
+            let tokens = splitter.split(text);
+            assert!(!tokens.is_empty(), "{text}");
+            for token in &tokens {
+                let source = text.get(token.start()..token.end()).map(str::to_lowercase);
+                assert_eq!(source.as_deref(), Some(token.text()), "{text}");
+            }
+        }
     }
 }

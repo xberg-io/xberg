@@ -136,12 +136,8 @@ fn collect_candidates_for_start(
             if byte_start >= byte_end {
                 continue;
             }
-            // .get() rather than indexing: token offsets come from the
-            // lowercased copy (see V2Splitter), and a lowercase form
-            // that changes byte length can land these offsets out of
-            // bounds or mid-character in the original text. Skip such
-            // candidates instead of panicking, matching v2_decode's
-            // defensive handling on the ONNX path. ~keep
+            // .get() rather than indexing: skip a token whose offsets do not
+            // fall on the text's character boundaries instead of panicking. ~keep
             let Some(raw) = ctx.text.get(byte_start..byte_end) else {
                 continue;
             };
@@ -170,8 +166,7 @@ mod tests {
     fn decode_span_scores_skips_non_char_boundary_offsets() {
         use crate::Token;
         // "\u{130}a": U+0130 is two bytes, so offset 1 is mid-character. A
-        // token carrying such offsets (possible when the lowercased copy is
-        // longer than the original) must be skipped, not panic. ~keep
+        // token carrying such offsets must be skipped, not panic. ~keep
         let text = "\u{130}a";
         let words = vec![Token::new(1, 3, "ia")];
         let labels = vec!["person".to_string()];
