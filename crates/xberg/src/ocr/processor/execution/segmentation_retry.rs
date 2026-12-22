@@ -13,6 +13,7 @@ use super::{
     DictionaryLineFilter, ModelContext, OcrError, RetryApiPools, RetryStage, TesseractAPI, TesseractConfig,
     apply_tesseract_variables, flatten_hocr_elements_to_text, recognize_until_stop,
 };
+use crate::extractors::pdf::ocr::restored_row_budget::{Budget, holds, spend, word_counts as word_counts_of};
 use crate::extractors::pdf::ocr::symbol_noise_lines::{is_symbol_noise_line, page_is_dominated_by_noise_lines};
 use crate::ocr::hocr_parser::{
     HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, parse_hocr_merge_lines,
@@ -172,8 +173,8 @@ fn read_and_merge(
     }))
 }
 
-/// The merged document again, with the rows of the table claimed out of the lines of both reads and
-/// the words of the rejected table regions exempt from the dictionary line filter.
+/// The merged document again, without the lines that the cells of the table hold and with the words of
+/// the rejected table regions exempt from the dictionary line filter.
 pub(super) fn rebuild_with_table(
     inputs: &MergeInputs,
     filter: &DictionaryLineFilter<'_>,
@@ -229,6 +230,11 @@ impl From<&HocrLineSummary> for Line {
 }
 
 impl Line {
+    fn is_centred_in(&self, bbox: &BoundingBox) -> bool {
+        let (x, y) = ((self.left + self.right) / 2.0, (self.top + self.bottom) / 2.0);
+        x >= bbox.x0 && x <= bbox.x1 && y >= bbox.y0 && y <= bbox.y1
+    }
+
     fn area(&self) -> f64 {
         ((self.right - self.left) * (self.bottom - self.top)).max(1.0)
     }
@@ -486,6 +492,53 @@ fn record_first_read_text(merged: &mut [InternalElement], unworded: &[InternalEl
     }
 }
 
+/// Takes the lines that the cells of a table hold out of the kept lines of both reads.
+///
+/// The cells pay for a line with their words, and each cell word pays once. A line whose centre lies
+/// in the table's box leaves when the cells still hold all of its words, as the page would print
+/// them. Every other line stays whole. The longest line goes first: a heading of one word would
+/// otherwise spend the word of a row, and the row would stay beside the table. ~keep
+///
+/// Returns whether a line left.
+fn claim_lines_held_by_cells(
+    table: (&BoundingBox, &[Vec<String>]),
+    first: (&[Line], &mut HashSet<[u32; 4]>),
+    second: (&[Line], &mut HashSet<[u32; 4]>),
+    replacements: &HashMap<[u32; 4], Vec<WordReading>>,
+) -> bool {
+    let (bbox, cells) = table;
+    let mut left = word_counts_of(cells.iter().flatten().map(String::as_str));
+    let reads = [(first.0, Some(replacements)), (second.0, None)];
+    let keeps = [first.1, second.1];
+    let mut candidates: Vec<(usize, &Line, Budget)> = Vec::new();
+    for (read, (lines, reworded)) in reads.into_iter().enumerate() {
+        for line in lines
+            .iter()
+            .filter(|line| keeps[read].contains(&line.key) && line.is_centred_in(bbox))
+        {
+            let printed = reworded.and_then(|words| words.get(&line.key)).unwrap_or(&line.words);
+            let words = word_counts_of(printed.iter().map(|word| word.text.as_str()));
+            candidates.push((read, line, words));
+        }
+    }
+    candidates.sort_by(|(_, a, a_words), (_, b, b_words)| {
+        b_words
+            .values()
+            .sum::<usize>()
+            .cmp(&a_words.values().sum::<usize>())
+            .then(a.top.total_cmp(&b.top))
+            .then(a.left.total_cmp(&b.left))
+    });
+    let mut claimed = false;
+    for (read, line, words) in candidates {
+        if holds(&left, &words) {
+            spend(&mut left, &words);
+            claimed |= keeps[read].remove(&line.key);
+        }
+    }
+    claimed
+}
+
 fn merge_reads_claiming(
     first_hocr: &str,
     second_hocr: &str,
@@ -535,21 +588,27 @@ fn merge_reads_claiming(
     if from_second == 0 {
         return None;
     }
+    let claimed = table.is_some_and(|table| {
+        claim_lines_held_by_cells(
+            table,
+            (&first, &mut keep_first),
+            (&second, &mut keep_second),
+            &replacements,
+        )
+    });
     let mut first_document = parse_hocr_merge_lines(
         first_hocr,
         filter,
         page_offset,
         &keep_first,
         Some(&replacements),
-        table,
         protected,
     )
     .document;
     let second_document =
-        parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, table, protected).document;
+        parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, protected).document;
     if !replacements.is_empty() {
-        let unworded =
-            parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, table, protected).document;
+        let unworded = parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, protected).document;
         record_first_read_text(&mut first_document.elements, &unworded.elements);
     }
 
@@ -599,6 +658,9 @@ fn merge_reads_claiming(
         }
         document.push_element(element.with_index(index as u32));
     }
+    // An empty document without this mark prints its table in the wrong format. ~keep
+    document.ocr_text_claimed_by_tables =
+        claimed && document.elements.iter().all(|element| element.text.trim().is_empty());
     let text = flatten_hocr_elements_to_text(&document.elements);
     // A word of the first read that no kept line holds stays with the first read. ~keep
     (table.is_some() || text_holds_every_word(&text, first_text)).then_some(Merged { text, document })
@@ -667,7 +729,7 @@ mod tests {
         ]);
         let lines = hocr_line_summaries(&read, None, None);
         let kept: HashSet<[u32; 4]> = [lines[1].bbox].into_iter().collect();
-        let parsed = parse_hocr_merge_lines(&read, None, 0, &kept, None, None, None);
+        let parsed = parse_hocr_merge_lines(&read, None, 0, &kept, None, None);
         let text = flatten_hocr_elements_to_text(&parsed.document.elements);
         assert_eq!(text, "charlie delta");
         assert_eq!(lines.len(), 2, "the summaries list every line of the read");
@@ -890,7 +952,7 @@ mod tests {
             .into_iter()
             .collect();
         let kept: HashSet<[u32; 4]> = [key].into_iter().collect();
-        let parsed = parse_hocr_merge_lines(&first, None, 0, &kept, Some(&replacements), None, None);
+        let parsed = parse_hocr_merge_lines(&first, None, 0, &kept, Some(&replacements), None);
         let bbox = parsed.document.elements[0].bbox.as_ref().expect("the line has a box");
         assert_eq!(
             (bbox.y0, bbox.y1),
@@ -1148,8 +1210,7 @@ mod tests {
             ([12, 102, 212, 132], 95, "alpha 12"),
             ([12, 202, 212, 232], 95, "bravo 34"),
         ]);
-        // The cells hold every word of the box, but no row equals the first line: it is no row, and the
-        // claim on the box is what takes it off the page.
+        // The cells hold every word of the box, but no row equals the first line.
         let cells = vec![
             vec!["alpha".to_owned()],
             vec!["12".to_owned()],
@@ -1160,6 +1221,160 @@ mod tests {
             element_texts(&page),
             Vec::<&str>::new(),
             "the cells hold every word of the box, so no line stays beside the table"
+        );
+        assert!(
+            page.hocr_document.as_ref().expect("merged").ocr_text_claimed_by_tables,
+            "the empty page says that its table claims its text"
+        );
+    }
+
+    /// One line of a read: its box, its confidence and its words.
+    type ReadLine<'a> = ([u32; 4], u32, &'a str);
+
+    /// The lines beside a table with the box (0, 0, 500, 900), and whether the page says that its
+    /// tables claim all of its text. A line under the table, which only the second read reads whole,
+    /// makes the page a merged page.
+    fn lines_beside_table(first: &[ReadLine<'_>], second: &[ReadLine<'_>], rows: &[&[&str]]) -> (Vec<String>, bool) {
+        let mut first = first.to_vec();
+        first.push(([600, 950, 700, 980], 20, "zulu"));
+        let mut second = second.to_vec();
+        second.push(([600, 950, 700, 980], 95, "zulu yankee"));
+        let cells = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_owned()).collect())
+            .collect();
+        let page = rebuilt_page(&hocr(&first), &hocr(&second), &text_of(&first), cells, (0, 0, 500, 900));
+        let mark = page.hocr_document.as_ref().expect("merged").ocr_text_claimed_by_tables;
+        let mut texts: Vec<String> = element_texts(&page).into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            texts.pop().as_deref(),
+            Some("zulu yankee"),
+            "the line under the table stays"
+        );
+        (texts, mark)
+    }
+
+    const ROWS: &[&[&str]] = &[&["alpha", "12"], &["bravo", "34"]];
+
+    #[test]
+    fn a_heading_stays_when_the_cells_hold_more_words_than_the_box() {
+        let lines = [
+            ([10, 10, 410, 40], 60, "CONTENTS"),
+            ([10, 100, 410, 130], 60, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let rows: &[&[&str]] = &[&["alpha", "12"], &["bravo", "34"], &["kilo", "lima"]];
+        assert_eq!(lines_beside_table(&lines, &lines, rows).0, ["CONTENTS"]);
+    }
+
+    #[test]
+    fn a_held_line_leaves_a_page_whose_first_text_has_a_word_that_no_line_holds() {
+        let first_lines = [
+            ([10, 10, 410, 40], 60, "CONTENTS"),
+            ([10, 100, 410, 130], 60, "12 alpha"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+            ([600, 950, 700, 980], 20, "zulu"),
+        ];
+        let mut second_lines = first_lines;
+        second_lines[3] = ([600, 950, 700, 980], 95, "zulu yankee");
+        let cells = ROWS
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_owned()).collect())
+            .collect();
+        let first_text = format!("{}\n\nghostword", text_of(&first_lines));
+        let page = rebuilt_page(
+            &hocr(&first_lines),
+            &hocr(&second_lines),
+            &first_text,
+            cells,
+            (0, 0, 500, 900),
+        );
+        assert_eq!(element_texts(&page), ["CONTENTS", "zulu yankee"]);
+    }
+
+    #[test]
+    fn a_row_is_paid_for_before_a_heading_that_repeats_one_of_its_words() {
+        let lines = [
+            ([10, 10, 410, 40], 60, "alpha"),
+            ([10, 100, 410, 130], 60, "12 alpha"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&lines, &lines, ROWS).0, ["alpha"]);
+    }
+
+    #[test]
+    fn a_cell_word_pays_for_one_line_only() {
+        let lines = [
+            ([10, 100, 410, 130], 60, "alpha 12"),
+            ([10, 150, 410, 180], 60, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&lines, &lines, ROWS).0, ["alpha 12"]);
+    }
+
+    #[test]
+    fn a_line_with_one_word_that_the_cells_lack_stays_whole() {
+        let lines = [
+            ([10, 100, 410, 130], 60, "alpha 12 pending"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&lines, &lines, ROWS).0, ["alpha 12 pending"]);
+    }
+
+    #[test]
+    fn a_value_whose_sign_the_cells_lost_stays_on_the_page() {
+        let lines = [
+            ([10, 100, 410, 130], 60, "alpha -100"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let rows: &[&[&str]] = &[&["alpha", "100"], &["bravo", "34"]];
+        assert_eq!(lines_beside_table(&lines, &lines, rows).0, ["alpha -100"]);
+    }
+
+    #[test]
+    fn a_line_outside_the_box_stays_and_the_cells_do_not_pay_for_it() {
+        let lines = [
+            ([10, 100, 410, 130], 60, "a1pha l2"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+            ([10, 940, 300, 970], 60, "alpha 12"),
+        ];
+        assert_eq!(lines_beside_table(&lines, &lines, ROWS).0, ["a1pha l2", "alpha 12"]);
+    }
+
+    #[test]
+    fn a_line_of_rule_marks_leaves_with_the_table() {
+        let lines = [
+            ([10, 60, 410, 90], 60, "| _"),
+            ([10, 100, 410, 130], 60, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&lines, &lines, ROWS).0, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_reworded_line_is_judged_by_the_words_the_page_prints() {
+        let first = [
+            ([10, 100, 277, 130], 20, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let second = [
+            ([10, 100, 410, 130], 95, "alpha 12 pending"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&first, &second, ROWS).0, ["alpha 12 pending"]);
+    }
+
+    #[test]
+    fn a_line_that_only_the_second_read_has_is_judged_like_any_other() {
+        let first = [([10, 100, 410, 130], 60, "alpha 12")];
+        let second = [
+            ([10, 100, 410, 130], 60, "alpha 12"),
+            ([10, 200, 410, 230], 95, "bravo 34"),
+            ([10, 300, 410, 330], 95, "remark"),
+        ];
+        assert_eq!(
+            lines_beside_table(&first, &second, ROWS),
+            (vec!["remark".to_owned()], false)
         );
     }
 
@@ -1187,8 +1402,7 @@ mod tests {
         };
         let rejected = heading_words();
         // The first read's text lacks the heading: its dictionary filter dropped the line, and the rejected
-        // table region restores it later. Without the protection the whole-region read drops it too, holds
-        // every word the first text has, and so judges the cells to hold the whole box.
+        // table region restores it.
         let inputs = merge_inputs(&first, &second, &text_of(&first_lines[1..]), true);
         let page = rebuilt_page_filtered(&inputs, cells, (0, 0, 300, 260), &filter, &rejected);
         let texts = element_texts(&page);
@@ -1220,7 +1434,7 @@ mod tests {
             max_invalid_ratio: 0.5,
         };
         let rejected = heading_words();
-        // A page with two tables has no single table to judge, so the claim on each box applies as before.
+        // A page with two tables has no single table to judge, so each box claims its lines.
         let inputs = merge_inputs(&first, &second, &text_of(&first_lines[1..]), true);
         let page = rebuilt_page_with_tables(&inputs, tables, &filter, &rejected);
         let texts = element_texts(&page);

@@ -16,7 +16,7 @@ use super::{LayerFirst, MisreadOcrRow, line_key};
 /// and `100` are two words. ~keep
 const CLAUSE_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '"', '\''];
 
-type Budget = ahash::AHashMap<String, usize>;
+pub(crate) type Budget = ahash::AHashMap<String, usize>;
 
 /// The restored rows of `first` that the OCR text does not hold.
 ///
@@ -67,20 +67,13 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
     let mut changed = false;
     for row in lines.split('\n') {
         let need = word_counts(std::iter::once(row));
-        let held = !need.is_empty()
-            && need
-                .iter()
-                .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count));
+        let held = !need.is_empty() && holds(budget, &need);
         let copy = if held { run.take(row) } else { None };
         let Some(copy) = copy else {
             out.push(row);
             continue;
         };
-        for (key, count) in &need {
-            if let Some(left) = budget.get_mut(key) {
-                *left -= count;
-            }
-        }
+        spend(budget, &need);
         match copy {
             Copy::Exact => changed = true,
             Copy::CaseOnly => out.push(row),
@@ -198,7 +191,23 @@ impl OcrWords {
     }
 }
 
-fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {
+/// Whether `budget` holds every word of `need`, as often as `need` holds it. ~keep
+pub(crate) fn holds(budget: &Budget, need: &Budget) -> bool {
+    need.iter()
+        .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count))
+}
+
+/// Takes the words of `need` out of `budget`. ~keep
+pub(crate) fn spend(budget: &mut Budget, need: &Budget) {
+    for (key, count) in need {
+        if let Some(left) = budget.get_mut(key) {
+            *left = left.saturating_sub(*count);
+        }
+    }
+}
+
+/// The words of `lines` and how often each occurs. ~keep
+pub(crate) fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {
     let mut counts = Budget::new();
     for token in lines.flat_map(str::split_whitespace) {
         if let Some(key) = word(token) {

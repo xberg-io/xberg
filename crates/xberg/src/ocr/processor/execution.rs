@@ -4139,8 +4139,8 @@ impl OcrRequest<'_> {
     }
 }
 
-/// Merges the two reads of a poor page again once its tables are known: the rows of a single table
-/// are claimed out of the lines of both reads, and the words of a rejected table region skip the
+/// Merges the two reads of a poor page again once its tables are known: a line that the cells of a
+/// single table hold leaves the lines of both reads, and the words of a rejected table region skip the
 /// dictionary line filter, as they do on a single read. Returns whether the page took the rebuilt
 /// document.
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -4166,24 +4166,10 @@ fn rebuild_merged_page(
     ) else {
         return false;
     };
-    // A single table claimed exactly its rows out of the lines of both reads when the merge was
-    // parsed. Whether it also claims its box is judged on the whole region, rows included, as on a
-    // single read: the lines left after the rows are gone would always look held by the cells, and
-    // the claim would take a heading or a note that no cell holds (#1884). ~keep
-    let claims_region = match &table {
-        Some((bbox, cells)) => segmentation_retry::rebuild_with_table(
-            inputs,
-            dictionary_filter,
-            None,
-            (!protected.is_empty()).then_some(&protected),
-        )
-        .is_some_and(|(_, whole)| table_retains_region_words(&whole.elements, bbox, cells)),
-        None => true,
-    };
+    // A single table claimed its lines when the merge was parsed. A claim on its box here would take
+    // the lines that no cell holds. ~keep
     if table.is_none() {
         page.content = strip_control_characters(&text).into_owned();
-    }
-    if claims_region {
         filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
     page.hocr_document = Some(document);
