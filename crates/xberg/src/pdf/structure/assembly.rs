@@ -8466,6 +8466,28 @@ mod hard_end_join_tests {
     }
 
     #[test]
+    fn split_paragraph_starts_an_annotation_where_its_text_starts_in_the_part() {
+        let mut mixed = paragraph(&[("Alpha one.", true), ("Bravo charlie", false)]);
+        let mut bold = segment("two.", 680.0);
+        bold.x = 110.0;
+        bold.is_bold = true;
+        mixed.lines[1].segments.push(bold);
+        let document = assemble(mixed, false);
+        assert_eq!(texts(&document), ["Alpha one.", "Bravo charlie two."]);
+        let ranges: Vec<Vec<(u32, u32)>> = paragraph_elements(&document)
+            .iter()
+            .map(|part| {
+                part.annotations
+                    .iter()
+                    .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                    .map(|annotation| (annotation.start, annotation.end))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(ranges, [vec![], vec![(14, 18)]]);
+    }
+
+    #[test]
     fn split_paragraph_stays_whole_when_the_text_holds_a_math_sentinel() {
         let text = format!("Alpha {}x{} one.", '\u{FDD0}', '\u{FDD1}');
         let document = assemble(paragraph(&[(text.as_str(), true), ("Bravo two.", false)]), false);
