@@ -104,7 +104,7 @@ async fn auto_recovers_outlined_table_behind_native_heading() {
         ];
         for tables in [
             document.tables.iter().collect::<Vec<_>>(),
-            page.tables.iter().map(|table| &**table).collect(),
+            page.tables.iter().collect::<Vec<_>>(),
         ] {
             let matches: Vec<_> = tables
                 .into_iter()
