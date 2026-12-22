@@ -2,6 +2,7 @@ use super::*;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
+use crate::ocr::hocr_parser::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;
@@ -309,6 +310,8 @@ fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>
     let mut internal = InternalDocument::new("ocr");
     for repeat in 0..repeats {
         let mut paragraph_lines = Vec::new();
+        let mut font_sizes = Vec::new();
+        let mut x_heights = Vec::new();
         let mut paragraph_bounds: Option<BoundingBox> = None;
         for line_in_paragraph in 0..REPEATED_PROSE.len() {
             let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
@@ -321,6 +324,8 @@ fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>
                 elements.push(word(word_text, *word_bounds));
             }
             paragraph_lines.push(text);
+            font_sizes.push(format!("{}", 10 + line_in_paragraph));
+            x_heights.push(format!("{}", 20 + line_in_paragraph));
             let line_bbox = BoundingBox {
                 x0: f64::from(bounds[0]),
                 y0: f64::from(bounds[1]),
@@ -344,6 +349,10 @@ fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>
             paragraph_lines.join("\n"),
             0,
         );
+        let mut attributes = ahash::AHashMap::new();
+        attributes.insert(HOCR_LINE_FONT_SIZES_ATTRIBUTE.to_owned(), font_sizes.join(","));
+        attributes.insert(HOCR_LINE_X_HEIGHTS_ATTRIBUTE.to_owned(), x_heights.join(","));
+        element.attributes = Some(attributes);
         element.bbox = paragraph_bounds;
         element.ocr_geometry = paragraph_bounds.map(|bbox| OcrBoundingGeometry::Rectangle {
             left: bbox.x0 as u32,
@@ -457,6 +466,22 @@ fn repeated_multi_line_paragraphs_add_a_middle_line_inside_its_own_paragraph() {
     assert_eq!(elements.len(), 3, "no extra top-level element is inserted");
     let target_lines: Vec<&str> = internal.elements[1].text.split('\n').collect();
     assert_eq!(target_lines, REPEATED_PROSE);
+    let attributes = internal.elements[1]
+        .attributes
+        .as_ref()
+        .expect("paragraph carries hOCR line attributes");
+    let font_sizes = &attributes[HOCR_LINE_FONT_SIZES_ATTRIBUTE];
+    let x_heights = &attributes[HOCR_LINE_X_HEIGHTS_ATTRIBUTE];
+    assert_eq!(font_sizes.split(',').count(), target_lines.len());
+    assert_eq!(x_heights.split(',').count(), target_lines.len());
+    assert_eq!(
+        font_sizes, "10,,12,13",
+        "the placeholder sits at the inserted line offset"
+    );
+    assert_eq!(
+        x_heights, "20,,22,23",
+        "the placeholder sits at the inserted line offset"
+    );
     assert!(
         primary.content.contains(&format!(
             "{}\n{}\n{}",
@@ -464,6 +489,62 @@ fn repeated_multi_line_paragraphs_add_a_middle_line_inside_its_own_paragraph() {
         )),
         "the rendered middle paragraph keeps the recovered line in place"
     );
+}
+
+#[test]
+fn repeated_multi_line_paragraphs_add_a_first_or_last_line_against_a_neighbor_and_grow_bounds() {
+    let cases = [
+        (REPEATED_PROSE.len(), ",11,12,13", ",21,22,23", 0usize),
+        (2 * REPEATED_PROSE.len() - 1, "10,11,12,", "20,21,22,", 3usize),
+    ];
+    for (missing_line, expected_fonts, expected_x_heights, expected_offset) in cases {
+        let mut primary = repeated_prose_paragraph_document(3, Some(missing_line));
+        let candidate = repeated_prose_paragraph_document(3, None);
+        let before_bbox = primary.ocr_internal_document.as_ref().unwrap().elements[1]
+            .bbox
+            .expect("paragraph has a bbox");
+        let before_geometry = primary.ocr_internal_document.as_ref().unwrap().elements[1]
+            .ocr_geometry
+            .clone()
+            .expect("paragraph has OCR geometry");
+        let expected_element = &candidate.ocr_internal_document.as_ref().unwrap().elements[1];
+        assert!(merge(&mut primary, &candidate));
+        assert_eq!(primary.content, candidate.content);
+        let internal = primary.ocr_internal_document.as_ref().unwrap();
+        let element = &internal.elements[1];
+        assert_eq!(element.text.split('\n').collect::<Vec<_>>(), REPEATED_PROSE);
+        let attributes = element
+            .attributes
+            .as_ref()
+            .expect("paragraph carries hOCR line attributes");
+        let font_sizes = &attributes[HOCR_LINE_FONT_SIZES_ATTRIBUTE];
+        let x_heights = &attributes[HOCR_LINE_X_HEIGHTS_ATTRIBUTE];
+        assert_eq!(font_sizes.split(',').count(), REPEATED_PROSE.len());
+        assert_eq!(x_heights.split(',').count(), REPEATED_PROSE.len());
+        assert_eq!(font_sizes, expected_fonts);
+        assert_eq!(x_heights, expected_x_heights);
+        assert_eq!(
+            font_sizes.split(',').position(str::is_empty),
+            Some(expected_offset),
+            "the placeholder lands where the recovered line was inserted"
+        );
+        let after_bbox = element.bbox.expect("paragraph keeps a bbox");
+        assert_eq!(element.bbox, expected_element.bbox, "bbox includes the recovered line");
+        assert_eq!(
+            element.ocr_geometry, expected_element.ocr_geometry,
+            "OCR geometry includes the recovered line"
+        );
+        if expected_offset == 0 {
+            assert!(after_bbox.y0 < before_bbox.y0, "the recovered first line grows the top");
+            assert!(element.ocr_geometry.as_ref().unwrap() != &before_geometry);
+        } else {
+            assert!(
+                after_bbox.y1 > before_bbox.y1,
+                "the recovered last line grows the bottom"
+            );
+            assert!(element.ocr_geometry.as_ref().unwrap() != &before_geometry);
+        }
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
+use crate::ocr::hocr_parser::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
@@ -372,9 +373,6 @@ fn choose_anchor(
     }
 }
 
-const HOCR_LINE_FONT_SIZES_ATTRIBUTE: &str = "line_font_sizes";
-const HOCR_LINE_X_HEIGHTS_ATTRIBUTE: &str = "line_x_heights";
-
 fn insert_line_attribute_placeholders(
     element: &mut InternalElement,
     key: &str,
@@ -422,6 +420,25 @@ fn union_ocr_geometry(element: &mut InternalElement, bounds: BoxBounds) {
     element.ocr_geometry = Some(existing.union(bounds).to_u32_geometry());
 }
 
+fn extend_element_bounds(element: &mut InternalElement, bounds: BoxBounds) {
+    let inserted = BoundingBox {
+        x0: bounds.left,
+        y0: bounds.top,
+        x1: bounds.right,
+        y1: bounds.bottom,
+    };
+    element.bbox = Some(match element.bbox {
+        Some(existing) => BoundingBox {
+            x0: existing.x0.min(inserted.x0),
+            y0: existing.y0.min(inserted.y0),
+            x1: existing.x1.max(inserted.x1),
+            y1: existing.y1.max(inserted.y1),
+        },
+        None => inserted,
+    });
+    union_ocr_geometry(element, bounds);
+}
+
 fn apply_inside_insertions(element: &mut InternalElement, insertions: &[(usize, String, BoxBounds)]) {
     let original_lines: Vec<&str> = element.text.split('\n').collect();
     let original_line_count = original_lines.len();
@@ -455,22 +472,7 @@ fn apply_inside_insertions(element: &mut InternalElement, insertions: &[(usize, 
         &inserted_counts,
     );
     for bounds in buckets_bounds.into_iter().flatten() {
-        let inserted = BoundingBox {
-            x0: bounds.left,
-            y0: bounds.top,
-            x1: bounds.right,
-            y1: bounds.bottom,
-        };
-        element.bbox = Some(match element.bbox {
-            Some(existing) => BoundingBox {
-                x0: existing.x0.min(inserted.x0),
-                y0: existing.y0.min(inserted.y0),
-                x1: existing.x1.max(inserted.x1),
-                y1: existing.y1.max(inserted.y1),
-            },
-            None => inserted,
-        });
-        union_ocr_geometry(element, bounds);
+        extend_element_bounds(element, bounds);
     }
 }
 
@@ -498,6 +500,44 @@ fn new_top_level_line_element(new_line: &NewLine, fallback_page: Option<u32>, in
     element.with_index(index as u32)
 }
 
+enum InsertionTarget {
+    Inside { element_index: usize, line_offset: usize },
+    TopLevel { position: usize },
+}
+
+fn resolve_insertion_target(
+    doc: &InternalDocument,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_line: &NewLine,
+) -> InsertionTarget {
+    let after = new_line
+        .after_line
+        .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
+    let before = new_line
+        .before_line
+        .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
+    match choose_anchor(doc, after, before, &new_line.bounds) {
+        Some(InsertionAnchor::After(anchor)) if anchor.line_count > 1 => InsertionTarget::Inside {
+            element_index: anchor.element_index,
+            line_offset: anchor.line_offset + 1,
+        },
+        Some(InsertionAnchor::Before(anchor)) if anchor.line_count > 1 => InsertionTarget::Inside {
+            element_index: anchor.element_index,
+            line_offset: anchor.line_offset,
+        },
+        Some(InsertionAnchor::After(anchor)) => InsertionTarget::TopLevel {
+            position: anchor.element_index + 1,
+        },
+        Some(InsertionAnchor::Before(anchor)) => InsertionTarget::TopLevel {
+            position: anchor.element_index,
+        },
+        None => InsertionTarget::TopLevel {
+            position: doc.elements.len(),
+        },
+    }
+}
+
 fn insert_internal_new_lines(
     doc: &mut InternalDocument,
     primary_lines: &[TextLine],
@@ -508,44 +548,19 @@ fn insert_internal_new_lines(
     let mut inside_by_element: HashMap<usize, Vec<(usize, String, BoxBounds)>> = HashMap::new();
     let mut top_level_by_position: HashMap<usize, Vec<usize>> = HashMap::new();
     for (new_line_index, new_line) in new_lines.iter().enumerate() {
-        let after = new_line
-            .after_line
-            .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
-        let before = new_line
-            .before_line
-            .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
-        match choose_anchor(doc, after, before, &new_line.bounds) {
-            Some(InsertionAnchor::After(anchor)) if anchor.line_count > 1 => {
-                inside_by_element.entry(anchor.element_index).or_default().push((
-                    anchor.line_offset + 1,
+        match resolve_insertion_target(doc, primary_lines, changes, new_line) {
+            InsertionTarget::Inside {
+                element_index,
+                line_offset,
+            } => {
+                inside_by_element.entry(element_index).or_default().push((
+                    line_offset,
                     new_line.text.clone(),
                     new_line.bounds,
                 ));
             }
-            Some(InsertionAnchor::Before(anchor)) if anchor.line_count > 1 => {
-                inside_by_element.entry(anchor.element_index).or_default().push((
-                    anchor.line_offset,
-                    new_line.text.clone(),
-                    new_line.bounds,
-                ));
-            }
-            Some(InsertionAnchor::After(anchor)) => {
-                top_level_by_position
-                    .entry(anchor.element_index + 1)
-                    .or_default()
-                    .push(new_line_index);
-            }
-            Some(InsertionAnchor::Before(anchor)) => {
-                top_level_by_position
-                    .entry(anchor.element_index)
-                    .or_default()
-                    .push(new_line_index);
-            }
-            None => {
-                top_level_by_position
-                    .entry(doc.elements.len())
-                    .or_default()
-                    .push(new_line_index);
+            InsertionTarget::TopLevel { position } => {
+                top_level_by_position.entry(position).or_default().push(new_line_index);
             }
         }
     }
