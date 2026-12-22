@@ -2,7 +2,7 @@
 
 mod helpers;
 
-use xberg::core::config::{ExtractionConfig, OcrConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 use xberg::types::{ExtractionMethod, ImagePreprocessingConfig, TesseractConfig};
 
 const PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.png");
@@ -127,6 +127,7 @@ fn a_large_scanned_pdf_keeps_its_heading_under_the_native_ocr_budget() {
         "application/pdf",
         &ExtractionConfig {
             use_cache: false,
+            output_format: OutputFormat::Plain,
             ocr: Some(OcrConfig::default()),
             security_limits: Some(xberg::SecurityLimits {
                 max_content_size: 64 * 1024 * 1024,

@@ -1,7 +1,7 @@
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "paddle-ocr-ort"))]
 
 use sha2::{Digest, Sha256};
-use xberg::{BoundingBox, ExtractInput, ExtractedDocument, ExtractionConfig};
+use xberg::{BoundingBox, ExtractInput, ExtractedDocument, ExtractionConfig, OutputFormat};
 
 const HEADING: &str = "Cedar Company Ledger Summary For The March Quarter Report 2026";
 
@@ -9,6 +9,7 @@ async fn extract(pdf: &[u8]) -> ExtractedDocument {
     let config = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
+        output_format: OutputFormat::Plain,
         include_document_structure: true,
         pages: Some(xberg::core::config::PageConfig {
             extract_pages: true,

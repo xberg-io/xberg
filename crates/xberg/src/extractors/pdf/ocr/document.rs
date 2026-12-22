@@ -3062,7 +3062,7 @@ pub(super) fn carry_page_ocr_payload_forward(
 /// is applied to them anywhere else in the pipeline), so this function performs the
 /// full pixel-to-point conversion *and* the y-flip for those directly, matching the
 /// bottom-left/points contract documented on [`crate::types::Table::bounding_box`].
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, feature = "ocr", feature = "pdf"))]
 pub(super) fn rescale_ocr_bboxes_to_page_points(
     doc: Option<&mut crate::types::internal::InternalDocument>,
     tables: &mut [crate::types::Table],
@@ -3567,7 +3567,7 @@ pub(super) fn flip_table_element_bboxes_to_bottom_left(
 ///
 /// `raster_size_px` is the rendered page image this route OCR'd; `page_size_pt` is the
 /// page's own MediaBox size in points.
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, feature = "ocr", feature = "pdf"))]
 pub(super) fn build_pipeline_ocr_page_document(
     doc: Option<crate::types::internal::InternalDocument>,
     tables: Vec<crate::types::Table>,
@@ -6222,6 +6222,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         };
         let line = crate::pdf::structure::types::PdfLine {

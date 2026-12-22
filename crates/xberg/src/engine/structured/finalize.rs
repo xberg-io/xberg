@@ -9,6 +9,12 @@
 //! runs on the post-merge value — including a `null` merge on a failed
 //! outcome — it is never skipped or reordered ahead of merging).
 //!
+//! Validation keeps its strict behavior for genuine violations. When no batch
+//! validates strictly, a batch whose only errors are explicit null object
+//! members can be retained as blank values in a partial-success result with
+//! every validation error reported; [`finalize_with_recovery`] exposes that
+//! same partial result alongside its explicit unvalidated recovery candidate.
+//!
 //! All policy (merge mode, citation emission, match threshold, fused
 //! confidence) remains a caller-supplied parameter, matching the rest of this
 //! mechanism: there is no default merge mode, no default citation policy, and
@@ -28,7 +34,8 @@ pub struct FinalizedOutput {
     pub structured_output: Value,
     /// Values-only flattened view of `structured_output`.
     pub structured_output_flat: Value,
-    /// Aggregate validate-and-merge outcome.
+    /// Aggregate validate-and-merge outcome, including `PartialSuccess` when
+    /// some batches failed or blank null object members were retained.
     pub outcome: Outcome,
     /// Top-level error message, when the whole operation failed.
     pub error_message: Option<String>,
@@ -37,8 +44,13 @@ pub struct FinalizedOutput {
 }
 
 /// Opt-in finalization result with strict output and a separate recovery candidate.
+///
+/// The strict output may be `PartialSuccess` with valid fields and blank nulls
+/// retained when no batch validated strictly but only explicit null object
+/// members failed validation, with the failures listed in `strict.per_batch_errors`.
 pub struct FinalizationRecovery {
-    /// The unchanged validated and citation-fused finalization result.
+    /// The validated and citation-fused finalization result, possibly partial
+    /// when blank null object members were retained.
     pub strict: FinalizedOutput,
     /// Merged parseable responses, explicitly NOT schema-validated or citation-fused.
     ///
@@ -70,6 +82,10 @@ pub struct CitationInputs<'a> {
 /// Validate and merge `raw_responses` against `schema_value`, then fuse the
 /// merged output with the context and policy in `citation_inputs`.
 ///
+/// A batch whose only errors are explicit null object members can be retained
+/// with its blank nulls and `PartialSuccess` outcome when no batch validates
+/// strictly; genuine schema violations still reject the batch.
+///
 /// # Arguments
 /// * `raw_responses` - Vision-LLM JSON responses (already parsed as `serde_json::Value`)
 /// * `schema_value` - JSON Schema (Draft 2020-12) for validation
@@ -87,11 +103,12 @@ pub fn merge_and_cite(
 
 /// Finalize strictly while also returning an explicitly unvalidated recovery candidate.
 ///
-/// The `strict` result retains [`merge_and_cite`]'s outcome, validation errors and
-/// citation behavior. Parseable responses are separately aggregated using the
-/// caller's merge mode, including responses that fail schema validation. No
-/// schema is weakened, and no fields are pruned or declared independently valid.
-/// The candidate is never passed to citation fusion.
+/// The `strict` result retains [`merge_and_cite`]'s outcome, validation errors,
+/// partial-success blank-null recovery and citation behavior. Parseable responses
+/// are separately aggregated using the caller's merge mode, including responses
+/// that fail schema validation. Missing required fields, wrong non-null values
+/// and other schema violations are not relaxed, and failed fields are not
+/// declared independently valid. The candidate is never passed to citation fusion.
 ///
 /// Candidate merging follows the existing merge modes: object merge considers
 /// object batches, array concatenation considers array batches, and take-first

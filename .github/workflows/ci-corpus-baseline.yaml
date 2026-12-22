@@ -50,8 +50,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Install the word lists
+      - name: Install pdftotext and the encoding detector
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
             -r scripts/ci/corpus-baseline/python-requirements.txt
@@ -61,7 +63,8 @@ jobs:
         run: >-
           python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
           scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
-          scripts/ci/test_corpus_baseline_retry.py
+          scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
+          scripts/ci/test_corpus_grading_inputs.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -120,9 +123,12 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
-      - name: Install the word lists
+      # The run reads the text layer of a PDF with pdftotext and detects the encoding of a text file with the pinned
+      # charset-normalizer, to grade a lost word against them. ~keep
+      - name: Install pdftotext and the encoding detector
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
             -r scripts/ci/corpus-baseline/python-requirements.txt
@@ -219,7 +225,8 @@ jobs:
 
       # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard whose
       # read step was skipped or cancelled and that wrote no findings is named from its outcome file; any other shard
-      # with no findings is counted. A re-run of a failed shard replaces the artifact of its first try. ~keep
+      # with no findings is counted. A re-run of a failed shard replaces the artifact of its first try. The folder
+      # also holds the word lists of the shard: after a rebaseline the report grades the open issues against them. ~keep
       - name: Upload the findings of this shard
         if: >-
           ${{ always() &&
@@ -227,9 +234,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: corpus-findings-part-${{ strategy.job-index }}
-          path: |
-            ${{ runner.temp }}/words/findings.json
-            ${{ runner.temp }}/words/read-outcome.txt
+          path: ${{ runner.temp }}/words
           retention-days: 1
           if-no-files-found: ignore
           overwrite: true

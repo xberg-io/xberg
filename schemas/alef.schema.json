@@ -564,7 +564,7 @@
         },
         "result_element_is_string": {
           "default": false,
-          "description": "When `true` (combined with `result_is_simple` + `result_is_array`),\nsignals that the result is `Vec<String>` returned to the host as a\nnative string array (e.g., Swift `[String]`) rather than an opaque\n`RustVec<RustString>` requiring `.asStr().toString()` per element.\n\nGenerators that emit per-element coercion for opaque RustVec types\n(currently Swift) drop the coercion and operate on the elements as\nnative strings when this flag is set.",
+          "description": "When `true` (combined with `result_is_simple` + `result_is_array`),\nsignals that the result is `Vec<String>` returned to the host as a\nnative string array (e.g., Swift `[String]`) rather than an opaque\n`RustVec<RustString>` requiring `.as_str().toString()` per element.\n\nGenerators that emit per-element coercion for opaque RustVec types\n(currently Swift) drop the coercion and operate on the elements as\nnative strings when this flag is set.",
           "type": "boolean"
         },
         "result_fields": {
@@ -4960,7 +4960,7 @@
       "properties": {
         "user_owned": {
           "default": [],
-          "description": "Repo-relative glob patterns naming paths this repository owns and maintains by hand,\neven though alef's generators emit them.\n\nFor every path one of these patterns matches, alef:\n\n1. **Never overwrites it.** The check runs before the create-once skip, before the\n   content comparison and before the provenance-marker ownership guard, so it holds\n   regardless of `generated_header`, regardless of the `overwrite` flag a given write\n   stage passes, and regardless of `--clobber-create-once-seeds`. This is strictly\n   stronger than `generated_header = false`, which only holds for stages that pass\n   `overwrite: false`.\n2. **Seeds it once when it is absent**, exactly as it would today but *without* a\n   provenance marker, and reports having done so. Suppressing the creation instead\n   would leave `alef verify`'s missing-generated-file check failing forever with no\n   remedy -- the same stable bad state this option exists to end.\n3. **Never adds a provenance marker and never records it** in `.alef-ownership.toml`.\n   Both are claims of alef authorship, and the declaration is a disclaimer of exactly\n   that. One residue, stated rather than hidden: a path that was already alef-owned\n   and marked BEFORE it was declared keeps that marker, and the post-format stamping\n   pass (`cli::pipeline::generate::write::finalize_hashes`) still refreshes its\n   `alef:hash:` line from the file's own bytes. That pass rewrites the hash line and\n   nothing else -- the body is untouched -- and `alef verify` no longer reads the\n   stamp for a declared path. To retire the marker entirely, delete the line by hand\n   once; nothing will put it back.\n4. **Never verifies its contents.** `alef verify` will not report it as stale, frozen,\n   or adoptable, and `--exit-code` never gates on it. It is still counted and named in\n   verify's coverage report, so a run that stopped checking 17 files says so.\n\nMatched with [`glob::Pattern`] against the path relative to `base_dir`, with the same\nsemantics as `[crates.verify] ignore_ephemeral`: `*` is not separator-aware, so\n`test_apps/*` matches `test_apps/swift/Package.swift`.\n\nA pattern that does not compile as a glob is a hard error, unlike\n[`super::VerifyConfig::ignore_ephemeral`], which drops one silently. The asymmetry is\ndeliberate and load-bearing: a dropped `ignore_ephemeral` pattern only widens a\nread-only report, while a dropped `user_owned` pattern lets alef overwrite a file the\nconsumer declared their own. Silence there costs work.\n\n```toml\n[workspace.ownership]\nuser_owned = [\n  \"e2e/*/package.json\",\n  \"test_apps/*/Package.swift\",\n  \"packages/*/src/test/**\",\n]\n```",
+          "description": "Repo-relative glob patterns naming paths this repository owns and maintains by hand,\neven though alef's generators emit them.\n\nFor every path one of these patterns matches, alef:\n\n1. **Never overwrites it.** The check runs before the create-once skip, before the\n   content comparison and before the provenance-marker ownership guard, so it holds\n   regardless of `generated_header`, regardless of the `overwrite` flag a given write\n   stage passes, and regardless of `--clobber-create-once-seeds`. This is strictly\n   stronger than `generated_header = false`, which only holds for stages that pass\n   `overwrite: false`.\n2. **Seeds it once when it is absent**, exactly as it would today but *without* a\n   provenance marker, and reports having done so. Suppressing the creation instead\n   would leave `alef verify`'s missing-generated-file check failing forever with no\n   remedy -- the same stable bad state this option exists to end.\n3. **Never adds a provenance marker and never records it** in `.alef-ownership.toml`.\n   Both are claims of alef authorship, and the declaration is a disclaimer of exactly\n   that. One residue, stated rather than hidden: a path that was already alef-owned\n   and marked BEFORE it was declared keeps that marker, and the post-format stamping\n   pass (`cli::pipeline::generate::write::finalize_hashes`) still refreshes its\n   `alef:hash:` line from the file's own bytes. That pass rewrites the hash line and\n   nothing else -- the body is untouched -- and `alef verify` no longer reads the\n   stamp for a declared path. To retire the marker entirely, delete the line by hand\n   once; nothing will put it back.\n4. **Never verifies its contents.** `alef verify` will not report it as stale, frozen,\n   or adoptable, and the verify exit status never gates on it. It is still counted and named in\n   verify's coverage report, so a run that stopped checking 17 files says so.\n\nMatched with [`glob::Pattern`] against the path relative to `base_dir`, with the same\nsemantics as `[crates.verify] ignore_ephemeral`: `*` is not separator-aware, so\n`test_apps/*` matches `test_apps/swift/Package.swift`.\n\nA pattern that does not compile as a glob is a hard error, unlike\n[`super::VerifyConfig::ignore_ephemeral`], which drops one silently. The asymmetry is\ndeliberate and load-bearing: a dropped `ignore_ephemeral` pattern only widens a\nread-only report, while a dropped `user_owned` pattern lets alef overwrite a file the\nconsumer declared their own. Silence there costs work.\n\n```toml\n[workspace.ownership]\nuser_owned = [\n  \"e2e/*/package.json\",\n  \"test_apps/*/Package.swift\",\n  \"packages/*/src/test/**\",\n]\n```",
           "items": {
             "type": "string"
           },
@@ -6579,13 +6579,6 @@
             "null"
           ]
         },
-        "config": {
-          "description": "Deprecated: path to an external YAML config file. Prefer inline fields below.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "discord_url": {
           "description": "Discord invite URL used in README templates.",
           "type": [
@@ -6758,7 +6751,7 @@
     },
     "RegistryConfig": {
       "additionalProperties": false,
-      "description": "Configuration for registry-mode e2e generation (`alef e2e generate --registry`).",
+      "description": "Configuration for registry-mode e2e generation (`alef test-apps generate`).",
       "properties": {
         "categories": {
           "default": [],
@@ -7757,7 +7750,7 @@
               "type": "null"
             }
           ],
-          "description": "Command(s) to run before the main test commands; aborts on failure. Also runs ahead of\n`e2e` (e.g. building the native library the e2e suite loads), since `before` commonly\nsets up state both phases depend on."
+          "description": "Command(s) to run before the main test commands; aborts on failure. Also runs ahead of\n`e2e` (e.g. building the native library the e2e suite loads), since `before` commonly\nsets up state both phases depend on. Skipped when `precondition` fails."
         },
         "command": {
           "anyOf": [
@@ -8918,7 +8911,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v1.0.0/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9053,6 +9046,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "0.135.24",
-  "x-alef-version": "0.135.24"
+  "version": "1.0.0",
+  "x-alef-version": "1.0.0"
 }

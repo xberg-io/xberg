@@ -447,7 +447,7 @@ impl ExcelExtractor {
             content.size_bytes = content.len(),
         )
     ))]
-    #[cfg_attr(not(feature = "tokio-runtime"), allow(unused_variables))]
+    #[cfg_attr(any(not(feature = "tokio-runtime"), target_arch = "wasm32"), allow(unused_variables))]
     async fn extract_with_owner(
         &self,
         content: &[u8],
@@ -2092,6 +2092,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "excel", feature = "chunking"))]
     fn build_multi_sheet_xlsx() -> Vec<u8> {
         use std::io::{Cursor, Write};
         use zip::write::SimpleFileOptions;

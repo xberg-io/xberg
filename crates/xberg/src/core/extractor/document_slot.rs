@@ -129,11 +129,6 @@ where
     work.await
 }
 
-#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-pub(crate) fn inherit_slot<F: std::future::Future>(future: F) -> impl std::future::Future<Output = F::Output> {
-    future
-}
-
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::Arc;
