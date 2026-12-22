@@ -2,6 +2,7 @@ use super::*;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
+use crate::ocr::hocr_parser::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;
@@ -10,6 +11,7 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use std::sync::{Arc, Mutex};
 
 type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
+type OwnedLineSpec = (String, [u32; 4], Vec<(String, [u32; 4])>);
 
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
     let [left, top, right, bottom] = bounds;
@@ -43,12 +45,29 @@ fn line(text: &str, bounds: [u32; 4]) -> OcrElement {
 
 /// One OCR line with its word boxes, as the Tesseract backend returns them.
 fn document(lines: &[LineSpec]) -> ExtractedDocument {
+    let owned: Vec<OwnedLineSpec> = lines
+        .iter()
+        .map(|(text, bounds, words)| {
+            (
+                (*text).to_owned(),
+                *bounds,
+                words
+                    .iter()
+                    .map(|(word, bounds)| ((*word).to_owned(), *bounds))
+                    .collect(),
+            )
+        })
+        .collect();
+    document_owned(&owned)
+}
+
+fn document_owned(lines: &[OwnedLineSpec]) -> ExtractedDocument {
     let mut elements = Vec::new();
     for (text, bounds, _) in lines {
         elements.push(line(text, *bounds));
     }
     for (_, _, words) in lines {
-        for (text, bounds) in *words {
+        for (text, bounds) in words {
             elements.push(word(text, *bounds));
         }
     }
@@ -58,7 +77,7 @@ fn document(lines: &[LineSpec]) -> ExtractedDocument {
             ElementKind::OcrText {
                 level: OcrElementLevel::Block,
             },
-            (*text).to_owned(),
+            text.clone(),
             0,
         );
         element.bbox = Some(BoundingBox {
@@ -224,6 +243,373 @@ fn repeated_words_keep_the_default_occurrence_and_add_only_the_missing_one() {
     let words = words_of(&primary);
     assert_eq!(words.iter().filter(|word| **word == "time").count(), 2);
     assert_eq!(words.iter().filter(|word| **word == "person").count(), 1);
+}
+
+const REPEATED_PROSE: [&str; 4] = [
+    "The committee reviewed the quarterly figures and agreed to publish the summary tables",
+    "in the appendix. Each table lists the account, the period and the amount reported.",
+    "Members asked for a short note on each change since the last report was released,",
+    "and the treasurer said the notes would be ready before the next regular meeting.",
+];
+
+/// Repeated paragraphs like a page of repeated minutes, optionally missing one word from
+/// `primary` to model a word only the unbinarized read recovered, or missing one whole line to
+/// model a line only that read holds.
+fn repeated_prose_lines(
+    repeats: usize,
+    missing_word: Option<(usize, usize)>,
+    missing_line: Option<usize>,
+) -> Vec<OwnedLineSpec> {
+    let mut lines = Vec::new();
+    let mut top = 40u32;
+    for repeat in 0..repeats {
+        for (line_in_paragraph, text) in REPEATED_PROSE.iter().enumerate() {
+            let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
+            let line_top = top;
+            top += 50;
+            if missing_line == Some(line_index) {
+                continue;
+            }
+            let all_words: Vec<&str> = text.split_whitespace().collect();
+            let weights: Vec<u32> = all_words.iter().map(|word| word.len() as u32 + 1).collect();
+            let words: Vec<(String, [u32; 4])> = all_words
+                .iter()
+                .enumerate()
+                .filter(|(word_index, _)| missing_word != Some((line_index, *word_index)))
+                .map(|(word_index, word)| {
+                    let left = 40 + weights[..word_index].iter().sum::<u32>() * 8;
+                    let right = left + weights[word_index] * 8;
+                    ((*word).to_owned(), [left, line_top, right, line_top + 28])
+                })
+                .collect();
+            let line_text = words
+                .iter()
+                .map(|(word, _)| word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let width: u32 = weights.iter().sum::<u32>() * 8;
+            lines.push((line_text, [40, line_top, 40 + width, line_top + 28], words));
+        }
+        top += 30;
+    }
+    lines
+}
+
+fn repeated_prose_document(
+    repeats: usize,
+    missing_word: Option<(usize, usize)>,
+    missing_line: Option<usize>,
+) -> ExtractedDocument {
+    document_owned(&repeated_prose_lines(repeats, missing_word, missing_line))
+}
+
+fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>) -> ExtractedDocument {
+    let specs = repeated_prose_lines(repeats, None, missing_line);
+    let mut spec_iter = specs.into_iter();
+    let mut elements = Vec::new();
+    let mut internal = InternalDocument::new("ocr");
+    for repeat in 0..repeats {
+        let mut paragraph_lines = Vec::new();
+        let mut font_sizes = Vec::new();
+        let mut x_heights = Vec::new();
+        let mut paragraph_bounds: Option<BoundingBox> = None;
+        for line_in_paragraph in 0..REPEATED_PROSE.len() {
+            let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
+            if missing_line == Some(line_index) {
+                continue;
+            }
+            let (text, bounds, words) = spec_iter.next().expect("one spec per retained line");
+            elements.push(line(&text, bounds));
+            for (word_text, word_bounds) in &words {
+                elements.push(word(word_text, *word_bounds));
+            }
+            paragraph_lines.push(text);
+            font_sizes.push(format!("{}", 10 + line_in_paragraph));
+            x_heights.push(format!("{}", 20 + line_in_paragraph));
+            let line_bbox = BoundingBox {
+                x0: f64::from(bounds[0]),
+                y0: f64::from(bounds[1]),
+                x1: f64::from(bounds[2]),
+                y1: f64::from(bounds[3]),
+            };
+            paragraph_bounds = Some(match paragraph_bounds {
+                Some(existing) => BoundingBox {
+                    x0: existing.x0.min(line_bbox.x0),
+                    y0: existing.y0.min(line_bbox.y0),
+                    x1: existing.x1.max(line_bbox.x1),
+                    y1: existing.y1.max(line_bbox.y1),
+                },
+                None => line_bbox,
+            });
+        }
+        let mut element = InternalElement::text(
+            ElementKind::OcrText {
+                level: OcrElementLevel::Block,
+            },
+            paragraph_lines.join("\n"),
+            0,
+        );
+        let mut attributes = ahash::AHashMap::new();
+        attributes.insert(HOCR_LINE_FONT_SIZES_ATTRIBUTE.to_owned(), font_sizes.join(","));
+        attributes.insert(HOCR_LINE_X_HEIGHTS_ATTRIBUTE.to_owned(), x_heights.join(","));
+        element.attributes = Some(attributes);
+        element.bbox = paragraph_bounds;
+        element.ocr_geometry = paragraph_bounds.map(|bbox| OcrBoundingGeometry::Rectangle {
+            left: bbox.x0 as u32,
+            top: bbox.y0 as u32,
+            width: (bbox.x1 - bbox.x0).max(0.0) as u32,
+            height: (bbox.y1 - bbox.y0).max(0.0) as u32,
+        });
+        internal.push_element(element);
+    }
+    let content = crate::rendering::render_plain(&internal);
+    ExtractedDocument {
+        content,
+        ocr_elements: Some(elements),
+        ocr_internal_document: Some(internal),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn coordinate_fit_ignores_a_mismatched_anchor() {
+    let mut anchors: Vec<(f64, f64)> = (0..10)
+        .map(|value| (f64::from(value) * 20.0, f64::from(value) * 20.0))
+        .collect();
+    anchors.push((180.0, 900.0));
+    let fit = fit_axis(&anchors);
+    assert!((fit.scale - 1.0).abs() < 1e-9, "{fit:?}");
+    assert!(fit.offset.abs() < 1e-9, "{fit:?}");
+}
+
+#[test]
+fn identical_reads_of_repeated_paragraphs_add_no_words() {
+    let mut primary = repeated_prose_document(6, None, None);
+    let candidate = repeated_prose_document(6, None, None);
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
+}
+
+#[test]
+fn repeated_paragraphs_add_a_word_only_the_second_read_holds_once() {
+    let mut primary = repeated_prose_document(6, Some((9, 1)), None);
+    let candidate = repeated_prose_document(6, None, None);
+    let expected_content = candidate.content.clone();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, expected_content);
+    assert_eq!(words_of(&primary), expected_words);
+}
+
+#[test]
+fn repeated_paragraphs_add_a_middle_line_only_the_second_read_holds_at_its_own_paragraph() {
+    let missing_line = 3 * REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_document(6, None, Some(missing_line));
+    let candidate = repeated_prose_document(6, None, None);
+    let expected_content = candidate.content.clone();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    let expected_elements: Vec<String> = candidate
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, expected_content, "the line lands in its own paragraph");
+    assert_eq!(words_of(&primary), expected_words);
+    let elements: Vec<String> = primary
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    assert_eq!(
+        elements, expected_elements,
+        "the structured content agrees with the text"
+    );
+}
+
+#[test]
+fn repeated_multi_line_paragraphs_add_a_middle_line_inside_its_own_paragraph() {
+    let missing_line = REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_paragraph_document(3, Some(missing_line));
+    let candidate = repeated_prose_paragraph_document(3, None);
+    let expected_content = candidate.content.clone();
+    let expected_elements: Vec<String> = candidate
+        .ocr_internal_document
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.text.clone())
+        .collect();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(
+        primary.content, expected_content,
+        "the recovered middle line stays between its own paragraph lines"
+    );
+    assert_eq!(words_of(&primary), expected_words);
+    let internal = primary.ocr_internal_document.as_ref().unwrap();
+    let elements: Vec<String> = internal.elements.iter().map(|element| element.text.clone()).collect();
+    assert_eq!(
+        elements, expected_elements,
+        "each repeated paragraph keeps its lines in one structured element"
+    );
+    assert_eq!(elements.len(), 3, "no extra top-level element is inserted");
+    let target_lines: Vec<&str> = internal.elements[1].text.split('\n').collect();
+    assert_eq!(target_lines, REPEATED_PROSE);
+    let attributes = internal.elements[1]
+        .attributes
+        .as_ref()
+        .expect("paragraph carries hOCR line attributes");
+    let font_sizes = &attributes[HOCR_LINE_FONT_SIZES_ATTRIBUTE];
+    let x_heights = &attributes[HOCR_LINE_X_HEIGHTS_ATTRIBUTE];
+    assert_eq!(font_sizes.split(',').count(), target_lines.len());
+    assert_eq!(x_heights.split(',').count(), target_lines.len());
+    assert_eq!(
+        font_sizes, "10,,12,13",
+        "the placeholder sits at the inserted line offset"
+    );
+    assert_eq!(
+        x_heights, "20,,22,23",
+        "the placeholder sits at the inserted line offset"
+    );
+    assert!(
+        primary.content.contains(&format!(
+            "{}\n{}\n{}",
+            REPEATED_PROSE[0], REPEATED_PROSE[1], REPEATED_PROSE[2]
+        )),
+        "the rendered middle paragraph keeps the recovered line in place"
+    );
+}
+
+#[test]
+fn repeated_multi_line_paragraphs_add_a_first_or_last_line_against_a_neighbor_and_grow_bounds() {
+    let cases = [
+        (REPEATED_PROSE.len(), ",11,12,13", ",21,22,23", 0usize),
+        (2 * REPEATED_PROSE.len() - 1, "10,11,12,", "20,21,22,", 3usize),
+    ];
+    for (missing_line, expected_fonts, expected_x_heights, expected_offset) in cases {
+        let mut primary = repeated_prose_paragraph_document(3, Some(missing_line));
+        let candidate = repeated_prose_paragraph_document(3, None);
+        let before_bbox = primary.ocr_internal_document.as_ref().unwrap().elements[1]
+            .bbox
+            .expect("paragraph has a bbox");
+        let before_geometry = primary.ocr_internal_document.as_ref().unwrap().elements[1]
+            .ocr_geometry
+            .clone()
+            .expect("paragraph has OCR geometry");
+        let expected_element = &candidate.ocr_internal_document.as_ref().unwrap().elements[1];
+        assert!(merge(&mut primary, &candidate));
+        assert_eq!(primary.content, candidate.content);
+        let internal = primary.ocr_internal_document.as_ref().unwrap();
+        let element = &internal.elements[1];
+        assert_eq!(element.text.split('\n').collect::<Vec<_>>(), REPEATED_PROSE);
+        let attributes = element
+            .attributes
+            .as_ref()
+            .expect("paragraph carries hOCR line attributes");
+        let font_sizes = &attributes[HOCR_LINE_FONT_SIZES_ATTRIBUTE];
+        let x_heights = &attributes[HOCR_LINE_X_HEIGHTS_ATTRIBUTE];
+        assert_eq!(font_sizes.split(',').count(), REPEATED_PROSE.len());
+        assert_eq!(x_heights.split(',').count(), REPEATED_PROSE.len());
+        assert_eq!(font_sizes, expected_fonts);
+        assert_eq!(x_heights, expected_x_heights);
+        assert_eq!(
+            font_sizes.split(',').position(str::is_empty),
+            Some(expected_offset),
+            "the placeholder lands where the recovered line was inserted"
+        );
+        let after_bbox = element.bbox.expect("paragraph keeps a bbox");
+        assert_eq!(element.bbox, expected_element.bbox, "bbox includes the recovered line");
+        assert_eq!(
+            element.ocr_geometry, expected_element.ocr_geometry,
+            "OCR geometry includes the recovered line"
+        );
+        if expected_offset == 0 {
+            assert!(after_bbox.y0 < before_bbox.y0, "the recovered first line grows the top");
+            assert!(element.ocr_geometry.as_ref().unwrap() != &before_geometry);
+        } else {
+            assert!(
+                after_bbox.y1 > before_bbox.y1,
+                "the recovered last line grows the bottom"
+            );
+            assert!(element.ocr_geometry.as_ref().unwrap() != &before_geometry);
+        }
+    }
+}
+
+#[test]
+fn repeated_paragraphs_content_fallback_inserts_a_middle_line_in_its_own_paragraph() {
+    let missing_line = 3 * REPEATED_PROSE.len() + 1;
+    let mut primary = repeated_prose_document(6, None, Some(missing_line));
+    let compact: Vec<String> = primary
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    primary.content = compact.join("\n");
+    let candidate = repeated_prose_document(6, None, None);
+    let expected: Vec<String> = candidate
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    assert!(merge(&mut primary, &candidate));
+    let lines: Vec<String> = primary.content.lines().map(str::to_owned).collect();
+    assert_eq!(
+        lines, expected,
+        "the plain text fallback inserts the line in its own paragraph"
+    );
+}
+
+#[test]
+fn a_repeated_line_only_the_second_read_has_is_added_at_its_own_position() {
+    let mut primary = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+    ]);
+    let candidate = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+        (
+            "alpha bravo",
+            [10, 300, 200, 330],
+            &[("alpha", [10, 300, 70, 330]), ("bravo", [80, 300, 140, 330])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo\n\necho foxtrot\n\nalpha bravo");
+    assert_eq!(
+        words_of(&primary),
+        ["alpha", "bravo", "echo", "foxtrot", "alpha", "bravo"]
+    );
 }
 
 fn scan_config() -> OcrConfig {
