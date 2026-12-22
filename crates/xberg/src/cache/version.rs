@@ -235,8 +235,9 @@
 /// Invalidate cached results whose PDF/OCR result now carries typed per-page coordinate frames and whose OCR table boxes use the PDF page frame (#4265). ~keep
 /// Invalidate cached PDFs whose placed pictures lost small labels when the stated resolution was near the OCR target (#4502). ~keep
 /// Invalidate cached page content whose Markdown, HTML or Djot rendering now slices pages from one document rendering, changing list numbering and footnote definitions on multi-page results (#3880). ~keep
+/// Invalidate cached PDFs whose pictures with two text sizes lost line ends, gained words the engine was unsure of, or had `ocr_elements` without the added labels (#4502). ~keep
 /// Invalidate cached OCR results of scanned pages whose second read lost a heading inside a table's box (#4608). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 133;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 134;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -469,6 +470,7 @@ mod tests {
         (106, "9053c2447d1dd4803eeeb003ec997c77aca1961f9c7bd3522846d15eccc78d00"),
         (124, "b8fa28e0e2afc5a3df97ac050ca10a243b8e03f8db82cb45c270085e94f61a23"),
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
+        (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
