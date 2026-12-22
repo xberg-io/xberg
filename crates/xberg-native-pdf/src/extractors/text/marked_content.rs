@@ -139,6 +139,11 @@ impl<'doc> TextExtractor<'doc> {
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
     /// lies under it.
     pub(super) fn push_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool) {
+        // ~keep A layout artifact the page does not paint is decoration that no reader sees. Its tag is the only
+        // thing that tells it from a scan's hidden text layer, so it is left out here, where the mode is known.
+        if matches!(render_mode, 3 | 7) && span.artifact_type == Some(ArtifactType::Layout) {
+            return;
+        }
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {

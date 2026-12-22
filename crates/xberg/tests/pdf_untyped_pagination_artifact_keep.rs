@@ -3,7 +3,9 @@
 //! A line tagged `/Artifact << /Type /Pagination >>` with no subtype names no region, so its position
 //! decides. In the top or bottom band of the page it is pagination: it is dropped with both content filter
 //! settings off and kept when `include_headers` or `include_footers` is on. In the page body, such as a
-//! column header, it is ordinary text in every mode. Every page is built from scratch.
+//! column header, it is ordinary text in every mode. A `/Type /Layout` tag follows the same rule, except that
+//! a run with no letter or digit and a run the page does not paint are decoration and stay dropped.
+//! Every page is built from scratch.
 
 mod helpers;
 
@@ -33,6 +35,8 @@ struct Line {
     x: i32,
     y: i32,
     text: String,
+    /// A graphics or text state set for this line alone, such as `3 Tr` or `1 g`.
+    state: &'static str,
 }
 
 fn line(tag: Option<&'static str>, y: i32, text: &str) -> Line {
@@ -41,6 +45,7 @@ fn line(tag: Option<&'static str>, y: i32, text: &str) -> Line {
         x: 72,
         y,
         text: text.to_string(),
+        state: "",
     }
 }
 
@@ -50,6 +55,8 @@ struct Page {
     rotate: i32,
     pad_bytes: usize,
     wrap_cm: bool,
+    /// Drawing before the first line.
+    drawing: String,
     lines: Vec<Line>,
 }
 
@@ -61,6 +68,7 @@ impl Page {
             rotate: 0,
             pad_bytes: 0,
             wrap_cm: false,
+            drawing: String::new(),
             lines,
         }
     }
@@ -70,6 +78,7 @@ impl Page {
         while content.len() < self.pad_bytes {
             content.push_str("q Q\n");
         }
+        content.push_str(&self.drawing);
         for line in &self.lines {
             // On a turned page the text is drawn turned back, so it reads upright on the display.
             let place = match self.rotate {
@@ -78,7 +87,7 @@ impl Page {
                 180 => format!("-1 0 0 -1 {} {} Tm", line.x, line.y),
                 _ => format!("1 0 0 1 {} {} Tm", line.x, line.y),
             };
-            let show = format!("BT /F1 10 Tf {place} ({}) Tj ET\n", line.text);
+            let show = format!("q {} BT /F1 10 Tf {place} ({}) Tj ET Q\n", line.state, line.text);
             match line.tag {
                 // The shape of a `cm` that wraps before the marked-content operator.
                 Some(tag) if self.wrap_cm => {
@@ -196,6 +205,7 @@ fn six_pages(tag: Option<&'static str>) -> Vec<Page> {
                 x: 300,
                 y: 28,
                 text: format!("Folio {}", 7000 + n),
+                state: "",
             });
             page
         })
@@ -234,9 +244,159 @@ fn typed_footer_control_follows_only_the_footer_setting() {
     });
 }
 
+/// `page` with eight untagged body lines from `rows` points below the displayed top. A page whose tagged lines
+/// outweigh the rest is read another way, so a test of what a tag drops needs a page that is mostly body text.
+fn with_body(mut page: Page, rows: i32) -> Page {
+    let visible = page.crop_box.unwrap_or(page.media_box);
+    for n in 0..8 {
+        let body = format!("Line {n} of the body tells how the cider press turns through the long autumn");
+        let line = line_at(visible, page.rotate, None, rows + 14 * n, &body);
+        page.lines.push(line);
+    }
+    page
+}
+
+/// `page` with every tag changed to `tag`.
+fn tagged_as(mut page: Page, tag: &'static str) -> Page {
+    for line in &mut page.lines {
+        line.tag = line.tag.map(|_| tag);
+    }
+    page
+}
+
 #[test]
-fn layout_artifact_is_dropped_even_with_both_settings_on() {
-    assert_count(&[footer_page(LAYOUT)], FOOTER, "layout artifact", |_| 0);
+fn layout_footer_band_line_is_dropped_with_both_settings_off_and_kept_with_either_on() {
+    assert_count(
+        &[footer_page(LAYOUT)],
+        FOOTER,
+        "layout footer",
+        kept_with_either_setting,
+    );
+}
+
+#[test]
+fn page_and_background_artifacts_are_dropped_in_every_mode() {
+    for tag in ["/Type /Page", "/Type /Background"] {
+        assert_count(&[footer_page(tag)], FOOTER, tag, |_| 0);
+        assert_count(&[column_header_page(tag)], COLUMN_HEADER, tag, |_| 0);
+    }
+}
+
+#[test]
+fn layout_tags_follow_the_bands_of_upright_and_turned_pages() {
+    for rotate in [0, 90, 180, 270] {
+        assert_band_page(
+            with_body(tagged_as(band_page([100, 200, 712, 992], None, rotate), LAYOUT), 200),
+            &format!("layout tags on a page turned {rotate} degrees"),
+        );
+    }
+}
+
+#[test]
+fn layout_table_header_in_the_top_band_is_kept_and_the_running_head_above_it_is_not() {
+    for (media_box, rotate) in [([0, 0, 842, 595], 0), ([0, 0, 612, 792], 90)] {
+        let pages = [with_body(tagged_as(table_page(media_box, rotate), LAYOUT), 300)];
+        let what = format!("layout table header on {media_box:?} turned {rotate}");
+        assert_count(&pages, TABLE_HEADER, &what, |_| 1);
+        assert_count(&pages, RUNNING_HEAD, &what, |(headers, _)| usize::from(headers));
+    }
+}
+
+/// A contents line with its dot leaders under the tag, a ruled line of dashes and single symbols, in the body
+/// and in the top band.
+#[test]
+fn layout_runs_with_no_letter_or_digit_stay_dropped_in_every_mode() {
+    let leaders = "..............................";
+    let dashes = "------------------------------";
+    let page = Page::new(vec![
+        line(None, 700, BODY),
+        line(None, 600, "Ferry timetable"),
+        Line {
+            x: 200,
+            ..line(Some(LAYOUT), 600, leaders)
+        },
+        Line {
+            x: 500,
+            ..line(Some(LAYOUT), 600, "17")
+        },
+        line(Some(LAYOUT), 560, dashes),
+        line(Some(LAYOUT), 520, "*"),
+        line(Some(LAYOUT), 480, "|"),
+        line(Some(LAYOUT), 760, "++++++++++"),
+    ]);
+    let pages = [with_body(page, 420)];
+    assert_count(&pages, "Ferry timetable", "contents title", |_| 1);
+    assert_count(&pages, "17", "contents page number", |_| 1);
+    for text in ["....", "----", "*", "|", "++++"] {
+        assert_count(&pages, text, "layout decoration", |_| 0);
+    }
+}
+
+#[test]
+fn layout_text_that_is_not_painted_stays_dropped_on_upright_and_turned_pages() {
+    for rotate in [0, 90, 180, 270] {
+        let media_box = [0, 0, 612, 792];
+        let at = |state: &'static str, tag, rows, text| Line {
+            state,
+            ..line_at(media_box, rotate, tag, rows, text)
+        };
+        let lit = at("1 g", Some(LAYOUT), 500, "Light label on dark");
+        // The fill lies along the reading direction of the turned label.
+        let (x, y, width, height) = match rotate {
+            90 => (lit.x - 14, lit.y - 12, 22, 300),
+            180 => (lit.x - 288, lit.y - 14, 300, 22),
+            270 => (lit.x - 8, lit.y - 288, 22, 300),
+            _ => (lit.x - 12, lit.y - 8, 300, 22),
+        };
+        let off_page = Line {
+            x: 2000,
+            ..at("", Some(LAYOUT), 310, "Offpage layout tulip")
+        };
+        let mut page = Page::new(vec![
+            at("3 Tr", Some(LAYOUT), 230, "Hidden layout marigold"),
+            at("7 Tr", Some(LAYOUT), 250, "Clip layout zinnia"),
+            at("1 g", Some(LAYOUT), 270, "White layout dahlia"),
+            off_page,
+            lit,
+            at("3 Tr", None, 350, "Hidden untagged aster"),
+        ]);
+        page.rotate = rotate;
+        page.drawing = format!("q 0 g {x} {y} {width} {height} re f Q\n");
+        let pages = [with_body(page, 100)];
+        for text in [
+            "Hidden layout marigold",
+            "Clip layout zinnia",
+            "White layout dahlia",
+            "Offpage layout tulip",
+        ] {
+            assert_count(&pages, text, &format!("unpainted layout text turned {rotate}"), |_| 0);
+        }
+        assert_count(
+            &pages,
+            "Light label on dark",
+            &format!("white on a fill turned {rotate}"),
+            |_| 1,
+        );
+        assert_count(
+            &pages,
+            "Hidden untagged aster",
+            &format!("untagged hidden turned {rotate}"),
+            |_| 1,
+        );
+    }
+}
+
+#[test]
+fn layout_text_that_the_page_prints_twice_at_one_place_is_read_once() {
+    for second in [None, Some(LAYOUT)] {
+        let page = Page::new(vec![
+            line(None, 700, BODY),
+            line(Some(LAYOUT), 500, "Printed twice marigold"),
+            line(second, 500, "Printed twice marigold"),
+        ]);
+        let pages = [with_body(page, 420)];
+        assert_count(&pages, "Printed twice marigold", "text printed twice", |_| 1);
+    }
 }
 
 #[test]
@@ -416,6 +576,7 @@ fn line_at(visible: [i32; 4], rotate: i32, tag: Option<&'static str>, rows: i32,
         x,
         y,
         text: text.to_string(),
+        state: "",
     }
 }
 

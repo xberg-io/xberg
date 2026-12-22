@@ -125,8 +125,8 @@ impl ArtifactRetention {
             // ~keep Page numbers sit in either running region; the spec does not say which.
             ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
-            // ~keep A tag with no subtype that `resolve_untyped_pagination` could not place stays unresolved, and
-            // an unresolved tag is dropped in every mode: only a confirmed position keeps it.
+            // ~keep A tag typed by its place that `resolve_position_typed_artifacts` left as it was stays dropped in
+            // every mode: it has no position, or it is layout decoration.
             ArtifactType::Pagination(PaginationSubtype::Other)
             | ArtifactType::Layout
             | ArtifactType::Page
@@ -1282,7 +1282,7 @@ fn extract_final_spans_from_page_with_primes(
     }
     // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
     // stream-column test judges, and its position can split a column that the stream order reads whole.
-    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
+    resolve_position_typed_artifacts(doc, page_index, &mut page_text_data);
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
@@ -1290,35 +1290,51 @@ fn extract_final_spans_from_page_with_primes(
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
 }
 
-/// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read an untyped
-/// pagination tag as extracted, so the witnesses are captured on a copy typed by position: an untyped tag in the
-/// body is then body text, as it is when the retention filter reads it.
+/// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read a tag typed
+/// by its place as extracted, so the witnesses are captured on a copy typed by position: such a tag in the body is
+/// then body text, as it is when the retention filter reads it.
 fn capture_literal_primes_as_typed(
     doc: &NativeDocument,
     page_index: usize,
     page_text_data: &xberg_native_pdf::layout::PageText,
 ) -> Vec<script_evidence::LiteralPrimeWitness> {
-    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
-
-    let untyped = Some(ArtifactType::Pagination(PaginationSubtype::Other));
-    if !page_text_data.spans.iter().any(|span| span.artifact_type == untyped) {
+    if !page_text_data.spans.iter().any(is_typed_by_place) {
         return script_evidence::capture_literal_primes(&page_text_data.spans);
     }
     let mut typed = page_text_data.clone();
-    resolve_untyped_pagination(doc, page_index, &mut typed);
+    resolve_position_typed_artifacts(doc, page_index, &mut typed);
     script_evidence::capture_literal_primes(&typed.spans)
 }
 
-/// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
+/// Whether the span's artifact tag names no region, so its place on the page decides: a pagination tag with no
+/// recognised subtype, or a layout tag.
+fn is_typed_by_place(span: &xberg_native_pdf::layout::TextSpan) -> bool {
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    matches!(
+        span.artifact_type,
+        Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
+    )
+}
+
+/// ~keep A layout run with no letter or digit is decoration: dot leaders, ruled lines of dashes, single symbols.
+fn is_layout_decoration(span: &xberg_native_pdf::layout::TextSpan) -> bool {
+    span.artifact_type == Some(xberg_native_pdf::extractors::text::ArtifactType::Layout)
+        && !span.text.chars().any(char::is_alphanumeric)
+}
+
+/// ~keep A tag that `is_typed_by_place` accepts names no region, so its position decides. Programs put running
+/// heads, footers, folios and repeated table headings under either tag. Inside the
 /// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
 /// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
 /// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
-/// ordinary body text. A tag that no band can place, because the visible box has no height or the span
-/// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
+/// ordinary body text. A layout tag on a run that `is_layout_decoration` accepts is not placed. A tag that no
+/// band can place, because the visible box has no height or the span has no finite extent, keeps a value that is
+/// dropped in every mode. The band is the one the structure
 /// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
 /// passes, which see the tag as extracted.
-fn resolve_untyped_pagination(
+fn resolve_position_typed_artifacts(
     doc: &NativeDocument,
     page_index: usize,
     page_text_data: &mut xberg_native_pdf::layout::PageText,
@@ -1326,12 +1342,7 @@ fn resolve_untyped_pagination(
     use crate::pdf::structure::pipeline::PageBandFrame;
     use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
 
-    let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
-    if !page_text_data
-        .spans
-        .iter()
-        .any(|span| span.artifact_type.as_ref() == Some(&untyped))
-    {
+    if !page_text_data.spans.iter().any(is_typed_by_place) {
         return;
     }
     let rotation = doc.doc.get_page_rotation(page_index).unwrap_or(0);
@@ -1362,7 +1373,7 @@ fn resolve_untyped_pagination(
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
-        if span.artifact_type.as_ref() != Some(&untyped) {
+        if !is_typed_by_place(span) || is_layout_decoration(span) {
             continue;
         }
         let bbox = span.page_bbox();
@@ -1411,7 +1422,7 @@ fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec
     }
 }
 
-/// A span carrying an untyped pagination tag, with its display extent.
+/// A span carrying a tag typed by its place, with its display extent.
 struct BandRun {
     index: usize,
     cols: (f32, f32),
