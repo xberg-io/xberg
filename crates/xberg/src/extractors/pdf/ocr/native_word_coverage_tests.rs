@@ -492,7 +492,7 @@ mod ink_ownership {
 
     const PAGE: (f32, f32) = (612.0, 792.0);
     const SCALE: f32 = 2.0;
-    const WORKING_BYTES: usize = 64 << 20;
+    pub(super) const WORKING_BYTES: usize = 64 << 20;
     const PROSE: [&str; 6] = [
         "The committee met on Tuesday to review the plans for the library.",
         "Members asked about the schedule, budget, and planned parking.",
@@ -525,7 +525,7 @@ mod ink_ownership {
         PdfDocument::from_bytes(page_bytes(under_text, over_text, lost)).unwrap()
     }
 
-    fn page_bytes(under_text: &str, over_text: &str, lost: &[(i32, i32, i32)]) -> Vec<u8> {
+    pub(super) fn page_bytes(under_text: &str, over_text: &str, lost: &[(i32, i32, i32)]) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let prose: String = PROSE
@@ -648,7 +648,7 @@ mod ink_ownership {
         )
     }
 
-    fn native_word_boxes(pdf: &PdfDocument) -> Vec<(String, Rect)> {
+    pub(super) fn native_word_boxes(pdf: &PdfDocument) -> Vec<(String, Rect)> {
         pdf.extract_text_lines(0)
             .unwrap()
             .iter()
@@ -1287,4 +1287,610 @@ call puts",
         assert!(!native_word_boxes(&rotated).is_empty());
         assert!(placed(&rotated, &read).is_empty());
     }
+}
+
+/// A framed row of the text layer above the prose: asterisk runs around one word, in the plain font.
+const FRAME: &str = "BT /F1 12 Tf 72 740 Td (***** Header *****) Tj ET";
+/// The key of the read row of [`redrawn_rows::the_committee`].
+const KEY: &str = "aeris the committee";
+
+/// The clauses that decide which letters of a read word the layer holds, on boxes alone.
+mod layer_reading_clauses {
+    use super::*;
+
+    fn at(left: f32, right: f32) -> LineBox {
+        LineBox {
+            left,
+            right,
+            top: 100.0,
+            bottom: 110.0,
+        }
+    }
+
+    fn layer(words: &[(&str, f32, f32)]) -> Vec<(String, LineBox)> {
+        words
+            .iter()
+            .map(|&(text, left, right)| (text.to_owned(), at(left, right)))
+            .collect()
+    }
+
+    #[test]
+    fn a_read_word_spelled_by_the_layer_words_under_it_reads_them() {
+        let words = layer(&[("of", 0.0, 10.0), ("a", 14.0, 20.0)]);
+        assert_eq!(
+            layer_reading("ofa", &at(0.0, 20.0), &words),
+            Some(LayerReading::Spelled)
+        );
+        assert_eq!(
+            layer_reading("OF-A", &at(0.0, 20.0), &words),
+            Some(LayerReading::Spelled)
+        );
+    }
+
+    #[test]
+    fn a_read_word_with_letters_where_the_layer_drew_marks_reads_on_marks() {
+        let words = layer(&[("*****", 0.0, 30.0), ("Header", 34.0, 70.0)]);
+        assert_eq!(
+            layer_reading("AERIS", &at(0.0, 30.0), &words),
+            Some(LayerReading::OnMarks)
+        );
+        assert_eq!(
+            layer_reading("AERISHeader", &at(0.0, 70.0), &words),
+            Some(LayerReading::OnMarks)
+        );
+        assert_eq!(
+            layer_reading("*****", &at(0.0, 30.0), &words),
+            Some(LayerReading::Spelled),
+            "marks read as marks"
+        );
+    }
+
+    /// The layer words are taken left to right, whatever order the layer gives them in.
+    #[test]
+    fn a_read_word_reads_the_layer_words_left_to_right() {
+        let words = layer(&[("header", 34.0, 70.0), ("Running", 0.0, 30.0)]);
+        assert_eq!(
+            layer_reading("Runningheader", &at(0.0, 70.0), &words),
+            Some(LayerReading::Spelled)
+        );
+        assert_eq!(layer_reading("headerRunning", &at(0.0, 70.0), &words), None);
+    }
+
+    /// Letters the layer words do not hold are words the layer lacks, unless a layer word of marks stands there.
+    #[test]
+    fn a_read_word_with_letters_the_layer_words_lack_reads_nothing_of_the_layer() {
+        let words = layer(&[("2025", 0.0, 30.0)]);
+        assert_eq!(layer_reading("aaaaaa2025", &at(0.0, 30.0), &words), None);
+        let words = layer(&[("7.", 0.0, 10.0)]);
+        assert_eq!(
+            layer_reading("7Confidential", &at(0.0, 10.0), &words),
+            None,
+            "a stop is in a word"
+        );
+    }
+
+    /// The runs between the marks stand in the read in order, the first at its start and the last at its end.
+    #[test]
+    fn a_read_word_holds_every_layer_word_around_the_marks_in_order() {
+        let words = layer(&[
+            ("**", 0.0, 10.0),
+            ("Part", 12.0, 30.0),
+            ("**", 32.0, 40.0),
+            ("One", 42.0, 60.0),
+            ("**", 62.0, 70.0),
+        ]);
+        let over = at(0.0, 70.0);
+        assert_eq!(
+            layer_reading("xxPartyyOnezz", &over, &words),
+            Some(LayerReading::OnMarks)
+        );
+        assert_eq!(layer_reading("xxOneyyPartzz", &over, &words), None, "out of order");
+        assert_eq!(
+            layer_reading("xxPartyyzz", &over, &words),
+            None,
+            "a layer word is missing"
+        );
+        let words = layer(&[("Part", 0.0, 20.0), ("**", 22.0, 30.0), ("One", 32.0, 50.0)]);
+        let over = at(0.0, 50.0);
+        assert_eq!(layer_reading("PartxxOne", &over, &words), Some(LayerReading::OnMarks));
+        assert_eq!(
+            layer_reading("aPartxxOne", &over, &words),
+            None,
+            "a letter before the first word"
+        );
+        assert_eq!(
+            layer_reading("PartxxOnes", &over, &words),
+            None,
+            "a letter after the last word"
+        );
+    }
+
+    /// Glyphs mapped to spaces give no layer word: a read word over them owns none and reads nothing of the
+    /// layer, though a layer word of spaces would be marks alone.
+    #[test]
+    fn a_read_word_over_glyphs_the_layer_maps_to_spaces_reads_nothing_of_the_layer() {
+        let words = layer(&[("Page", 0.0, 20.0), ("            ", 30.0, 90.0)]);
+        assert_eq!(layer_reading("Confidential", &at(30.0, 90.0), &words), None);
+        assert_eq!(layer_reading("Confidential", &at(30.0, 90.0), &[]), None);
+    }
+
+    /// A layer word with a character that stands for no letter cannot be what the read saw.
+    #[test]
+    fn a_read_word_over_a_layer_word_it_cannot_spell_reads_nothing_of_the_layer() {
+        for unspelled in ["\u{E000}\u{E001}", "\u{F0000}", "\u{10FFFD}", "\u{FFFD}", "\u{7}\u{7}"] {
+            let words = layer(&[(unspelled, 0.0, 30.0)]);
+            assert_eq!(layer_reading("draft", &at(0.0, 30.0), &words), None, "{unspelled:?}");
+        }
+        let words = layer(&[("*\u{E000}*", 0.0, 30.0)]);
+        assert_eq!(
+            layer_reading("AIA", &at(0.0, 30.0), &words),
+            None,
+            "one such character is enough"
+        );
+    }
+}
+
+mod redrawn_rows {
+    use super::ink_ownership::{WORKING_BYTES, native_word_boxes, page_bytes};
+    use super::*;
+    use crate::types::internal::OcrWordBox;
+
+    /// A word of an hOCR line at `placed`, as fractions of the 612 by 792 page with the top edge at zero.
+    fn word_at(text: &str, placed: Rect) -> OcrWordBox {
+        OcrWordBox {
+            text: text.into(),
+            bounds: [
+                placed.x / 612.0,
+                1.0 - (placed.y + placed.height) / 792.0,
+                (placed.x + placed.width) / 612.0,
+                1.0 - placed.y / 792.0,
+            ],
+        }
+    }
+
+    fn box_of(pdf: &PdfDocument, word: &str) -> Rect {
+        native_word_boxes(pdf)
+            .into_iter()
+            .find(|(text, _)| text == word)
+            .map(|(_, placed)| placed)
+            .expect("the page draws the word")
+    }
+
+    fn redrawn(pdf: &PdfDocument, lines: &[Vec<OcrWordBox>]) -> ahash::AHashSet<String> {
+        redrawn_row_keys(pdf, 0, lines, WORKING_BYTES, &|| false)
+    }
+
+    /// A read row that takes the first asterisk run of the frame for letters, then reads two prose words.
+    fn the_committee(pdf: &PdfDocument) -> Vec<OcrWordBox> {
+        vec![
+            word_at("AERIS", box_of(pdf, "*****")),
+            word_at("The", box_of(pdf, "The")),
+            word_at("committee", box_of(pdf, "committee")),
+        ]
+    }
+
+    #[test]
+    fn a_line_read_on_the_glyphs_of_the_layer_over_blank_paper_is_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        assert_eq!(redrawn(&pdf, &[the_committee(&pdf)]), [KEY.to_owned()].into());
+    }
+
+    /// Pen ink too faint for the contrast of a visible word still varies the ground under the word: the line
+    /// that reads it is no redrawn row, though `word_ink` takes the word as drawn by the layer alone.
+    #[test]
+    fn a_line_over_faint_pen_ink_is_not_redrawn() {
+        let upright = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let committee = box_of(&upright, "committee");
+        let mark = format!(
+            "q 0.9 g {} {} {} {} re f Q",
+            committee.x + committee.width / 4.0,
+            committee.y + committee.height / 4.0,
+            committee.width / 2.0,
+            committee.height / 2.0
+        );
+        let pdf = PdfDocument::from_bytes(page_bytes(&mark, FRAME, &[])).unwrap();
+        let media = upright_media_box(&pdf, 0).unwrap();
+        let rasters =
+            xberg_native_pdf::rendering::render_text_ink_rasters(&pdf, 0, INK_PROOF_DPI, WORKING_BYTES, || false)
+                .unwrap()
+                .unwrap();
+        let placed = LineBox {
+            left: committee.x,
+            right: committee.x + committee.width,
+            top: committee.y,
+            bottom: committee.y + committee.height,
+        };
+        let scale = INK_PROOF_DPI as f32 / 72.0;
+        assert_eq!(
+            word_ink(&rasters, &placed, media, scale),
+            Some(true),
+            "the control: the mark is below the contrast of a visible word"
+        );
+        assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
+    }
+
+    /// Grain of a scan under the native word leaves no flat ground, so the line is no redrawn row and the
+    /// page keeps both rows. The grain is a checkerboard of one-point squares a few grey levels off white.
+    #[test]
+    fn a_line_over_scan_grain_is_not_redrawn() {
+        let upright = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let committee = box_of(&upright, "committee");
+        let mut grain = String::from("q 0.98 g");
+        for column in 0..committee.width.ceil() as u32 {
+            for row in 0..committee.height.ceil() as u32 {
+                if (column + row) % 2 == 0 {
+                    grain.push_str(&format!(
+                        " {} {} 1 1 re",
+                        committee.x + column as f32,
+                        committee.y + row as f32
+                    ));
+                }
+            }
+        }
+        grain.push_str(" f Q");
+        let pdf = PdfDocument::from_bytes(page_bytes(&grain, FRAME, &[])).unwrap();
+        assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
+    }
+
+    #[test]
+    fn a_line_with_a_word_on_blank_paper_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let mut row = the_committee(&pdf);
+        row.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
+        assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    #[test]
+    fn a_line_with_a_word_without_a_box_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let mut row = the_committee(&pdf);
+        row.push(OcrWordBox {
+            text: "met".into(),
+            bounds: [0.0; 4],
+        });
+        assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    /// A row with no word has no box to put on ink: it is no redrawn row, and it keeps the other rows out of
+    /// no set.
+    #[test]
+    fn a_line_with_no_word_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        assert_eq!(
+            redrawn(&pdf, &[Vec::new(), the_committee(&pdf)]),
+            [KEY.to_owned()].into()
+        );
+    }
+
+    /// A word box of no area is no box: the row of it is no redrawn row wherever the box lies, though a box of
+    /// one pixel wide lies on ink and over a flat ground.
+    #[test]
+    fn a_line_with_a_word_box_of_no_area_on_ink_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let committee = box_of(&pdf, "committee");
+        for step in 0..(committee.width * 2.0) as u32 {
+            let x = (committee.x + step as f32 / 2.0) / 612.0;
+            let thin = OcrWordBox {
+                text: "committee".into(),
+                bounds: [
+                    x,
+                    1.0 - (committee.y + committee.height) / 792.0,
+                    x,
+                    1.0 - committee.y / 792.0,
+                ],
+            };
+            let row = vec![word_at("The", box_of(&pdf, "The")), thin];
+            assert!(redrawn(&pdf, &[row]).is_empty(), "a box of no width at {x}");
+        }
+    }
+
+    fn turned(degrees: i64) -> PdfDocument {
+        let mut document = lopdf::Document::load_mem(&page_bytes("", FRAME, &[])).unwrap();
+        let page_id = *document.get_pages().values().next().unwrap();
+        document
+            .get_object_mut(page_id)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", degrees);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    /// The word boxes are fractions of the upright page: on a turned page they lie in another frame, so the
+    /// page gives no redrawn row.
+    #[test]
+    fn a_turned_page_gives_no_redrawn_row() {
+        let upright = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let row = the_committee(&upright);
+        assert!(!redrawn(&upright, std::slice::from_ref(&row)).is_empty(), "the control");
+        assert!(redrawn(&turned(90), &[row]).is_empty());
+    }
+
+    /// A page turned by half a turn renders at the size of the upright page, with each word at the mirrored
+    /// place: a read of that render gives boxes on its ink. The page is turned all the same, so no rule may
+    /// take those boxes for fractions of the upright page.
+    #[test]
+    fn a_page_turned_by_half_a_turn_gives_no_redrawn_row_for_boxes_on_its_render() {
+        let upright = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let mirrored = |word: &str| {
+            let at = box_of(&upright, word);
+            word_at(
+                word,
+                Rect::new(612.0 - at.x - at.width, 792.0 - at.y - at.height, at.width, at.height),
+            )
+        };
+        let row = vec![mirrored("The"), mirrored("committee")];
+        let half_turn = turned(180);
+        let media = upright_media_box(&half_turn, 0);
+        assert!(media.is_none(), "the control: the page is no upright page");
+        let rasters =
+            xberg_native_pdf::rendering::render_text_ink_rasters(&half_turn, 0, INK_PROOF_DPI, WORKING_BYTES, || false)
+                .unwrap()
+                .unwrap();
+        let on_ink = rows_on_glyph_ink_alone(
+            &rasters,
+            Rect::new(0.0, 0.0, 612.0, 792.0),
+            [(
+                "the committee".to_owned(),
+                row.iter()
+                    .map(|word| LineBox {
+                        left: word.bounds[0] * 612.0,
+                        right: word.bounds[2] * 612.0,
+                        top: (1.0 - word.bounds[3]) * 792.0,
+                        bottom: (1.0 - word.bounds[1]) * 792.0,
+                    })
+                    .collect(),
+            )],
+        );
+        assert!(
+            !on_ink.is_empty(),
+            "the control: the boxes lie on the ink of the turned render"
+        );
+        assert!(redrawn(&half_turn, &[row]).is_empty());
+    }
+
+    /// Two rows of one text are one key: the key is in the set only when both rows read ink alone.
+    #[test]
+    fn two_lines_of_one_text_are_redrawn_only_when_both_are_on_ink() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let on_ink = the_committee(&pdf);
+        let mut off_ink = on_ink.clone();
+        off_ink.push(word_at("met", Rect::new(300.0, 300.0, 30.0, 12.0)));
+        let mut twin = on_ink.clone();
+        for word in &mut twin {
+            word.bounds = [0.4, 0.4, 0.5, 0.45];
+        }
+        assert_eq!(
+            redrawn(&pdf, &[on_ink.clone(), on_ink.clone()]),
+            [KEY.to_owned()].into(),
+            "the control: two rows on ink"
+        );
+        assert!(redrawn(&pdf, &[on_ink, twin]).is_empty());
+        assert!(redrawn(&pdf, &[off_ink]).is_empty());
+    }
+
+    /// The key is out when the first row of its text fails, whatever the last row does.
+    #[test]
+    fn two_lines_of_one_text_are_not_redrawn_when_the_first_is_off_ink() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let on_ink = the_committee(&pdf);
+        let mut twin = on_ink.clone();
+        for word in &mut twin {
+            word.bounds = [0.4, 0.4, 0.5, 0.45];
+        }
+        assert!(redrawn(&pdf, &[twin, on_ink]).is_empty());
+    }
+
+    /// A row whose words all spell the layer words under them reads no mark as letters: the text passes of the
+    /// band pairing decide it, and the page is not rendered for it.
+    #[test]
+    fn a_line_that_spells_the_layer_words_under_it_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let spelled = vec![
+            word_at("*****", box_of(&pdf, "*****")),
+            word_at("The", box_of(&pdf, "The")),
+            word_at("committee", box_of(&pdf, "committee")),
+        ];
+        assert!(redrawn(&pdf, &[spelled]).is_empty());
+        assert_eq!(
+            redrawn(&pdf, &[the_committee(&pdf)]),
+            [KEY.to_owned()].into(),
+            "the control"
+        );
+    }
+
+    /// A layer row `Page 7.` with more glyphs beside it, whose font maps them to `mapped`: the layer does not
+    /// hold what they draw.
+    fn page_seven_beside_glyphs_mapped_to(mapped: &str) -> PdfDocument {
+        let row = "BT /F1 12 Tf 72 740 Td (Page 7.) Tj ET";
+        let glyphs: Vec<(i32, i32, i32)> = (0..7).map(|at| (144 + 8 * at, 740, 12)).collect();
+        let bytes = page_bytes("", row, &glyphs);
+        let (old, new) = (b"<0044> <0000>".as_slice(), format!("<0044> <{mapped}>"));
+        let at = bytes
+            .windows(old.len())
+            .position(|part| part == old)
+            .expect("the map of the font");
+        let mut bytes = bytes;
+        bytes[at..at + old.len()].copy_from_slice(new.as_bytes());
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    /// The page text the band pass gives for the layer rows in the top margin of `pdf` and one read row.
+    fn page_text(pdf: &PdfDocument, row: &[OcrWordBox]) -> String {
+        use super::super::super::document::{PlainOcrRows, band_lines_to_put_first, text_with_layer_first};
+        let lines = pdf.extract_text_lines(0).unwrap();
+        let margin: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.words.first().is_some_and(|word| word.bbox.y > 720.0))
+            .map(|line| line.text.as_str())
+            .collect();
+        assert!(!margin.is_empty(), "the control: the layer has a row in the margin");
+        let read = row.iter().map(|word| &*word.text).collect::<Vec<_>>().join(" ");
+        let keys = redrawn(pdf, &[row.to_vec()]);
+        band_lines_to_put_first(&margin.join("\n"), &read, PlainOcrRows::every(), &keys)
+            .map_or_else(|| read.clone(), |first| text_with_layer_first(&read, &first))
+    }
+
+    /// A mark in the layer row does not account for a word anywhere in the read: `Page 7 Details` beside the
+    /// layer row `Page 7.` keeps `Details`, on paper and on glyphs that the layer cannot spell.
+    #[test]
+    fn a_read_word_that_the_layer_row_lacks_stays_though_the_row_has_a_mark() {
+        for mapped in ["0020", "0007", "E000"] {
+            let pdf = page_seven_beside_glyphs_mapped_to(mapped);
+            let page_seven = [word_at("Page", box_of(&pdf, "Page")), word_at("7", box_of(&pdf, "7."))];
+            for details in [Rect::new(143.0, 736.0, 58.0, 15.0), Rect::new(300.0, 736.0, 58.0, 15.0)] {
+                let mut row = page_seven.to_vec();
+                row.push(word_at("Details", details));
+                let text = page_text(&pdf, &row);
+                assert!(text.contains("Details"), "{mapped} at {}: {text:?}", details.x);
+            }
+        }
+    }
+
+    /// A read row that joins two layer rows leaves once, and both layer rows print.
+    #[test]
+    fn a_read_row_over_two_layer_rows_leaves_and_both_layer_rows_print() {
+        let apart = format!("{FRAME}\nBT /F1 12 Tf 460 736 Td (Page 7) Tj ET");
+        let pdf = PdfDocument::from_bytes(page_bytes("", &apart, &[])).unwrap();
+        let row = [
+            word_at("AERIS", box_of(&pdf, "*****")),
+            word_at("Header", box_of(&pdf, "Header")),
+            word_at("Page", box_of(&pdf, "Page")),
+            word_at("7", box_of(&pdf, "7")),
+        ];
+        let text = page_text(&pdf, &row);
+        for word in ["Header", "Page 7"] {
+            assert_eq!(text.matches(word).count(), 1, "{word}: {text:?}");
+        }
+        assert!(!text.contains("AERIS"), "{text:?}");
+    }
+
+    /// A layer row with no mark accounts for no other letter of the read.
+    #[test]
+    fn a_read_word_with_more_letters_than_a_layer_word_without_marks_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let mut row = the_committee(&pdf);
+        assert_eq!(
+            redrawn(&pdf, std::slice::from_ref(&row)),
+            [KEY.to_owned()].into(),
+            "the control"
+        );
+        row[2].text = "aaaaaacommittee".into();
+        assert!(redrawn(&pdf, &[row]).is_empty());
+    }
+
+    /// Marks of the layer under a white fill draw no ink: a read of letters there is not a read of them.
+    #[test]
+    fn a_line_over_layer_marks_under_a_fill_is_not_redrawn() {
+        let upright = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let stars = box_of(&upright, "*****");
+        let fill = format!(
+            "{FRAME}\nq 1 g {} {} {} {} re f Q",
+            stars.x - 1.0,
+            stars.y - 1.0,
+            stars.width + 2.0,
+            stars.height + 2.0
+        );
+        let pdf = PdfDocument::from_bytes(page_bytes("", &fill, &[])).unwrap();
+        assert!(redrawn(&pdf, &[the_committee(&pdf)]).is_empty());
+    }
+
+    /// A word box of no height is no box, though it lies on the glyphs of its word.
+    #[test]
+    fn a_line_with_a_word_box_of_no_height_is_not_redrawn() {
+        let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+        let committee = box_of(&pdf, "committee");
+        for step in 0..(committee.height * 2.0) as u32 {
+            let mut row = the_committee(&pdf);
+            let y = 1.0 - (committee.y + step as f32 / 2.0) / 792.0;
+            row[2].bounds[1] = y;
+            row[2].bounds[3] = y;
+            assert!(redrawn(&pdf, &[row]).is_empty(), "a box of no height at {y}");
+        }
+    }
+
+    fn with_page_boxes(media: [i64; 4], crop: Option<[i64; 4]>) -> PdfDocument {
+        let mut document = lopdf::Document::load_mem(&page_bytes("", FRAME, &[])).unwrap();
+        let page_id = *document.get_pages().values().next().unwrap();
+        let page = document.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+        page.set(
+            "MediaBox",
+            media.iter().map(|&v| v.into()).collect::<Vec<lopdf::Object>>(),
+        );
+        if let Some(crop) = crop {
+            page.set(
+                "CropBox",
+                crop.iter().map(|&v| v.into()).collect::<Vec<lopdf::Object>>(),
+            );
+        }
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    /// The word boxes are fractions of the raster of the media box: a crop box puts them in another frame.
+    #[test]
+    fn a_cropped_page_gives_no_redrawn_row() {
+        let upright = with_page_boxes([0, 0, 612, 792], Some([0, 0, 612, 792]));
+        let row = the_committee(&upright);
+        assert!(!redrawn(&upright, std::slice::from_ref(&row)).is_empty(), "the control");
+        assert!(redrawn(&with_page_boxes([0, 0, 612, 792], Some([0, 0, 600, 780])), &[row]).is_empty());
+    }
+
+    /// A media box that does not start at the origin shifts the frame of the boxes as well. The vertical shift
+    /// is a third of the line height, so the read words still own the layer words under them. ~keep
+    #[test]
+    fn a_page_whose_media_box_is_off_the_origin_gives_no_redrawn_row() {
+        let upright = with_page_boxes([0, 0, 612, 792], None);
+        let row = the_committee(&upright);
+        assert!(!redrawn(&upright, std::slice::from_ref(&row)).is_empty(), "the control");
+        assert!(redrawn(&with_page_boxes([0, 4, 612, 796], None), std::slice::from_ref(&row)).is_empty());
+        assert!(redrawn(&with_page_boxes([10, 0, 622, 792], None), &[row]).is_empty());
+    }
+}
+
+/// Only the page that the band pass keeps, and that is read from its whole raster, is proved for redrawn rows.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn only_a_page_kept_for_its_band_and_read_whole_is_proved_for_redrawn_rows() {
+    use crate::core::config::PdfConfig;
+    use ink_ownership::{WORKING_BYTES, native_word_boxes, page_bytes};
+    let pdf = PdfDocument::from_bytes(page_bytes("", FRAME, &[])).unwrap();
+    let word = |text: &str| {
+        let placed = native_word_boxes(&pdf)
+            .into_iter()
+            .find(|(word, _)| word == text)
+            .map(|(_, placed)| placed)
+            .expect("the page draws the word");
+        crate::types::internal::OcrWordBox {
+            text: text.into(),
+            bounds: [
+                placed.x / 612.0,
+                1.0 - (placed.y + placed.height) / 792.0,
+                (placed.x + placed.width) / 612.0,
+                1.0 - placed.y / 792.0,
+            ],
+        }
+    };
+    let mut marks = word("*****");
+    marks.text = "AERIS".into();
+    let lines = [vec![marks, word("The"), word("committee")]];
+    let margins = |top, bottom| PdfConfig {
+        top_margin_fraction: top,
+        bottom_margin_fraction: bottom,
+        ..Default::default()
+    };
+    let rows = |band_kept: &[u32], options: Option<&PdfConfig>| {
+        redrawn_rows_of_read((&pdf, 0), (band_kept, 1), options, &lines, WORKING_BYTES, &|| false)
+    };
+    let committee: ahash::AHashSet<String> = [KEY.to_owned()].into();
+    assert_eq!(rows(&[1], None), committee);
+    assert_eq!(rows(&[3, 1], Some(&margins(None, None))), committee);
+    assert_eq!(rows(&[1], Some(&margins(Some(0.0), Some(0.0)))), committee);
+    assert!(rows(&[], None).is_empty(), "no page is kept");
+    assert!(rows(&[2], None).is_empty(), "another page is kept");
+    assert!(rows(&[1], Some(&margins(Some(0.0001), None))).is_empty());
+    assert!(rows(&[1], Some(&margins(None, Some(0.0001)))).is_empty());
 }

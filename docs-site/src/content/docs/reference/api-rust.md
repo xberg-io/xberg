@@ -17392,6 +17392,7 @@ FFI/trait-bridge boundary.
 | `ocr_page_coordinate_frames` | `Vec<OcrPageCoordinateFrame>` | `vec![]` | Typed per-page OCR processed-raster coordinate frames, folded into `Metadata::additional["ocr_page_coordinate_frames"]` when the result is derived. Not carried on the plugin-bridge JSON wire (`#[serde(skip)]`); the additional key remains the wire shape through 2.0. |
 | `ocr_coordinate_frame` | `Option<OcrPageCoordinateFrame>` | `Default::default()` | This OCR page's authoritative processed-raster coordinate frame, captured before the page-local metadata it comes from is discarded (GH#1645). `#[serde(skip)]` for the same reason as the fields above -- it never crosses the plugin-bridge JSON wire format -- and is folded into the typed result fields and `Metadata::additional` once the page document is final. `None` for every non-OCR document, and for an OCR'd page whose render raster was degenerate (0x0). |
 | `ocr_text_claimed_by_tables` | `bool` | — | Set by an OCR backend when detected tables claimed every text element of this page (#1571), so the page text holds only lines the tables already carry. Never crosses the plugin-bridge JSON wire format. |
+| `ocr_word_lines` | `Vec<Vec<OcrWordBox>>` | `vec![]` | The words of each line of the hOCR read this document comes from, with their boxes. All lines are of one page: a read of more pages holds those of its first page. The second read of a scan without binarization writes the lines it changes or adds here too. A reader keys a line by its words, so a line that any other edit changed matches no read. Empty for every other document. Never crosses the plugin-bridge JSON wire format. |
 
 ---
 
@@ -22158,6 +22159,19 @@ let result = OcrTesseractConfig::default();
 ```
 
 **Returns:** `TesseractConfig`
+
+---
+
+#### OcrWordBox
+
+One word of an hOCR line: its text and its box as fractions of the page box of the read, `[left, top,
+right, bottom]` with the top edge at zero. A word with no box in the hOCR holds zeros. `pub` for the same
+reason as `OcrPageCoordinateFrame`: a field of `InternalDocument` cannot be `pub(crate)`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `text` | `String` | — | Text |
+| `bounds` | `Vec<f32>` | — | Bounds |
 
 ---
 
