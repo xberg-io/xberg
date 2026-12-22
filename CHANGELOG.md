@@ -652,6 +652,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **wordperfect:** the vendored librevenge is 0.0.7 (was 0.0.6), which hardens its OLE2 and Zip readers against damaged input; an OLE2 container whose block chain is longer than the file is now rejected instead of being sized from the chain.
 - **pdf:** embedded-file collection now bounds the `/EmbeddedFiles` name-tree walk by `security_limits.max_files_in_archive` entries and `security_limits.max_archive_size` aggregate encoded stream bytes before cloning stream content, stopping with one processing warning instead of cloning a stream for every `/Names` entry.
 
 ## [1.5.5] - 2026-11-30

@@ -7,25 +7,24 @@ archives against constants it carries), then compiles the result via the `cc`
 crate. `cargo build -p xberg-libwpd` never needs network access or a system
 boost install.
 
-## librevenge 0.0.6
+## librevenge 0.0.7
 
-- Archive: `vendor/librevenge-0.0.6.tar.gz`
-- Source: `https://downloads.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.6/librevenge-0.0.6.tar.gz`
-  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.6/librevenge-0.0.6.tar.gz`)
-- SHA-256: `686cc36be3196a0a808761cfd3951a46ff809cb0e028b0902c787261a1389d0f`
+- Archive: `vendor/librevenge-0.0.7.tar.gz`
+- Source: `https://downloads.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.7/librevenge-0.0.7.tar.gz`
+  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.7/librevenge-0.0.7.tar.gz`)
+- SHA-256: `0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab`
 - Verified against this pin (encoded as a constant in `build.rs`) before
   extraction, both when this archive was vendored and again on every build.
 - Vendored under the MPL-2.0 arm of its dual MPL-2.0/LGPL-2.1 licensing.
   `COPYING.MPL` and `COPYING.LGPL` are both carried over unmodified from the
   tarball; the crate itself is built against MPL-2.0.
-- Pruned from the upstream tarball: autotools/build-system files (`configure`,
-  `Makefile.am`/`.in`, `aclocal.m4`, `m4/`, `ltmain.sh`, `config.guess`/`.sub`,
-  `install-sh`, `missing`, `compile`, `depcomp`, `ar-lib`, `test-driver`,
-  `autogen.sh`, `build/`), docs (`docs/`, `ChangeLog`, `HACKING`, `INSTALL`,
-  `NEWS`), the `src/test/` and `src/fuzz/` trees, and `.pc.in` pkg-config
-  templates. Kept in full: `inc/` (all public headers) and every file under
-  `src/lib/` (all 30 `.cpp` translation units + all headers), which is exactly
-  the set `build.rs` compiles/includes.
+- The archive is the upstream release tarball, byte for byte; `build.rs`
+  compiles `src/lib/` and includes `inc/`.
+- Cross-check: Arch Linux, Homebrew and Fedora pin the `.tar.xz` of the same
+  release (SHA-256
+  `8ffaf60e29ba53a2becb662502987044d718cd5a79ee0dee173a8839b0f31360`, which the
+  SourceForge download matched), and that archive extracts to the same tree as
+  this `.tar.gz`.
 
 ## libwpd 0.10.3
 
@@ -37,10 +36,8 @@ boost install.
   extraction, both when this archive was vendored and again on every build.
 - Vendored under the MPL-2.0 arm of its dual MPL-2.0/LGPL-2.1 licensing, same
   as librevenge. `COPYING.MPL` and `COPYING.LGPL` are carried over unmodified.
-- Pruned the same categories of build-system/doc cruft as librevenge, plus the
-  `src/conv/` command-line converter tree (not used by the shim) and
-  `src/fuzz/`. Kept in full: `inc/` and every file under `src/lib/` (all 170
-  `.cpp` files + all headers) — exactly what `build.rs` compiles/includes.
+- The archive is the upstream release tarball, byte for byte; `build.rs`
+  compiles `src/lib/` and includes `inc/`.
 
 ## boost (header subset)
 

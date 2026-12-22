@@ -512,7 +512,7 @@ into the `xberg-libwpd` crate:
 - **Source**: <https://libwpd.sourceforge.net/>
 - **License**: MPL-2.0 OR LGPL-2.1+ (xberg builds under the MPL-2.0 arm)
 - **Authors**: Document Liberation Project (LibreOffice/AbiWord ecosystem) contributors
-- **Versions**: librevenge 0.0.6, libwpd 0.10.3
+- **Versions**: librevenge 0.0.7, libwpd 0.10.3
 - **Location**: vendored as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`, decompressed and compiled by `crates/xberg-libwpd/build.rs` (checksum-verified at extract time); consumed via `crates/xberg-libwpd/src/shim.cpp`
 - **Purpose**: WordPerfect (.wpd) document extraction
 - **Modifications**: none; both libraries are built from unmodified upstream source
