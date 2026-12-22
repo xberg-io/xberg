@@ -1743,12 +1743,14 @@ fn layer_lines_missing_and_owned<'a>(
 ) -> RowsToRestore<'a> {
     let layer_keys: std::collections::HashSet<String> = layer.lines().map(line_key).collect();
     let index = OcrRowIndex::new(&boxes.ocr);
-    // The lines of the OCR text that own the place of a row: the only boxed lines that can hold a copy of it. ~keep
-    let region_of = |owner: &LineBox| -> Vec<usize> {
+    // The lines of the OCR text that own the place of a row: the only boxed lines that can hold a copy of it.
+    // `None` when an owning row has no line in the OCR text (`boxed_row_lines` found the counts differ): the
+    // region is then unknown, and any line may hold a copy. ~keep
+    let region_of = |owner: &LineBox| -> Option<Vec<usize>> {
         index
             .band(owner)
             .filter(|at| owner.owns(&boxes.ocr[*at].bbox))
-            .filter_map(|at| row_lines.get(at).copied().flatten())
+            .map(|at| row_lines.get(at).copied().flatten())
             .collect()
     };
     let candidates = MisreadCandidates::new(boxes.ocr.iter().map(|line| line.key.as_str()));
@@ -1790,7 +1792,7 @@ fn layer_lines_missing_and_owned<'a>(
                 if owned_row_covers_source(&key, &boxes.ocr[at].key) {
                     read.spend(at, &key);
                 } else {
-                    missing.push((row, line, owner.as_ref().map(&region_of)));
+                    missing.push((row, line, owner.as_ref().and_then(&region_of)));
                     if candidates.misreads(&NativeRow::new(&key, false), at) {
                         misread.push(misread_at(at, key));
                     }
@@ -1812,7 +1814,7 @@ fn layer_lines_missing_and_owned<'a>(
         if read.take_whole(&key) {
             continue;
         }
-        missing.push((row, line, owner.as_ref().map(&region_of)));
+        missing.push((row, line, owner.as_ref().and_then(&region_of)));
         if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&key, false), row) {
             misread.push(misread_at(at, key));
         }
@@ -2136,20 +2138,12 @@ fn rows_the_ocr_text_lacks_too<'a>(
         })
         .unzip();
     // A line with no box (the cells of a recognised table) has no place to own: it may hold a copy of any
-    // row. A row the geometry could not place has no other line to look at. ~keep
+    // row with a region. A row with no region keeps none: any line may hold its copy. ~keep
     let geometry = RowsToRestore {
         regions: geometry
             .regions
             .into_iter()
-            .map(|region| {
-                Some(
-                    region
-                        .into_iter()
-                        .flatten()
-                        .chain(unboxed_lines.iter().copied())
-                        .collect(),
-                )
-            })
+            .map(|region| region.map(|lines| lines.into_iter().chain(unboxed_lines.iter().copied()).collect()))
             .collect(),
         ..geometry
     };

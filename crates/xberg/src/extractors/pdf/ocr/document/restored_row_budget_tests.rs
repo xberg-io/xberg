@@ -530,3 +530,72 @@ fn a_run_may_not_cross_from_the_region_into_a_line_outside_it() {
         super::restored_row_budget::without_covered_words(&first, "Gamma 12\nUnit 495", &ahash::AHashSet::new()).lines;
     assert_eq!(written, "Gamma 12 Unit");
 }
+
+/// The restore of a page whose layer rows and OCR rows have the boxes given, from the OCR text `ocr_text`. ~keep
+fn first_on_boxes(layer: &[&str], ocr_text: &str, boxes: &super::PageLineBoxes) -> LayerFirst {
+    super::layer_lines_to_put_first(
+        &layer.join("\n"),
+        ocr_text,
+        false,
+        &crate::core::config::OcrQualityThresholds::default(),
+        Some(boxes),
+        super::PlainOcrRows::every(),
+    )
+    .expect("a row is restored")
+}
+
+/// A page where the layer row "Unit 495" has no box of its own and the OCR text holds its two words on two
+/// lines far from every other row. ~keep
+fn page_with_an_unplaced_row() -> (String, super::PageLineBoxes) {
+    let ocr_text = "Unlt 495x\nGamma 12\nDelta 60\nEpsilon 81\nZeta 93\nUnit\n495".to_owned();
+    let mut boxes = boxed_page(
+        &BOXED_LAYER,
+        &[
+            ("Unlt 495x", 0),
+            ("Gamma 12", 1),
+            ("Delta 60", 2),
+            ("Epsilon 81", 3),
+            ("Zeta 93", 4),
+            ("Unit", 9),
+            ("495", 10),
+        ],
+    );
+    boxes.layer.remove(0);
+    (ocr_text, boxes)
+}
+
+#[test]
+fn a_row_the_geometry_cannot_place_has_no_region_after_the_unboxed_lines_join() {
+    let (ocr_text, boxes) = page_with_an_unplaced_row();
+    let first = first_on_boxes(&BOXED_LAYER, &ocr_text, &boxes);
+    assert_eq!(first.lines, "Unit 495");
+    assert_eq!(first.row_regions, vec![None]);
+    let mut flat = ocr_text;
+    finish_mixed_layer_prepend(&mut flat, None, &first);
+    assert_eq!(count(&flat, "Unit"), 1, "{flat:?}");
+}
+
+#[test]
+fn a_row_whose_owning_line_has_no_line_in_the_ocr_text_has_no_region() {
+    // The OCR rows hold "Unlt 495x" twice but the OCR text once: no row names its line.
+    let ocr_text = "Unlt 495x\nGamma 12\nDelta 60\nEpsilon 81\nZeta 93\nUnit\n495";
+    let boxes = boxed_page(
+        &BOXED_LAYER,
+        &[
+            ("Unlt 495x", 0),
+            ("Gamma 12", 1),
+            ("Delta 60", 2),
+            ("Epsilon 81", 3),
+            ("Zeta 93", 4),
+            ("Unit", 9),
+            ("495", 10),
+            ("Unlt 495x", 12),
+        ],
+    );
+    let first = first_on_boxes(&BOXED_LAYER, ocr_text, &boxes);
+    assert_eq!(first.lines, "Unit 495");
+    assert_eq!(first.row_regions, vec![None]);
+    let mut flat = ocr_text.to_owned();
+    finish_mixed_layer_prepend(&mut flat, None, &first);
+    assert_eq!(count(&flat, "Unit"), 1, "{flat:?}");
+}
