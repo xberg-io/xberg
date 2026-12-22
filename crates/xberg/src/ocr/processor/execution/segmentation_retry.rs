@@ -1976,6 +1976,50 @@ mod tests {
         );
     }
 
+    /// The top of an invoice: its heading lies inside the box of the one table, and no cell holds it.
+    /// The whole route runs, so the test covers the processor's own call for the table.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+        use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
+        use crate::core::config::OutputFormat;
+
+        let directory = tempfile::tempdir().unwrap();
+        let eng = xberg_tesseract::bundled_eng_traineddata().expect("the test bundles English tessdata");
+        std::fs::write(directory.path().join("eng.traineddata"), eng).unwrap();
+        let page = image::load_from_memory(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/ocr/lone_quantity_invoice.png"
+        )))
+        .unwrap();
+        let mut top = std::io::Cursor::new(Vec::new());
+        page.crop_imm(0, 0, page.width(), page.height() * 6 / 10)
+            .write_to(&mut top, image::ImageFormat::Png)
+            .unwrap();
+        let config = TesseractConfig {
+            psm: SPARSE_SEGMENTATION_PSM,
+            automatic_segmentation_retry: true,
+            known_full_page_scan: true,
+            output_format: "text".to_owned(),
+            use_cache: false,
+            tessdata_path: Some(directory.path().into()),
+            ..Default::default()
+        };
+        let result = process_image_with_cache_and_policy(
+            top.get_ref(),
+            &config,
+            &crate::ocr::cache::OcrCache::new(Some(directory.path().join("cache"))).unwrap(),
+            &crate::ocr::processor::api_pool::TesseractApiPool::new(),
+            Some(OutputFormat::Plain),
+            ImageOcrPolicy::Default,
+        )
+        .unwrap();
+        assert_eq!(result.tables.len(), 1);
+        let document = result.internal_document.expect("the heading stays beside the table");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["INVOICE"]);
+    }
+
     #[test]
     fn a_heading_in_a_rejected_table_region_stays_on_a_markdown_rebuilt_page() {
         let first_lines = [
