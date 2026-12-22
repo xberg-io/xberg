@@ -3613,7 +3613,7 @@ mod cmyk_jpeg_budget_tests {
     fn dct_devicen_jpeg_paths_decode_through_zune_jpeg() {
         let mut gray = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut gray)
-            .encode(&vec![128u8; 8 * 8], 8, 8, image::ExtendedColorType::L8)
+            .encode(&[128u8; 8 * 8], 8, 8, image::ExtendedColorType::L8)
             .unwrap();
         let decoded = decode_devicen_jpeg(&gray, 1, (8, 8)).expect("grayscale DeviceN JPEG decodes");
         assert_eq!(decoded.len(), 8 * 8);

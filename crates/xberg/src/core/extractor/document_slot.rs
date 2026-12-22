@@ -129,7 +129,7 @@ where
     work.await
 }
 
-#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "tokio-runtime"), feature = "redaction"))]
 pub(crate) fn inherit_slot<F: std::future::Future>(future: F) -> impl std::future::Future<Output = F::Output> {
     future
 }

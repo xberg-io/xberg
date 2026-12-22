@@ -6637,8 +6637,7 @@ mod tests {
             220.0,
             646.0,
         );
-        let corridor =
-            super::super::pipeline::page_column_corridor_segments([&left_above, &right_above, &left_below].into_iter());
+        let corridor = super::super::pipeline::page_column_corridor_segments([&left_above, &right_above, &left_below]);
         assert!(
             corridor.is_none(),
             "an 8pt gutter is below the page corridor floor: {corridor:?}"
@@ -6675,7 +6674,7 @@ mod tests {
     fn a_soft_hyphen_does_not_join_a_gapped_opposite_column_on_the_same_line() {
         let previous = column_segment("the open approxi\u{00ad}", 50.0, 30.0, 660.0);
         let next = column_segment("mately closes here", 320.0, 30.0, 660.0);
-        let corridor = super::super::pipeline::page_column_corridor_segments([&previous, &next].into_iter());
+        let corridor = super::super::pipeline::page_column_corridor_segments([&previous, &next]);
         assert!(corridor.is_none(), "the wide gutter is not a qualifying page corridor");
         let first = paragraph_from_lines([column_line(vec![previous], 660.0)]);
         let second = paragraph_from_lines([column_line(vec![next], 660.0)]);
