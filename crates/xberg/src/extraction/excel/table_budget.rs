@@ -380,10 +380,10 @@ pub(super) fn validate_xlsx<R: Read + Seek>(
 ) -> Result<SkippedSheets> {
     let names = workbook.sheet_names();
     match fair::validate_xlsx_fair(workbook, &names, limits) {
-        Ok(skipped) => Ok(skipped),
-        // Measurement reads past a sheet's truncation point, so it can spend more iterations than
-        // the sequential preflight did. Keep that preflight as the fallback for anything it rejects.
-        Err(_) => validate_xlsx_sequential(workbook, &names, limits),
+        Ok(Some(skipped)) => Ok(skipped),
+        // Measurement stops at the table-cell limit, but can still spend more iterations than the
+        // sequential preflight did. Keep that preflight as the fallback for anything it rejects.
+        Ok(None) | Err(_) => validate_xlsx_sequential(workbook, &names, limits),
     }
 }
 

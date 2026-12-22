@@ -829,6 +829,13 @@ impl SecurityBudget {
     pub(crate) fn release_table_cells(&mut self, count: usize) {
         self.table.release_cells(count);
     }
+
+    /// Clear this sheet's table and text charges while keeping the iteration count monotonic.
+    #[cfg(any(feature = "excel", feature = "excel-wasm"))]
+    pub(crate) fn reset_sheet_charges(&mut self) {
+        self.table.release_cells(self.table.current_cells());
+        self.growth.current_size = 0;
+    }
 }
 
 /// Work budget shared by every nesting level of one archive extraction.

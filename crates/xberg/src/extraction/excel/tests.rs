@@ -1588,6 +1588,26 @@ fn issue_4808_workbook(order: [&str; 3], readings_rows: usize) -> Vec<u8> {
     make_xlsx(&sheets, &relationships, &file_refs)
 }
 
+fn workbook_from_sheet_parts(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    const WORKSHEET_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    let mut sheets = String::from("<sheets>");
+    let mut relationships = String::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (position, (name, xml)) in parts.iter().enumerate() {
+        let number = position + 1;
+        sheets.push_str(&format!(
+            r#"<sheet name="{name}" sheetId="{number}" r:id="rId{number}"/>"#
+        ));
+        relationships.push_str(&format!(
+            r#"<Relationship Id="rId{number}" Type="{WORKSHEET_REL}" Target="worksheets/sheet{number}.xml"/>"#
+        ));
+        files.push((format!("xl/worksheets/sheet{number}.xml"), xml.clone()));
+    }
+    sheets.push_str("</sheets>");
+    let file_refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(path, xml)| (path.as_str(), xml.clone())).collect();
+    make_xlsx(&sheets, &relationships, &file_refs)
+}
+
 #[test]
 fn should_keep_whole_sheets_that_fit_before_truncating_a_large_sheet_gh3417_gh4808() {
     let limits = SecurityLimits {
@@ -1719,6 +1739,111 @@ fn should_fall_back_to_sequential_order_when_measurement_exceeds_max_iterations_
             "{expected}: {warnings:?}"
         );
     }
+}
+
+#[test]
+fn should_stop_measuring_an_oversized_sheet_within_the_iteration_budget_gh4808() {
+    let bytes = workbook_from_sheet_parts(&[
+        ("Long", inline_string_sheet(10, 10, "n")),
+        ("Short", inline_string_grid(&[&["kept text"]])),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 10,
+        max_iterations: 30,
+        ..Default::default()
+    };
+    let (workbook, warnings) =
+        read_excel_bytes(&bytes, ".xlsx", &limits).expect("measurement must stop at the cell budget");
+    assert!(workbook.sheets[0].table_cells.is_none(), "{warnings:?}");
+    assert_eq!(
+        workbook.sheets[1].table_cells.as_ref().unwrap(),
+        &[vec!["kept text".to_string()]]
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Long' was skipped")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn should_share_iteration_budget_between_measurement_and_fair_preflight_gh4808() {
+    let bytes = workbook_from_sheet_parts(&[
+        ("Long", inline_string_sheet(10, 10, "n")),
+        ("Short", inline_string_grid(&[&["kept text"]])),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 10,
+        max_iterations: 18,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(&bytes, ".xlsx", &limits)
+        .expect("a fair preflight without iterations left must fall back to the sequential result");
+    let first_row: Vec<String> = (0..10).map(|col| format!("n0{col}")).collect();
+    assert_eq!(workbook.sheets[0].table_cells.as_ref().unwrap(), &[first_row]);
+    assert!(workbook.sheets[1].table_cells.is_none());
+    for expected in [
+        "Sheet 'Long' was truncated to its first 1 row",
+        "Sheet 'Short' was skipped",
+    ] {
+        assert!(
+            warnings.iter().any(|warning| warning.message.contains(expected)),
+            "{expected}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn should_measure_suppressed_formula_sheets_with_the_shared_formula_budget_gh4808() {
+    let anchor_formula = format!("{}1", "1+".repeat(2500));
+    let later_formula = format!("{}1", "1+".repeat(2000));
+    let anchor = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>{anchor_formula}</f></c></row>
+        </sheetData></worksheet>"#
+    );
+    let later = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>{later_formula}</f></c></row>
+        <row r="2"><c r="B2"><f>{later_formula}</f></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>kept</t></is></c></row>
+        </sheetData></worksheet>"#
+    );
+    let bytes = workbook_from_sheet_parts(&[
+        ("Anchor", anchor.into_bytes()),
+        ("Middle", inline_string_sheet(4, 2, "m")),
+        ("Later", later.into_bytes()),
+    ]);
+    let limits = SecurityLimits {
+        max_table_cells: 5,
+        max_content_size: 8192,
+        ..Default::default()
+    };
+    let (workbook, warnings) = read_excel_bytes(&bytes, ".xlsx", &limits).unwrap();
+
+    let later_sheet = &workbook.sheets[2];
+    assert_eq!(later_sheet.name, "Later");
+    assert!(
+        later_sheet
+            .table_cells
+            .as_ref()
+            .is_some_and(|rows| rows.iter().flatten().any(|cell| cell == "kept")),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings.iter().any(|warning| {
+            warning.message.contains("Sheet 'Later' was skipped")
+                || warning.message.contains("Sheet 'Later' was truncated")
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Later'") && warning.message.contains("left empty")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
