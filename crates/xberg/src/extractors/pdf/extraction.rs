@@ -243,7 +243,8 @@ fn effective_layout_acceleration<'a>(
 /// Whether the PDF pipeline must retain the full native hierarchy/geometry pass
 /// rather than take the cheaper flat-text path.
 ///
-/// `Custom(_)` is deliberately excluded: `OutputFormat::from_str` never rejects an
+/// A `Custom` name counts only when it names a built-in renderer that prints this structure.
+/// Any other `Custom(_)` is deliberately excluded: `OutputFormat::from_str` never rejects an
 /// unknown string (any typo becomes `Custom(other)`), so treating every `Custom`
 /// value as structure-hungry ran the full hierarchy pass — `extract_all_segments`
 /// plus `extract_document_structure_from_segments`, including k-means heading
@@ -275,7 +276,7 @@ fn needs_structured_extraction(
             output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html | OutputFormat::DocTags
         )
-        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_from_markdown(name))
+        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_structure(name))
         || ocr_inline_images
         || content_filter_configured
 }
@@ -2365,6 +2366,25 @@ mod tests {
     fn should_trigger_structured_extraction_for_pdf_format() {
         let output_format = OutputFormat::Custom("pdf".to_string());
         assert!(needs_structured_extraction(false, false, &output_format, false, false));
+    }
+
+    /// A custom name that resolves to a built-in markup renderer gives the output of that built-in format.
+    #[test]
+    fn should_trigger_structured_extraction_for_custom_names_of_builtin_markup_renderers() {
+        for name in ["markdown", "html", "djot", "doctags"] {
+            let output_format = OutputFormat::Custom(name.to_string());
+            assert!(
+                needs_structured_extraction(false, false, &output_format, false, false),
+                "{name}"
+            );
+        }
+        for name in ["plain", "dot", "Markdown"] {
+            let output_format = OutputFormat::Custom(name.to_string());
+            assert!(
+                !needs_structured_extraction(false, false, &output_format, false, false),
+                "{name}"
+            );
+        }
     }
 
     /// The pre-existing markup formats must keep triggering the structured path.
