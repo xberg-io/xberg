@@ -3309,10 +3309,70 @@ fn mergeable_line_paragraph(paragraph: &PdfParagraph) -> bool {
         && paragraph.ocr_source_spans.is_empty()
 }
 
+/// The horizontal extent along the upright reading axis of `line`'s positioned segments.
+fn line_horizontal_extent(line: &PdfLine) -> Option<(f32, f32)> {
+    line.segments
+        .iter()
+        .filter_map(|segment| {
+            let (left, right) = segment.upright_advance_extent();
+            (left.is_finite() && right.is_finite() && right > left).then_some((left, right))
+        })
+        .reduce(|(left, right), (next_left, next_right)| (left.min(next_left), right.max(next_right)))
+}
+
+/// Which column of the page corridor `segment` occupies: `Some(false)` left of it, `Some(true)`
+/// right of it, and `None` when it overlaps the gutter or has no advance extent.
+fn segment_column_side(segment: &crate::pdf::hierarchy::SegmentData, corridor: (f32, f32)) -> Option<bool> {
+    let (left, right) = segment.upright_advance_extent();
+    if !(left.is_finite() && right.is_finite() && right > left) {
+        return None;
+    }
+    if right <= corridor.0 {
+        Some(false)
+    } else if left >= corridor.1 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Whether `next_seg` continues `previous_seg` in the same column, so the two paragraph lines
+/// may be joined when their words need no space between them. Geometry-less segments keep the
+/// text-only decision used by callers with synthetic positions.
+fn lines_join_in_same_column(
+    previous_line: &PdfLine,
+    previous_seg: &crate::pdf::hierarchy::SegmentData,
+    next_line: &PdfLine,
+    next_seg: &crate::pdf::hierarchy::SegmentData,
+    column_corridor: Option<(f32, f32)>,
+) -> bool {
+    if let Some(corridor) = column_corridor
+        && let (Some(previous_side), Some(next_side)) = (
+            segment_column_side(previous_seg, corridor),
+            segment_column_side(next_seg, corridor),
+        )
+        && previous_side != next_side
+    {
+        return false;
+    }
+    let same_visual_line =
+        previous_seg.has_same_rotation(next_seg) && !crosses_visual_line_break(previous_seg, next_seg);
+    if same_visual_line {
+        return same_line_segments_are_adjacent(previous_seg, next_seg);
+    }
+    let (Some((previous_left, previous_right)), Some((next_left, next_right))) =
+        (line_horizontal_extent(previous_line), line_horizontal_extent(next_line))
+    else {
+        return true;
+    };
+    previous_left.max(next_left) < previous_right.min(next_right)
+}
+
 fn paragraphs_join_without_space(
     previous: &PdfParagraph,
     next: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    column_corridor: Option<(f32, f32)>,
 ) -> bool {
     if !mergeable_line_paragraph(previous) || !mergeable_line_paragraph(next) {
         return false;
@@ -3331,7 +3391,7 @@ fn paragraphs_join_without_space(
     };
     let previous_seg = &previous_line.segments[previous_seg_idx];
     let next_seg = &next_line.segments[next_seg_idx];
-    match classify_line_break_hyphen(&previous_word, &next_word, previous_seg, next_seg, hyphen_witnesses) {
+    let joins = match classify_line_break_hyphen(&previous_word, &next_word, previous_seg, next_seg, hyphen_witnesses) {
         WrapHyphen::Weld | WrapHyphen::KeepHyphen => true,
         WrapHyphen::NotApplicable => {
             let native_scripts: Vec<_> = previous_line
@@ -3349,7 +3409,8 @@ fn paragraphs_join_without_space(
                 SegmentRelation::LineBreak,
             )
         }
-    }
+    };
+    joins && lines_join_in_same_column(previous_line, previous_seg, next_line, next_seg, column_corridor)
 }
 
 /// Keep the words of a page unchanged when a paragraph break falls between two lines that join
@@ -3360,16 +3421,22 @@ fn merge_split_line_paragraphs<'a>(
     paragraphs: &'a [PdfParagraph],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> Cow<'a, [PdfParagraph]> {
+    let column_corridor = super::pipeline::page_column_corridor_segments(
+        paragraphs
+            .iter()
+            .flat_map(|paragraph| paragraph.lines.iter())
+            .flat_map(|line| line.segments.iter()),
+    );
     if !paragraphs
         .windows(2)
-        .any(|pair| paragraphs_join_without_space(&pair[0], &pair[1], hyphen_witnesses))
+        .any(|pair| paragraphs_join_without_space(&pair[0], &pair[1], hyphen_witnesses, column_corridor))
     {
         return Cow::Borrowed(paragraphs);
     }
     let mut merged: Vec<PdfParagraph> = Vec::with_capacity(paragraphs.len());
     for paragraph in paragraphs {
         if let Some(previous) = merged.last_mut()
-            && paragraphs_join_without_space(previous, paragraph, hyphen_witnesses)
+            && paragraphs_join_without_space(previous, paragraph, hyphen_witnesses, column_corridor)
         {
             previous.lines.extend(paragraph.lines.iter().cloned());
             previous.block_bbox = previous.block_bbox.zip(paragraph.block_bbox).map(|(left, right)| {
@@ -6409,6 +6476,110 @@ mod tests {
             ]);
             assert_eq!(two, one, "split after line {split}");
         }
+    }
+
+    fn column_segment(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
+        SegmentData {
+            x,
+            width,
+            y: baseline_y,
+            baseline_y,
+            ..plain_segment(text)
+        }
+    }
+
+    fn column_line(segments: Vec<SegmentData>, baseline_y: f32) -> PdfLine {
+        PdfLine {
+            native_scripts: Vec::new(),
+            segments,
+            baseline_y: Some(baseline_y),
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        }
+    }
+
+    #[test]
+    fn a_hyphen_on_a_right_column_line_does_not_join_the_left_column_line_below() {
+        let upper = paragraph_from_lines([column_line(
+            vec![
+                column_segment(
+                    "given γ ≥ 0, with maximum actuator noise, and minimum",
+                    50.0,
+                    220.0,
+                    660.0,
+                ),
+                column_segment(
+                    "feedback controller is able to achieve the user specified-",
+                    320.0,
+                    220.0,
+                    660.0,
+                ),
+            ],
+            660.0,
+        )]);
+        let lower = paragraph_from_lines([column_line(
+            vec![column_segment(
+                "control magnitude and rate, is given by the following convex",
+                50.0,
+                220.0,
+                646.0,
+            )],
+            646.0,
+        )]);
+
+        let document = assemble_internal_document(vec![vec![upper, lower]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            2,
+            "the right-column hyphen must not reach across the gutter"
+        );
+        assert!(
+            paragraphs[0].text.ends_with("specified-"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+        assert_eq!(
+            paragraphs[1].text,
+            "control magnitude and rate, is given by the following convex"
+        );
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| element.text.contains("specifiedcontrol")),
+            "the cross-column weld must be gone"
+        );
+    }
+
+    #[test]
+    fn a_hyphen_joins_the_next_line_in_the_same_column() {
+        let upper = paragraph_from_lines([column_line(
+            vec![column_segment("the method instal-", 320.0, 220.0, 660.0)],
+            660.0,
+        )]);
+        let lower = paragraph_from_lines([column_line(
+            vec![column_segment("lation runs here", 320.0, 160.0, 646.0)],
+            646.0,
+        )]);
+
+        let document = assemble_internal_document(vec![vec![upper, lower]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            1,
+            "a wrapped line in the same column must stay joined"
+        );
+        assert_eq!(paragraphs[0].text, "the method installation runs here");
     }
 
     #[test]
