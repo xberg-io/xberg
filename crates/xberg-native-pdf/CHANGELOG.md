@@ -48,6 +48,7 @@ and in the upstream project itself.
 - **pdf:** a dictionary with one unparsable value keeps its other entries.
 - **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
 - **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
+- **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
 
 ## [1.0.1] - 2026-08-20
 

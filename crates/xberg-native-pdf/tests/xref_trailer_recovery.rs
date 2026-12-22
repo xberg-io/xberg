@@ -1,8 +1,10 @@
-//! Cross-reference and trailer reading: one-line `trailer<<...>>` (ISO 32000-1 §7.5.5).
+//! Cross-reference and trailer reading: one-line `trailer<<...>>` (ISO 32000-1 §7.5.5) and the
+//! trailer entries of a reconstructed xref-stream file (§7.5.8.2).
 
 use std::io::Cursor;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::xref::parse_xref;
+use xberg_native_pdf::xref_reconstruction::reconstruct_xref;
 
 fn push_object(pdf: &mut Vec<u8>, number: u32, body: &str) -> usize {
     let offset = pdf.len();
@@ -62,5 +64,31 @@ fn one_line_trailer_keeps_prev() {
         );
         let text = PdfDocument::from_bytes(pdf).unwrap().extract_text(0).unwrap();
         assert!(text.contains("NewRevision"), "extra: {extra}, text: {text:?}");
+    }
+}
+
+#[test]
+fn reconstruction_keeps_xref_stream_dictionary_entries() {
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    push_object(&mut pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    push_object(&mut pdf, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    push_object(&mut pdf, 3, "<< /Filter /Standard /V 1 /R 2 >>");
+    push_object(&mut pdf, 4, "<< /Title (Kept) >>");
+    push_object(
+        &mut pdf,
+        5,
+        "<< /Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /Info 4 0 R /Encrypt 3 0 R /ID [<0102> <0304>] \
+         /Length 7 >>\nstream\n\0\0\0\0\0\0\0\nendstream",
+    );
+    pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+
+    let (_, trailer, _) = reconstruct_xref(&mut Cursor::new(&pdf)).unwrap();
+
+    let trailer = trailer.as_dict().unwrap();
+    for key in ["Root", "Info", "Encrypt", "ID"] {
+        assert!(trailer.contains_key(key), "missing /{key}: {trailer:?}");
+    }
+    for key in ["W", "Length", "Type"] {
+        assert!(!trailer.contains_key(key), "stream-only /{key} leaked: {trailer:?}");
     }
 }

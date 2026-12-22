@@ -18,6 +18,9 @@ static RE_OBJ_PATTERN: LazyLock<regex::bytes::Regex> =
     LazyLock::new(|| regex::bytes::Regex::new(r"(\d+)\s+(\d+)\s+obj").unwrap());
 static RE_TRAILER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| regex::bytes::Regex::new(r"trailer\s*<<").unwrap());
 
+static RE_XREF_TYPE: LazyLock<regex::bytes::Regex> =
+    LazyLock::new(|| regex::bytes::Regex::new(r"/Type\s*/XRef\b").unwrap());
+
 /// Bytes parsed after a `trailer` keyword. A real trailer dictionary is a few
 /// hundred bytes; without a bound, every `trailer<<` match in a hostile file
 /// re-parses to end of file.
@@ -295,6 +298,17 @@ fn process_trailer_match(
         return;
     }
 
+    consider_trailer(obj, trailer_start, best_trailer, salvaged);
+}
+
+/// Take one trailer dictionary, in ascending file order: a /Root-bearing one becomes
+/// `best_trailer`, any other only contributes its /Encrypt, /ID and /Info.
+fn consider_trailer(
+    obj: Object,
+    trailer_start: usize,
+    best_trailer: &mut Option<(Object, usize)>,
+    salvaged: &mut HashMap<String, (Object, usize)>,
+) {
     // Only accept a parsed trailer that actually carries /Root.
     // A Linearized file's sparse end-of-file trailer legitimately
     // omits /Root — the Catalog is reachable via the linearization
@@ -320,6 +334,46 @@ fn process_trailer_match(
         "parsed trailer has no /Root, skipping (Catalog located by object scan; \
          /Encrypt /ID /Info preserved)"
     );
+}
+
+/// The dictionaries of the file's xref streams, each with its object's offset. ISO 32000-1
+/// §7.5.8.2 puts the trailer entries there, so an xref-stream file has no `trailer` keyword.
+fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
+    let mut type_entries = RE_XREF_TYPE.find_iter(contents).map(|m| m.start()).peekable();
+    if type_entries.peek().is_none() {
+        return Vec::new();
+    }
+    let headers: Vec<(usize, usize)> = RE_OBJ_PATTERN
+        .find_iter(contents)
+        .map(|m| (m.start(), m.end()))
+        .collect();
+
+    let mut found = Vec::new();
+    let mut last_header = None;
+    for type_entry in type_entries {
+        let index = headers.partition_point(|&(_, end)| end <= type_entry);
+        let Some(&(start, end)) = index.checked_sub(1).and_then(|i| headers.get(i)) else {
+            continue;
+        };
+        if last_header.replace(start) == Some(start) {
+            continue;
+        }
+        let window = &contents[end..contents.len().min(end + MAX_TRAILER_WINDOW)];
+        let Some(dict_end) = dictionary_end(window) else {
+            continue;
+        };
+        let Ok((_, Object::Dictionary(mut dict))) = parse_object(&window[..dict_end]) else {
+            continue;
+        };
+        if dict.get("Type").and_then(Object::as_name) != Some("XRef") {
+            continue;
+        }
+        for key in ["Type", "W", "Index", "Length", "Filter", "DecodeParms"] {
+            dict.remove(key);
+        }
+        found.push((start, Object::Dictionary(dict)));
+    }
+    found
 }
 
 /// Merge `salvaged` /Encrypt, /ID, /Info entries into a /Root-bearing
@@ -372,8 +426,15 @@ fn find_trailer<R: Read + Seek>(
     // occurrence wins — including over a /Root-bearing trailer that appears
     // earlier in the file. ~keep
     let mut salvaged: HashMap<String, (Object, usize)> = HashMap::new();
+    let mut stream_trailers = xref_stream_trailers(contents).into_iter().peekable();
     for mat in RE_TRAILER.find_iter(contents) {
+        while let Some((offset, obj)) = stream_trailers.next_if(|(offset, _)| *offset < mat.start()) {
+            consider_trailer(obj, offset, &mut best_trailer, &mut salvaged);
+        }
         process_trailer_match(contents, mat, &mut best_trailer, &mut salvaged);
+    }
+    for (offset, obj) in stream_trailers {
+        consider_trailer(obj, offset, &mut best_trailer, &mut salvaged);
     }
     if let Some((mut trailer, best_off)) = best_trailer {
         merge_salvaged_into_trailer(&mut trailer, &salvaged, best_off);
