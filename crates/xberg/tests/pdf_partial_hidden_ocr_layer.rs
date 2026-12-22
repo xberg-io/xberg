@@ -110,6 +110,11 @@ fn add_text(operators: &mut String, rows: &[usize], scale: f32, bottom: f32, ren
 fn make_raster() -> Stream {
     let mut operators = String::new();
     add_text(&mut operators, COMPLETE, 1.0, 0.0, 0, None);
+    raster_of(operators)
+}
+
+/// A picture of the text that `operators` draw on one page.
+fn raster_of(operators: String) -> Stream {
     let vector = PdfDocument::from_bytes(page_pdf(operators, None)).expect("open synthetic source page");
     let rendered = rendering::render_page(&vector, 0, &rendering::RenderOptions::with_dpi(RASTER_DPI))
         .expect("render independent vector source text");
@@ -898,6 +903,74 @@ async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
     assert!(
         automatic.pages.as_ref().expect("pages")[0].ocr_confidence.is_none(),
         "the native page was read by OCR"
+    );
+}
+
+/// A scan of a table of zero amounts under a hidden layer that says the same.
+fn amounts_scan(rows: &[&str]) -> (Vec<u8>, usize) {
+    let text = |render_mode: u8| {
+        let mut operators = format!("BT /F1 12 Tf {render_mode} Tr\n");
+        for (index, row) in rows.iter().enumerate() {
+            let y = 720 - 22 * index;
+            let row = row.replace('(', "\\(").replace(')', "\\)");
+            writeln!(operators, "1 0 0 1 72 {y} Tm ({row}) Tj").expect("write a row");
+        }
+        operators.push_str("ET\n");
+        operators
+    };
+    let layer = format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{}", text(3));
+    let dollars = rows.iter().map(|row| row.matches('$').count()).sum();
+    (page_pdf(layer, Some(raster_of(text(0)))), dollars)
+}
+
+#[tokio::test]
+async fn a_hidden_layer_of_zero_amounts_is_not_read() {
+    let dashes = ["$ -    $ -    ( $ - )    $ -    % -    $ -    ** $ -"; 12];
+    let mut headed = vec!["Quarterly Balance Sheet"];
+    headed.extend(dashes);
+    for rows in [&dashes[..], &headed[..]] {
+        let (pdf, dollars) = amounts_scan(rows);
+
+        let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+        assert!(!automatic.metadata.ocr_used, "{}", automatic.content);
+        assert_eq!(
+            automatic.content.matches('$').count(),
+            dollars,
+            "{}",
+            automatic.content
+        );
+    }
+}
+
+/// A render that runs on past the time limit and its grace leaves both time limits due when it
+/// returns. The text layer must still come back.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
+    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(3),
+        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            RenderAdmissionDecision::Admit
+        })),
+        ..default_config_with_pages()
+    };
+
+    let document = extract(&pdf, &config).await;
+
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(!document.content.chars().any(char::is_alphanumeric), "{}", document.content);
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
     );
 }
 

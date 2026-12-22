@@ -1,6 +1,7 @@
 //! The automatic OCR route of the native PDF path: the per-page quality gate and the fallbacks it selects.
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+use std::sync::LazyLock;
+
 use super::extraction_method_after_mixed_ocr;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::ink_probe;
@@ -188,10 +189,7 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
-    if !decision.whole_doc_failure {
-        let page_count = route.pdf_metadata.pdf_specific.page_count;
-        ocr::apply_flagged_pages(&mut decision, no_text, !no_text.is_empty(), page_count);
-    }
+    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -223,6 +221,14 @@ async fn evaluate_auto_gate(
     ))
 }
 
+/// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
+/// already reads them, and its own page list stays as it is.
+fn flag_no_text_pages(decision: &mut ocr::OcrFallbackDecision, no_text: &[u32], page_count: Option<u32>) {
+    if !decision.whole_doc_failure {
+        ocr::apply_flagged_pages(decision, no_text, !no_text.is_empty(), page_count);
+    }
+}
+
 /// The pages the scan detector lists whose text layer holds no text, so the picture is the only source of
 /// their words. Empty when the caller switched the near-empty fallback off.
 pub(super) fn no_text_pages(
@@ -247,12 +253,15 @@ pub(super) fn no_text_pages(
         .collect()
 }
 
-/// Whether letters and digits are under a tenth of the layer's non-whitespace characters. A run of four or
-/// more equal leader characters is a ruled line of a form and does not count. An empty layer is not judged
-/// here: the blank-text route covers it.
+/// Whether letters and digits are under a tenth of the layer's non-whitespace characters, and the rest is
+/// not what a table of amounts is written with. A run of four or more equal leader characters is a ruled
+/// line of a form and does not count. An empty layer is not judged here: the blank-text route covers it.
 fn layer_holds_no_text(layer: &str) -> bool {
     const LEADERS: &str = "._-·…–—=";
+    static AMOUNT_MARK: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^[\p{Sc}%()\-–—−.,*]$").expect("a constant pattern"));
     let (mut counted, mut alphanumeric) = (0_usize, 0_usize);
+    let mut other_marks = false;
     let mut rest = layer.chars().peekable();
     while let Some(c) = rest.next() {
         let mut run = 1;
@@ -265,9 +274,11 @@ fn layer_holds_no_text(layer: &str) -> bool {
         counted += run;
         if c.is_alphanumeric() {
             alphanumeric += run;
+        } else {
+            other_marks = other_marks || !AMOUNT_MARK.is_match(c.encode_utf8(&mut [0; 4]));
         }
     }
-    counted > 0 && alphanumeric * 10 < counted
+    other_marks && alphanumeric * 10 < counted
 }
 
 struct ScriptProbe {
@@ -1002,7 +1013,7 @@ async fn run_targeted_pages_ocr(
     selected_run
 }
 
-fn selected_pages_failed(
+pub(super) fn selected_pages_failed(
     routing: &mut OcrRoutingState,
     native_text: String,
     bounds: &[crate::types::PageBoundary],
@@ -1346,6 +1357,17 @@ mod outlined_pages_tests {
     }
 
     #[test]
+    fn a_whole_document_failure_takes_no_page_list_from_the_symbol_layers() {
+        let mut whole = decision(Vec::new(), true);
+        flag_no_text_pages(&mut whole, &[2], Some(4));
+        assert!(whole.failing_pages.is_empty(), "{:?}", whole.failing_pages);
+
+        let mut pages = decision(vec![1], false);
+        flag_no_text_pages(&mut pages, &[2], Some(4));
+        assert_eq!(pages.failing_pages, vec![1, 2]);
+    }
+
+    #[test]
     fn a_whole_document_failure_clears_the_sparse_body_pages() {
         let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
         apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
@@ -1494,9 +1516,32 @@ mod no_text_pages_tests {
             "a run of a symbol that is no leader"
         );
         assert!(layer_holds_no_text("$%...&*"), "a run of three leaders counts");
+        assert!(
+            !layer_holds_no_text("a # .... .... .... ...."),
+            "a run of four leaders does not count"
+        );
+        let few_letters = format!("abcdefg{}", "#".repeat(93));
+        assert!(layer_holds_no_text(&few_letters), "seven letters in a hundred characters");
         assert!(!layer_holds_no_text(""), "an empty layer");
         assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
         assert!(!layer_holds_no_text("abcdefghi#"), "ordinary text");
+    }
+
+    #[test]
+    fn a_layer_of_the_marks_of_amounts_holds_text() {
+        for rows in [
+            "$ -    $ -    ( $ - )    % -    ** $ -\n",
+            "₪ -   ₪ -   (₪ -)\n₹ -   ₹ -\n",
+            "₺ — € – £ − ¥ . ¢ ,\n",
+        ] {
+            let table = rows.repeat(12);
+            assert!(!layer_holds_no_text(&table), "{rows:?}");
+            assert!(!layer_holds_no_text(&format!("Balance Sheet\n{table}")), "under a heading: {rows:?}");
+        }
+        assert!(
+            layer_holds_no_text(&"$ % # ? @ ^ { } ~ !\n".repeat(4)),
+            "junk that holds a currency sign and a percent sign"
+        );
     }
 
     #[test]

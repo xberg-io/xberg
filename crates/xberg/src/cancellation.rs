@@ -160,6 +160,13 @@ struct StopState {
     first_unread_page: AtomicU32,
     deadline: OnceLock<Instant>,
     stage_cut: AtomicBool,
+    #[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+    end_work: OnceLock<std::time::Duration>,
 }
 
 impl Default for StopState {
@@ -170,6 +177,13 @@ impl Default for StopState {
             first_unread_page: AtomicU32::new(NO_UNREAD_PAGE),
             deadline: OnceLock::new(),
             stage_cut: AtomicBool::new(false),
+            #[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+            end_work: OnceLock::new(),
         }
     }
 }
@@ -262,7 +276,32 @@ impl CancellationToken {
             .is_some_and(|deadline| Instant::now() >= *deadline)
     }
 
-    /// Record that a post-processing stage gave up its output because the time limit was reached.
+    /// Pace the page reads that follow so that the extraction ends inside its `limit`. The time used
+    /// until now stands for the work that is left after the reads.
+    #[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+    pub(crate) fn pace_page_reads(&self, limit: std::time::Duration) {
+        if let Some(started) = self.stop.deadline.get().and_then(|deadline| deadline.checked_sub(limit)) {
+            let _ = self.stop.end_work.set(started.elapsed());
+        }
+    }
+
+    /// The instant the limit ends and the time to leave before it, for paced page reads.
+    #[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+    pub(crate) fn page_read_pace(&self) -> Option<(Instant, std::time::Duration)> {
+        Some((*self.stop.deadline.get()?, *self.stop.end_work.get()?))
+    }
+
+    /// Record that a post-processing stage, or a paced page read, gave up output because of the time limit.
     pub(crate) fn note_stage_cut(&self) {
         self.stop.stage_cut.store(true, Ordering::Relaxed);
     }

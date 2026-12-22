@@ -9,10 +9,12 @@ mod helpers;
 use async_trait::async_trait;
 use helpers::extract_bytes_document_blocking;
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{
+    OcrBackend, OcrBackendType, Plugin, clear_ocr_backends, register_ocr_backend, unregister_ocr_backend,
+};
 
 const FAILURE: &str = "stub backend failure";
 
@@ -93,18 +95,103 @@ fn symbol_layer_scan() -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(FailingBackend)).expect("the stub backend registers");
-    let config = ExtractionConfig {
+/// The tests replace the process-wide OCR backends, so one runs at a time.
+static REGISTRY: Mutex<()> = Mutex::new(());
+
+fn default_config() -> ExtractionConfig {
+    ExtractionConfig {
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
         }),
         ..Default::default()
+    }
+}
+
+struct HangingBackend;
+
+impl Plugin for HangingBackend {
+    fn name(&self) -> &str {
+        "tesseract"
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OcrBackend for HangingBackend {
+    async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        std::future::pending().await
+    }
+    fn supports_language(&self, _language: &str) -> bool {
+        true
+    }
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+}
+
+#[test]
+fn a_read_that_does_not_come_back_returns_the_symbol_layer_at_the_time_limit() {
+    let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = unregister_ocr_backend("tesseract");
+    register_ocr_backend(Arc::new(HangingBackend)).expect("the stub backend registers");
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(5),
+        ..default_config()
     };
+    let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
+    unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
+    let document = result.expect("the time limit must not fail a read the caller did not ask for");
+
+    assert!(document.content.contains("?@["), "{:?}", document.content);
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+#[test]
+fn without_an_ocr_backend_the_symbol_layer_is_not_read() {
+    let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_ocr_backends().expect("the backends unregister");
+    let document = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &default_config())
+        .expect("a symbol layer without a backend is native text");
+
+    assert!(document.content.contains("?@["), "{:?}", document.content);
+    assert!(
+        document.ocr_page_failures.iter().flatten().next().is_none(),
+        "a read was tried: {:?}",
+        document.ocr_page_failures
+    );
+    assert!(
+        !document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "ocr"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+#[test]
+fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
+    let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = unregister_ocr_backend("tesseract");
+    register_ocr_backend(Arc::new(FailingBackend)).expect("the stub backend registers");
+    let config = default_config();
     let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     let document = result.expect("a failed read of a symbol layer must not fail the extraction");
