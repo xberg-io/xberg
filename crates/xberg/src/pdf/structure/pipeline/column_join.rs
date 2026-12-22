@@ -63,7 +63,7 @@ pub(super) fn carries_on_across_corridor(
         return true;
     }
     let rise = line.upright_baseline() - prev.upright_baseline();
-    if rise < COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size.max(1.0) {
+    if rise < COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size {
         return false;
     }
     !block_has_short_wrapped_line(lines, prev, corridor_left)
@@ -73,21 +73,26 @@ pub(super) fn carries_on_across_corridor(
 ///
 /// `prev` is the last line of a right-hand paragraph that the reading order interrupts: `line`, the next
 /// line, is read back into the column to the left. The right-hand paragraph is unfinished only when a
-/// line of it stands under `prev`, level with neither line: a segment that starts right of the corridor,
-/// shares `prev`'s horizontal extent, has its baseline under `line`'s by more than the baseline
-/// tolerance, and lies no more than two font sizes of `prev` under `prev`. On a page of one column,
-/// or of two columns whose rows line up, the next line of the column of `prev` is level with `line` or
-/// two rows under `prev`, so no segment is in that window. Only staggered columns, where `line` is read
-/// between two lines of the right-hand column, put one there (#4499). ~keep
+/// line of it stands under both: a segment that starts right of the corridor, shares `prev`'s horizontal
+/// extent, has its baseline under `prev`'s and `line`'s by more than the baseline tolerance, and lies
+/// no more than two font sizes of `prev` under `prev`. On a page of one column, or of two columns whose
+/// rows line up, the next line of the column of `prev` is level with `line` or two rows under `prev`.
+/// While the line pitch is larger than the font size, no segment is in that window. Staggered columns,
+/// where `line` is read between two lines of the right-hand column, put one there (#4499).
+///
+/// A `prev` with no letter or digit, such as the `=` of a formula, leaves no word open: nothing runs on. ~keep
 pub(super) fn right_column_runs_on_under(
     lines: &[SegmentData],
     prev: &SegmentData,
     line: &SegmentData,
     corridor_right: f32,
 ) -> bool {
+    if !prev.text.chars().any(char::is_alphanumeric) {
+        return false;
+    }
     let (prev_left, prev_right) = prev.upright_advance_extent();
-    let floor = prev.upright_baseline() - BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size.max(1.0);
-    let ceiling = line.upright_baseline() - INLINE_STYLE_BASELINE_TOLERANCE;
+    let floor = prev.upright_baseline() - BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size;
+    let ceiling = prev.upright_baseline().min(line.upright_baseline()) - INLINE_STYLE_BASELINE_TOLERANCE;
     lines.iter().any(|segment| {
         let (left, right) = segment.upright_advance_extent();
         let baseline = segment.upright_baseline();
@@ -145,7 +150,7 @@ fn continues_block(above: &PrintedLine<'_>, below: &PrintedLine<'_>, prev: &Segm
     let carries_on = !text_ends_sentence(&above.last.text) || text_starts_lowercase(&below.first.text);
     (above.last.font_size - prev.font_size).abs() < SAME_SIZE_TOLERANCE_PT
         && pitch > 0.0
-        && pitch <= BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size.max(1.0)
+        && pitch <= BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size
         && carries_on
         && !looks_like_list_item(&below.first.text)
 }

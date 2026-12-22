@@ -3180,6 +3180,11 @@ fn blocks_to_paragraphs_with_column_breaks(
     let gap_info = super::classify::precompute_gap_info(heading_map);
     let visual_line_texts = visual_line_texts(&lines);
     let column_corridor = page_column_corridor(&lines);
+    let left_column_has_capitalised_line = column_corridor.is_some_and(|(corridor_left, _)| {
+        lines.iter().any(|line| {
+            line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
+        })
+    });
     let mut column_breaks: Vec<stray_scripts::RowBreak> = Vec::new();
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
@@ -3428,30 +3433,27 @@ fn blocks_to_paragraphs_with_column_breaks(
             // on the left follows from the order of the blocks, not from the text. A paragraph that
             // stops at the foot of the left column carries on only when the right column starts
             // higher than that foot and no wrapped line of the paragraph stopped short. A list
-            // of words, set beside another (#2323, #4499), a side note and a cell of a diagram do
-            // not, and the two stay apart. The continuation merge keeps the break: it would
-            // otherwise join the two again. ~keep
+            // of words, set beside another (#4499), a side note and a cell of a diagram do
+            // not, and the continuation merge keeps that break. A left column in which no line opens
+            // in a capital shows no sentence to carry on (#2323): the grouper does not join it, and
+            // records no break, so the merge decides. ~keep
             let open_in_next_column =
                 corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
-            let runs_on_across_corridor = open_in_next_column
+            let may_run_on = open_in_next_column
                 && column_corridor.is_some_and(|(corridor_left, _)| {
                     column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
                 });
-            // The merge also keeps apart a line of lowercase text read back into the left column. The
-            // grouper broke there, and the merge would join that opener onto an unfinished right-hand
-            // paragraph, welding `specified-` and `control` into one word (#4499). A read-back line
-            // that opens in no lowercase letter, such as an icon glyph set beside the paragraph,
-            // is no such opener: the merge stays free to join across it. The right-hand paragraph is
-            // unfinished only when its column runs on under `prev` past the line read back; on a page
-            // of one column, or of rows that line up, nothing does, and the join stands.
-            // A break whose key is no paragraph boundary keeps nothing apart, so recording one for
-            // a join that stands is harmless, and no test tells the two apart. ~keep
+            let runs_on_across_corridor = may_run_on && left_column_has_capitalised_line;
+            // The merge also keeps apart a line of lowercase text read back into the left column while
+            // the right column runs on under `prev`: it would join that line onto an unfinished
+            // right-hand paragraph (#4499). A line that opens in no lowercase letter, such as an icon
+            // glyph set beside the paragraph, is no such opener. ~keep
             let read_back_into_left = corridor_sides.is_some_and(|(_, onto_left)| onto_left)
                 && super::paragraphs::text_starts_lowercase(&line.text)
                 && column_corridor.is_some_and(|(_, corridor_right)| {
                     column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
                 });
-            if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
+            if (open_in_next_column && !may_run_on) || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;

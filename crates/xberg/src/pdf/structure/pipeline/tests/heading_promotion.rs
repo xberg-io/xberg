@@ -1284,8 +1284,8 @@ fn blocks_to_paragraphs_keeps_the_break_after_a_sentence_ends_at_a_column_foot_4
     );
 }
 
-/// #2323: two side-by-side lists of words stay two paragraphs. The right panel starts 2.5pt above
-/// the foot of the left one, so it stands beside it and does not come after it.
+/// #2323: two side-by-side lists of words, no line of the left one opening in a capital, hold no
+/// sentence that runs on. The panels stay two paragraphs.
 #[test]
 fn blocks_to_paragraphs_keeps_two_word_list_panels_apart_2323() {
     let segments = vec![
@@ -1413,7 +1413,7 @@ fn wrapped_paragraph_with_a_short_tail() -> Vec<SegmentData> {
 
 /// #4499: a list of words under a heading, set beside another, is not running text. A wrapped line of
 /// a paragraph runs out of room before the next word; the second line of this list stops well short
-/// of the corridor. The heading above the list is one capitalised line, which no longer decides.
+/// of the corridor. The heading above the list is a capitalised line, and it does not decide alone.
 #[test]
 fn word_list_under_a_heading_is_not_joined_across_the_corridor() {
     let (joined, texts) = left_column_joins_right(
@@ -1768,7 +1768,7 @@ fn a_sentence_that_ends_above_the_block_is_not_one_of_its_wrapped_lines() {
 fn a_line_above_a_list_item_is_not_one_of_the_wrapped_lines_of_its_block() {
     let (joined, texts) = left_column_joins_right(
         vec![
-            left_line("pump housing parts", 100.0, 151.0),
+            left_line("Pump housing parts", 100.0, 151.0),
             left_line(
                 "- the pump housing is filled with oil and then",
                 COLUMN_JOIN_FULL,
@@ -1830,8 +1830,7 @@ fn segments_to_paragraphs_joins_a_column_that_runs_on_4499() {
 
 /// #4499: a right-hand paragraph that starts level with a line of the left column is kept apart from
 /// that column. The reading order then lists the next left-hand line after it, and that line opens in
-/// lowercase. The continuation merge must not join the two: `specified-` and `control` would weld into
-/// one word (arxiv 2403.01333 p. 4), though the text runs on in the right column.
+/// lowercase. The continuation merge must not join the two: the sentence runs on in the right column.
 #[test]
 fn a_right_column_paragraph_is_not_joined_to_the_left_line_listed_after_it_4499() {
     let page = vec![
@@ -2084,6 +2083,144 @@ fn a_line_on_the_baseline_in_another_extent_does_not_start_the_block() {
     assert!(
         !column_join::carries_on_across_corridor(&left, &left[1], line, 289.0),
         "the block of the last line holds the short first line"
+    );
+}
+
+/// #2323: two panels of words whose lines fill the column as wrapped prose does. No line of the left panel
+/// opens in a capital, so the grouper does not join them; it records no break, and the merge decides.
+#[test]
+fn a_full_left_column_with_no_capitalised_line_is_not_joined_by_the_grouper_2323() {
+    let (joined, texts) = left_column_joins_right(uncapitalised_full_lines(), 140.0);
+
+    assert!(!joined, "the grouper keeps the two panels apart, got {texts:?}");
+}
+
+/// #4499: the same page through the continuation merge, which reads the panels as running text. A break
+/// recorded here would cut a column of prose whose sentences all start inside a line.
+#[test]
+fn a_full_left_column_with_no_capitalised_line_leaves_the_decision_to_the_merge_4499() {
+    let mut page = uncapitalised_full_lines();
+    page.extend(right_column(140.0));
+    let texts: Vec<String> = segments_to_paragraphs(page, &[], &[], &TextRepairWitnesses::default())
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("lantern harbor") && text.contains(COLUMN_JOIN_RIGHT_FIRST)),
+        "the merge still joins the columns, got {texts:?}"
+    );
+}
+
+/// Two lines of a left-hand column that reach the corridor and open in no capital.
+fn uncapitalised_full_lines() -> Vec<SegmentData> {
+    vec![
+        left_line("of the old school. The hall is open and", COLUMN_JOIN_FULL, 129.0),
+        left_line(
+            "granite willow ferry quarry timber lantern harbor",
+            COLUMN_JOIN_FULL,
+            118.0,
+        ),
+    ]
+}
+
+/// Whether the right column runs on under a line at `prev_baseline`, for a left line read back at 129pt
+/// and one more segment.
+fn runs_on_under(prev_baseline: f32, beside: SegmentData) -> bool {
+    let prev = column_seg("achieve the user specified-", 307.0, COLUMN_JOIN_FULL, prev_baseline);
+    let line = left_line("control magnitude and rate", COLUMN_JOIN_FULL, 129.0);
+    let lines = vec![prev.clone(), line.clone(), beside];
+    column_join::right_column_runs_on_under(&lines, &prev, &line, 307.0)
+}
+
+/// #4499: the line read back may stand above the right-hand line before it. That line then lies in the
+/// window itself, and it is no line under itself.
+#[test]
+fn a_left_line_above_the_right_line_finds_no_run_on_4499() {
+    let far = column_seg("norms of the plant", 307.0, 90.0, 60.0);
+    assert!(!runs_on_under(118.0, far), "nothing stands under the right-hand line");
+
+    let near = column_seg("norms of the plant", 307.0, 90.0, 107.0);
+    assert!(runs_on_under(118.0, near), "a line one row under it is a run-on");
+}
+
+/// #4499: a segment of white space in the window is no line of the right column.
+#[test]
+fn white_space_under_the_right_line_is_no_run_on_4499() {
+    assert!(runs_on_under(140.0, column_seg("norms", 307.0, 90.0, 124.0)));
+    assert!(!runs_on_under(140.0, column_seg("   ", 307.0, 90.0, 124.0)));
+}
+
+/// #4499: a turned segment in the window shares no reading frame with the right column.
+#[test]
+fn a_turned_run_under_the_right_line_is_no_run_on_4499() {
+    let mut turned = column_seg("margin note", 0.0, 90.0, 0.0);
+    turned.rotation_degrees = 180.0;
+    turned.x = -320.0;
+    turned.y = -124.0;
+    assert!((turned.upright_baseline() - 124.0).abs() < 0.01, "in the window");
+    assert!(
+        (turned.upright_advance_extent().0 - 320.0).abs() < 0.01,
+        "in the right column"
+    );
+
+    assert!(!runs_on_under(140.0, turned));
+}
+
+/// #4499: the window ends two font sizes under the right-hand line, 22pt for a line of 11pt.
+#[test]
+fn a_right_line_past_two_font_sizes_under_is_no_run_on_4499() {
+    assert!(runs_on_under(140.0, column_seg("norms", 307.0, 90.0, 119.0)));
+    assert!(!runs_on_under(140.0, column_seg("norms", 307.0, 90.0, 117.0)));
+}
+
+/// #4499: a segment a fraction of a point under the line read back is level with it.
+#[test]
+fn a_right_line_within_the_baseline_tolerance_is_level_with_the_read_back_line_4499() {
+    assert!(!runs_on_under(140.0, column_seg("norms", 307.0, 90.0, 128.8)));
+}
+
+/// #4499: a right-hand line with no letter or digit, the `=` of `w[i] = i` in a table header, leaves no word
+/// open, so the left line read back after it is not cut from it (FIPS 197, p. 38).
+#[test]
+fn a_right_line_with_no_letter_or_digit_finds_no_run_on_4499() {
+    let prev = column_seg("=", 307.0, 6.0, 140.0);
+    let line = left_line("i", 3.0, 135.0);
+    let lines = vec![prev.clone(), line.clone(), column_seg("temp", 300.0, 21.0, 130.0)];
+
+    assert!(!column_join::right_column_runs_on_under(&lines, &prev, &line, 300.0));
+}
+
+/// #4499: the block is read from the lines of the left column. A line of the right column on the baseline
+/// of a short left line does not fill that line.
+#[test]
+fn a_right_hand_line_does_not_fill_a_short_line_of_a_list() {
+    let left = [
+        left_line("harbor meadow lantern", 110.0, 129.0),
+        column_seg("lagoon mast nectar", 307.0, COLUMN_JOIN_FULL, 129.0),
+        left_line("anchor bridge cellar", 100.0, 118.0),
+    ];
+
+    assert!(
+        !column_join_stands(&left),
+        "the list stays apart from the column beside it"
+    );
+}
+
+/// #4499: a line that ends in a full stop is a wrapped line of the block when the line under it opens in
+/// lowercase, as an abbreviation does at the end of a line of a list.
+#[test]
+fn a_short_line_that_ends_in_a_stop_above_a_lowercase_line_is_part_of_the_list() {
+    let left = [
+        left_line("harbor meadow, 3 ft.", 110.0, 129.0),
+        left_line("anchor bridge cellar", 100.0, 118.0),
+    ];
+
+    assert!(
+        !column_join_stands(&left),
+        "the list stays apart from the column beside it"
     );
 }
 
