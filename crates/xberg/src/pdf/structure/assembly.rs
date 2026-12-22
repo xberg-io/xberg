@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey};
 
 use super::lines::{
-    crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap,
+    crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_abut,
     same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
@@ -3309,16 +3309,10 @@ fn mergeable_line_paragraph(paragraph: &PdfParagraph) -> bool {
         && paragraph.ocr_source_spans.is_empty()
 }
 
-/// The horizontal extent along the upright reading axis of `line`'s positioned segments.
-fn line_horizontal_extent(line: &PdfLine) -> Option<(f32, f32)> {
-    line.segments
-        .iter()
-        .filter_map(|segment| {
-            let (left, right) = segment.upright_advance_extent();
-            (left.is_finite() && right.is_finite() && right > left).then_some((left, right))
-        })
-        .reduce(|(left, right), (next_left, next_right)| (left.min(next_left), right.max(next_right)))
-}
+/// How far, as a multiple of the boundary segment's font size, a neighbouring run on the same
+/// line may sit apart and still belong to the boundary segment's column band when no page
+/// corridor is available.
+const COLUMN_BAND_SEGMENT_GAP_FONT_FACTOR: f32 = 0.5;
 
 /// Which column of the page corridor `segment` occupies: `Some(false)` left of it, `Some(true)`
 /// right of it, and `None` when it overlaps the gutter or has no advance extent.
@@ -3334,6 +3328,71 @@ fn segment_column_side(segment: &crate::pdf::hierarchy::SegmentData, corridor: (
     } else {
         None
     }
+}
+
+/// The horizontal extent of `line`'s column band containing `anchor`: every segment on the same
+/// side of the page corridor when there is one, otherwise the horizontally connected cluster of
+/// segments around `anchor`. Clamping to this band keeps a line that holds two columns from
+/// making every column overlap its full width. `None` when no positioned extent is available.
+fn line_column_band(
+    line: &PdfLine,
+    anchor: &crate::pdf::hierarchy::SegmentData,
+    column_corridor: Option<(f32, f32)>,
+) -> Option<(f32, f32)> {
+    let extents: Vec<((f32, f32), Option<bool>)> = line
+        .segments
+        .iter()
+        .filter_map(|segment| {
+            let (left, right) = segment.upright_advance_extent();
+            (left.is_finite() && right.is_finite() && right > left).then(|| {
+                let side = column_corridor.and_then(|corridor| segment_column_side(segment, corridor));
+                ((left, right), side)
+            })
+        })
+        .collect();
+    if extents.is_empty() {
+        return None;
+    }
+    if let Some(side) = column_corridor.and_then(|corridor| segment_column_side(anchor, corridor))
+        && let Some(side_extent) = extents
+            .iter()
+            .filter(|(_, segment_side)| *segment_side == Some(side))
+            .map(|(extent, _)| *extent)
+            .reduce(|(left, right), (next_left, next_right)| (left.min(next_left), right.max(next_right)))
+    {
+        return Some(side_extent);
+    }
+
+    let (anchor_left, anchor_right) = anchor.upright_advance_extent();
+    if !(anchor_left.is_finite() && anchor_right.is_finite() && anchor_right > anchor_left) {
+        return None;
+    }
+    let font_size = anchor.font_size;
+    let font_size = if font_size.is_finite() && font_size > 0.0 {
+        font_size
+    } else {
+        1.0
+    };
+    let max_gap = font_size * COLUMN_BAND_SEGMENT_GAP_FONT_FACTOR;
+    let (mut left, mut right) = (anchor_left, anchor_right);
+    loop {
+        let mut expanded = false;
+        for &((segment_left, segment_right), _) in &extents {
+            if segment_left <= right + max_gap && segment_right >= left - max_gap {
+                let next_left = left.min(segment_left);
+                let next_right = right.max(segment_right);
+                if next_left != left || next_right != right {
+                    left = next_left;
+                    right = next_right;
+                    expanded = true;
+                }
+            }
+        }
+        if !expanded {
+            break;
+        }
+    }
+    Some((left, right))
 }
 
 /// Whether `next_seg` continues `previous_seg` in the same column, so the two paragraph lines
@@ -3358,11 +3417,12 @@ fn lines_join_in_same_column(
     let same_visual_line =
         previous_seg.has_same_rotation(next_seg) && !crosses_visual_line_break(previous_seg, next_seg);
     if same_visual_line {
-        return same_line_segments_are_adjacent(previous_seg, next_seg);
+        return same_line_segments_abut(previous_seg, next_seg);
     }
-    let (Some((previous_left, previous_right)), Some((next_left, next_right))) =
-        (line_horizontal_extent(previous_line), line_horizontal_extent(next_line))
-    else {
+    let (Some((previous_left, previous_right)), Some((next_left, next_right))) = (
+        line_column_band(previous_line, previous_seg, column_corridor),
+        line_column_band(next_line, next_seg, column_corridor),
+    ) else {
         return true;
     };
     previous_left.max(next_left) < previous_right.min(next_right)
@@ -6558,6 +6618,129 @@ mod tests {
     }
 
     #[test]
+    fn a_hyphen_does_not_cross_a_sub_ten_point_gutter_without_a_page_corridor() {
+        let left_above = column_segment(
+            "given γ ≥ 0, with maximum actuator noise, and minimum",
+            50.0,
+            220.0,
+            660.0,
+        );
+        let right_above = column_segment(
+            "feedback controller is able to achieve the user specified-",
+            278.0,
+            220.0,
+            660.0,
+        );
+        let left_below = column_segment(
+            "control magnitude and rate, is given by the following convex",
+            50.0,
+            220.0,
+            646.0,
+        );
+        let corridor =
+            super::super::pipeline::page_column_corridor_segments([&left_above, &right_above, &left_below].into_iter());
+        assert!(
+            corridor.is_none(),
+            "an 8pt gutter is below the page corridor floor: {corridor:?}"
+        );
+        let upper = paragraph_from_lines([column_line(vec![left_above, right_above], 660.0)]);
+        let lower = paragraph_from_lines([column_line(vec![left_below], 646.0)]);
+
+        let document = assemble_internal_document(vec![vec![upper, lower]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            2,
+            "the band fallback must reject the opposite column when no corridor exists"
+        );
+        assert!(
+            paragraphs[0].text.ends_with("specified-"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| element.text.contains("specifiedcontrol")),
+            "the cross-column weld must be gone without a page corridor"
+        );
+    }
+
+    #[test]
+    fn a_soft_hyphen_does_not_join_a_gapped_opposite_column_on_the_same_line() {
+        let previous = column_segment("the open approxi\u{00ad}", 50.0, 30.0, 660.0);
+        let next = column_segment("mately closes here", 320.0, 30.0, 660.0);
+        let corridor = super::super::pipeline::page_column_corridor_segments([&previous, &next].into_iter());
+        assert!(corridor.is_none(), "the wide gutter is not a qualifying page corridor");
+        let first = paragraph_from_lines([column_line(vec![previous], 660.0)]);
+        let second = paragraph_from_lines([column_line(vec![next], 660.0)]);
+
+        let document = assemble_internal_document(vec![vec![first, second]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(paragraphs.len(), 2, "a same-line gap must keep opposite columns apart");
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| element.text.contains("approximately")),
+            "the soft-hyphen weld must not cross the same-line gap"
+        );
+    }
+
+    #[test]
+    fn a_same_line_join_tolerates_font_size_change_and_baseline_jitter() {
+        let mut previous = column_segment("Alt-", 50.0, 30.0, 660.0);
+        previous.font_size = 12.0;
+        previous.height = 12.0;
+        let mut next = column_segment("return", 80.0, 60.0, 660.2);
+        next.font_size = 16.0;
+        next.height = 16.0;
+        let first = paragraph_from_lines([column_line(vec![previous], 660.0)]);
+        let second = paragraph_from_lines([column_line(vec![next], 660.2)]);
+
+        let document = assemble_internal_document(vec![vec![first, second]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(paragraphs.len(), 1, "abutting same-line runs stay in one paragraph");
+        assert_eq!(paragraphs[0].text, "Alt-return");
+    }
+
+    #[test]
+    fn geometry_less_same_baseline_different_sizes_keep_the_text_only_decision() {
+        let mut previous = column_segment("Alt-", 0.0, 0.0, 660.0);
+        previous.font_size = 12.0;
+        let mut next = column_segment("return", 0.0, 0.0, 660.0);
+        next.font_size = 16.0;
+        let first = paragraph_from_lines([column_line(vec![previous], 660.0)]);
+        let second = paragraph_from_lines([column_line(vec![next], 660.0)]);
+
+        let document = assemble_internal_document(vec![vec![first, second]], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            1,
+            "missing extents fall back to the text-only decision"
+        );
+        assert_eq!(paragraphs[0].text, "Alt-return");
+    }
+
+    #[test]
     fn a_hyphen_joins_the_next_line_in_the_same_column() {
         let upper = paragraph_from_lines([column_line(
             vec![column_segment("the method instal-", 320.0, 220.0, 660.0)],
@@ -6567,6 +6750,14 @@ mod tests {
             vec![column_segment("lation runs here", 320.0, 160.0, 646.0)],
             646.0,
         )]);
+        let corridor = super::super::pipeline::page_column_corridor_segments(
+            upper
+                .lines
+                .iter()
+                .chain(lower.lines.iter())
+                .flat_map(|line| line.segments.iter()),
+        );
+        assert!(corridor.is_none(), "one column has no page corridor: {corridor:?}");
 
         let document = assemble_internal_document(vec![vec![upper, lower]], &[], None, &[], &Default::default());
         let paragraphs: Vec<_> = document
