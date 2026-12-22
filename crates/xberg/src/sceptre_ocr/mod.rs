@@ -15,7 +15,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
-use once_cell::sync::OnceCell;
 use sceptre::{Backend, Image, Language, OcrResult, ReadOptions, Reader, TextLine};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -60,24 +59,27 @@ const EXECUTION_CAPACITY: usize = 1;
 
 type ReaderCell = Arc<ReaderSlot>;
 
-struct ReaderSlot {
-    reader: OnceCell<Reader>,
+struct ReaderSlot<T = Reader> {
+    reader: crate::fork_safety::PidLazy<T>,
     _overflow_permit: Option<OwnedSemaphorePermit>,
+}
+
+impl<T> ReaderSlot<T> {
+    fn new(permit: Option<OwnedSemaphorePermit>) -> Self {
+        Self {
+            reader: crate::fork_safety::PidLazy::new(),
+            _overflow_permit: permit,
+        }
+    }
 }
 
 impl ReaderSlot {
     fn cached() -> Self {
-        Self {
-            reader: OnceCell::new(),
-            _overflow_permit: None,
-        }
+        Self::new(None)
     }
 
     fn overflow(permit: OwnedSemaphorePermit) -> Self {
-        Self {
-            reader: OnceCell::new(),
-            _overflow_permit: Some(permit),
-        }
+        Self::new(Some(permit))
     }
 }
 

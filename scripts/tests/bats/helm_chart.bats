@@ -26,11 +26,11 @@ env_value() {
 	'
 }
 
-# Assert both the server and the seed container run exactly this image.
+# Assert the server container runs exactly this image.
 assert_images() {
 	images="$(printf '%s\n' "$output" | awk '/^ *image: ghcr/ {print $2}' | sort -u)"
 	[ "$images" = "ghcr.io/xberg-io/xberg:$1" ] || xberg__fail_compare "images" "ghcr.io/xberg-io/xberg:$1" "$images"
-	[ "$(printf '%s\n' "$output" | grep -c '^ *image: ghcr')" -eq 2 ]
+	[ "$(printf '%s\n' "$output" | grep -c '^ *image: ghcr')" -eq 1 ]
 }
 
 @test "chart should default to fast models without TESSDATA_PREFIX" {
@@ -85,33 +85,24 @@ assert_images() {
 	xberg_assert_output_contains "/ocr/tesseractModelSource"
 }
 
-@test "chart should seed the cache volume from the image by default" {
+@test "chart should not seed the cache volume from the image" {
 	render_deployment
 	xberg_assert_status 0
-	xberg_assert_output_contains '- name: seed-cache'
-	xberg_assert_output_contains "image: ghcr.io/xberg-io/xberg:$APP_VERSION"
-	xberg_assert_output_contains 'cp -R --preserve=mode,timestamps --update=none /app/.xberg/. /seed/'
-	xberg_assert_output_contains 'mountPath: /seed'
+	case "$output" in *'- name: seed-cache'*) return 1 ;; esac
+	case "$output" in *'mountPath: /seed'*) return 1 ;; esac
+	xberg_assert_output_contains '- name: init-cache'
 }
 
-@test "chart seed should run after the ownership fix" {
-	render_deployment
-	xberg_assert_status 0
-	chown_line="$(printf '%s\n' "$output" | grep -n -- '- name: init-cache' | cut -d: -f1)"
-	seed_line="$(printf '%s\n' "$output" | grep -n -- '- name: seed-cache' | cut -d: -f1)"
-	[ -n "$chown_line" ] && [ -n "$seed_line" ] && [ "$chown_line" -lt "$seed_line" ]
-}
-
-@test "chart should seed the emptyDir cache when the PVC is off" {
+@test "chart should mount an emptyDir cache without copying models when the PVC is off" {
 	render_deployment --set cache.enabled=false
 	xberg_assert_status 0
-	xberg_assert_output_contains '- name: seed-cache'
 	xberg_assert_output_contains 'emptyDir: {}'
+	case "$output" in *'- name: seed-cache'*) return 1 ;; esac
 	case "$output" in *'- name: init-cache'*) return 1 ;; esac
 }
 
-@test "chart should render no init containers with seeding and chown off" {
-	render_deployment --set cache.seedFromImage=false --set cache.initChown=false
+@test "chart should render no init containers with chown off" {
+	render_deployment --set cache.initChown=false
 	xberg_assert_status 0
 	case "$output" in *initContainers*) return 1 ;; esac
 }

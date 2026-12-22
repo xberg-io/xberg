@@ -90,6 +90,10 @@ use utoipa::OpenApi;
             crate::types::metadata::Metadata,
             crate::types::tables::Table,
             crate::types::page::PageContent,
+            crate::types::coordinate_frame::CoordinateOrigin,
+            crate::types::coordinate_frame::CoordinateUnit,
+            crate::types::coordinate_frame::OcrPageCoordinateFrame,
+            crate::types::coordinate_frame::PdfPageCoordinateFrame,
             crate::types::djot::DjotContent,
             crate::types::djot::DjotAttributeGroup,
             // Nested schemas reachable from the types above. utoipa emits a `$ref`
@@ -598,6 +602,32 @@ mod tests {
         for (path, method) in [("/process", "put"), ("/v1/convert/file", "post")] {
             let responses = &document["paths"][path][method]["responses"];
             for status in ["422", "499", "501", "504"] {
+                let mut refs = Vec::new();
+                collect_refs(&responses[status], &mut refs);
+                assert_eq!(
+                    refs,
+                    vec!["#/components/schemas/ErrorResponse"],
+                    "{method} {path} must declare {status} with an ErrorResponse body"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_declare_503_and_504_on_every_admission_limited_operation() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
+
+        for (path, method) in [
+            ("/extract", "post"),
+            ("/extract-async", "post"),
+            ("/process", "put"),
+            ("/v1/convert/file", "post"),
+            ("/v1/convert/file/async", "post"),
+        ] {
+            let responses = &document["paths"][path][method]["responses"];
+            for status in ["503", "504"] {
                 let mut refs = Vec::new();
                 collect_refs(&responses[status], &mut refs);
                 assert_eq!(

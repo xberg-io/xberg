@@ -17,6 +17,7 @@ pub(super) fn decode_handle(
     page_idx: usize,
     page_number: u32,
     alt_text: Option<String>,
+    max_image_dimension: Option<u32>,
 ) -> Option<DecodedHandle> {
     crate::core::config::concurrency::run_parallel(|| {
         let mut image = match handle.decode() {
@@ -31,10 +32,12 @@ pub(super) fn decode_handle(
             None
         });
         let soft_mask_applied = soft_mask.is_some();
-        let outcome = image_outcome_from_decoded(image, soft_mask, page_number, alt_text).map(|mut extracted| {
-            extracted.is_mask = handle.is_mask();
-            extracted
-        });
+        let outcome = image_outcome_from_decoded(image, soft_mask, page_number, alt_text, max_image_dimension).map(
+            |mut extracted| {
+                extracted.is_mask = handle.is_mask();
+                extracted
+            },
+        );
         Some(DecodedHandle {
             outcome,
             soft_mask_applied,

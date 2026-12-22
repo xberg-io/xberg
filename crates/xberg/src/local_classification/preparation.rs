@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
 
+use crate::fork_safety::PidSession;
+
 use super::artifacts::{ArtifactInventory, VerifiedArtifacts, read_artifacts};
 use super::control::WorkerControl;
 use super::metadata::validate_model_metadata;
@@ -8,7 +10,7 @@ use super::schema::{TensorSpec, validate_schema};
 use super::{LocalClassificationBackend, LocalClassificationConfig, LocalClassificationModelInfo};
 
 pub(super) struct PreparedModel {
-    pub(super) session: ort::session::Session,
+    pub(super) session: PidSession,
     pub(super) tokenizer: tokenizers::Tokenizer,
     pub(super) max_tokens: u32,
     pub(super) has_type_ids: bool,
@@ -186,7 +188,7 @@ fn build_memory_session(
     graph: Vec<u8>,
     external: Vec<(String, Vec<u8>)>,
     session_options: &crate::ort_options::OrtSessionOptions,
-) -> crate::Result<ort::session::Session> {
+) -> crate::Result<PidSession> {
     let acceleration = crate::core::config::acceleration::AccelerationConfig {
         provider: crate::core::config::acceleration::ExecutionProviderType::Cpu,
         ..Default::default()
@@ -200,6 +202,7 @@ fn build_memory_session(
         }
         builder.commit_from_memory(&graph)
     })
+    .map(PidSession::new)
     .map_err(|error| crate::XbergError::Validation {
         message: format!("Local NLI external initializer session: {error}"),
         source: Some(Box::new(error)),

@@ -548,6 +548,8 @@ struct LineChange {
     new_text: String,
     bounds: BoxBounds,
     added_words: Vec<AddedWord>,
+    /// Every word of the changed line, in the order of `new_text`.
+    words: Vec<Word>,
 }
 
 #[derive(Clone, Debug)]
@@ -688,6 +690,7 @@ fn merge_line(
         new_text,
         bounds,
         added_words: added,
+        words,
     })
 }
 

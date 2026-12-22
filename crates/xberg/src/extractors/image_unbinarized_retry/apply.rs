@@ -1,6 +1,7 @@
 use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
+use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::extraction::BoundingBox;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
 use crate::types::{ExtractedDocument, OcrConfidence, OcrElement, OcrElementLevel};
 use std::collections::HashMap;
 
@@ -13,6 +14,78 @@ pub(super) fn apply_changes(
 ) {
     apply_element_changes(primary, primary_lines, matches, changes, new_lines);
     apply_internal_changes(primary, changes, new_lines);
+    let raster = raster_size(primary);
+    for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document]
+        .into_iter()
+        .flatten()
+    {
+        update_word_lines(&mut doc.ocr_word_lines, raster, primary_lines, changes, new_lines);
+    }
+}
+
+/// The size of the raster that the element boxes of the read count pixels of.
+fn raster_size(read: &ExtractedDocument) -> Option<(f64, f64)> {
+    let side = |key: &str| {
+        let pixels = read.metadata.additional.get(key)?.as_u64()?;
+        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
+    };
+    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
+}
+
+/// Keep the word boxes of the read in step with the rows it now prints: a changed row takes the place of the
+/// read row it came from, or joins the rows when that one is not found, and a new row joins them. A reader
+/// takes a row out by its text, so every row that prints must have its boxes here. With no raster size the
+/// boxes cannot be placed, and the read keeps none.
+fn update_word_lines(
+    word_lines: &mut Vec<Vec<OcrWordBox>>,
+    raster: Option<(f64, f64)>,
+    primary_lines: &[TextLine],
+    changes: &[LineChange],
+    new_lines: &[NewLine],
+) {
+    if word_lines.is_empty() {
+        return;
+    }
+    let Some((width, height)) = raster else {
+        word_lines.clear();
+        return;
+    };
+    let placed = |text: &str, at: &BoxBounds| OcrWordBox {
+        text: text.into(),
+        bounds: [at.left / width, at.top / height, at.right / width, at.bottom / height].map(|side| side as f32),
+    };
+    let in_pixels = |word: &OcrWordBox| {
+        let [left, top, right, bottom] = word.bounds.map(f64::from);
+        BoxBounds {
+            left: left * width,
+            top: top * height,
+            right: right * width,
+            bottom: bottom * height,
+        }
+    };
+    for change in changes {
+        let read = &primary_lines[change.line_index].words;
+        let row = change
+            .words
+            .iter()
+            .map(|word| placed(&word.text, &word.bounds))
+            .collect();
+        let came_from = word_lines.iter_mut().find(|line| {
+            line.len() == read.len()
+                && line.iter().zip(read).all(|(kept, word)| {
+                    *kept.text == *word.text && in_pixels(kept).intersection_area(&word.bounds) > 0.0
+                })
+        });
+        match came_from {
+            Some(line) => *line = row,
+            None => word_lines.push(row),
+        }
+    }
+    word_lines.extend(
+        new_lines
+            .iter()
+            .map(|line| line.words.iter().map(|word| placed(&word.text, &word.bounds)).collect()),
+    );
 }
 
 fn apply_element_changes(

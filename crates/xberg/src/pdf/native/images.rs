@@ -13,6 +13,8 @@ mod parallel_tests;
 mod soft_mask;
 #[cfg(test)]
 mod soft_mask_tests;
+#[cfg(test)]
+mod text_layer_policy_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
@@ -22,6 +24,18 @@ use image::{DynamicImage, ImageFormat};
 use soft_mask::decode_handle;
 use std::borrow::Cow;
 use std::io::Cursor;
+
+/// Per-page action for embedded images on pages whose native text layer is usable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextLayerImageAction {
+    /// Skip extracting embedded images (and with them placeholders and image OCR).
+    Skip,
+    /// Extract embedded images downscaled to fit the given maximum width/height in pixels.
+    Downscale(u32),
+}
+
+/// Map from 1-based page number to the text-layer image action for that page.
+pub(crate) type TextLayerImageActions = std::collections::HashMap<u32, TextLayerImageAction>;
 
 /// Detect image format from magic bytes, returning a static format string.
 ///
@@ -67,6 +81,7 @@ fn capped_outcomes_from_page_handles(
     limit: usize,
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
+    max_image_dimension: Option<u32>,
 ) -> Result<Vec<PageImageOutcome>> {
     let handles = doc.doc.page_image_handles(page_idx).map_err(|error| {
         PdfError::ExtractionFailed(format!(
@@ -90,7 +105,7 @@ fn capped_outcomes_from_page_handles(
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(outcomes.len()))
             .and_then(|alt| alt.clone());
-        if let Some(decoded) = decode_handle(&handle, page_idx, page_number, alt_text) {
+        if let Some(decoded) = decode_handle(&handle, page_idx, page_number, alt_text, max_image_dimension) {
             soft_mask_applied |= decoded.soft_mask_applied;
             outcomes.push(decoded.outcome);
         }
@@ -171,6 +186,14 @@ enum EncodedImage {
     Jpeg(Bytes),
     /// The image's pixels re-encoded as PNG.
     Png(Bytes),
+}
+
+/// Downscale `image` so its longest side is at most `max_dimension`, preserving aspect ratio.
+fn downscale_dynamic_image(image: DynamicImage, max_dimension: u32) -> DynamicImage {
+    if image.width() <= max_dimension && image.height() <= max_dimension {
+        return image;
+    }
+    image.resize(max_dimension, max_dimension, image::imageops::FilterType::Triangle)
 }
 
 /// Encode a decoded image: a JPEG passes through and raw pixels become PNG. A `/Separation` or
@@ -616,6 +639,7 @@ fn image_outcome_from_decoded(
     soft_mask: Option<xberg_native_pdf::SoftMaskedImage>,
     page_number: u32,
     alt_text: Option<String>,
+    max_image_dimension: Option<u32>,
 ) -> PageImageOutcome {
     let mut width = native_img.width();
     let mut height = native_img.height();
@@ -629,10 +653,27 @@ fn image_outcome_from_decoded(
     });
     let encoded = match soft_mask {
         Some(xberg_native_pdf::SoftMaskedImage::Composited(composited)) => {
+            let composited = match max_image_dimension {
+                Some(max_dimension) => downscale_dynamic_image(composited, max_dimension),
+                None => composited,
+            };
             (width, height) = (composited.width(), composited.height());
             EncodedImage::Png(dynamic_to_png(&composited)?)
         }
-        Some(xberg_native_pdf::SoftMaskedImage::Opaque) | None => encode_decoded_image(native_img)?,
+        Some(xberg_native_pdf::SoftMaskedImage::Opaque) | None => {
+            let exceeds_bound =
+                max_image_dimension.is_some_and(|max_dimension| width > max_dimension || height > max_dimension);
+            if let (true, Some(max_dimension)) = (exceeds_bound, max_image_dimension) {
+                let dynamic = native_img.into_dynamic_image().map_err(|e| {
+                    PdfError::ExtractionFailed(format!("decoding PDF image for text-layer downscale failed: {e}"))
+                })?;
+                let resized = downscale_dynamic_image(dynamic, max_dimension);
+                (width, height) = (resized.width(), resized.height());
+                EncodedImage::Png(dynamic_to_png(&resized)?)
+            } else {
+                encode_decoded_image(native_img)?
+            }
+        }
     };
     let (data, format) = match encoded {
         EncodedImage::Jpeg(data_bytes) => {
@@ -683,12 +724,36 @@ fn image_outcome_from_decoded(
 ///
 /// A `Vec<ExtractedImage>` containing all extracted images with their data, and a
 /// `Vec<ProcessingWarning>` describing any images that were skipped.
+#[cfg(test)]
 pub(crate) fn extract_images_with_data(
     doc: &mut NativeDocument,
     truncated: bool,
     max_images_per_page: Option<u32>,
     cancel_token: Option<&CancellationToken>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
+) -> Result<(Vec<crate::types::ExtractedImage>, Vec<crate::types::ProcessingWarning>)> {
+    extract_images_with_data_and_text_layer_actions(
+        doc,
+        truncated,
+        max_images_per_page,
+        cancel_token,
+        ocr_skip_candidate_pages,
+        &TextLayerImageActions::new(),
+    )
+}
+
+/// Extract embedded images while applying a per-page text-layer policy.
+///
+/// Pages mapped to [`TextLayerImageAction::Skip`] are not enumerated or decoded at all;
+/// pages mapped to [`TextLayerImageAction::Downscale`] have every extracted image resized to
+/// fit the bound. Every other page keeps the existing extraction behavior.
+pub(crate) fn extract_images_with_data_and_text_layer_actions(
+    doc: &mut NativeDocument,
+    truncated: bool,
+    max_images_per_page: Option<u32>,
+    cancel_token: Option<&CancellationToken>,
+    ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
+    text_layer_actions: &TextLayerImageActions,
 ) -> Result<(Vec<crate::types::ExtractedImage>, Vec<crate::types::ProcessingWarning>)> {
     if max_images_per_page == Some(0) {
         return Ok((Vec::new(), Vec::new()));
@@ -718,6 +783,7 @@ pub(crate) fn extract_images_with_data(
         &alt_text_by_page,
         cancel_token,
         ocr_skip_candidate_pages,
+        text_layer_actions,
     );
 
     // The document-global `image_index` and the skipped-image warnings are assigned here,
@@ -773,6 +839,7 @@ fn extract_all_page_images(
     alt_text_by_page: &std::collections::HashMap<u32, Vec<Option<String>>>,
     cancel_token: Option<&CancellationToken>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
+    text_layer_actions: &TextLayerImageActions,
 ) -> Vec<Vec<PageImageOutcome>> {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so it falls back to a
     // sequential iterator there, matching the gate on the paragraph pass in
@@ -793,6 +860,7 @@ fn extract_all_page_images(
                         alt_text_by_page,
                         cancel_token,
                         ocr_skip_candidate_pages,
+                        text_layer_actions,
                     )
                 })
             })
@@ -809,6 +877,7 @@ fn extract_all_page_images(
                     alt_text_by_page,
                     cancel_token,
                     ocr_skip_candidate_pages,
+                    text_layer_actions,
                 )
             })
             .collect()
@@ -832,6 +901,7 @@ fn extract_page_images(
     alt_text_by_page: &std::collections::HashMap<u32, Vec<Option<String>>>,
     cancel_token: Option<&CancellationToken>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
+    text_layer_actions: &TextLayerImageActions,
 ) -> Vec<PageImageOutcome> {
     #[cfg(test)]
     record_page_thread();
@@ -841,11 +911,28 @@ fn extract_page_images(
     }
 
     let page_number = (page_idx + 1) as u32;
+    let action = text_layer_actions.get(&page_number).copied();
+    if action == Some(TextLayerImageAction::Skip) {
+        return Vec::new();
+    }
+    let max_image_dimension = match action {
+        Some(TextLayerImageAction::Downscale(max_dimension)) => Some(max_dimension),
+        _ => None,
+    };
     let page_alt_texts = alt_text_by_page.get(&(page_idx as u32));
 
     match max_images_per_page.map(|n| n as usize) {
-        Some(limit) => outcomes_from_capped_page(doc, page_idx, limit, page_number, page_alt_texts),
-        None => outcomes_from_uncapped_page(doc, page_idx, page_number, page_alt_texts, ocr_skip_candidate_pages),
+        Some(limit) => {
+            outcomes_from_capped_page(doc, page_idx, limit, page_number, page_alt_texts, max_image_dimension)
+        }
+        None => outcomes_from_uncapped_page(
+            doc,
+            page_idx,
+            page_number,
+            page_alt_texts,
+            ocr_skip_candidate_pages,
+            max_image_dimension,
+        ),
     }
 }
 
@@ -859,8 +946,9 @@ fn outcomes_from_capped_page(
     limit: usize,
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
+    max_image_dimension: Option<u32>,
 ) -> Vec<PageImageOutcome> {
-    match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts) {
+    match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts, max_image_dimension) {
         Ok(outcomes) => return outcomes,
         Err(error) => {
             tracing::debug!(
@@ -879,7 +967,7 @@ fn outcomes_from_capped_page(
             return Vec::new();
         }
     };
-    decoded_images_to_outcomes(native_images, page_number, page_alt_texts)
+    decoded_images_to_outcomes(native_images, page_number, page_alt_texts, max_image_dimension)
 }
 
 /// The uncapped path (the common/default case, and the one issue #1732 measured): enumerate
@@ -892,6 +980,7 @@ fn outcomes_from_uncapped_page(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
+    max_image_dimension: Option<u32>,
 ) -> Vec<PageImageOutcome> {
     let handles = match doc.doc.page_image_handles(page_idx) {
         Ok(h) => h,
@@ -901,7 +990,7 @@ fn outcomes_from_uncapped_page(
                 "failed to enumerate image handles; falling back to eager extraction: {error}"
             );
             return match doc.doc.extract_images(page_idx) {
-                Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts),
+                Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts, max_image_dimension),
                 Err(e) => {
                     tracing::debug!(page = page_idx, "xberg_native_pdf: failed to extract images: {e}");
                     Vec::new()
@@ -929,7 +1018,7 @@ fn outcomes_from_uncapped_page(
             soft_mask_applied = true;
             continue;
         }
-        if let Some(decoded) = decode_handle(handle, page_idx, page_number, alt_text) {
+        if let Some(decoded) = decode_handle(handle, page_idx, page_number, alt_text, max_image_dimension) {
             soft_mask_applied |= decoded.soft_mask_applied;
             outcomes.push(decoded.outcome);
         }
@@ -944,13 +1033,20 @@ fn decoded_images_to_outcomes(
     native_images: Vec<xberg_native_pdf::extractors::PdfImage>,
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
+    max_image_dimension: Option<u32>,
 ) -> Vec<PageImageOutcome> {
     let mut outcomes = Vec::with_capacity(native_images.len());
     for (page_image_position, native_img) in native_images.into_iter().enumerate() {
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
-        outcomes.push(image_outcome_from_decoded(native_img, None, page_number, alt_text));
+        outcomes.push(image_outcome_from_decoded(
+            native_img,
+            None,
+            page_number,
+            alt_text,
+            max_image_dimension,
+        ));
     }
     outcomes
 }
