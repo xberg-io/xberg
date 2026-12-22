@@ -1976,24 +1976,18 @@ mod tests {
         );
     }
 
-    /// The top of an invoice: its heading lies inside the box of the one table, and no cell holds it.
-    /// The whole route runs, so the test covers the processor's own call for the table.
+    /// Reads the top of a page twice, through the processor's own route.
     #[cfg(feature = "bundle-tessdata-eng")]
-    #[test]
-    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+    fn read_twice(page: &[u8], tenths: u32) -> crate::types::OcrExtractionResult {
         use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
         use crate::core::config::OutputFormat;
 
         let directory = tempfile::tempdir().unwrap();
         let eng = xberg_tesseract::bundled_eng_traineddata().expect("the test bundles English tessdata");
         std::fs::write(directory.path().join("eng.traineddata"), eng).unwrap();
-        let page = image::load_from_memory(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/ocr/lone_quantity_invoice.png"
-        )))
-        .unwrap();
+        let page = image::load_from_memory(page).unwrap();
         let mut top = std::io::Cursor::new(Vec::new());
-        page.crop_imm(0, 0, page.width(), page.height() * 6 / 10)
+        page.crop_imm(0, 0, page.width(), page.height() * tenths / 10)
             .write_to(&mut top, image::ImageFormat::Png)
             .unwrap();
         let config = TesseractConfig {
@@ -2005,7 +1999,7 @@ mod tests {
             tessdata_path: Some(directory.path().into()),
             ..Default::default()
         };
-        let result = process_image_with_cache_and_policy(
+        process_image_with_cache_and_policy(
             top.get_ref(),
             &config,
             &crate::ocr::cache::OcrCache::new(Some(directory.path().join("cache"))).unwrap(),
@@ -2013,11 +2007,46 @@ mod tests {
             Some(OutputFormat::Plain),
             ImageOcrPolicy::Default,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The heading of the invoice lies inside the box of the one table, and no cell holds it. The second
+    /// read adds no word, so the page is the first read with its own text.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+        let result = read_twice(
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ocr/lone_quantity_invoice.png"
+            )),
+            6,
+        );
         assert_eq!(result.tables.len(), 1);
-        let document = result.internal_document.expect("the heading stays beside the table");
-        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
-        assert_eq!(texts, ["INVOICE"]);
+        assert!(!result.tables[0].markdown.contains("INVOICE"));
+        assert_eq!(result.content.matches("INVOICE").count(), 1);
+    }
+
+    /// The second read adds words to the calendar, so the page is rebuilt from both reads. A row that the
+    /// one table holds is not printed again beside it. The row of the week days lies inside the box of the
+    /// table too, but no cell holds its last word, so it stays.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_rebuilt_from_two_reads_prints_beside_its_table_only_what_no_cell_holds() {
+        let result = read_twice(
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ocr_color_calendar_2959.png"
+            )),
+            10,
+        );
+        assert_eq!(result.tables.len(), 1);
+        assert!(result.tables[0].markdown.contains("| 23 | 24 | 25 |"));
+        let document = result.internal_document.expect("the page is rebuilt from both reads");
+        let count = |row: &str| document.elements.iter().filter(|element| element.text == row).count();
+        assert_eq!(count("Monday Tuesday Wednesday Thursday Friday 21 22"), 1);
+        assert_eq!(count("1:1 Orchard Office"), 1);
+        assert_eq!((count("23"), count("24 25")), (0, 0));
     }
 
     #[test]
