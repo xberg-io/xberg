@@ -30,6 +30,8 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf): JPEG full-frame decoding, image extraction and image-budget headers use `zune-jpeg`; lossless JPEG and reduced-IDCT scaling stay on `jpeg-decoder`, keeping CMYK/YCCK and ICC handling unchanged (#4760).**
+
 - **(pdf): Native font metrics retain their 16-bit glyph-count API with the updated font parser.**
   `TrueTypeFont::num_glyphs()` caps larger upstream counts at 65,535; width-table work stays bounded to that range.
   Font ascenders and descenders use normalized above/below-baseline signs.

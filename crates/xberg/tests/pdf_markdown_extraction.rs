@@ -80,7 +80,10 @@ fn test_pdf_markdown_vs_plain_has_more_structure() {
 
     let path = get_test_file_path("pdf/google_doc_document.pdf");
 
-    let plain_config = ExtractionConfig::default();
+    let plain_config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let plain_result = extract_uri_document_blocking(&path, None, &plain_config).expect("Plain extraction failed");
 
     let md_config = ExtractionConfig {

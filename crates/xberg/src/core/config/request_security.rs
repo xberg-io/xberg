@@ -17,6 +17,7 @@ const LLM_LOCATIONS: &[(&str, &str)] = &[
     ("/ocr/vlm_config", "ocr.vlm_config"),
     ("/chunking/embedding/model/llm", "chunking.embedding.model.llm"),
     ("/ner/llm", "ner.llm"),
+    ("/redaction/ner/llm", "redaction.ner.llm"),
     ("/summarization/llm", "summarization.llm"),
     ("/translation/llm", "translation.llm"),
     ("/page_classification/llm", "page_classification.llm"),
@@ -36,6 +37,9 @@ enum StageSelector {
     Present(&'static str),
     /// Whether `ocr_mode` disables OCR must match the operator's.
     OcrDisabled,
+    /// Which of `PERSON`, `ORGANIZATION` and `LOCATION` the redaction categories select must
+    /// match the operator's; with `custom_labels`, they decide whether the NER backend is called.
+    RedactionNerCategories,
 }
 
 impl StageSelector {
@@ -50,8 +54,24 @@ impl StageSelector {
                 let disabled = |config| value(config, "/ocr_mode/mode").and_then(Value::as_str) == Some("disabled");
                 disabled(operator) == disabled(run)
             }
+            Self::RedactionNerCategories => redaction_ner_categories(operator) == redaction_ner_categories(run),
         }
     }
+}
+
+/// The redaction categories that decide whether the NER backend is called: `PERSON`,
+/// `ORGANIZATION` and `LOCATION`. Deserialization stores `categories` in a `HashSet`, so read the
+/// serialized array as a set; an empty array selects the defaults, which include all three when
+/// `redaction.ner` is set.
+fn redaction_ner_categories(config: &Value) -> (bool, bool, bool) {
+    let Some(categories) = config.pointer("/redaction/categories").and_then(Value::as_array) else {
+        return (true, true, true);
+    };
+    if categories.is_empty() {
+        return (true, true, true);
+    }
+    let selected = |name: &str| categories.iter().any(|category| category.as_str() == Some(name));
+    (selected("person"), selected("organization"), selected("location"))
 }
 
 /// The post-processor stages (NER, summarization, translation, page and chunk classification,
@@ -63,6 +83,10 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 ///   explicit `ocr.pipeline` replaces them (`OcrConfig::effective_pipeline`); a disabled `ocr_mode` and its
 ///   `ocr.enabled` shorthand turn OCR off (`ExtractionConfig::effective_disable_ocr`).
 /// - `ner.llm`: only the `llm` backend uses it (`NerProcessor`).
+/// - `redaction.ner.llm`: the redaction post-processor runs only when `redaction` is set and
+///   `postprocessor` leaves it enabled, and calls the NER backend only for the `llm` backend,
+///   when `redaction.categories` (or its defaults) selects `PERSON`, `ORGANIZATION` or `LOCATION`,
+///   or `redaction.ner.custom_labels` names a label (`RedactionProcessor` and the redaction engine).
 /// - `summarization.llm`: the `extractive` strategy never calls it (`SummarizationProcessor`).
 /// - `chunk_classification.llm`: classifies chunks, which exist only with `chunking`.
 /// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`;
@@ -87,6 +111,15 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
     ),
     ("/chunking/embedding/model/llm", &[]),
     ("/ner/llm", &[StageSelector::Equal("/ner/backend"), POSTPROCESSOR]),
+    (
+        "/redaction/ner/llm",
+        &[
+            StageSelector::RedactionNerCategories,
+            StageSelector::Equal("/redaction/ner/backend"),
+            StageSelector::Equal("/redaction/ner/custom_labels"),
+            POSTPROCESSOR,
+        ],
+    ),
     (
         "/summarization/llm",
         &[StageSelector::Equal("/summarization/strategy"), POSTPROCESSOR],

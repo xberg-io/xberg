@@ -1318,7 +1318,8 @@ mod tests {
     #[ignore = "run in an isolated subprocess by document_slot_wait_answers_504_at_request_deadline"]
     async fn document_slot_wait_answers_504_at_request_deadline_child() {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use web_time::Instant;
 
         use axum::{body::Body, http::Request, http::StatusCode};
         use tower::ServiceExt;

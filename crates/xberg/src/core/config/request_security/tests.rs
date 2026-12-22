@@ -54,6 +54,7 @@ const LLM_PATHS: &[&[&str]] = &[
     &["ocr", "vlm_config"],
     &["chunking", "embedding", "model", "llm"],
     &["ner", "llm"],
+    &["redaction", "ner", "llm"],
     &["summarization", "llm"],
     &["translation", "llm"],
     &["page_classification", "llm"],
@@ -377,6 +378,42 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             "ner.llm",
         ),
         (
+            serde_json::json!({"redaction": {"ner": {"backend": "onnx", "llm": llm}}}),
+            serde_json::json!({"redaction": {"ner": {"backend": "llm", "llm": llm}}}),
+            "redaction.ner.llm",
+        ),
+        (
+            serde_json::json!({"redaction": {"categories": ["email"], "ner": {"backend": "llm", "llm": llm}}}),
+            serde_json::json!({"redaction": {"categories": ["person"], "ner": {"backend": "llm", "llm": llm}}}),
+            "redaction.ner.llm",
+        ),
+        (
+            serde_json::json!({
+                "redaction": {
+                    "categories": ["email"],
+                    "ner": {"backend": "llm", "llm": llm, "custom_labels": []}
+                }
+            }),
+            serde_json::json!({
+                "redaction": {
+                    "categories": ["email"],
+                    "ner": {"backend": "llm", "llm": llm, "custom_labels": ["Product"]}
+                }
+            }),
+            "redaction.ner.llm",
+        ),
+        (
+            serde_json::json!({
+                "postprocessor": {"enabled": false},
+                "redaction": {"ner": {"backend": "llm", "llm": llm}}
+            }),
+            serde_json::json!({
+                "postprocessor": {"enabled": true},
+                "redaction": {"ner": {"backend": "llm", "llm": llm}}
+            }),
+            "redaction.ner.llm",
+        ),
+        (
             serde_json::json!({"summarization": {"strategy": "extractive", "llm": llm}}),
             serde_json::json!({"summarization": {"strategy": "abstractive", "llm": llm}}),
             "summarization.llm",
@@ -515,6 +552,151 @@ fn should_accept_operator_llm_stage_resent_unchanged() {
         resolve_remote_caller_extraction_config(&operator, Some(&caller_vlm(0.2)), false)
             .map(|config| config.ocr.and_then(|ocr| ocr.vlm_config)),
         Ok(Some(operator_vlm()))
+    );
+}
+
+#[test]
+fn should_accept_operator_redaction_llm_stage_resent_unchanged() {
+    use super::super::{ExtractionConfig, LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
+    use crate::types::redaction::PiiCategory;
+
+    let operator = ExtractionConfig {
+        redaction: Some(RedactionConfig {
+            categories: [PiiCategory::Email, PiiCategory::Person, PiiCategory::Location]
+                .into_iter()
+                .collect(),
+            ner: Some(NerConfig {
+                backend: NerBackendKind::Llm,
+                llm: Some(LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                }),
+                custom_labels: vec!["Product".to_string()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let caller = serde_json::json!({
+        "redaction": config_json(operator.redaction.as_ref().unwrap()).unwrap()
+    });
+
+    assert_eq!(
+        check_caller_llm_stages(
+            &config_json(&operator).unwrap(),
+            &config_json(&resolve_caller_extraction_config(&operator, Some(&caller)).unwrap()).unwrap(),
+            false,
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        resolve_remote_caller_extraction_config(&operator, Some(&caller), false).map(drop),
+        Ok(())
+    );
+}
+
+#[test]
+fn should_reject_request_config_that_wakes_a_dormant_operator_redaction_llm_stage() {
+    use super::super::{ExtractionConfig, LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
+    use crate::types::redaction::PiiCategory;
+
+    let operator = ExtractionConfig {
+        redaction: Some(RedactionConfig {
+            categories: [PiiCategory::Email].into_iter().collect(),
+            ner: Some(NerConfig {
+                backend: NerBackendKind::Llm,
+                llm: Some(LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let llm = serde_json::json!({"model": "openai/gpt-4o-mini"});
+    for caller in [
+        serde_json::json!({
+            "redaction": {"categories": [], "ner": {"backend": "llm", "llm": llm}}
+        }),
+        serde_json::json!({
+            "redaction": {
+                "categories": ["email"],
+                "ner": {"backend": "llm", "llm": llm, "custom_labels": ["Product"]}
+            }
+        }),
+    ] {
+        assert_eq!(
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), false).map(drop),
+            Err(env_credentials_error("redaction.ner.llm"))
+        );
+    }
+}
+
+#[test]
+fn should_gate_per_input_redaction_llm_stage_selector_changes() {
+    use super::super::{ExtractionConfig, FileExtractionConfig, LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
+    use crate::types::redaction::PiiCategory;
+
+    let redaction = |category| RedactionConfig {
+        categories: [category].into_iter().collect(),
+        ner: Some(NerConfig {
+            backend: NerBackendKind::Llm,
+            llm: Some(LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let operator = ExtractionConfig {
+        redaction: Some(redaction(PiiCategory::Email)),
+        ..Default::default()
+    };
+    let input = |category| FileExtractionConfig {
+        redaction: Some(redaction(category)),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&operator, &input(PiiCategory::Email), false),
+        Ok(())
+    );
+    assert_eq!(
+        reject_caller_input_llm_stages(&operator, &input(PiiCategory::Person), false),
+        Err(env_credentials_error("redaction.ner.llm"))
+    );
+    assert_eq!(
+        reject_caller_input_llm_stages(&operator, &input(PiiCategory::Person), true),
+        Ok(())
+    );
+}
+
+#[test]
+fn should_reject_per_input_redaction_llm_stage_that_would_use_server_env_credentials() {
+    use super::super::{LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
+
+    let input = super::super::FileExtractionConfig {
+        redaction: Some(RedactionConfig {
+            ner: Some(NerConfig {
+                backend: NerBackendKind::Llm,
+                llm: Some(LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&super::super::ExtractionConfig::default(), &input, false),
+        Err(env_credentials_error("redaction.ner.llm"))
     );
 }
 

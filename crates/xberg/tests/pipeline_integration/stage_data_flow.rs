@@ -422,6 +422,7 @@ async fn test_pipeline_empty_whitelist_runs_none() {
             enabled_set: None,
             disabled_set: None,
         }),
+        output_format: xberg::core::config::OutputFormat::Plain,
         ..Default::default()
     };
 
