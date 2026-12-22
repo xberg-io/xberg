@@ -6,6 +6,7 @@
 //!
 //! Phase 5
 
+use crate::decoders::jpeg as jpeg_codec;
 use crate::error::{Error, Result};
 use crate::extractors::ccitt_bilevel;
 use crate::geometry::Rect;
@@ -510,11 +511,9 @@ impl PdfImage {
             // or ICCBased N=4) must be decoded and re-encoded as RGB because
             // most viewers either fail to open CMYK JPEGs or display them
             // with inverted or washed-out colors. `decode_cmyk_jpeg_to_rgb`
-            // pulls CMYK samples via `jpeg-decoder`, inspects the APP14
-            // Adobe marker to detect the inverted-channel convention
-            // Photoshop / InDesign / WPS write, inverts when present, then
-            // does a naive CMYK→RGB conversion (full ICC profile handling
-            // is a follow-up). ~keep
+            // decodes straight CMYK samples via `zune-jpeg`, inspects the
+            // APP14 Adobe marker to choose raw CMYK or YCCK conversion, then
+            // converts CMYK→RGB (with the image's ICC transform when present). ~keep
             ImageData::Jpeg(jpeg_data) => {
                 if self.color_space.components() == 4 {
                     let transform = self.build_icc_transform();
@@ -2229,16 +2228,11 @@ fn resolve_iccbased_profile(
 /// The frame size and component count a JPEG header declares, or `None` for a header that does
 /// not read or a depth other than 8 bits.
 fn jpeg_tuple_frame(jpeg: &[u8]) -> Option<(u32, u32, usize)> {
-    let mut decoder = jpeg_decoder::Decoder::new(jpeg);
-    decoder.read_info().ok()?;
-    let info = decoder.info()?;
-    let components = match info.pixel_format {
-        jpeg_decoder::PixelFormat::L8 => 1,
-        jpeg_decoder::PixelFormat::RGB24 => 3,
-        jpeg_decoder::PixelFormat::CMYK32 => 4,
-        jpeg_decoder::PixelFormat::L16 => return None,
-    };
-    Some((u32::from(info.width), u32::from(info.height), components))
+    let frame = jpeg_codec::frame(jpeg)?;
+    if frame.precision != 8 || !matches!(frame.components, 1 | 3 | 4) {
+        return None;
+    }
+    Some((frame.width, frame.height, frame.components))
 }
 
 /// The tuples of 8-bit tints a DCT-coded `/DeviceN` image of `inks` inks and `size` stores, a CMYK
@@ -2246,13 +2240,16 @@ fn jpeg_tuple_frame(jpeg: &[u8]) -> Option<(u32, u32, usize)> {
 /// decoded samples fit the same 256 MiB bound a CMYK JPEG decode keeps.
 fn decode_devicen_jpeg(jpeg: &[u8], inks: usize, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     const MAX_TUPLE_BYTES: usize = 256 * 1024 * 1024;
-    let Some(frame) = jpeg_tuple_frame(jpeg) else {
+    let Some(frame) = jpeg_codec::frame(jpeg) else {
         return Err(Error::Decode("DeviceN JPEG header does not read".to_string()));
     };
-    if frame != (width, height, inks) {
+    if frame.precision != 8 || !matches!(frame.components, 1 | 3 | 4) {
+        return Err(Error::Decode("DeviceN JPEG header does not read".to_string()));
+    }
+    if (frame.width, frame.height, frame.components) != (width, height, inks) {
         return Err(Error::Decode(format!(
             "DeviceN JPEG frame {}x{} of {} components is not the {width}x{height} image of {inks} inks",
-            frame.0, frame.1, frame.2
+            frame.width, frame.height, frame.components
         )));
     }
     let bytes = (width as usize).saturating_mul(height as usize).saturating_mul(inks);
@@ -2264,9 +2261,16 @@ fn decode_devicen_jpeg(jpeg: &[u8], inks: usize, (width, height): (u32, u32)) ->
     if inks == 4 {
         return decode_cmyk_jpeg_to_raw_cmyk(jpeg);
     }
-    jpeg_decoder::Decoder::new(jpeg)
-        .decode()
-        .map_err(|e| Error::Decode(format!("Failed to decode DeviceN JPEG: {e}")))
+    let decoded = if frame.process.needs_legacy_decoder() {
+        jpeg_codec::decode_legacy(jpeg)
+    } else {
+        match inks {
+            1 => jpeg_codec::decode_grayscale(jpeg),
+            3 => jpeg_codec::decode_rgb(jpeg),
+            _ => jpeg_codec::decode_legacy(jpeg),
+        }
+    };
+    decoded.map_err(|e| Error::Decode(format!("Failed to decode DeviceN JPEG: {e}")))
 }
 
 /// `ir` with its palette mapped to the sRGB its `/Separation` or `/DeviceN` base paints, or as it
@@ -3183,24 +3187,20 @@ pub fn decode_cmyk_jpeg_to_rgb(jpeg_data: &[u8]) -> Result<Vec<u8>> {
 
 /// Read the frame header and bound the 4-channel buffer a CMYK decode will allocate before decoding any scan
 /// data: a tiny file can declare a 65535 x 65535 frame. ~keep
-fn checked_cmyk_jpeg_pixel_count<R: std::io::Read>(decoder: &mut jpeg_decoder::Decoder<R>) -> Result<usize> {
+fn checked_cmyk_jpeg_frame(jpeg_data: &[u8]) -> Result<(usize, jpeg_codec::Frame)> {
     const MAX_CMYK_JPEG_PIXEL_BYTES: usize = 256 * 1024 * 1024;
-    decoder
-        .read_info()
-        .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {}", e)))?;
-    let info = decoder
-        .info()
-        .ok_or_else(|| Error::Decode("JPEG info unavailable".to_string()))?;
-    let pixel_count = (info.width as usize) * (info.height as usize);
+    let frame = jpeg_codec::frame(jpeg_data)
+        .ok_or_else(|| Error::Decode("Failed to decode CMYK JPEG: JPEG frame header unavailable".to_string()))?;
+    let pixel_count = (frame.width as usize).saturating_mul(frame.height as usize);
     if pixel_count.saturating_mul(4) > MAX_CMYK_JPEG_PIXEL_BYTES {
         return Err(Error::Decode(format!(
             "CMYK JPEG {}x{} would decode to {} pixel bytes, exceeds guard limit of {MAX_CMYK_JPEG_PIXEL_BYTES} bytes",
-            info.width,
-            info.height,
+            frame.width,
+            frame.height,
             pixel_count.saturating_mul(4)
         )));
     }
-    Ok(pixel_count)
+    Ok((pixel_count, frame))
 }
 
 /// Decode a DeviceCMYK JPEG to raw 8-bpc CMYK samples (W*H*4 bytes,
@@ -3208,62 +3208,75 @@ fn checked_cmyk_jpeg_pixel_count<R: std::io::Read>(decoder: &mut jpeg_decoder::D
 /// as straight CMYK ink (0 = no ink, 255 = full coverage), matching how
 /// poppler / Ghostscript render DCTDecode CMYK streams inside a PDF.
 ///
-/// `jpeg-decoder` 0.3 applies Adobe's `255 - x` inversion to EVERY
-/// 4-component JPEG that carries an Adobe APP14 marker
-/// (`color_convert_line_cmyk` for `transform = 0`; `color_convert_line_ycck`
-/// for `transform = 2`). PDF renderers do not do that inversion - they use
-/// the raw DCT samples as the CMYK ink. So whenever an Adobe marker is
-/// present, xberg-native-pdf must undo the decoder's inversion with a second
-/// `255 - x` to recover the raw samples:
+/// `zune-jpeg` returns a CMYK frame's raw DCT samples when its output
+/// colorspace is CMYK, so plain CMYK (Adobe APP14 transform 0, or no marker,
+/// which ISO 32000-1 Table 13 defaults to transform 0) needs no inversion.
+/// YCCK (transform 2) is decoded as raw YCbCrK and converted to straight CMYK
+/// with the same fixed-point YCbCr->RGB rounding the former `jpeg-decoder`
+/// path used; lossless and other legacy processes stay on `jpeg-decoder`,
+/// whose APP14 inversion is undone with a second `255 - x`.
 ///
-/// - `color_transform = 0` (plain CMYK, Photoshop / Distiller default) -
-///   undo the decoder's `color_convert_line_cmyk` inversion.
-/// - `color_transform = 2` (YCCK, Adobe Illustrator default) - the decoder
-///   ran YCbCr->RGB plus `255 - K`; the same `255 - x` on all four channels
-///   recovers the raw CMYK plane.
-/// - no APP14 marker - ISO 32000-1 Table 13 makes the default ColorTransform
-///   0 for four components, so the same undo applies; only an explicit marker
-///   declaring another transform opts out.
-///
-/// The jpeg-decoder inversion contract is pinned by
-/// `tests/test_jpeg_decoder_cmyk_contract.rs`; the Adobe decode path is
-/// covered by `tests/test_cmyk_jpeg_adobe_inversion.rs`. If a future
-/// jpeg-decoder release changes its inversion behaviour, those tests fire
-/// before real fixtures regress.
+/// The CMYK contract is pinned by `tests/test_jpeg_cmyk_contract.rs` and the
+/// Adobe decode path by `tests/test_cmyk_jpeg_adobe_inversion.rs`.
 ///
 /// Used by the separation pipeline to route CMYK image channels directly
 /// to the matching ink plates without going through a colour-space
 /// conversion to RGB and back. Only the rasterizer consumes this;
 /// without it the function would be dead code under `-D warnings`.
 pub(crate) fn decode_cmyk_jpeg_to_raw_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(jpeg_data));
-    let pixel_count = checked_cmyk_jpeg_pixel_count(&mut decoder)?;
-    let cmyk = decoder
-        .decode()
-        .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {}", e)))?;
-    let expected = pixel_count * 4;
-    if cmyk.len() < expected {
-        return Err(Error::Decode(format!(
-            "CMYK JPEG decoded {} bytes, expected {}",
-            cmyk.len(),
-            expected
-        )));
-    }
-
-    let mut raw = cmyk;
-    raw.truncate(expected);
-    if cmyk_jpeg_samples_are_inverted(jpeg_data) {
-        for b in raw.iter_mut() {
-            *b = 255 - *b;
-        }
-    }
-    Ok(raw)
+    decode_cmyk_jpeg_to_straight_cmyk(jpeg_data)
 }
 
-/// Whether `jpeg-decoder`'s output for this 4-component JPEG carries its
+/// Decode a four-component JPEG to straight 8-bpc CMYK samples.
+fn decode_cmyk_jpeg_to_straight_cmyk(jpeg_data: &[u8]) -> Result<Vec<u8>> {
+    let (pixel_count, frame) = checked_cmyk_jpeg_frame(jpeg_data)?;
+    let expected = pixel_count * 4;
+    if frame.process.needs_legacy_decoder() {
+        let mut raw = jpeg_codec::decode_legacy(jpeg_data)
+            .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {e}")))?;
+        if raw.len() < expected {
+            return Err(Error::Decode(format!(
+                "CMYK JPEG decoded {} bytes, expected {expected}",
+                raw.len()
+            )));
+        }
+        raw.truncate(expected);
+        if cmyk_jpeg_samples_are_inverted(jpeg_data) {
+            for byte in &mut raw {
+                *byte = 255 - *byte;
+            }
+        }
+        return Ok(raw);
+    }
+    if frame.precision != 8 || frame.components != 4 {
+        return Err(Error::Decode(format!(
+            "Failed to decode CMYK JPEG: {}-bit {}-component frame is not a CMYK JPEG",
+            frame.precision, frame.components
+        )));
+    }
+    let mut straight = match scan_app14_color_transform(jpeg_data) {
+        Some(2) => jpeg_codec::decode_ycck_to_straight_cmyk(jpeg_data),
+        None | Some(0) => jpeg_codec::decode_cmyk_raw(jpeg_data),
+        Some(_) => {
+            return Err(Error::Decode(
+                "Failed to decode CMYK JPEG: unsupported Adobe color transform".to_string(),
+            ));
+        }
+    }
+    .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {e}")))?;
+    if straight.len() < expected {
+        return Err(Error::Decode(format!(
+            "CMYK JPEG decoded {} bytes, expected {expected}",
+            straight.len()
+        )));
+    }
+    straight.truncate(expected);
+    Ok(straight)
+}
+
+/// Whether `jpeg-decoder`'s output for a legacy-process 4-component JPEG carries its
 /// `255 - x` inversion: true without an Adobe APP14 marker (Table 13 defaults
-/// ColorTransform to 0 for four components, and the decoder returns identical
-/// samples with and without the marker) and for transform 0 or 2.
+/// ColorTransform to 0 for four components) and for transform 0 or 2.
 fn cmyk_jpeg_samples_are_inverted(jpeg_data: &[u8]) -> bool {
     matches!(scan_app14_color_transform(jpeg_data), None | Some(0) | Some(2))
 }
@@ -3274,36 +3287,14 @@ fn cmyk_jpeg_samples_are_inverted(jpeg_data: &[u8]) -> bool {
 /// colour space (or when the document's `OutputIntents` supplied a
 /// default CMYK profile).
 ///
-/// APP14 handling matches `decode_cmyk_jpeg_to_raw_cmyk`: when an Adobe
-/// marker is present (CMYK transform 0 or YCCK transform 2), jpeg-decoder's
-/// `255 - x` inversion is undone to recover the raw DCT samples poppler
-/// treats as straight CMYK; a missing marker counts as transform 0.
+/// APP14 handling matches `decode_cmyk_jpeg_to_raw_cmyk`: raw DCT samples
+/// poppler treats as straight CMYK are recovered for transform 0 or a missing
+/// marker, and YCCK transform 2 converts to the same straight CMYK.
 pub fn decode_cmyk_jpeg_to_rgb_with_profile(
     jpeg_data: &[u8],
     transform: Option<&crate::color::Transform>,
 ) -> Result<Vec<u8>> {
-    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(jpeg_data));
-    let pixel_count = checked_cmyk_jpeg_pixel_count(&mut decoder)?;
-    let cmyk = decoder
-        .decode()
-        .map_err(|e| Error::Decode(format!("Failed to decode CMYK JPEG: {}", e)))?;
-    let expected = pixel_count * 4;
-    if cmyk.len() < expected {
-        return Err(Error::Decode(format!(
-            "CMYK JPEG decoded {} bytes, expected {}",
-            cmyk.len(),
-            expected
-        )));
-    }
-
-    let mut straight_cmyk = cmyk;
-    straight_cmyk.truncate(expected);
-    if cmyk_jpeg_samples_are_inverted(jpeg_data) {
-        for b in &mut straight_cmyk {
-            *b = 255 - *b;
-        }
-    }
-
+    let straight_cmyk = decode_cmyk_jpeg_to_straight_cmyk(jpeg_data)?;
     if let Some(t) = transform {
         return Ok(t.convert_cmyk_buffer(&straight_cmyk));
     }
@@ -3569,7 +3560,7 @@ fn decode_jbig2_image(
 
 #[cfg(test)]
 mod cmyk_jpeg_budget_tests {
-    use super::{decode_cmyk_jpeg_to_raw_cmyk, decode_cmyk_jpeg_to_rgb_with_profile};
+    use super::{decode_cmyk_jpeg_to_raw_cmyk, decode_cmyk_jpeg_to_rgb_with_profile, decode_devicen_jpeg};
 
     fn jpeg_with_oversized_cmyk_frame() -> Vec<u8> {
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x14, 8, 0xFF, 0xFF, 0xFF, 0xFF, 4];
@@ -3582,6 +3573,46 @@ mod cmyk_jpeg_budget_tests {
         }
         jpeg.extend_from_slice(&[0, 63, 0, 0xFF, 0xD9]);
         jpeg
+    }
+
+    #[test]
+    fn lossless_devicen_jpeg_keeps_the_legacy_decoder_coverage() {
+        const GRAY: &[u8] = include_bytes!("../../tests/fixtures/tiny_lossless_gray.jpg");
+        let gray = decode_devicen_jpeg(GRAY, 1, (4, 4)).expect("lossless grayscale DeviceN JPEG decodes");
+        let expected_gray: Vec<u8> = (0..4u8).flat_map(|y| (0..4u8).map(move |x| x * 20 + y * 30)).collect();
+        assert_eq!(gray, expected_gray);
+
+        const RGB: &[u8] = include_bytes!("../../tests/fixtures/tiny_lossless_rgb.jpg");
+        let rgb = decode_devicen_jpeg(RGB, 3, (4, 4)).expect("lossless RGB DeviceN JPEG decodes");
+        let mut expected_rgb = Vec::new();
+        for y in 0..4u8 {
+            for x in 0..4u8 {
+                expected_rgb.extend_from_slice(&[x * 40 + y * 10, y * 30 + x * 20, x * y * 17]);
+            }
+        }
+        assert_eq!(rgb, expected_rgb);
+    }
+
+    #[test]
+    fn dct_devicen_jpeg_paths_decode_through_zune_jpeg() {
+        let mut gray = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut gray)
+            .encode(&vec![128u8; 8 * 8], 8, 8, image::ExtendedColorType::L8)
+            .unwrap();
+        let decoded = decode_devicen_jpeg(&gray, 1, (8, 8)).expect("grayscale DeviceN JPEG decodes");
+        assert_eq!(decoded.len(), 8 * 8);
+        assert!(decoded.iter().all(|&sample| sample.abs_diff(128) <= 4), "{decoded:?}");
+
+        let mut rgb = Vec::new();
+        let pixels: Vec<u8> = [200u8, 100, 50].repeat(8 * 8);
+        image::codecs::jpeg::JpegEncoder::new(&mut rgb)
+            .encode(&pixels, 8, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let decoded = decode_devicen_jpeg(&rgb, 3, (8, 8)).expect("RGB DeviceN JPEG decodes");
+        assert_eq!(decoded.len(), 8 * 8 * 3);
+        for pixel in decoded.as_chunks::<3>().0 {
+            assert!(pixel[0].abs_diff(200) <= 8 && pixel[1].abs_diff(100) <= 8 && pixel[2].abs_diff(50) <= 8);
+        }
     }
 
     #[test]
