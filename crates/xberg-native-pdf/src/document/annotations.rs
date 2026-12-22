@@ -107,6 +107,134 @@ impl PdfDocument {
         Ok(summary)
     }
 
+    /// The `/Rect` of a widget that a viewer shows: `/F` sets none of
+    /// Invisible (0x1), Hidden (0x2) and NoView (0x20). ~keep
+    fn visible_widget_rect(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::geometry::Rect> {
+        if let Some(Object::Integer(f)) = dict.get("F")
+            && *f & (0x1 | 0x2 | 0x20) != 0
+        {
+            return None;
+        }
+        let rect = self.resolve_borrowed(dict.get("Rect")?).ok()?;
+        Self::parse_widget_rect(rect.as_array()?)
+    }
+
+    /// A span that stands for a widget's text at the widget's `/Rect`.
+    fn widget_span(text: String, rect: crate::geometry::Rect, font_size: f32, sequence: usize) -> TextSpan {
+        TextSpan {
+            provenance: None,
+            artifact_type: None,
+            text,
+            bbox: rect,
+            font_name: Default::default(),
+            font_size,
+            font_weight: crate::layout::text_block::FontWeight::Normal,
+            is_italic: false,
+            is_monospace: false,
+            color: crate::layout::text_block::Color { r: 0.0, g: 0.0, b: 0.0 },
+            mcid: None,
+            mcid_scope: None,
+            sequence,
+            split_boundary_before: false,
+            offset_semantic: false,
+            char_spacing: 0.0,
+            word_spacing: 0.0,
+            horizontal_scaling: 100.0,
+            primary_detected: false,
+            char_widths: vec![],
+            char_x_offsets: Vec::new(),
+            heading_level: None,
+            rotation_degrees: 0.0,
+            wmode: 0,
+            text_rise: 0.0,
+            rtl_draw_logical: false,
+            ligature_glyph: false,
+            sheared: false,
+            mirrored: false,
+            page_rotation_applied: 0,
+            ink_extent: None,
+            inferred_space_offsets: Vec::new(),
+        }
+    }
+
+    /// The caption a push button shows: the text its normal appearance paints.
+    ///
+    /// The page shows the appearance, not the `/MK /CA` entry it may have been
+    /// built from, so a button whose appearance paints no text has no caption. ~keep
+    fn push_button_span(
+        &self,
+        dict: &std::collections::HashMap<String, Object>,
+        rect: crate::geometry::Rect,
+        sequence: usize,
+        hidden_layers: &std::collections::HashSet<String>,
+    ) -> Option<TextSpan> {
+        if let Some(layer) = dict.get("OC")
+            && crate::optional_content::annotation_is_excluded(layer, self, hidden_layers)
+        {
+            return None;
+        }
+        let painted = self.ap_stream_spans(dict, hidden_layers)?;
+        let text = painted
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let text = Self::truncate_to_widget_capacity(text.to_string(), &rect);
+        let font_size = painted.iter().fold(0.0_f32, |size, span| size.max(span.font_size));
+        Some(Self::widget_span(text, rect, font_size.min(rect.height), sequence))
+    }
+
+    /// Add the page's push button captions to `spans`, the page's own text.
+    ///
+    /// A caption that the page content already prints inside the button's
+    /// `/Rect`, or that an earlier button printed there, is not added again. ~keep
+    pub(super) fn add_push_button_captions(&self, page_index: usize, spans: &mut Vec<TextSpan>) {
+        let Ok(summary) = self.page_annotation_summary(page_index) else {
+            return;
+        };
+        let mut hidden_layers = None;
+        for entry in summary.entries() {
+            let dict = entry.dict();
+            if !self.is_push_button(dict) {
+                continue;
+            }
+            let Some(rect) = self.visible_widget_rect(dict) else {
+                continue;
+            };
+            let hidden_layers =
+                hidden_layers.get_or_insert_with(|| crate::optional_content::compute_default_off_ocgs(self));
+            let Some(caption) = self.push_button_span(dict, rect, 1_000_000 + entry.index(), hidden_layers) else {
+                continue;
+            };
+            let on_page = self
+                .offpage_span_bounds(page_index)
+                .is_none_or(|bounds| caption.overlaps(bounds));
+            if on_page && !prints_inside(spans, &caption) {
+                spans.push(caption);
+            }
+        }
+    }
+
+    /// Whether a widget annotation is a push button field (ISO 32000-1 §12.7.4.2.2).
+    fn is_push_button(&self, dict: &std::collections::HashMap<String, Object>) -> bool {
+        if dict.get("Subtype").and_then(|s| s.as_name()) != Some("Widget") {
+            return false;
+        }
+        let ft = match dict.get("FT").and_then(|o| o.as_name()) {
+            Some(ft) => Some(ft.to_string()),
+            None => self.resolve_inherited_ft(dict),
+        };
+        let ff = match dict.get("Ff") {
+            Some(Object::Integer(ff)) => Some(*ff as u32),
+            _ => self.resolve_inherited_ff(dict),
+        };
+        ft.as_deref() == Some("Btn") && ff.unwrap_or(0) & crate::extractors::forms::field_flags::PUSH_BUTTON != 0
+    }
+
     /// Extract widget annotation values as TextSpans positioned at their /Rect locations.
     ///
     /// Converts each widget annotation's field value into a `TextSpan` with the annotation's
@@ -124,6 +252,7 @@ impl PdfDocument {
         let base_sequence = 1_000_000;
         // ~keep
 
+        let mut hidden_layers = None;
         for entry in summary.entries() {
             let idx = entry.index();
             let dict = entry.dict();
@@ -136,28 +265,8 @@ impl PdfDocument {
                 continue;
             }
 
-            // Check /F flags — skip invisible/hidden/noview annotations
-            // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            let Some(rect) = self.visible_widget_rect(dict) else {
                 continue;
-            }
-
-            let rect = match dict.get("Rect") {
-                Some(rect_obj) => {
-                    let Ok(rect_obj) = self.resolve_borrowed(rect_obj) else {
-                        continue;
-                    };
-                    let Some(arr) = rect_obj.as_array() else {
-                        continue;
-                    };
-                    match Self::parse_widget_rect(arr) {
-                        Some(rect) => rect,
-                        None => continue,
-                    }
-                }
-                None => continue,
             };
 
             let ft = dict
@@ -174,6 +283,13 @@ impl PdfDocument {
                 })
                 .or_else(|| self.resolve_inherited_ff(dict));
             let ff = ff.unwrap_or(0);
+
+            if self.is_push_button(dict) {
+                let hidden_layers =
+                    hidden_layers.get_or_insert_with(|| crate::optional_content::compute_default_off_ocgs(self));
+                spans.extend(self.push_button_span(dict, rect, base_sequence + idx, hidden_layers));
+                continue;
+            }
 
             let display_text = match ft.as_deref() {
                 Some("Tx") => {
@@ -215,38 +331,24 @@ impl PdfDocument {
                     }
                 }
                 Some("Btn") => {
-                    if ff & field_flags::PUSH_BUTTON != 0 {
-                        // Push button: caption is in /MK /CA per PDF Spec
-                        // ISO 32000-1:2008 §12.5.6.19 (Appearance Characteristics
-                        // Dictionary). Extracting it lets screen readers
-                        // text-extraction consumers see the button label. ~keep
-                        dict.get("MK")
-                            .and_then(|mk| mk.as_dict())
-                            .and_then(|mk| Self::parse_string_value_static(mk.get("CA")))
-                            .and_then(|s| {
-                                let t = s.trim().to_string();
-                                if t.is_empty() { None } else { Some(t) }
-                            })
-                    } else {
-                        let value = Self::parse_string_value_static(dict.get("V"))
-                            .or_else(|| self.resolve_inherited_field_value(dict));
-                        let is_checked = match &value {
-                            Some(v) => {
-                                let v_lower = v.to_ascii_lowercase();
-                                v_lower != "off" && !v_lower.is_empty()
-                            }
-                            None => false,
-                        };
-                        if is_checked {
-                            Some("[x]".to_string())
-                        } else {
-                            // An UNCHECKED box carries no text. Emitting "[ ]"
-                            // here injected noise that pdftotext/PyMuPDF never
-                            // produce — the dominant cause of xberg-native-pdf being
-                            // the sole outlier on AcroForm-heavy PDFs in the
-                            // cross-corpus sweep (CORPUS-1). Emit nothing. ~keep
-                            None
+                    let value = Self::parse_string_value_static(dict.get("V"))
+                        .or_else(|| self.resolve_inherited_field_value(dict));
+                    let is_checked = match &value {
+                        Some(v) => {
+                            let v_lower = v.to_ascii_lowercase();
+                            v_lower != "off" && !v_lower.is_empty()
                         }
+                        None => false,
+                    };
+                    if is_checked {
+                        Some("[x]".to_string())
+                    } else {
+                        // An UNCHECKED box carries no text. Emitting "[ ]"
+                        // here injected noise that pdftotext/PyMuPDF never
+                        // produce — the dominant cause of xberg-native-pdf being
+                        // the sole outlier on AcroForm-heavy PDFs in the
+                        // cross-corpus sweep (CORPUS-1). Emit nothing. ~keep
+                        None
                     }
                 }
                 Some("Ch") => {
@@ -315,40 +417,7 @@ impl PdfDocument {
                 }
             };
 
-            spans.push(TextSpan {
-                provenance: None,
-                artifact_type: None,
-                text,
-                bbox: rect,
-                font_name: Default::default(),
-                font_size,
-                font_weight: crate::layout::text_block::FontWeight::Normal,
-                is_italic: false,
-                is_monospace: false,
-                color: crate::layout::text_block::Color { r: 0.0, g: 0.0, b: 0.0 },
-                mcid: None,
-                mcid_scope: None,
-                sequence: base_sequence + idx,
-                split_boundary_before: false,
-                offset_semantic: false,
-                char_spacing: 0.0,
-                word_spacing: 0.0,
-                horizontal_scaling: 100.0,
-                primary_detected: false,
-                char_widths: vec![],
-                char_x_offsets: Vec::new(),
-                heading_level: None,
-                rotation_degrees: 0.0,
-                wmode: 0,
-                text_rise: 0.0,
-                rtl_draw_logical: false,
-                ligature_glyph: false,
-                sheared: false,
-                mirrored: false,
-                page_rotation_applied: 0,
-                ink_extent: None,
-                inferred_space_offsets: Vec::new(),
-            });
+            spans.push(Self::widget_span(text, rect, font_size, base_sequence + idx));
         }
 
         spans
@@ -742,6 +811,20 @@ impl PdfDocument {
         annot_dict: &std::collections::HashMap<String, Object>,
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Option<String> {
+        let spans = self.ap_stream_spans(annot_dict, excluded_layers)?;
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some(text)
+    }
+
+    /// The spans an annotation's Normal Appearance stream paints.
+    fn ap_stream_spans(
+        &self,
+        annot_dict: &std::collections::HashMap<String, Object>,
+        excluded_layers: &std::collections::HashSet<String>,
+    ) -> Option<Vec<TextSpan>> {
         use crate::extractors::TextExtractor;
 
         let ap_obj = annot_dict.get("AP")?;
@@ -785,16 +868,7 @@ impl PdfDocument {
             let _ = self.load_fonts(&res_obj, &mut extractor);
         }
 
-        let spans = extractor.extract_text_spans(&stream_data).ok()?;
-        if spans.is_empty() {
-            return None;
-        }
-
-        let text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-        if text.trim().is_empty() {
-            return None;
-        }
-        Some(text)
+        extractor.extract_text_spans(&stream_data).ok()
     }
 
     /// Char-count capacity for what physically fits inside a widget
@@ -935,4 +1009,21 @@ impl PdfDocument {
         }
         result
     }
+}
+
+/// Whether the spans whose centre lies in the caption's box already read the caption,
+/// whatever word breaks they were drawn with.
+fn prints_inside(spans: &[TextSpan], caption: &TextSpan) -> bool {
+    let unspaced = |text: &str| text.split_whitespace().collect::<String>();
+    let area = &caption.bbox;
+    let inside: String = spans
+        .iter()
+        .filter(|span| {
+            let x = span.bbox.x + span.bbox.width / 2.0;
+            let y = span.bbox.y + span.bbox.height / 2.0;
+            x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height
+        })
+        .map(|span| unspaced(&span.text))
+        .collect();
+    inside.contains(&unspaced(&caption.text))
 }
