@@ -374,9 +374,19 @@ fn render_heading(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: 
         Some(label) if !label.is_empty() => format!(r#"<span class="{p}list-marker">{}</span> "#, esc(label)),
         _ => String::new(),
     };
+    let attributes = if doc.source_format == "xml" {
+        let values = crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref());
+        if values.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", esc(&values.join(" ")))
+        }
+    } else {
+        String::new()
+    };
     write!(
         buf,
-        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}</h{lvl}>"#,
+        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{attributes}</h{lvl}>"#,
         render_inline(doc, elem, p)
     )
     .unwrap();

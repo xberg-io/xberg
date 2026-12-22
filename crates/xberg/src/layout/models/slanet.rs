@@ -16,6 +16,7 @@
 //! Index 1-48: HTML structure tokens from table_structure_dict_ch.txt
 //! Index 49: "eos" (end of sequence)
 
+use crate::fork_safety::PidSession;
 use image::RgbImage;
 use ndarray::Array4;
 use ort::{inputs, session::Session, value::Tensor};
@@ -142,7 +143,7 @@ pub struct SlanetModel {
 }
 
 enum SlanetSession {
-    Ort(Session),
+    Ort(PidSession),
     #[cfg(test)]
     Stub,
 }
@@ -186,14 +187,14 @@ impl SlanetModel {
     }
 
     /// Build a CPU-only ORT session (no CoreML/CUDA).
-    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<Session, LayoutError> {
+    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<PidSession, LayoutError> {
         use ort::session::builder::GraphOptimizationLevel;
         let builder =
             Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
                 .with_optimization_level(GraphOptimizationLevel::All)
                 .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
         let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        Ok(builder.commit_from_file(path)?)
+        Ok(PidSession::new(builder.commit_from_file(path)?))
     }
 
     /// Recognize table structure from a cropped table image.

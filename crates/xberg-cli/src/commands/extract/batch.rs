@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use tempfile::{NamedTempFile, TempPath};
 use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
 use crate::{WireFormat, output::BatchEnvelope};
@@ -165,9 +166,10 @@ fn write_batch_documents(
 ///
 /// Every destination of a call is validated before its first byte is written, and `seen` carries
 /// across calls so a streamed batch detects collisions between windows. With `defer` set the files
-/// are written under temporary names and only renamed into place by [`ContentFiles::commit`], so a
-/// collision or failure found late (a discovered document, a driver error) leaves no content files
-/// behind, as the buffered writer guaranteed by checking every destination before writing any.
+/// are written to tempfile staging paths and only published by [`ContentFiles::commit`] without
+/// replacing a file already there, so a collision or failure found late (a discovered document, a
+/// driver error) leaves no content files behind, as the buffered writer guaranteed by checking
+/// every destination before writing any.
 pub(super) struct ContentFiles {
     seen: std::collections::HashSet<PathBuf>,
     defer: bool,
@@ -189,24 +191,33 @@ thread_local! {
     pub(super) static AFTER_OWNERSHIP_CHECK: CommitHook = const { std::cell::RefCell::new(None) };
 }
 
-/// A staged file: the short unique temporary name this run created exclusively, the destination
-/// it moves to, and the identity of the file created so commit and cleanup only touch their own.
+/// A staged file: the tempfile path this run created, the destination it is published to, and the
+/// identity of the file created so commit and cleanup only touch their own.
 struct Staged {
-    staging: PathBuf,
+    /// The staged path, taken once it is persisted or discarded. Dropping it removes the file
+    /// while it is still ours.
+    staging: Option<TempPath>,
     destination: PathBuf,
     identity: Option<(u64, u64)>,
 }
 
 impl Staged {
-    /// Whether `staging` is still the file this run created, not one another run put in its place.
-    /// Fails closed: without a recorded identity, or when the file's identity cannot be read, the
-    /// file is not treated as ours, so it is neither moved into place nor deleted.
+    fn staging_path(&self) -> Option<&Path> {
+        self.staging.as_deref()
+    }
+
+    /// Whether the staged path is still the file this run created, not one another run put in its
+    /// place. Fails closed: without a recorded identity, or when the file's identity cannot be
+    /// read, the file is not treated as ours, so it is neither moved into place nor deleted.
     fn is_ours(&self) -> bool {
         self.is_ours_by(file_identity)
     }
 
     fn is_ours_by(&self, identify: impl Fn(&std::fs::Metadata) -> Option<(u64, u64)>) -> bool {
-        match (self.identity, std::fs::symlink_metadata(&self.staging)) {
+        let Some(staging) = self.staging_path() else {
+            return false;
+        };
+        match (self.identity, std::fs::symlink_metadata(staging)) {
             (Some(created), Ok(now)) => identify(&now) == Some(created),
             _ => false,
         }
@@ -228,8 +239,11 @@ impl Staged {
     /// handle is the file this run created (a symlink swapped in at the path opens its target,
     /// whose identity differs, and is refused).
     fn set_staged_permissions(&self, permissions: std::fs::Permissions) -> std::io::Result<()> {
+        let Some(staging) = self.staging_path() else {
+            return Err(std::io::Error::other("staging file is gone"));
+        };
         // Write-only: the staged file carries the destination's mode, which may deny reading.
-        let file = std::fs::OpenOptions::new().write(true).open(&self.staging)?;
+        let file = std::fs::OpenOptions::new().write(true).open(staging)?;
         let identity = file_identity(&file.metadata()?);
         if self.identity.is_none() || identity != self.identity {
             return Err(std::io::Error::other("staging file was replaced"));
@@ -237,11 +251,65 @@ impl Staged {
         file.set_permissions(permissions)
     }
 
-    fn remove(&self) {
-        if self.is_ours() {
-            let _ = std::fs::remove_file(&self.staging);
+    /// Publish the staged file without replacing a file at the destination.
+    fn persist_noclobber(&mut self) -> std::io::Result<()> {
+        self.persist(false)
+    }
+
+    /// Publish the staged file, replacing a file at the destination.
+    fn persist_replace(&mut self) -> std::io::Result<()> {
+        self.persist(true)
+    }
+
+    fn persist(&mut self, replace: bool) -> std::io::Result<()> {
+        let Some(staging) = self.staging.take() else {
+            return Err(std::io::Error::other("staging file is gone"));
+        };
+        let outcome = if replace {
+            staging.persist(&self.destination)
+        } else {
+            staging.persist_noclobber(&self.destination)
+        };
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(tempfile::PathPersistError { error, path }) => {
+                discard_temp_path(path, self.identity);
+                Err(error)
+            }
         }
     }
+
+    /// Drop the staged file if it is still ours; a path another writer replaced or an unverifiable
+    /// one is left alone.
+    fn remove(&mut self) {
+        if let Some(path) = self.staging.take() {
+            discard_temp_path(path, self.identity);
+        }
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+/// Whether `path` is still the file this run created with `identity`, never trusting a path whose
+/// identity is unavailable.
+fn is_our_file(identity: Option<(u64, u64)>, path: &Path) -> bool {
+    match (identity, std::fs::symlink_metadata(path)) {
+        (Some(created), Ok(now)) => file_identity(&now) == Some(created),
+        _ => false,
+    }
+}
+
+/// Clean up a temporary path this run staged, unless it is no longer the file this run created; a
+/// foreign or unverifiable path is kept.
+fn discard_temp_path(mut path: TempPath, identity: Option<(u64, u64)>) {
+    if !is_our_file(identity, &path) {
+        path.disable_cleanup(true);
+    }
+    drop(path);
 }
 
 #[cfg(unix)]
@@ -258,33 +326,70 @@ fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
     Some((u64::try_from(created.as_nanos()).ok()?, 0))
 }
 
-/// Create a new, short, uniquely named file in `dir`, failing if the name is taken. The name does
-/// not derive from the destination, so a destination at the filesystem's name limit still stages.
-fn create_staging(dir: &Path, destination: &Path) -> Result<(Staged, std::fs::File)> {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    for _ in 0..64 {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.subsec_nanos());
-        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let staging = dir.join(format!(".xb{}-{sequence:x}-{nanos:x}.part", std::process::id()));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&staging) {
-            Ok(file) => {
-                let identity = file.metadata().ok().and_then(|metadata| file_identity(&metadata));
-                let staged = Staged {
-                    staging,
-                    destination: destination.to_path_buf(),
-                    identity,
-                };
-                return Ok((staged, file));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("Failed to create staging file '{}'", staging.display()));
-            }
+/// A staging file still open for writing; finishing it closes the handle and yields the [`Staged`]
+/// ownership record used by commit and cleanup.
+struct Staging {
+    file: Option<NamedTempFile>,
+    destination: PathBuf,
+    identity: Option<(u64, u64)>,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.as_mut()
+            && !is_our_file(self.identity, file.path())
+        {
+            file.disable_cleanup(true);
         }
     }
-    anyhow::bail!("Could not find an unused staging file name in '{}'", dir.display())
+}
+
+impl Staging {
+    /// Create a new, short, uniquely named tempfile in `dir`, failing if the name is taken. The
+    /// name does not derive from the destination, so a destination at the filesystem's name limit
+    /// still stages.
+    fn create(dir: &Path, destination: &Path) -> Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".xb").suffix(".part");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // The mode a direct output write creates: 0666 narrowed by the process umask, not
+            // tempfile's owner-only default.
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let file = builder
+            .tempfile_in(dir)
+            .with_context(|| format!("Failed to create staging file in '{}'", dir.display()))?;
+        let identity = file
+            .as_file()
+            .metadata()
+            .ok()
+            .and_then(|metadata| file_identity(&metadata));
+        Ok(Self {
+            file: Some(file),
+            destination: destination.to_path_buf(),
+            identity,
+        })
+    }
+
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        self.file.as_ref().expect("staging file is open").path()
+    }
+
+    fn file_mut(&mut self) -> &mut std::fs::File {
+        self.file.as_mut().expect("staging file is open").as_file_mut()
+    }
+
+    fn finish(mut self) -> Staged {
+        let file = self.file.take().expect("staging file is open");
+        Staged {
+            staging: Some(file.into_temp_path()),
+            destination: std::mem::take(&mut self.destination),
+            identity: self.identity,
+        }
+    }
 }
 
 impl ContentFiles {
@@ -324,27 +429,32 @@ impl ContentFiles {
                         .with_context(|| format!("Refusing to replace image file '{}'", destination.display()));
                 }
             }
-            let (staged, mut file) = create_staging(output_dir, &destination)?;
-            // Registered only now that the exclusive create succeeded, so cleanup never removes a
-            // file this run did not create; a failed write below still removes what it made.
-            self.staged_images.push(staged);
-            // The staged file is created with the umask's mode; renaming it over an existing image
-            // would loosen that image's permissions, so it takes the destination's instead.
+            // The staging file removes itself if permission setup or writing fails; it is
+            // registered only once fully written.
+            let mut staging = Staging::create(output_dir, &destination)?;
+            // The staged file is created with the umask's mode; publishing it over an existing
+            // image would loosen that image's permissions, so it takes the destination's instead.
             match std::fs::metadata(&destination) {
-                Ok(existing) => file.set_permissions(existing.permissions()).with_context(|| {
-                    format!(
-                        "Failed to preserve permissions of image file '{}'",
-                        destination.display()
-                    )
-                })?,
+                Ok(existing) => staging
+                    .file_mut()
+                    .set_permissions(existing.permissions())
+                    .with_context(|| {
+                        format!(
+                            "Failed to preserve permissions of image file '{}'",
+                            destination.display()
+                        )
+                    })?,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
                     return Err(error)
                         .with_context(|| format!("Failed to inspect image file '{}'", destination.display()));
                 }
             }
-            file.write_all(&image.data)
+            staging
+                .file_mut()
+                .write_all(&image.data)
                 .with_context(|| format!("Failed to write image file '{}'", destination.display()))?;
+            self.staged_images.push(staging.finish());
         }
         Ok(())
     }
@@ -392,12 +502,12 @@ impl ContentFiles {
             if self.defer {
                 let dir = destination.parent().unwrap_or(Path::new("."));
                 let bytes = super::document_bytes(result, binary_format)?;
-                let (staged, mut file) = create_staging(dir, &destination)?;
-                // Registered only after the exclusive create succeeded: a staging file this run did
-                // not create is never ours to remove. A failed write still removes what it made.
-                self.staged.push(staged);
-                file.write_all(&bytes)
+                let mut staging = Staging::create(dir, &destination)?;
+                staging
+                    .file_mut()
+                    .write_all(&bytes)
                     .with_context(|| format!("Failed to write output file '{}'", destination.display()))?;
+                self.staged.push(staging.finish());
             } else {
                 super::write_document_file(result, binary_format, &destination)?;
             }
@@ -405,9 +515,9 @@ impl ContentFiles {
         Ok(())
     }
 
-    /// Move every staged file to its destination. Fails, leaving nothing behind, if a
-    /// destination appeared since it was validated, including one created while the files are
-    /// being moved: nothing already at a destination is ever replaced.
+    /// Publish every staged file. Fails, leaving nothing behind, if a destination appeared since
+    /// it was validated, including one created while the files are being published: nothing
+    /// already at a destination is ever replaced.
     pub(super) fn commit(&mut self) -> Result<()> {
         #[cfg(test)]
         BEFORE_COMMIT.with(|hook| {
@@ -418,70 +528,33 @@ impl ContentFiles {
         if let Some(staged) = self.staged.iter().find(|staged| staged.destination.exists()) {
             anyhow::bail!("Output file already exists: '{}'", staged.destination.display());
         }
-        let foreign = self
+        if let Some(foreign) = self
             .staged
             .iter()
             .chain(&self.staged_images)
             .find(|staged| !staged.is_ours())
-            .map(|staged| staged.staging.clone());
-        if let Some(staging) = foreign {
+        {
+            let staging = foreign
+                .staging_path()
+                .map_or_else(|| "<missing>".to_string(), |path| path.display().to_string());
             self.discard();
-            anyhow::bail!(
-                "Staging file '{}' was removed or replaced while the batch ran",
-                staging.display()
-            );
+            anyhow::bail!("Staging file '{}' was removed or replaced while the batch ran", staging);
         }
-        let staged = std::mem::take(&mut self.staged);
-        let images = std::mem::take(&mut self.staged_images);
+        let mut staged = std::mem::take(&mut self.staged);
+        let mut images = std::mem::take(&mut self.staged_images);
         #[cfg(test)]
         AFTER_OWNERSHIP_CHECK.with(|hook| {
             if let Some(hook) = hook.borrow().as_ref() {
                 hook();
             }
         });
-        for (position, item) in staged.iter().enumerate() {
-            if let Err(error) = move_without_overwrite(&item.staging, &item.destination) {
-                for item in staged[position..].iter().chain(&images) {
-                    item.remove();
-                }
-                for item in &staged[..position] {
-                    item.remove_published();
-                }
-                return Err(error)
-                    .with_context(|| format!("Failed to write output file '{}'", item.destination.display()));
-            }
-        }
-        for (position, item) in images.iter().enumerate() {
-            // The destination's mode may have changed since the image was staged; carry its current
-            // mode over so the rename does not restore a stale one.
-            let published = match std::fs::metadata(&item.destination) {
-                // Through a freshly opened handle whose identity is verified to be the staged file:
-                // a pathname chmod could follow a symlink swapped in since the ownership check, and
-                // handles are not kept open across the batch (one per image would exhaust fds).
-                Ok(existing) => item.set_staged_permissions(existing.permissions()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error),
-            }
-            .and_then(|()| std::fs::rename(&item.staging, &item.destination));
-            if let Err(error) = published {
-                for item in &images[position..] {
-                    item.remove();
-                }
-                // Images renamed before this failure stay replaced (a rename over an existing image
-                // cannot be undone without a backup); only the content files are rolled back.
-                for item in &staged {
-                    item.remove_published();
-                }
-                return Err(error)
-                    .with_context(|| format!("Failed to write image file '{}'", item.destination.display()));
-            }
-        }
-        Ok(())
+        publish_contents(&mut staged, &mut images)?;
+        publish_images(&staged, &mut images)
     }
 
     /// Remove every file staged but not committed.
     pub(super) fn discard(&mut self) {
-        for item in std::mem::take(&mut self.staged)
+        for mut item in std::mem::take(&mut self.staged)
             .into_iter()
             .chain(std::mem::take(&mut self.staged_images))
         {
@@ -490,64 +563,65 @@ impl ContentFiles {
     }
 }
 
-/// Move `staging` to `destination` without replacing a file already there (`rename` would, on
-/// Unix, silently). A hard link fails atomically when the destination exists. Where hard links are
-/// unavailable the fallback must itself be atomic and non-replacing (`renameat2` with
-/// `RENAME_NOREPLACE` on Linux); without such a primitive the move fails rather than risk
-/// replacing a file another writer created in the meantime.
-fn move_without_overwrite(staging: &Path, destination: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(staging, destination) {
-        Ok(()) => std::fs::remove_file(staging).inspect_err(|_| {
-            // The destination is a link to the file the caller is about to roll back; leave neither.
-            let _ = std::fs::remove_file(destination);
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-        Err(_) => rename_no_replace(staging, destination),
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let to_c_string = |path: &Path| {
-        std::ffi::CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
-    };
-    let (from, to) = (to_c_string(from)?, to_c_string(to)?);
-    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
-    let status = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if status == 0 {
-        return Ok(());
-    }
-    let error = std::io::Error::last_os_error();
-    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EPERM)) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
+/// Publish staged content files without replacing an existing destination, rolling back already
+/// published files and cleaning up every staging file when one fails.
+fn publish_contents(staged: &mut [Staged], images: &mut [Staged]) -> Result<()> {
+    for position in 0..staged.len() {
+        let Err(error) = staged[position].persist_noclobber() else {
+            continue;
+        };
+        for item in &mut staged[position..] {
+            item.remove();
+        }
+        for item in images {
+            item.remove();
+        }
+        for item in &staged[..position] {
+            item.remove_published();
+        }
+        return Err(error).with_context(|| {
             format!(
-                "the filesystem supports neither hard links nor a non-replacing rename ({error}); \
-                 write the output to a filesystem that supports hard links"
-            ),
-        ));
+                "Failed to write output file '{}'",
+                staged[position].destination.display()
+            )
+        });
     }
-    Err(error)
+    Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn rename_no_replace(_: &Path, _: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "this platform has no atomic non-replacing rename and the filesystem has no hard links",
-    ))
+/// Publish staged images, replacing existing destinations, and roll back content files when one
+/// fails.
+fn publish_images(staged: &[Staged], images: &mut [Staged]) -> Result<()> {
+    for position in 0..images.len() {
+        // The destination's mode may have changed since the image was staged; carry its current
+        // mode over so publishing does not restore a stale one.
+        let published = match std::fs::metadata(&images[position].destination) {
+            // Through a freshly opened handle whose identity is verified to be the staged file:
+            // a pathname chmod could follow a symlink swapped in since the ownership check, and
+            // handles are not kept open across the batch (one per image would exhaust fds).
+            Ok(existing) => images[position].set_staged_permissions(existing.permissions()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+        .and_then(|()| images[position].persist_replace());
+        if let Err(error) = published {
+            for item in &mut images[position..] {
+                item.remove();
+            }
+            // Images published before this failure stay replaced (a rename over an existing
+            // image cannot be undone without a backup); only the content files are rolled back.
+            for item in staged {
+                item.remove_published();
+            }
+            return Err(error).with_context(|| {
+                format!(
+                    "Failed to write image file '{}'",
+                    images[position].destination.display()
+                )
+            });
+        }
+    }
+    Ok(())
 }
 
 impl Drop for ContentFiles {
@@ -682,39 +756,33 @@ mod binary_output_tests {
     }
 
     #[test]
-    fn moving_a_staged_file_never_replaces_an_existing_destination() {
+    fn publishing_a_staged_file_never_replaces_an_existing_destination() {
         let dir = tempfile::tempdir().unwrap();
-        let staging = dir.path().join(".a.md.xberg-partial");
         let destination = dir.path().join("a.md");
-        std::fs::write(&staging, "new").unwrap();
+        let mut staging = Staging::create(dir.path(), &destination).unwrap();
+        staging.file_mut().write_all(b"new").unwrap();
+        let mut staged = staging.finish();
+        let staging_path = staged.staging_path().unwrap().to_path_buf();
         std::fs::write(&destination, "created meanwhile").unwrap();
 
-        let error = move_without_overwrite(&staging, &destination).unwrap_err();
+        let error = staged.persist_noclobber().unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read_to_string(&destination).unwrap(), "created meanwhile");
+        assert!(
+            !staging_path.exists(),
+            "the staging file is cleaned up after a failed publish"
+        );
+        assert!(staged.staging_path().is_none());
+
+        let mut staging = Staging::create(dir.path(), &destination).unwrap();
+        staging.file_mut().write_all(b"new").unwrap();
+        let mut staged = staging.finish();
+        let staging_path = staged.staging_path().unwrap().to_path_buf();
         std::fs::remove_file(&destination).unwrap();
-        move_without_overwrite(&staging, &destination).unwrap();
+        staged.persist_noclobber().unwrap();
         assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
-        assert!(!staging.exists());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_no_replace_rename_refuses_an_existing_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let staging = dir.path().join("s");
-        let destination = dir.path().join("d");
-        std::fs::write(&staging, "new").unwrap();
-        std::fs::write(&destination, "theirs").unwrap();
-
-        let error = rename_no_replace(&staging, &destination).unwrap_err();
-
-        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "theirs");
-        std::fs::remove_file(&destination).unwrap();
-        rename_no_replace(&staging, &destination).unwrap();
-        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
+        assert!(!staging_path.exists());
     }
 
     fn document(content: &str) -> ExtractedDocument {
@@ -750,24 +818,92 @@ mod binary_output_tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn deferred_content_keeps_the_permissions_of_a_direct_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let config = ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..Default::default()
+        };
+        let direct_uris = vec!["direct.txt".to_string()];
+        let deferred_uris = vec!["deferred.txt".to_string()];
+        ContentFiles::new(false)
+            .write(&direct_uris, &[indexed(document("direct"), 0)], &config, dir.path())
+            .unwrap();
+        let mut files = ContentFiles::new(true);
+        files
+            .write(&deferred_uris, &[indexed(document("deferred"), 0)], &config, dir.path())
+            .unwrap();
+        files.commit().unwrap();
+
+        let direct = std::fs::metadata(dir.path().join("direct.txt")).unwrap().permissions();
+        let deferred = std::fs::metadata(dir.path().join("deferred.txt"))
+            .unwrap()
+            .permissions();
+        assert_eq!(deferred.mode() & 0o777, direct.mode() & 0o777);
+    }
+
+    #[test]
+    fn a_commit_conflict_rolls_back_published_files_and_cleans_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let uris = vec!["one.txt".to_string(), "two.txt".to_string()];
+        let config = ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..Default::default()
+        };
+        let results = vec![indexed(document("one"), 0), indexed(document("two"), 1)];
+        let mut files = ContentFiles::new(true);
+        files.write(&uris, &results, &config, dir.path()).unwrap();
+        let conflict = dir.path().join("two.txt");
+        AFTER_OWNERSHIP_CHECK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(&conflict, "created meanwhile").unwrap();
+            }));
+        });
+        let committed = files.commit();
+        AFTER_OWNERSHIP_CHECK.with(|hook| *hook.borrow_mut() = None);
+
+        let error = committed.unwrap_err();
+
+        assert!(error.to_string().contains("Failed to write output file"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("two.txt")).unwrap(),
+            "created meanwhile"
+        );
+        assert!(
+            !dir.path().join("one.txt").exists(),
+            "the earlier published file is rolled back"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("two.txt")]);
+    }
+
     #[test]
     fn ownership_fails_closed_when_identity_is_unavailable() {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("a.md");
-        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        let staged = Staging::create(dir.path(), &destination).unwrap().finish();
+        let staging = staged.staging_path().unwrap().to_path_buf();
         assert!(staged.is_ours_by(file_identity) == staged.identity.is_some());
         // The identity of the live file cannot be read: not ours, though the file exists.
         assert!(!staged.is_ours_by(|_| None));
+        drop(staged);
+        assert!(!staging.exists());
         // No identity was recorded at creation: not ours either.
-        let unrecorded = Staged {
-            staging: staged.staging.clone(),
-            destination,
-            identity: None,
-        };
-        assert!(unrecorded.staging.exists());
+        let mut unrecorded = Staging::create(dir.path(), &destination).unwrap();
+        unrecorded.identity = None;
+        let mut unrecorded = unrecorded.finish();
+        let staging = unrecorded.staging_path().unwrap().to_path_buf();
+        assert!(staging.exists());
         assert!(!unrecorded.is_ours());
         unrecorded.remove();
-        assert!(unrecorded.staging.exists(), "an unverifiable file is never deleted");
+        assert!(unrecorded.staging_path().is_none());
+        assert!(staging.exists(), "an unverifiable file is never deleted");
     }
 
     // Replacing the file needs a verifiable identity of the replacement; inode numbers are Unix-only.
@@ -776,13 +912,13 @@ mod binary_output_tests {
     fn a_foreign_file_at_a_staging_name_is_never_removed() {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("a.md");
-        let (staged, _file) = create_staging(dir.path(), &destination).unwrap();
+        let staged = Staging::create(dir.path(), &destination).unwrap().finish();
+        let staging = staged.staging_path().unwrap().to_path_buf();
         // Another run replaced our staging file; ours is no longer there to own.
-        std::fs::remove_file(&staged.staging).unwrap();
-        std::fs::write(&staged.staging, "theirs").unwrap();
+        std::fs::remove_file(&staging).unwrap();
+        std::fs::write(&staging, "theirs").unwrap();
         let mut files = ContentFiles::new(true);
         files.staged.push(staged);
-        let staging = files.staged[0].staging.clone();
 
         let error = files.commit().unwrap_err();
 
@@ -795,10 +931,12 @@ mod binary_output_tests {
     fn staging_names_are_unique_and_exclusive() {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("a.md");
-        let (first, _a) = create_staging(dir.path(), &destination).unwrap();
-        let (second, _b) = create_staging(dir.path(), &destination).unwrap();
-        assert_ne!(first.staging, second.staging);
-        assert!(first.staging.file_name().unwrap().len() < 64);
+        let first = Staging::create(dir.path(), &destination).unwrap();
+        let second = Staging::create(dir.path(), &destination).unwrap();
+        assert_ne!(first.path(), second.path());
+        assert!(first.path().file_name().unwrap().len() < 64);
+        assert!(first.path().exists());
+        assert!(second.path().exists());
     }
 
     #[test]

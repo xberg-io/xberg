@@ -14,6 +14,7 @@
 //! Classes (7): Table=0, Column=1, Row=2, ColumnHeader=3, ProjectedRowHeader=4,
 //!              SpanningCell=5, NoObject=6
 
+use crate::fork_safety::PidSession;
 use image::RgbImage;
 use ndarray::Array4;
 use ort::{inputs, session::Session, value::Tensor};
@@ -154,7 +155,7 @@ pub struct CellBBox {
 /// inference, and post-processing in a single `recognize` call.
 #[cfg_attr(alef, alef(skip))]
 pub struct TatrModel {
-    session: Session,
+    session: PidSession,
     input_name: String,
 }
 
@@ -188,14 +189,14 @@ impl TatrModel {
     }
 
     /// Build a CPU-only ORT session (no CoreML/CUDA).
-    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<Session, LayoutError> {
+    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<PidSession, LayoutError> {
         use ort::session::builder::GraphOptimizationLevel;
         let builder =
             Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
                 .with_optimization_level(GraphOptimizationLevel::All)
                 .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
         let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        Ok(builder.commit_from_file(path)?)
+        Ok(PidSession::new(builder.commit_from_file(path)?))
     }
 
     /// Recognize table structure from a cropped table image.

@@ -2784,6 +2784,7 @@ mod tests {
             cache_dir: Some(cache.path().into()),
             system_paths: false,
             model,
+            model_store_roots: Vec::new(),
         };
         // ~keep The retry also needs the primary language; one without a pin is served as it is
         // everywhere, so only the Khmer pack decides.

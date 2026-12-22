@@ -138,6 +138,7 @@ fn test_serve_command_help() {
     assert!(stdout.contains("--host"));
     assert!(stdout.contains("--port"));
     assert!(stdout.contains("--config"));
+    assert!(stdout.contains("--warm"));
 }
 
 #[cfg(not(coverage))]
@@ -160,4 +161,145 @@ fn test_mcp_command_help() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Start the MCP (Model Context Protocol) server"));
     assert!(stdout.contains("--config"));
+}
+
+#[cfg(not(coverage))]
+fn ensure_serve_binary() {
+    use std::sync::OnceLock;
+
+    static BUILD: OnceLock<()> = OnceLock::new();
+    BUILD.get_or_init(|| {
+        let status = Command::new("cargo")
+            .args(["build", "--bin", "xberg", "--no-default-features", "--features", "api"])
+            .status()
+            .expect("Failed to build xberg binary");
+        assert!(status.success(), "Failed to build xberg binary");
+    });
+}
+
+#[cfg(not(coverage))]
+fn free_loopback_port() -> u16 {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind an ephemeral loopback port");
+    listener.local_addr().expect("ephemeral port address").port()
+}
+
+#[cfg(not(coverage))]
+fn wait_for_exit(
+    mut child: std::process::Child,
+    output_paths: (&std::path::Path, &std::path::Path),
+    label: &str,
+) -> std::process::ExitStatus {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("poll child process") {
+            return status;
+        }
+        if started.elapsed() >= Duration::from_secs(15) {
+            child.kill().ok();
+            child.wait().ok();
+            let stdout = std::fs::read_to_string(output_paths.0).unwrap_or_default();
+            let stderr = std::fs::read_to_string(output_paths.1).unwrap_or_default();
+            panic!("{label} did not exit within 15s\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `serve --warm` reaches startup and overrides an invalid `XBERG_WARM`; an empty value disables
+/// warming so `/ready` opens immediately.
+#[cfg(not(coverage))]
+#[test]
+fn test_serve_command_warm_flag_overrides_invalid_env_and_opens_ready() {
+    ensure_serve_binary();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (stdout_path, stderr_path) = (dir.path().join("stdout"), dir.path().join("stderr"));
+    let port = free_loopback_port();
+    let mut child = Command::new(xberg_debug_binary())
+        .current_dir(dir.path())
+        .env("XBERG_WARM", "not-a-model-family")
+        .args(["serve", "-H", "127.0.0.1", "-p", &port.to_string(), "--warm", ""])
+        .stdout(Stdio::from(
+            std::fs::File::create(&stdout_path).expect("capture stdout"),
+        ))
+        .stderr(Stdio::from(
+            std::fs::File::create(&stderr_path).expect("capture stderr"),
+        ))
+        .spawn()
+        .expect("Failed to start server");
+
+    let ready_url = format!("http://127.0.0.1:{port}/ready");
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("poll server") {
+            let stdout = std::fs::read_to_string(&stdout_path).unwrap_or_default();
+            let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+            panic!("serve exited before /ready ({status})\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        }
+        if let Ok(response) = ureq::get(&ready_url).call() {
+            if response.status() == 200 {
+                let mut response = response;
+                let body: serde_json::Value = response.body_mut().read_json().expect("parse /ready body");
+                assert_eq!(body["status"], "ready");
+                break;
+            }
+        }
+        if started.elapsed() >= Duration::from_secs(30) {
+            child.kill().ok();
+            child.wait().ok();
+            let stdout = std::fs::read_to_string(&stdout_path).unwrap_or_default();
+            let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+            panic!("serve never reported /ready 200\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    child.kill().expect("Failed to kill server");
+    child.wait().expect("Failed to wait for server");
+}
+
+#[cfg(not(coverage))]
+#[test]
+fn test_serve_command_invalid_warm_names_the_flag() {
+    ensure_serve_binary();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (stdout_path, stderr_path) = (dir.path().join("stdout"), dir.path().join("stderr"));
+    let port = free_loopback_port();
+    let child = Command::new(xberg_debug_binary())
+        .current_dir(dir.path())
+        .env_remove("XBERG_WARM")
+        .args([
+            "serve",
+            "-H",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "--warm",
+            "unknown-family",
+        ])
+        .stdout(Stdio::from(
+            std::fs::File::create(&stdout_path).expect("capture stdout"),
+        ))
+        .stderr(Stdio::from(
+            std::fs::File::create(&stderr_path).expect("capture stderr"),
+        ))
+        .spawn()
+        .expect("Failed to start server");
+
+    let status = wait_for_exit(
+        child,
+        (stdout_path.as_path(), stderr_path.as_path()),
+        "serve --warm unknown-family",
+    );
+    assert!(!status.success(), "an invalid --warm value must fail startup");
+    let stdout = std::fs::read_to_string(&stdout_path).unwrap_or_default();
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    let output = format!("{stdout}\n{stderr}");
+    assert!(
+        output.contains("--warm: unknown model family 'unknown-family'"),
+        "the validation error must name --warm, got:\n{output}"
+    );
+    assert!(
+        !output.contains("XBERG_WARM: unknown model family"),
+        "the CLI value must win over the environment, got:\n{output}"
+    );
 }

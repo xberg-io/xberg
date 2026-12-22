@@ -189,6 +189,8 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
         min_dpi,
         max_dpi,
         max_images_per_page,
+        text_layer_image_policy,
+        text_layer_max_image_dimension,
         classify,
         include_page_rasters,
         run_ocr_on_images,
@@ -206,6 +208,8 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
         && *min_dpi == default.min_dpi
         && *max_dpi == default.max_dpi
         && *max_images_per_page == default.max_images_per_page
+        && *text_layer_image_policy == default.text_layer_image_policy
+        && *text_layer_max_image_dimension == default.text_layer_max_image_dimension
         && *classify == default.classify
         && *include_page_rasters == default.include_page_rasters
         && *run_ocr_on_images == default.run_ocr_on_images
