@@ -2900,7 +2900,7 @@ struct ExtractedLine {
     last_key: Option<LineRunKey>,
 }
 
-pub(super) fn line_first_word(line: &PdfLine) -> Option<(String, usize)> {
+fn line_first_word(line: &PdfLine) -> Option<(String, usize)> {
     line.segments.iter().enumerate().find_map(|(index, segment)| {
         segment
             .text

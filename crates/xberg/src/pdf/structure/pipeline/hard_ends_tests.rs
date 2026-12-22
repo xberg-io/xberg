@@ -96,13 +96,30 @@ fn hard_end_keeps_join_when_word_is_wider_than_room_by_a_glyph() {
 }
 
 #[test]
-fn hard_end_keeps_pair_when_line_has_no_end_mark_and_next_word_is_lowercase() {
-    let mut page = three_lines("Alpha beta", text_line("gamma delta", 55.0, Some((25.0, 5.0))));
-    mark_hard_ends(&mut page);
-    assert_eq!(marks(&page), [false, false, false]);
-    let mut capital = three_lines("Alpha beta", text_line("Gamma delta", 55.0, Some((25.0, 5.0))));
-    mark_hard_ends(&mut capital);
-    assert_eq!(marks(&capital), [false, true, false]);
+fn hard_end_keeps_pair_when_line_has_no_end_mark() {
+    // The next line starts lowercase, with a name, with a digit and with the letter of a formula: the first
+    // letter does not tell a sentence that goes on from a new entry.
+    for next in ["gamma delta", "Gamma delta", "6, and 8", "M = 1.10, the"] {
+        for first in ["Alpha beta", "Alpha beta,"] {
+            let mut page = three_lines(first, text_line(next, 55.0, Some((25.0, 5.0))));
+            mark_hard_ends(&mut page);
+            assert_eq!(marks(&page), [false, false, false], "{first:?} before {next:?}");
+        }
+    }
+}
+
+#[test]
+fn hard_end_splits_after_each_end_mark_whatever_the_next_line_starts_with() {
+    for mark in [".", "?", "!", ":", ";", "\u{3002}", "\u{ff1f}", "\u{ff01}"] {
+        for next in ["gamma delta", "Gamma delta", "6, and 8"] {
+            let mut page = three_lines(
+                &format!("Alpha beta{mark}"),
+                text_line(next, 55.0, Some((25.0, 5.0))),
+            );
+            mark_hard_ends(&mut page);
+            assert_eq!(marks(&page), [false, true, false], "{mark:?} before {next:?}");
+        }
+    }
 }
 
 #[test]
@@ -130,8 +147,8 @@ fn hard_end_ignores_a_leading_word_measured_for_other_text() {
 
 #[test]
 fn hard_end_leaves_a_lowercase_comma_list_joined() {
-    // The sentence guard reads a line with no end mark and a lowercase next line as one sentence, so a
-    // list of lowercase entries is not told from optimal-fit prose. This is a known limit of the rule.
+    // A comma is not an end mark: a list of entries that end in commas is not told from prose that wraps
+    // after a comma. This is a known limit of the rule.
     let mut page = vec![paragraph(vec![
         edge_line(),
         text_line("apples,", 35.0, Some((30.0, 5.0))),
@@ -141,6 +158,20 @@ fn hard_end_leaves_a_lowercase_comma_list_joined() {
     ])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, false, false, false, false]);
+}
+
+#[test]
+fn hard_end_leaves_a_capitalised_list_with_no_end_marks_joined() {
+    // By layout and capitals this list equals a name that wraps over two lines. This is a known limit of
+    // the rule.
+    let mut page = vec![paragraph(vec![
+        edge_line(),
+        text_line("Alpha and Bravo", 75.0, Some((30.0, 5.0))),
+        text_line("Charlie and Delta", 85.0, Some((35.0, 5.0))),
+        text_line("Echo and Foxtrot", 80.0, Some((20.0, 5.0))),
+    ])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false]);
 }
 
 #[test]
@@ -158,7 +189,7 @@ fn hard_end_uses_region_edge_not_block_edge() {
 
 #[test]
 fn hard_end_skips_line_that_begins_with_a_closing_mark() {
-    let mut closing = three_lines("Alpha", text_line(") Bravo", 35.0, Some((5.0, 5.0))));
+    let mut closing = three_lines("Alpha.", text_line(") Bravo", 35.0, Some((5.0, 5.0))));
     mark_hard_ends(&mut closing);
     assert_eq!(marks(&closing), [false, false, false]);
     let mut marks_only = three_lines("Alpha.", text_line("* * *", 25.0, Some((5.0, 5.0))));
@@ -430,9 +461,11 @@ fn hard_end_adds_a_space_to_an_estimated_first_word() {
 
 #[test]
 fn hard_end_skips_a_line_that_begins_with_a_mark_of_the_word_before() {
-    let mut page = three_lines("Alpha.", text_line("; Bravo", 35.0, Some((5.0, 5.0))));
-    mark_hard_ends(&mut page);
-    assert_eq!(marks(&page), [false, false, false]);
+    for mark in ['.', ',', ';', ':', '!', '?', '%', '\u{2026}', '\u{3001}', '\u{3002}'] {
+        let mut page = three_lines("Alpha.", text_line(&format!("{mark} Bravo"), 35.0, Some((5.0, 5.0))));
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false, false], "{mark:?}");
+    }
 }
 
 #[test]

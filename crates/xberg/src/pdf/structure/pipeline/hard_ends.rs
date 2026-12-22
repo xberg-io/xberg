@@ -1,9 +1,10 @@
-//! Marks the line that ends its paragraph by layout: the room left on it held the next line's first word.
+//! Marks the line that ends its paragraph: it ends in an end mark, and the room left on it held the next
+//! line's first word.
 //! The paragraph keeps its lines. The paragraph line join prints the break where it prints a space.
 
 use crate::pdf::hierarchy::SegmentData;
-use crate::pdf::structure::assembly::{line_first_word, line_last_word};
-use crate::pdf::structure::paragraphs::{text_ends_sentence, text_starts_lowercase};
+use crate::pdf::structure::assembly::line_last_word;
+use crate::pdf::structure::paragraphs::text_ends_sentence;
 
 use super::loose_entries::{ALIGNED_LEFT_EDGE_FONT_FACTOR, SAME_SIZE_TOLERANCE_PT};
 use super::{
@@ -147,12 +148,10 @@ fn starts_with_closing_mark(line: &PdfLine) -> bool {
     only_marks || first.is_some_and(|ch| TRAILING_MARKS.contains(&ch) || CLOSERS.contains(&ch))
 }
 
-/// The text's own sentence signal: the last word of `prev` has no end mark and `next` starts lowercase.
-fn continues_sentence(prev: &PdfLine, next: &PdfLine) -> bool {
-    let last = line_last_word(prev).map(|(word, _)| word).unwrap_or_default();
-    let first = line_first_word(next).map(|(word, _)| word).unwrap_or_default();
-    let core = last.trim_end().trim_end_matches(CLOSERS);
-    !text_ends_sentence(core) && text_starts_lowercase(&first)
+/// Whether the last word of `line` carries an end mark, read before any marks that close a quotation or a
+/// bracket. Room alone does not end a line: prose that is not set line by line leaves room inside a sentence.
+fn ends_with_end_mark(line: &PdfLine) -> bool {
+    line_last_word(line).is_some_and(|(word, _)| text_ends_sentence(word.trim_end().trim_end_matches(CLOSERS)))
 }
 
 /// Whether the line `at` of the page ends hard before the line after it.
@@ -166,7 +165,7 @@ fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) 
     }
     room_left(prev, next, region_edge(flat, at, prev, side))
         && !starts_with_closing_mark(following)
-        && !continues_sentence(line, following)
+        && ends_with_end_mark(line)
 }
 
 /// Marks each line of a plain paragraph that ends hard before the next line of the same paragraph.
