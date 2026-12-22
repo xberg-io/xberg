@@ -115,13 +115,16 @@ fn load_ground_truth(gt_name: &str) -> Option<String> {
 }
 
 /// Extract a PDF with the given output format.
-fn extract_with_format(pdf_path: &std::path::Path, format: OutputFormat) -> Option<xberg::types::ExtractedDocument> {
+fn extract_with_format(
+    pdf_path: &std::path::Path,
+    format: OutputFormat,
+) -> xberg::Result<xberg::types::ExtractedDocument> {
     let config = ExtractionConfig {
         output_format: format,
         use_cache: false,
         ..Default::default()
     };
-    extract_uri_document_blocking(pdf_path, None, &config).ok()
+    extract_uri_document_blocking(pdf_path, None, &config)
 }
 
 #[test]
@@ -217,14 +220,14 @@ fn run_quality_gate(
         };
 
         let result = match extract_with_format(&pdf_path, format.clone()) {
-            Some(r) => r,
-            None => {
+            Ok(r) => r,
+            Err(error) => {
                 println!(
                     "{:<50} {:>8} {:>8} {:>8} {:>6} {:>8}",
                     gt_name, "-", "-", "-", "-", "ERR"
                 );
                 failed += 1;
-                failures.push(format!("{}: extraction failed", gt_name));
+                failures.push(format!("{}: extraction failed: {error}", gt_name));
                 continue;
             }
         };
@@ -410,7 +413,7 @@ fn test_docling_pdf_plain_parity() {
 
 /// Extract text via the OCR (forced) path.
 #[cfg(feature = "ocr")]
-fn extract_ocr(pdf_path: &std::path::Path) -> Option<xberg::types::ExtractedDocument> {
+fn extract_ocr(pdf_path: &std::path::Path) -> xberg::Result<xberg::types::ExtractedDocument> {
     use xberg::core::config::OcrConfig;
 
     let config = ExtractionConfig {
@@ -427,7 +430,7 @@ fn extract_ocr(pdf_path: &std::path::Path) -> Option<xberg::types::ExtractedDocu
         ..Default::default()
     };
 
-    extract_uri_document_blocking(pdf_path, None, &config).ok()
+    extract_uri_document_blocking(pdf_path, None, &config)
 }
 
 /// Per-document OCR F1 quality gate.
@@ -493,14 +496,14 @@ fn test_ocr_quality_gate() {
         };
 
         let result = match extract_ocr(&pdf_path) {
-            Some(r) => r,
-            None => {
+            Ok(r) => r,
+            Err(error) => {
                 println!(
                     "{:<50} {:>8} {:>8} {:>8} {:>6} {:>8}",
                     gt_name, "-", "-", "-", "-", "ERR"
                 );
                 failed += 1;
-                failures.push(format!("{}: OCR extraction failed", gt_name));
+                failures.push(format!("{}: OCR extraction failed: {error}", gt_name));
                 continue;
             }
         };
@@ -596,8 +599,11 @@ fn test_pdf_detailed_snapshot() {
             None => continue,
         };
         let result = match extract_with_format(&pdf_path, OutputFormat::Markdown) {
-            Some(r) => r,
-            None => continue,
+            Ok(r) => r,
+            Err(error) => {
+                eprintln!("skipping {gt_name}: extraction failed: {error}");
+                continue;
+            }
         };
 
         let (precision, recall, f1) = word_f1(&result.content, &gt);
