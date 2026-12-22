@@ -20,10 +20,14 @@ use crate::extractors::pdf::ocr::symbol_noise_lines::{is_symbol_noise_line, page
 use crate::ocr::hocr_parser::{
     HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, parse_hocr_merge_lines,
 };
+use crate::types::OcrElement;
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_HEADING_TEXT_ATTRIBUTE};
 use std::collections::{HashMap, HashSet};
 use xberg_tesseract::TessPageSegMode;
+
+#[path = "segmentation_retry/page_elements.rs"]
+mod page_elements;
 
 /// A first read whose quality score is under this is read again. ~keep
 const RETRY_BELOW_QUALITY: f64 = 0.7;
@@ -70,6 +74,17 @@ pub(super) struct MergeInputs {
     markdown: bool,
     /// The dictionary line filter dropped a line of the first read. ~keep
     pub(super) first_filtered: bool,
+    /// The words of each line of the merged page.
+    pub(super) lines: Vec<Vec<WordReading>>,
+    /// A word under this confidence gets no OCR element.
+    min_confidence: f64,
+}
+
+impl MergeInputs {
+    /// The elements of the merged page with these `lines`, from the elements that the page has so far.
+    pub(super) fn page_elements(&self, held: Vec<OcrElement>, lines: &[Vec<WordReading>]) -> Vec<OcrElement> {
+        page_elements::page_elements(held, lines, self.page_offset, self.min_confidence)
+    }
 }
 
 /// Merges the second read into `output` when the first read is poor and the second read gives a
@@ -165,7 +180,7 @@ fn read_and_merge(
     };
     let filter = markdown.then_some(source.dictionary_filter);
     let merged = merge_reads(&first_hocr, &second_hocr, filter, source.config.page_number, first_text);
-    Ok(merged.map(|merged| {
+    Ok(merged.map(|mut merged| {
         let inputs = MergeInputs {
             first_hocr,
             second_hocr,
@@ -173,6 +188,8 @@ fn read_and_merge(
             page_offset: source.config.page_number,
             markdown,
             first_filtered,
+            lines: std::mem::take(&mut merged.lines),
+            min_confidence: source.config.min_confidence,
         };
         (merged, inputs)
     }))
@@ -185,7 +202,7 @@ pub(super) fn rebuild_with_table(
     filter: &DictionaryLineFilter<'_>,
     table: Option<(&BoundingBox, &[Vec<String>])>,
     protected: Option<&HashSet<PositionedWord>>,
-) -> Option<(String, InternalDocument)> {
+) -> Option<Merged> {
     let filter = inputs.markdown.then_some(filter);
     merge_reads_claiming(
         &inputs.first_hocr,
@@ -196,14 +213,15 @@ pub(super) fn rebuild_with_table(
         table,
         protected,
     )
-    .map(|merged| (merged.text, merged.document))
 }
 
 /// The merged read: the text of the merged document and the document itself.
 #[derive(Debug)]
-struct Merged {
-    text: String,
-    document: InternalDocument,
+pub(super) struct Merged {
+    pub(super) text: String,
+    pub(super) document: InternalDocument,
+    /// The words of each line of the page, before a table claims its rows.
+    pub(super) lines: Vec<Vec<WordReading>>,
 }
 
 /// One line of a read: its box, its text and the confidence of its words.
@@ -695,6 +713,14 @@ fn merge_reads_claiming(
     if from_second == 0 {
         return None;
     }
+    let unfiltered: Vec<Line> = match filter {
+        Some(_) => hocr_line_summaries(first_hocr, None, None)
+            .iter()
+            .map(Line::from)
+            .collect(),
+        None => Vec::new(),
+    };
+    let lines = page_elements::merged_lines([&first, &second], &plan.reads, &unfiltered);
     let claimed = table.is_some_and(|table| claim_lines_held_by_cells(table, [&first, &second], &mut plan.reads));
     let [first_plan, second_plan] = &plan.reads;
     let mut first_document = parse_hocr_merge_lines(
@@ -780,7 +806,7 @@ fn merge_reads_claiming(
         .join("\n");
     let holds_both_reads = text_holds_every_word(&text, first_text, &first_plan.given_up)
         && text_holds_every_word(&text, &second_text, &second_plan.given_up);
-    (table.is_some() || holds_both_reads).then_some(Merged { text, document })
+    (table.is_some() || holds_both_reads).then_some(Merged { text, document, lines })
 }
 
 #[cfg(test)]
@@ -1584,6 +1610,63 @@ mod tests {
         assert!(merge_reads(&first, &second, None, 0, "alpha").is_some());
     }
 
+    fn line_elements(elements: &[OcrElement]) -> Vec<&str> {
+        elements
+            .iter()
+            .filter(|element| element.level == crate::types::OcrElementLevel::Line)
+            .map(|element| element.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_line_elements_of_a_merged_page_are_the_lines_that_the_page_prints() {
+        let first = hocr_boxes(&[
+            (
+                [100, 100, 320, 130],
+                &[("alpha", [100, 100, 200, 130], 90), ("bravo", [220, 100, 320, 130], 90)],
+            ),
+            ([100, 300, 200, 330], &[("delta", [100, 300, 200, 330], 90)]),
+        ]);
+        let second = hocr_boxes(&[
+            (
+                [100, 100, 440, 130],
+                &[
+                    ("alpha", [100, 100, 200, 130], 90),
+                    ("bravo", [220, 100, 320, 130], 90),
+                    ("charlie", [340, 100, 440, 130], 90),
+                ],
+            ),
+            ([100, 200, 200, 230], &[("echo", [100, 200, 200, 230], 90)]),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo\ndelta").expect("the second read adds words");
+        let elements = page_elements::page_elements(Vec::new(), &merged.lines, 0, 0.0);
+        let printed: Vec<&str> = merged.text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(printed, ["alpha bravo charlie", "echo", "delta"]);
+        assert_eq!(line_elements(&elements), printed);
+    }
+
+    #[test]
+    fn a_first_read_line_that_the_filter_drops_keeps_its_element_on_a_merged_page() {
+        let first = hocr(&[
+            ([10, 10, 210, 40], 20, "zzqx zzqy zzqz"),
+            ([10, 100, 210, 130], 90, "alpha bravo"),
+        ]);
+        let second = hocr(&[([10, 100, 330, 130], 90, "alpha bravo charlie")]);
+        let filter = DictionaryLineFilter {
+            is_valid_word: &|word| Some(!word.starts_with("zz")),
+            max_invalid_ratio: 0.5,
+        };
+        let merged =
+            merge_reads(&first, &second, Some(&filter), 0, "alpha bravo").expect("the second read adds a word");
+        assert!(!merged.text.contains("zzqx"), "{:?}", merged.text);
+        let elements = page_elements::page_elements(Vec::new(), &merged.lines, 0, 0.0);
+        assert!(
+            line_elements(&elements).contains(&"zzqx zzqy zzqz"),
+            "a later read must know that the page dropped the line: {:?}",
+            line_elements(&elements)
+        );
+    }
+
     /// The page a merged read becomes once its single table is known, as the processor rebuilds it.
     fn rebuilt_page(
         first: &str,
@@ -1608,6 +1691,8 @@ mod tests {
             page_offset: 0,
             markdown,
             first_filtered: false,
+            lines: Vec::new(),
+            min_confidence: 0.0,
         }
     }
 
@@ -1651,7 +1736,7 @@ mod tests {
                     }),
                 })
                 .collect(),
-            ocr_elements: None,
+            ocr_elements: Some(Vec::new()),
             hocr_document: None,
             retained_hocr_read: None,
         };
@@ -1952,6 +2037,15 @@ mod tests {
         assert!(
             texts.iter().any(|text| text.contains("zzqx")),
             "the protected words stay on the page: {texts:?}"
+        );
+        let elements = page
+            .ocr_elements
+            .as_deref()
+            .expect("the rebuilt page keeps its elements");
+        assert!(
+            line_elements(elements).iter().any(|text| text.contains("zzqx")),
+            "the elements hold the protected words too: {:?}",
+            line_elements(elements)
         );
         assert!(
             !texts
