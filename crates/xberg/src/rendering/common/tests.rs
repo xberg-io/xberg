@@ -666,3 +666,66 @@ fn table_markdown_len_matches_the_rendered_table() {
         );
     }
 }
+
+#[test]
+fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
+    for readable in [
+        "Export quarterly revenue report",
+        "Quarterly revenue by region",
+        "Quarterly 2024 revenue",
+        "Quarterly revenue 2024 2025",
+        "Café résumé for review",
+    ] {
+        assert!(
+            super::is_readable_xml_attribute_value(readable),
+            "{readable:?} should be readable prose"
+        );
+    }
+    for rejected in [
+        "Alice",
+        "icon104.png",
+        "Ctrl+E1",
+        "#ff0000",
+        "M10,60 C20,70 30,80 40,90",
+        "p1042",
+        "0 0 300 100",
+        "2024 2025",
+        "Quarterly report 2024 2025 2026",
+        "http://www.w3.org/2000/svg",
+        "display: block",
+    ] {
+        assert!(
+            !super::is_readable_xml_attribute_value(rejected),
+            "{rejected:?} must not be treated as readable prose"
+        );
+    }
+}
+
+#[test]
+fn xml_attribute_values_deduplicate_normalized_text_and_skip_internal_keys() {
+    let attributes = ahash::AHashMap::from_iter([
+        ("aria-label".to_string(), "  Quarterly revenue by region  ".to_string()),
+        ("title".to_string(), "Quarterly   revenue\tby\nregion".to_string()),
+        (
+            "description".to_string(),
+            "Review pending customer invoices".to_string(),
+        ),
+        ("style_name".to_string(), "Heading Style Name".to_string()),
+        ("list_marker".to_string(), "Ordered Label Text".to_string()),
+        ("source_heading_level".to_string(), "Second heading text".to_string()),
+        ("xmlns".to_string(), "Related XML namespace text".to_string()),
+        ("xmlns:svg".to_string(), "Scalable vector graphics".to_string()),
+        (
+            "xberg:internal:markdown-plain-text".to_string(),
+            "Internal plain text".to_string(),
+        ),
+    ]);
+
+    assert_eq!(
+        super::readable_xml_attribute_values(Some(&attributes)),
+        vec![
+            "Quarterly revenue by region".to_string(),
+            "Review pending customer invoices".to_string(),
+        ]
+    );
+}

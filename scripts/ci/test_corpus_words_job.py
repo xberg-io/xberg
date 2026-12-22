@@ -78,6 +78,7 @@ TRIGGER_PATHS = (
 RUN_GATE = "steps.select.outputs.run == 'true'"
 FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
 TESSDATA_STEP = "Stage the pinned Tesseract data"
+WORD_LISTS_STEP = "Install the word lists"
 STAGE_STEP = "Stage the CLI"
 BUILD_STEP = "Build the release CLI"
 ONNX_STEP = "Setup ONNX Runtime"
@@ -100,6 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (FETCH_FULL_STEP, FETCH_ACTION, "full"),
     (LIBRARIES_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
+    (WORD_LISTS_STEP, None, "run"),
     (RUN_STEP, None, "run"),
     (UPLOAD_STEP, UPLOAD_ACTION, "kept"),
 )
@@ -113,6 +115,8 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("cargo", BUILD_STEP),
     ("ldd", LIBRARIES_STEP),
     ("tessdata", TESSDATA_STEP),
+    ("venv", WORD_LISTS_STEP),
+    ("pip", WORD_LISTS_STEP),
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
@@ -190,6 +194,19 @@ case "$STUB_FAIL" in
 esac
 exec {real} "$@"
 """
+# `python3 -m venv DIR` makes DIR/bin/python, which logs its arguments and ends 1 when `STUB_FAIL` is pip. Any other
+# call of python3 runs the real one, so the map test and the script stubs run as they are. ~keep
+PYTHON3_STUB = """#!/bin/sh
+if [ "$1 $2" = "-m venv" ]; then
+  test "$STUB_FAIL" = venv && exit 1
+  mkdir -p "$3/bin"
+  printf '#!/bin/sh\\ntest "$STUB_FAIL" = pip && exit 1\\necho "$@" >> pip.log\\n' > "$3/bin/python"
+  chmod +x "$3/bin/python"
+  exit 0
+fi
+exec {real} "$@"
+"""
+WORD_LISTS_PIP = "-m pip install --disable-pip-version-check -r scripts/ci/corpus-baseline/python-requirements.txt"
 WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
 ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
 # A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument. A tool
@@ -233,6 +250,7 @@ class Outcome:
     red: bool = False  # the job ends red: a step failed and the job does not continue on error
     uses: dict[str, dict] = field(default_factory=dict)
     repo: Path = field(default_factory=Path)
+    path: Path = field(default_factory=Path)  # the file that the steps append the later PATH folders to ~keep
 
     def read(self, name: str) -> str:
         """A file that the steps wrote in the checkout, or an empty text when no step wrote it."""
@@ -494,6 +512,7 @@ class Sandbox(unittest.TestCase):
             (self.repo / rel).write_text(text, encoding="utf-8")
         for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB)):
             self.stub(name, text)
+        self.stub("python3", PYTHON3_STUB.format(real=shlex.quote(shutil.which("python3") or "python3")))
         for name in WRAPPED_TOOLS:
             self.stub(name, WRAPPER_STUB.format(name=name, real=shlex.quote(shutil.which(name) or name)))
         artifacts = self.tmp / "artifacts.json"
@@ -502,6 +521,7 @@ class Sandbox(unittest.TestCase):
         runner = {
             "RUNNER_TEMP": str(self.tmp / "runner"),
             "GITHUB_ENV": str(self.tmp / "github-env"),
+            "GITHUB_PATH": str(self.tmp / "github-path"),
             "STUB_VERDICT": case.verdict,
             "STUB_FAIL": case.fail,
             "STUB_LDD_MISSING": "1" if case.missing_library else "",
@@ -511,6 +531,8 @@ class Sandbox(unittest.TestCase):
             "DL_COMMIT": commit,
         }
         (self.tmp / "github-env").write_text("", encoding="utf-8")
+        (self.tmp / "github-path").write_text("", encoding="utf-8")
+        outcome.path = self.tmp / "github-path"
         for number, step in enumerate(job["steps"]):
             label = step.get("name") or step.get("uses")
             if not condition(step.get("if"), context, failed=outcome.failed is not None):
@@ -998,6 +1020,12 @@ class WiringTests(Sandbox):
                 "reference",
             )
             expect("a some verdict: the map test", some.read("map-test.ran"), "yes")
+            expect("a some verdict: the word lists", some.read("pip.log").strip(), WORD_LISTS_PIP)
+            expect(
+                "a some verdict: the folder of the word lists on the path",
+                some.path.read_text(encoding="utf-8").strip(),
+                str(self.tmp / "runner" / "venv" / "bin"),
+            )
             expect(
                 "a some verdict: the commits since the reference",
                 sorted(name for name in some.read("changed.z").split("\0") if name),
@@ -1062,6 +1090,8 @@ class WiringTests(Sandbox):
                 'echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"', "true"
             ),
             "the tessdata folder is exported under another name": replace_in_run("TESSDATA_PREFIX=", "TESSDATA="),
+            "the word lists come from another file": replace_in_run("python-requirements.txt", "requirements.txt"),
+            "the word lists leave the path": replace_in_run('echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"', "true"),
             "the compare command ends in true": replace_in_run(
                 'corpus-baseline.py run "${args[@]}"', 'corpus-baseline.py run "${args[@]}" || true'
             ),

@@ -1,5 +1,6 @@
+use crate::fork_safety::PidSession;
 use image::RgbImage;
-use ort::{inputs, session::Session, value::Tensor};
+use ort::{inputs, value::Tensor};
 
 use crate::layout::error::LayoutError;
 use crate::layout::models::LayoutModel;
@@ -50,7 +51,7 @@ impl<'a> YoloModelConfig<'a> {
 /// YOLO-family layout detection model (YOLOv10, DocLayout-YOLO, YOLOX).
 #[cfg_attr(alef, alef(skip))]
 pub struct YoloModel {
-    session: Session,
+    session: PidSession,
     input_name: String,
     variant: YoloVariant,
     input_width: u32,

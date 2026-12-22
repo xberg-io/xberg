@@ -48,7 +48,6 @@ Values are validated against `values.schema.json`. Common keys:
 | `xberg.warm` | `""` | Model families to build before the pod is ready (`XBERG_WARM`: `layout`, `embeddings`); the readiness probe hits `GET /ready`, which answers 503 until done. `embeddings` needs startup `chunking.embedding` config (see below). |
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
-| `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |
 
 See [`values.yaml`](values.yaml) for the full, commented list.
 
@@ -85,14 +84,11 @@ are re-downloaded on every pod restart without a persistent cache. `cache.enable
 default) mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
 `replicaCount: 1` and `strategy.type: Recreate` to avoid Multi-Attach errors.
 
-The full image keeps its pre-downloaded PaddleOCR and default layout models in a read-only store,
-`/usr/share/xberg/models` (`XBERG_MODEL_PATH`), which the cache volume does not hide, so every
-pod on a node reads the same copy. The cache volume is mounted at `/app/.xberg`, where the image
-also ships its Tesseract language data (~350 MB). `cache.seedFromImage=true` (the default) runs a
-`seed-cache` init container from the same image that copies those files into the volume, keeping
-files the volume already holds. Without a PVC (`cache.enabled=false`) the copy repeats on every
-pod start and needs that much ephemeral storage on the node. With the core image, which ships
-nothing there, set `cache.seedFromImage=false`.
+The full image keeps its pre-downloaded PaddleOCR and default layout models, and its
+Tesseract language data (`tessdata_fast`), in the read-only store `/usr/share/xberg/models`
+(`XBERG_MODEL_PATH`), which the cache volume does not hide. Every pod on a node reads the same
+copy and no init container copies models into the cache volume; `/app/.xberg` only holds the
+writable cache.
 
 ## Documentation
 

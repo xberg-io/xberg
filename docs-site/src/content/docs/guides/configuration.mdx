@@ -308,6 +308,34 @@ Use `ocr.language` for language selection; it overrides `backend_options.model.l
 builds. Android and iOS exclude the downloader; both model paths are required and must reference application-resolved
 bundle or asset files.
 
+### Text-Layer Page Image Policy
+
+On PDF pages that already carry a usable native text layer, image-heavy pages still have
+embedded images extracted and may run image OCR. Set `images.text_layer_image_policy` to skip or
+downscale embedded images on those pages while preserving scanned and image-only pages:
+
+```toml title="xberg.toml"
+[images]
+extract_images = true
+text_layer_image_policy = "downscale" # "extract" (default) | "skip" | "downscale"
+text_layer_max_image_dimension = 1024 # optional; falls back to max_image_dimension (default 4096)
+```
+
+- `extract` (default) preserves existing behavior for every page.
+- `skip` does not enumerate or decode embedded images on native-text pages, emits no placeholders
+  for them, and skips their image OCR.
+- `downscale` extracts embedded images on native-text pages resized to fit the configured bound;
+  images already within the bound pass through unchanged.
+
+A page whose native text layer is blank, only lost glyphs, ungraded, garbled, flagged as a scan,
+fabricated text or implausible text, or forced to OCR keeps existing extraction behavior so its
+images remain available to OCR. Missing scan-grading metadata fails closed to `extract`; the policy
+does not skip page rasters, layout detection or vision inputs.
+
+The new fields are appended to the Rust struct and generated record/struct layouts. In generated
+Python, PHP and WebAssembly positional constructors, `text_layer_image_policy` comes before the
+optional DPI arguments, so pass those optional arguments by keyword/named argument.
+
 ### Chunking for RAG
 
 <Tabs syncKey="lang">

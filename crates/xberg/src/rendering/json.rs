@@ -283,14 +283,14 @@ impl TreeBuilder {
         elem: &InternalElement,
         footnotes: &FootnoteCollector,
     ) {
-        self.handle_structural_element(elem);
+        self.handle_structural_element(doc, elem);
         self.handle_simple_element(elem);
         self.handle_referencing_element(doc, elem_index, elem, footnotes);
     }
 
     /// Handle the elements that directly shape the section/list/blockquote nesting state:
     /// `Title`, `Heading`, `Paragraph`, `ListStart`, `ListItem`, and `QuoteStart`.
-    fn handle_structural_element(&mut self, elem: &InternalElement) {
+    fn handle_structural_element(&mut self, doc: &InternalDocument, elem: &InternalElement) {
         match elem.kind {
             ElementKind::Title if self.title.is_none() && !elem.text.is_empty() => {
                 self.title = Some(elem.text.clone());
@@ -302,7 +302,11 @@ impl TreeBuilder {
                 self.close_sections_to_level(level);
 
                 self.section_stack.push(OpenSection {
-                    heading: elem.text_with_source_label().into_owned(),
+                    heading: crate::rendering::common::heading_text_with_readable_xml_attributes(
+                        &doc.source_format,
+                        elem,
+                    )
+                    .into_owned(),
                     level,
                     body: Vec::new(),
                 });

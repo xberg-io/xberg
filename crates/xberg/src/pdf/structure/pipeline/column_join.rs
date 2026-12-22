@@ -1,0 +1,156 @@
+use super::loose_entries::SAME_SIZE_TOLERANCE_PT;
+use super::{INLINE_STYLE_BASELINE_TOLERANCE, SegmentData, heading_line_ran_out_of_room, looks_like_list_item};
+use crate::pdf::structure::paragraphs::text_starts_lowercase;
+
+/// How far above the foot of the left column, in font sizes of its last line, the right column's first
+/// line must start for the two to be a column break. A side note, a diagram cell or an index column
+/// beside the last line sits on that line's own row, level with it or a few points off; the next column
+/// of running text starts above the foot of the one before it by the height of its text block. ~keep
+const COLUMN_BREAK_MIN_RISE_FONT_SIZES: f32 = 1.0;
+
+/// The most that two lines of one block may be apart, baseline to baseline, in font sizes: one row up,
+/// with room for the leading of a loose line. ~keep
+const BLOCK_MAX_LINE_PITCH_FONT_SIZES: f32 = 2.0;
+
+/// One printed line of the left column: the segments that share a baseline.
+struct PrintedLine<'a> {
+    first: &'a SegmentData,
+    /// The segment of the line that reaches furthest right.
+    last: &'a SegmentData,
+}
+
+/// The printed lines of `segments`, in order. A segment that shares the rotation and the baseline of the
+/// line before it is part of that line. Empty segments take no part.
+fn printed_lines<'a>(segments: impl Iterator<Item = &'a SegmentData>) -> Vec<PrintedLine<'a>> {
+    let mut printed: Vec<PrintedLine<'a>> = Vec::new();
+    for segment in segments.filter(|segment| !segment.text.trim().is_empty()) {
+        if let Some(open) = printed.last_mut()
+            && open.first.has_same_rotation(segment)
+            && (open.first.upright_baseline() - segment.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+        {
+            if segment.upright_advance_extent().1 > open.last.upright_advance_extent().1 {
+                open.last = segment;
+            }
+            continue;
+        }
+        printed.push(PrintedLine {
+            first: segment,
+            last: segment,
+        });
+    }
+    printed
+}
+
+/// Whether `line`, the first line of the column to the right of the corridor, carries on the paragraph
+/// that `prev`, the last line of the column to its left, leaves open. The caller has found that `prev`
+/// does not end a sentence and `line` opens in lowercase. Two things must hold, or the paragraph does
+/// not run on and the two columns stay apart (#4499):
+///
+/// - `line` starts at least one font size of `prev` higher on the page than `prev`. A line level with
+///   `prev`, or a few points off, is beside it: a side note, a cell of a diagram, an entry of an index.
+/// - No wrapped line of the block that `prev` ends stopped short of the left column's edge. A wrapped
+///   line of running text runs out of room before the next word; a list of words set in lines of its
+///   own does not. A block of one line, a tail alone, has no wrapped line: the rise decides.
+///
+/// A `prev` with no letter or digit, a column of icon glyphs, tells neither: the join stands. ~keep
+pub(super) fn carries_on_across_corridor(
+    lines: &[SegmentData],
+    prev: &SegmentData,
+    line: &SegmentData,
+    corridor_left: f32,
+) -> bool {
+    if !prev.text.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let rise = line.upright_baseline() - prev.upright_baseline();
+    if rise < COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size {
+        return false;
+    }
+    !block_has_short_wrapped_line(lines, prev, corridor_left)
+}
+
+/// Whether the column to the right of the corridor runs on under `prev`, past the line read back.
+///
+/// `prev` is the last line of a right-hand paragraph that the reading order interrupts: `line`, the next
+/// line, is read back into the column to the left. The right-hand paragraph is unfinished only when a
+/// line of it stands under both: a segment that starts right of the corridor, shares `prev`'s horizontal
+/// extent, has its baseline under `prev`'s and `line`'s by more than the baseline tolerance, and lies
+/// no more than two font sizes of `prev` under `prev`. On a page of one column, or of two columns whose
+/// rows line up, the next line of the column of `prev` is level with `line` or two rows under `prev`.
+/// While the line pitch is larger than the font size, no segment is in that window. Staggered columns,
+/// where `line` is read between two lines of the right-hand column, put one there (#4499).
+///
+/// A `prev` with no letter or digit, such as the `=` of a formula, leaves no word open: nothing runs on. ~keep
+pub(super) fn right_column_runs_on_under(
+    lines: &[SegmentData],
+    prev: &SegmentData,
+    line: &SegmentData,
+    corridor_right: f32,
+) -> bool {
+    if !prev.text.chars().any(char::is_alphanumeric) {
+        return false;
+    }
+    let (prev_left, prev_right) = prev.upright_advance_extent();
+    let floor = prev.upright_baseline() - BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size;
+    let ceiling = prev.upright_baseline().min(line.upright_baseline()) - INLINE_STYLE_BASELINE_TOLERANCE;
+    lines.iter().any(|segment| {
+        let (left, right) = segment.upright_advance_extent();
+        let baseline = segment.upright_baseline();
+        !segment.text.trim().is_empty()
+            && segment.has_same_rotation(prev)
+            && left >= corridor_right
+            && left < prev_right
+            && right > prev_left
+            && baseline < ceiling
+            && baseline >= floor
+    })
+}
+
+/// Whether a wrapped line of the block that `prev` ends did not run out of room against `edge`.
+///
+/// The block is read from the lines of the left column, not from the paragraph the grouper has open:
+/// lines of the other column that lie between two baselines of this one cut that paragraph into pieces.
+/// Going up from the line of `prev`, a line belongs to the block while it shares `prev`'s horizontal
+/// extent, is set at `prev`'s size, lies one row up, the line under it opens in lowercase, and no list
+/// item starts on the line under it. A line under a heading opens with a capital, so a short heading
+/// is not a wrapped line of the paragraph it heads. Each line of the block above `prev` is a wrapped
+/// line. `prev`, the last line, is not tested: it ends the paragraph. ~keep
+fn block_has_short_wrapped_line(lines: &[SegmentData], prev: &SegmentData, edge: f32) -> bool {
+    let left = printed_lines(
+        lines
+            .iter()
+            .filter(|segment| segment.upright_advance_extent().1 <= edge),
+    );
+    let (prev_left, prev_right) = prev.upright_advance_extent();
+    let shares_extent = |printed: &PrintedLine<'_>| {
+        printed.first.upright_advance_extent().0 < prev_right && printed.last.upright_advance_extent().1 > prev_left
+    };
+    let Some(mut under) = left.iter().rposition(|printed| {
+        (printed.first.upright_baseline() - prev.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+            && shares_extent(printed)
+    }) else {
+        return false;
+    };
+    while under > 0 {
+        let (above, below) = (&left[under - 1], &left[under]);
+        if !shares_extent(above) || !continues_block(above, below, prev) {
+            return false;
+        }
+        if !heading_line_ran_out_of_room(above.last, below.first, edge) {
+            return true;
+        }
+        under -= 1;
+    }
+    false
+}
+
+/// Whether `above` and `below`, two lines of the left column, belong to one block of `prev`'s size: set
+/// at that size, one row apart, `below` opening in lowercase, and no list item starting on `below`.
+fn continues_block(above: &PrintedLine<'_>, below: &PrintedLine<'_>, prev: &SegmentData) -> bool {
+    let pitch = above.first.upright_baseline() - below.first.upright_baseline();
+    (above.last.font_size - prev.font_size).abs() < SAME_SIZE_TOLERANCE_PT
+        && pitch > 0.0
+        && pitch <= BLOCK_MAX_LINE_PITCH_FONT_SIZES * prev.font_size
+        && text_starts_lowercase(&below.first.text)
+        && !looks_like_list_item(&below.first.text)
+}

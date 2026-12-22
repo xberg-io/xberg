@@ -97,7 +97,7 @@ impl OrtBackend {
 
         let input_names = session.inputs().iter().map(|i| i.name().to_string()).collect();
         Ok(Box::new(OrtSession {
-            session: Mutex::new(session),
+            session: Mutex::new(crate::fork_safety::PidSession::new(session)),
             input_names,
             #[cfg(all(test, feature = "layout-detection"))]
             profiling_enabled: super::recording::profile_prefix().is_some(),
@@ -196,7 +196,7 @@ impl InferenceBackend for OrtBackend {
 
 /// An ONNX Runtime session behind the neutral [`InferenceSession`] trait.
 pub struct OrtSession {
-    session: Mutex<Session>,
+    session: Mutex<crate::fork_safety::PidSession>,
     #[cfg(all(test, feature = "layout-detection"))]
     profiling_enabled: bool,
     input_names: Vec<String>,
@@ -284,10 +284,10 @@ fn value_to_tensor(value: &Value) -> Result<InferenceTensor, InferenceError> {
     Ok(tensor)
 }
 
-#[cfg(all(test, feature = "layout-detection"))]
 impl Drop for OrtSession {
     fn drop(&mut self) {
-        if self.profiling_enabled {
+        #[cfg(all(test, feature = "layout-detection"))]
+        if self.profiling_enabled && self.session.get_mut().is_owned() {
             self.session
                 .get_mut()
                 .end_profiling()

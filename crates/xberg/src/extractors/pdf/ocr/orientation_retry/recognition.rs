@@ -1381,6 +1381,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         assert!(existing_osd_directory_in(&config, &environment).is_none());
         assert_eq!(

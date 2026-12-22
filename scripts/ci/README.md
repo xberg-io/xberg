@@ -136,6 +136,10 @@ reporter. The tests in `test_corpus_report_flow.py` check it.
 - A `push` run on main only adds new issues. Only a complete run changes or closes an issue.
 - A manual run and the nightly run of one day use the same summary issue for that night.
 
+#### A run that wrote no findings
+
+Each workflow passes `--build-outcome` to `report`. The nightly workflow also passes `--test-outcome`, and it reads the outcome of the build from the result of the `build-cli` job, so a failure of any step of that job counts. If the test job of the nightly run failed, the check never starts, and the run issue says "the tests of the word check failed" and links the run. If the job or step that builds the CLI failed, the run issue says "the CLI did not build" and links the run. Each shard of the nightly run uploads `read-outcome.txt` beside its findings: the shard name, a space and how its read step ended. If a step before the read step failed, the outcome is `skipped`, and the run issue names that shard and says its documents were not read. A push run has one shard, and the report reads the outcome of its read step from `--read-outcome`. Any other missing findings file is a lost shard, and the issue counts the shards. A lost word still fails the read step and still reaches the report.
+
 #### Issue body
 
 The reporter writes the body again, in place, each time the group changes. The body always shows the current state:
