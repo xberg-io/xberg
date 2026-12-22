@@ -2216,7 +2216,7 @@ mod matched_layer_occurrences;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "document/restored_row_budget.rs"]
-mod restored_row_budget;
+pub(crate) mod restored_row_budget;
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "document/restored_row_budget_tests.rs"]
