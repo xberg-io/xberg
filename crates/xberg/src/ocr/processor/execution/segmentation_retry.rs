@@ -1197,6 +1197,7 @@ mod tests {
                 .any(|text| text.contains("alpha") || text.contains("bravo")),
             "the rows the table carries are not on the page twice: {texts:?}"
         );
+        assert_eq!(page.content, "", "with a table, the text of the page stays as it was");
     }
 
     #[test]
