@@ -31,7 +31,7 @@ fn assert_strict_equal(actual: &FinalizedOutput, expected: &FinalizedOutput) {
 }
 
 #[test]
-fn opt_in_finalization_recovers_usable_fields_when_a_required_string_cell_is_null() {
+fn finalization_keeps_blank_required_null_with_partial_success_and_recovery_candidate() {
     let response = json!({"name": "Alice", "relationship": null});
     let strict = merge_and_cite(
         vec![response.clone()],

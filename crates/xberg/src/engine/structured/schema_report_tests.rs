@@ -22,7 +22,12 @@ fn report_retains_correct_fields_and_keeps_a_blank_required_null_in_partial_outp
     assert_eq!(report.validated.merged, response);
     assert_eq!(report.validated.error_message, None);
     assert_eq!(report.validated.per_batch_errors.len(), 1);
-    assert!(report.validated.per_batch_errors[0].contains("/relationship"));
+    assert!(
+        report.validated.per_batch_errors[0].starts_with("batch 0: schema validation failed: "),
+        "{:?}",
+        report.validated.per_batch_errors
+    );
+    assert!(report.validated.per_batch_errors[0].contains("(at /relationship)"));
     assert_eq!(report.batches.len(), 1);
     assert_eq!(report.batches[0].batch_index, 0);
     assert_eq!(report.batches[0].unvalidated_response, response);
