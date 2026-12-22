@@ -1192,7 +1192,7 @@ fn convert_docx_table(
 
 impl DocxExtractor {
     /// Extract a DOCX package held in shared bytes, which the parse tasks clone without copying.
-    async fn extract_shared(
+    async fn extract_owned(
         &self,
         content: Bytes,
         mime_type: &str,
@@ -1542,7 +1542,15 @@ impl DocxExtractor {
         }
 
         let page_contents = {
-            let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
+            // The page tables are a second copy of every table the document already holds, so
+            // they are built only when the pipeline reads them; a page still knows which pages
+            // hold a table. ~keep
+            let table_pages: Vec<u32> = tables.iter().map(|table| table.page_number).collect();
+            let arc_tables: Vec<Arc<Table>> = if config.needs_page_tables() {
+                tables.into_iter().map(Arc::new).collect()
+            } else {
+                Vec::new()
+            };
 
             if let Some(ref ps) = page_structure
                 && let Some(ref boundaries) = ps.boundaries
@@ -1579,7 +1587,7 @@ impl DocxExtractor {
                         .collect();
 
                     let is_blank = page_text.chars().filter(|c| !c.is_whitespace()).count() < 3
-                        && page_tables.is_empty()
+                        && !table_pages.contains(&page_num)
                         && page_image_indices.is_empty();
 
                     pages.push(PageContent {
@@ -1707,8 +1715,18 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         check_cancelled(config.cancel_token.as_ref())?;
-        self.extract_shared(Bytes::copy_from_slice(content), mime_type, config)
+        self.extract_owned(crate::core::io::owned_or_copy(None, content), mime_type, config)
             .await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        check_cancelled(config.cancel_token.as_ref())?;
+        self.extract_owned(content, mime_type, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1725,7 +1743,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let content = open_shared(path, config.cancel_token.as_ref()).await?;
-        self.extract_shared(content, mime_type, config).await
+        self.extract_owned(content, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -2057,6 +2075,51 @@ mod tests {
     /// (`core/mod.rs:31`), so without this cfg the whole lib test target fails to COMPILE
     /// under `--no-default-features --features office` with E0433, not merely fail at run
     /// time.
+    /// The page copy of a table is built only for a config that reads it (pages, chunking,
+    /// element output, redaction); a page without it still knows it holds a table, so a table-only
+    /// page is not blank.
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn should_build_page_tables_only_for_a_config_that_reads_them() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#;
+        let data = build_test_docx(xml);
+        let mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let pages = |config: ExtractionConfig| {
+            let data = data.clone();
+            async move {
+                let doc = DocxExtractor::new()
+                    .extract_content(&data, mime_type, &config)
+                    .await
+                    .unwrap();
+                assert_eq!(doc.tables.len(), 1);
+                doc.prebuilt_pages.expect("pages are always prebuilt")
+            }
+        };
+        let requested = |config: ExtractionConfig| ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..config
+        };
+
+        let unrequested = pages(ExtractionConfig::default()).await;
+        assert!(unrequested[0].tables.is_empty());
+        assert_eq!(unrequested[0].is_blank, Some(false), "a table-only page is not blank");
+        for config in [
+            requested(ExtractionConfig::default()),
+            ExtractionConfig {
+                result_format: crate::types::ResultFormat::ElementBased,
+                ..Default::default()
+            },
+        ] {
+            let built = pages(config).await;
+            assert_eq!(built[0].tables.len(), 1);
+            assert_eq!(built[0].tables[0].cells[0][0], "A");
+        }
+    }
+
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]
     async fn should_match_single_extraction_in_batch_mode() {

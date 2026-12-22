@@ -902,3 +902,66 @@ fn standalone_ort_feature_preserves_shared_provider_override_policy() {
         None
     );
 }
+
+struct CountingReader {
+    drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for CountingReader {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn reader_slot_drops_own_reader_and_leaks_a_foreign_pid_reader() {
+    let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let foreign = crate::fork_safety::current_pid().wrapping_add(1);
+    let before = crate::fork_safety::leaked_drop_count();
+    let inherited: ReaderSlot<CountingReader> = ReaderSlot {
+        reader: crate::fork_safety::PidLazy::with_value_for_test(foreign, CountingReader { drops: drops.clone() }),
+        _overflow_permit: None,
+    };
+    drop(inherited);
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+
+    let own: ReaderSlot<CountingReader> = ReaderSlot {
+        reader: crate::fork_safety::PidLazy::with_value_for_test(
+            crate::fork_safety::current_pid(),
+            CountingReader { drops: drops.clone() },
+        ),
+        _overflow_permit: None,
+    };
+    drop(own);
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[test]
+fn a_real_fork_child_drops_an_inherited_reader_slot_without_destroying_its_reader() {
+    let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut slot: Option<ReaderSlot<CountingReader>> = Some(ReaderSlot {
+        reader: crate::fork_safety::PidLazy::with_value_for_test(
+            crate::fork_safety::current_pid(),
+            CountingReader { drops: drops.clone() },
+        ),
+        _overflow_permit: None,
+    });
+    let code = crate::fork_safety::run_forked(|| {
+        drop(slot.take());
+        if drops.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            0
+        } else {
+            1
+        }
+    });
+    assert_eq!(code, 0, "child must leak the inherited reader");
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+    drop(slot);
+    assert_eq!(
+        drops.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "parent-owned reader still drops"
+    );
+}

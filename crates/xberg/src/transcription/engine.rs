@@ -6,14 +6,15 @@
 //!
 //! # Thread safety
 //!
-//! `WhisperEngine` is `Send + Sync`. Each session sits behind its own mutex
-//! because `ort::Session::run()` takes `&mut self`; a lock is held for one
-//! `run` call at a time, never across decode steps or for two sessions at once.
+//! `WhisperEngine` is `Send + Sync`. Each of the three sessions (encoder,
+//! decoder, decoder_with_past) is served by a [`crate::ort_pool::SessionPool`];
+//! a session lock is held for one `run` call at a time, never across decode
+//! steps or for two sessions at once.
 //!
 //! # Architecture
 //!
 //! For each 30-second audio chunk the engine:
-//! 1. Computes a log-mel spectrogram (shape `[1, n_mels, 3000]`) using `mel_spec`.
+//! 1. Computes a log-mel spectrogram (shape `[1, n_mels, 3000]`) using the in-tree [`LogMelFrontend`](crate::transcription::mel).
 //! 2. Runs the encoder to obtain cross-attention key-value states.
 //! 3. Seeds the decoder with a prompt
 //!    `[<|startoftranscript|>, <|{lang}|>, <|transcribe|>, <|notimestamps|>]`
@@ -33,16 +34,16 @@
 
 use std::collections::HashMap;
 
-use mel_spec::mel::{BatchLogMelConfig, BatchLogMelSpectrogram};
+use crate::fork_safety::PidSession;
 use ndarray::{Array2, Array3};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Value;
-use parking_lot::Mutex;
 use thiserror::Error;
 use tokenizers::Tokenizer;
 
 use crate::transcription::decode::PcmAudio;
+use crate::transcription::mel::LogMelFrontend;
 use crate::transcription::model::WhisperModelPaths;
 
 /// Whisper operates on 30-second windows at 16 kHz.
@@ -312,12 +313,14 @@ pub fn parse_timestamped_segments(token_ids: &[u32], timestamp_begin_id: u32) ->
     segments
 }
 
-/// Build an ONNX Runtime session from a model file path.
-///
-/// Uses the same builder configuration as `reranking/mod.rs`:
-/// all-graph optimization, intra-thread budget from the concurrency
-/// resolver, and the bundled ORT execution providers.
-fn build_session(path: &std::path::Path) -> Result<Session, TranscriptionError> {
+/// Build one ORT session from a model file path with the Whisper builder configuration:
+/// all-graph optimization, intra-thread budget from the concurrency resolver, the bundled ORT
+/// execution providers, and the pool's shared prepacked weights and initializers.
+fn build_session(
+    path: &std::path::Path,
+    weights: Option<&ort::session::builder::PrepackedWeights>,
+    shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
+) -> Result<Session, TranscriptionError> {
     crate::ort_discovery::ensure_ort_available();
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
 
@@ -328,22 +331,38 @@ fn build_session(path: &std::path::Path) -> Result<Session, TranscriptionError> 
         .map_err(|e| ort::Error::new(e.message()))?;
     builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
     builder = crate::ort_discovery::apply_execution_providers(builder, None)?;
+    if let Some(weights) = weights {
+        builder = builder
+            .with_prepacked_weights(weights)
+            .map_err(|e| ort::Error::new(e.message()))?;
+    }
+    builder = crate::ort_pool::with_shared_initializers(builder, shared_initializers)?;
     let session = builder.commit_from_file(path)?;
     Ok(session)
 }
 
+/// Build the [`crate::ort_pool::SessionPool`] for one Whisper model file.
+fn build_session_pool(path: &std::path::Path) -> Result<crate::ort_pool::SessionPool, TranscriptionError> {
+    crate::ort_pool::build_pool(path, |weights, shared| build_session(path, weights, shared))
+}
+
+fn pool_io_names(pool: &crate::ort_pool::SessionPool) -> (Vec<String>, Vec<String>) {
+    let session = pool.acquire();
+    session_io_names(&session)
+}
+
 /// Whisper ONNX inference engine.
 ///
-/// Holds three sessions (encoder, decoder, decoder_with_past) and a tokenizer.
-/// Call [`WhisperEngine::transcribe`] to produce a transcript from PCM audio.
+/// Holds a session pool for each of three models (encoder, decoder, decoder_with_past) and a
+/// tokenizer. Call [`WhisperEngine::transcribe`] to produce a transcript from PCM audio.
 #[cfg_attr(alef, alef(skip))]
 pub struct WhisperEngine {
-    encoder: Mutex<Session>,
-    decoder: Mutex<Session>,
-    decoder_with_past: Mutex<Session>,
+    encoder: crate::ort_pool::SessionPool,
+    decoder: crate::ort_pool::SessionPool,
+    decoder_with_past: crate::ort_pool::SessionPool,
     tokenizer: Tokenizer,
     special_tokens: SpecialTokens,
-    mel_frontend: BatchLogMelSpectrogram,
+    mel_frontend: LogMelFrontend,
     n_mels: u32,
 }
 
@@ -362,24 +381,23 @@ impl WhisperEngine {
             "Loading WhisperEngine sessions",
         );
 
-        let encoder = build_session(&paths.encoder)?;
-        let decoder = build_session(&paths.decoder)?;
-        let decoder_with_past = build_session(&paths.decoder_with_past)?;
+        let encoder = build_session_pool(&paths.encoder)?;
+        let decoder = build_session_pool(&paths.decoder)?;
+        let decoder_with_past = build_session_pool(&paths.decoder_with_past)?;
 
+        let (encoder_inputs, encoder_outputs) = pool_io_names(&encoder);
+        let (decoder_inputs, decoder_outputs) = pool_io_names(&decoder);
+        let (decoder_with_past_inputs, decoder_with_past_outputs) = pool_io_names(&decoder_with_past);
+        tracing::debug!(inputs = ?encoder_inputs, outputs = ?encoder_outputs, "Encoder session I/O");
         tracing::debug!(
-            inputs = ?encoder.inputs().iter().map(|i| i.name().to_string()).collect::<Vec<_>>(),
-            outputs = ?encoder.outputs().iter().map(|o| o.name().to_string()).collect::<Vec<_>>(),
-            "Encoder session I/O",
+            inputs = ?decoder_inputs,
+            outputs = ?decoder_outputs,
+            "Decoder (no past) session I/O"
         );
         tracing::debug!(
-            inputs = ?decoder.inputs().iter().map(|i| i.name().to_string()).collect::<Vec<_>>(),
-            outputs = ?decoder.outputs().iter().map(|o| o.name().to_string()).collect::<Vec<_>>(),
-            "Decoder (no past) session I/O",
-        );
-        tracing::debug!(
-            inputs = ?decoder_with_past.inputs().iter().map(|i| i.name().to_string()).collect::<Vec<_>>(),
-            outputs = ?decoder_with_past.outputs().iter().map(|o| o.name().to_string()).collect::<Vec<_>>(),
-            "Decoder (with past) session I/O",
+            inputs = ?decoder_with_past_inputs,
+            outputs = ?decoder_with_past_outputs,
+            "Decoder (with past) session I/O"
         );
 
         let tokenizer =
@@ -387,28 +405,18 @@ impl WhisperEngine {
 
         let special_tokens = SpecialTokens::resolve(&tokenizer)?;
 
-        let mel_frontend = BatchLogMelSpectrogram::new(BatchLogMelConfig {
-            sample_rate: WHISPER_SAMPLE_RATE,
-            n_fft: WHISPER_N_FFT,
-            win_length: WHISPER_N_FFT,
-            hop_length: WHISPER_HOP_LENGTH,
-            n_mels: paths.n_mels as usize,
-            f_min: 0.0,
-            f_max: None,
-            htk: false,
-            norm: true,
-            preemphasis: 0.0,
-            center: true,
-            log_zero_guard: 1e-10_f32,
-            pad_to: 0,
-            normalize_per_feature: false,
-        })
-        .map_err(|e| TranscriptionError::MelSpec(e.to_string()))?;
+        let mel_frontend = LogMelFrontend::new(
+            WHISPER_SAMPLE_RATE,
+            WHISPER_N_FFT,
+            WHISPER_HOP_LENGTH,
+            paths.n_mels as usize,
+        )
+        .map_err(TranscriptionError::MelSpec)?;
 
         Ok(Self {
-            encoder: Mutex::new(encoder),
-            decoder: Mutex::new(decoder),
-            decoder_with_past: Mutex::new(decoder_with_past),
+            encoder,
+            decoder,
+            decoder_with_past,
             tokenizer,
             special_tokens,
             mel_frontend,
@@ -599,15 +607,10 @@ impl WhisperEngine {
     /// Returns a flat Vec<f32> laid out row-major `[n_mels, 3000]` ready for
     /// wrapping into a `[1, n_mels, 3000]` tensor.
     ///
-    /// We use `compute_flat()` (which returns raw `Vec<f32>`) to avoid touching
-    /// mel_spec's ndarray 0.16 types — ort requires ndarray 0.17 types.
     fn compute_log_mel(&self, samples: &[f32]) -> Result<Vec<f32>, TranscriptionError> {
         const LN10: f32 = std::f32::consts::LN_10;
 
-        let output = self
-            .mel_frontend
-            .compute_flat(samples)
-            .map_err(|e| TranscriptionError::MelSpec(e.to_string()))?;
+        let output = self.mel_frontend.compute(samples);
 
         let n_mels = output.rows;
         let n_frames = output.cols;
@@ -657,7 +660,7 @@ impl WhisperEngine {
         let mel_value: Value = Value::from_array(mel_nd)?.into();
 
         let hidden: Value = {
-            let mut encoder = self.encoder.lock();
+            let mut encoder = self.encoder.acquire();
             let encoder_output_name = encoder
                 .outputs()
                 .first()
@@ -699,8 +702,8 @@ impl WhisperEngine {
     }
 
     fn decoder_io_names(&self) -> DecoderIoNames {
-        let (dec_input_names, dec_output_names) = session_io_names(&self.decoder.lock());
-        let (dwp_input_names, dwp_output_names) = session_io_names(&self.decoder_with_past.lock());
+        let (dec_input_names, dec_output_names) = pool_io_names(&self.decoder);
+        let (dwp_input_names, dwp_output_names) = pool_io_names(&self.decoder_with_past);
         tracing::debug!(?dec_input_names, ?dec_output_names, "Decoder I/O names");
         tracing::debug!(?dwp_input_names, ?dwp_output_names, "Decoder-with-past I/O names");
         DecoderIoNames {
@@ -737,7 +740,7 @@ impl WhisperEngine {
             "input_ids" => ids_value,
             &names.encoder_hidden_states_input => encoder_states,
         ];
-        let mut decoder = self.decoder.lock();
+        let mut decoder = self.decoder.acquire();
         let outputs = decoder.run(inputs)?;
         Ok(owned_outputs(outputs))
     }
@@ -790,7 +793,7 @@ impl WhisperEngine {
             let kv_clone = clone_value_f32(kv_val)?;
             inputs.push((kv_name.as_str().into(), kv_clone.into()));
         }
-        let mut decoder_with_past = self.decoder_with_past.lock();
+        let mut decoder_with_past = self.decoder_with_past.acquire();
         let outputs = decoder_with_past.run(inputs)?;
         Ok(owned_outputs(outputs))
     }
@@ -834,7 +837,7 @@ fn owned_outputs(outputs: ort::session::SessionOutputs<'_>) -> Vec<(String, Valu
         .collect()
 }
 
-fn session_io_names(session: &Session) -> (Vec<String>, Vec<String>) {
+fn session_io_names(session: &PidSession) -> (Vec<String>, Vec<String>) {
     let inputs = session.inputs().iter().map(|i| i.name().to_string()).collect();
     let outputs = session.outputs().iter().map(|o| o.name().to_string()).collect();
     (inputs, outputs)
@@ -976,6 +979,50 @@ fn clone_value_f32(value: &Value) -> Result<Value, TranscriptionError> {
         .map_err(|e| TranscriptionError::Shape(e.to_string()))?;
     let result: Value = Value::from_array(owned)?.into();
     Ok(result)
+}
+
+#[cfg(test)]
+impl WhisperEngine {
+    /// Load a tiny real Whisper engine for cache-clear tests, or `None` when ORT is unavailable.
+    pub(crate) fn test_engine_for_cache() -> Option<Self> {
+        crate::ort_discovery::test_ort_environment("whisper_cache_clear_test")?;
+        let directory = tempfile::tempdir().ok()?;
+        let model_path = directory.path().join("tiny-initializer.onnx");
+        std::fs::write(
+            &model_path,
+            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+        )
+        .ok()?;
+        let tokenizer_path = directory.path().join("tokenizer.json");
+        let vocabulary: ahash::AHashMap<String, u32> = [
+            "<|startoftranscript|>",
+            "<|endoftext|>",
+            "<|transcribe|>",
+            "<|notimestamps|>",
+            "<|0.00|>",
+            "<|en|>",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, token)| (token.to_string(), index as u32))
+        .collect();
+        let tokenizer_model = tokenizers::models::wordlevel::WordLevel::builder()
+            .vocab(vocabulary)
+            .unk_token("<|notimestamps|>".to_string())
+            .build()
+            .ok()?;
+        let tokenizer = Tokenizer::new(tokenizer_model);
+        tokenizer.save(&tokenizer_path, false).ok()?;
+        let paths = crate::transcription::model::WhisperModelPaths {
+            encoder: model_path.clone(),
+            decoder: model_path.clone(),
+            decoder_with_past: model_path,
+            tokenizer: tokenizer_path,
+            config: directory.path().join("config.json"),
+            n_mels: 80,
+        };
+        Self::load(&paths).ok()
+    }
 }
 
 #[cfg(test)]

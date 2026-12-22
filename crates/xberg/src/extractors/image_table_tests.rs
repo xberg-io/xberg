@@ -135,7 +135,7 @@ fn sidecar_tables() -> Vec<Table> {
 fn backend_result(content: &str, tables: Vec<Table>) -> ExtractedDocument {
     ExtractedDocument {
         content: content.into(),
-        tables,
+        tables: tables.into_iter().map(Arc::new).collect(),
         ..Default::default()
     }
 }
@@ -147,7 +147,7 @@ fn derive_case(document: InternalDocument, expected_tables: usize) -> ExtractedD
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].tables.len(), expected_tables);
     assert_eq!(
-        serde_json::to_value(&result.tables).unwrap(),
+        serde_json::to_value(result.tables.iter().map(Arc::as_ref).collect::<Vec<_>>()).unwrap(),
         serde_json::to_value(pages[0].tables.iter().map(Arc::as_ref).collect::<Vec<_>>()).unwrap(),
         "document and page must expose the same canonical table metadata"
     );
@@ -225,7 +225,7 @@ async fn image_pipeline_uses_canonical_geometric_table_order() {
     .await;
     let result = derive_case(document, 2);
     assert_eq!(
-        serde_json::to_value(&result.tables).unwrap(),
+        serde_json::to_value(result.tables.iter().map(Arc::as_ref).collect::<Vec<_>>()).unwrap(),
         serde_json::to_value(&expected).unwrap()
     );
     for content in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
@@ -275,7 +275,7 @@ async fn image_pipeline_preserves_equal_cells_with_distinct_metadata() {
     .await;
     let result = derive_case(document, 2);
     assert_eq!(
-        serde_json::to_value(&result.tables).unwrap(),
+        serde_json::to_value(result.tables.iter().map(Arc::as_ref).collect::<Vec<_>>()).unwrap(),
         serde_json::to_value(&expected).unwrap()
     );
     assert_marker_count(&result, "ITEM2144", 2);

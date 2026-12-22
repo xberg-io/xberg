@@ -3,6 +3,7 @@ use super::strip_fixture::{
     is_ink_row, recognized, scan_pdf_at, source_lines,
 };
 use super::*;
+use crate::extractors::pdf::ocr::rendering::PageSource;
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::plugins::{OcrBackendType, Plugin};
 use crate::types::OcrElementLevel;
@@ -189,7 +190,7 @@ async fn replace_reporting(
             .additional
             .insert(Cow::Borrowed(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY), height.into());
     }
-    let page = (0, Arc::new(vec![0; 1000]), rendered.0, rendered.1);
+    let page = (0, PageSource::Png(Arc::new(vec![0; 1000])), rendered.0, rendered.1);
     let replaced = try_replace(
         &mut original,
         &backend,

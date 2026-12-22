@@ -71,7 +71,7 @@ fn selected_read(pdf: &xberg_native_pdf::PdfDocument) -> ExtractedDocument {
     };
     let mut read = ExtractedDocument {
         content: crate::rendering::common::render_table_markdown(&table.cells),
-        tables: vec![table],
+        tables: vec![std::sync::Arc::new(table)],
         ocr_elements: Some(vec![
             iterator_word(
                 "769",
@@ -122,7 +122,7 @@ fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
         key: "nativealternate".into(),
         native_key: "769 nativeonly".into(),
     });
-    structured.tables = read.tables;
+    structured.tables = crate::types::tables::into_owned_tables(read.tables);
     proof.trim_prepend(&mut first, &flat, &structured, 1, Some((1.0, 1.0)));
     finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
     assert_eq!(structured.elements[0].text, "NativeOnly");

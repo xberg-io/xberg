@@ -32,6 +32,8 @@ pub mod redaction;
 pub(crate) mod remote_errors;
 pub mod render_admission;
 #[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) mod request_limits;
+#[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
 pub mod sparse_embedding;
@@ -51,7 +53,7 @@ pub use email::EmailConfig;
 pub use extraction::{
     ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
     ExtractionSummary, FileExtractionConfig, ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy,
-    SpreadsheetConfig, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
+    SpreadsheetConfig, TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use formats::{JupyterCellRendering, OutputFormat};
 pub use geojson::GeoJsonExtractionConfig;
@@ -67,7 +69,7 @@ pub use llm::{
 #[allow(deprecated)]
 pub use ocr::{
     DEFAULT_SCANNED_MIN_CONFIDENCE, DEFAULT_TESSDATA_MODEL, OcrConfig, OcrMode, OcrPipelineConfig, OcrPipelineStage,
-    OcrQualityThresholds, OcrStrategy, TessdataModel, VlmFallbackPolicy,
+    OcrQualityThresholds, OcrStrategy, TessdataBytes, TessdataModel, VlmFallbackPolicy,
 };
 // Crate-internal only: the best-effort pipeline selection policy is derived from `OcrConfig`
 // and threaded through OCR internals, deliberately not part of the public/binding-facing API (#1341).

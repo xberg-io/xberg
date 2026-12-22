@@ -357,9 +357,12 @@ jobs:
     permissions:
       actions: read
       contents: read
-    # The report job runs only when a selection ran the check. ~keep
+    # The report job runs only when a selection ran the check, and it names the step that failed: no findings file
+    # after a failed build is a build failure, not a lost shard. ~keep
     outputs:
       run: ${{ steps.select.outputs.run }}
+      build: ${{ steps.build.outcome }}
+      read: ${{ steps.read.outcome }}
     steps:
       # The push range can hold several commits, so the history is fetched in full. ~keep
       - uses: actions/checkout@v7
@@ -459,6 +462,7 @@ jobs:
           dest-dir: ort-libs
 
       - name: Build the release CLI
+        id: build
         if: steps.select.outputs.run == 'true'
         run: cargo build --locked --release -p xberg-cli
 
@@ -510,6 +514,7 @@ jobs:
       # With a selection the run reads the listed documents only, and its own floors count them: a missing file, a
       # document that does not read and a shrunk list each fail the run. ~keep
       - name: Read the documents and compare them with the reference
+        id: read
         if: steps.select.outputs.run == 'true'
         env:
           VERDICT: ${{ steps.select.outputs.verdict }}
@@ -568,7 +573,10 @@ jobs:
       - name: File, update and close the issues of the word regressions
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_OUTCOME: ${{ needs.corpus-words.outputs.build }}
+          READ_OUTCOME: ${{ needs.corpus-words.outputs.read }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --expect 1 parts/*
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --expect 1 parts/*

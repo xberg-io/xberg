@@ -74,14 +74,14 @@ impl OcrBackend for TableRead {
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         Ok(crate::ExtractedDocument {
             content: self.0.to_owned(),
-            tables: vec![crate::types::Table {
+            tables: vec![std::sync::Arc::new(crate::types::Table {
                 cells: vec![
                     vec!["Item".to_owned(), "Qty".to_owned()],
                     vec!["Bolt".to_owned(), "12".to_owned()],
                 ],
                 page_number: 1,
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         })
     }

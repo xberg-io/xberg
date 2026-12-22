@@ -31,10 +31,10 @@ fn fixture(processed: Option<(u32, u32)>) -> ExtractedDocument {
     let mut result = ExtractedDocument {
         content: "count 17".to_owned(),
         ocr_internal_document: Some(document),
-        tables: vec![Table {
+        tables: vec![std::sync::Arc::new(Table {
             bounding_box: Some(bbox),
             ..Default::default()
-        }],
+        })],
         formulas: vec![Formula {
             latex: "x=17".to_owned(),
             bbox: Some(bbox),
@@ -139,7 +139,7 @@ fn raw_workspace_rebase_transforms_geometry_once_after_a_quarter_turn() {
     assert_geometry(&result, (80, 140, 40, 60));
     let assembled = super::super::document::build_pipeline_ocr_page_document(
         result.ocr_internal_document.take(),
-        result.tables,
+        result.tables.iter().map(|table| table.as_ref().clone()).collect(),
         result.ocr_elements.unwrap(),
         "count 17",
         1,

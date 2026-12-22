@@ -214,6 +214,7 @@ case "$STUB_FAIL" in
 esac
 exec {real} "$@"
 """
+DETECTOR_PIP = "-m pip install --disable-pip-version-check -r scripts/ci/corpus-baseline/python-requirements.txt"
 WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
 ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
 # A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument. A tool
@@ -257,6 +258,7 @@ class Outcome:
     red: bool = False  # the job ends red: a step failed and the job does not continue on error
     uses: dict[str, dict] = field(default_factory=dict)
     repo: Path = field(default_factory=Path)
+    path: Path = field(default_factory=Path)  # the file that the steps append the later PATH folders to ~keep
 
     def read(self, name: str) -> str:
         """A file that the steps wrote in the checkout, or an empty text when no step wrote it."""
@@ -539,6 +541,7 @@ class Sandbox(unittest.TestCase):
         }
         for file in ("github-env", "github-path"):
             (self.tmp / file).write_text("", encoding="utf-8")
+        outcome.path = self.tmp / "github-path"
         for number, step in enumerate(job["steps"]):
             label = step.get("name") or step.get("uses")
             if not condition(step.get("if"), context, failed=outcome.failed is not None):
@@ -1028,6 +1031,12 @@ class WiringTests(Sandbox):
                 "reference",
             )
             expect("a some verdict: the map test", some.read("map-test.ran"), "yes")
+            expect("a some verdict: the encoding detector", some.read("pip.log").strip(), DETECTOR_PIP)
+            expect(
+                "a some verdict: the folder of the encoding detector on the path",
+                some.path.read_text(encoding="utf-8").strip(),
+                str(self.tmp / "runner" / "venv" / "bin"),
+            )
             expect(
                 "a some verdict: the commits since the reference",
                 sorted(name for name in some.read("changed.z").split("\0") if name),
@@ -1092,6 +1101,12 @@ class WiringTests(Sandbox):
                 'echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"', "true"
             ),
             "the tessdata folder is exported under another name": replace_in_run("TESSDATA_PREFIX=", "TESSDATA="),
+            "the encoding detector comes from another file": replace_in_run(
+                "python-requirements.txt", "requirements.txt"
+            ),
+            "the encoding detector leaves the path": replace_in_run(
+                'echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"', "true"
+            ),
             "the compare command ends in true": replace_in_run(
                 'corpus-baseline.py run "${args[@]}"', 'corpus-baseline.py run "${args[@]}" || true'
             ),

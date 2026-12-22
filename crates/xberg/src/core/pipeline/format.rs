@@ -316,7 +316,7 @@ mod tests {
         let result = ExtractedDocument {
             content: "Hello World".to_string(),
             mime_type: Cow::Borrowed("text/plain"),
-            tables: vec![table],
+            tables: vec![std::sync::Arc::new(table)],
             ..Default::default()
         };
 

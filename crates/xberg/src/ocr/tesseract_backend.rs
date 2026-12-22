@@ -20,7 +20,8 @@ use std::sync::Arc;
 const USE_CACHE_BACKEND_OPTION: &str = "use_cache";
 
 /// Memo key for the available-language probe: `(probe languages, tessdata_path override,
-/// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set)`.
+/// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set,
+/// XBERG_MODEL_PATH roots)`.
 ///
 /// Every component is something tessdata resolution actually reads, so two calls differing in any
 /// one of them can resolve different directories and must not serve each other's answer. Keying on
@@ -33,6 +34,7 @@ type LanguagesMemoKey = (
     Option<PathBuf>,
     bool,
     crate::core::config::TessdataModel,
+    Vec<PathBuf>,
 );
 
 #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
@@ -377,6 +379,7 @@ impl TesseractBackend {
             tessdata_env.cache_dir.clone(),
             tessdata_env.system_paths,
             tessdata_env.model,
+            tessdata_env.model_store_roots.clone(),
         )
     }
 
@@ -618,6 +621,25 @@ pub(crate) fn unknown_dpi_jpeg_preparation_fails(image_bytes: &[u8], config: &In
     !full_decode_fits
 }
 
+/// What one in-memory Tesseract read starts from.
+enum OcrInput {
+    Encoded(bytes::Bytes),
+    Raster(Arc<crate::plugins::OcrRaster>),
+}
+
+impl OcrInput {
+    fn source(&self) -> super::processor::OcrSource<'_> {
+        match self {
+            Self::Encoded(bytes) => super::processor::OcrSource::Encoded(&bytes[..]),
+            Self::Raster(raster) => super::processor::OcrSource::Rgb(super::processor::RgbPixels {
+                pixels: raster.rgb(),
+                width: raster.width(),
+                height: raster.height(),
+            }),
+        }
+    }
+}
+
 impl TesseractBackend {
     /// [`unknown_dpi_jpeg_preparation_fails`] for the config [`Self::process_image_with_dpi_policy`]
     /// hands the processor.
@@ -638,6 +660,22 @@ impl TesseractBackend {
             ImageOcrPolicy::Default
         };
         self.process_image_with_policy(image_bytes, config, policy, false).await
+    }
+
+    /// [`Self::process_image_with_dpi_policy`] for an uncompressed raster read without encoding it.
+    pub(crate) async fn process_raster_with_dpi_policy(
+        &self,
+        raster: Arc<crate::plugins::OcrRaster>,
+        config: &OcrConfig,
+        allow_bounded_inferred_upscale: bool,
+    ) -> Result<ExtractedDocument> {
+        let policy = if allow_bounded_inferred_upscale {
+            ImageOcrPolicy::BoundedInferredUpscale
+        } else {
+            ImageOcrPolicy::Default
+        };
+        self.process_input_with_policy(OcrInput::Raster(raster), config, policy, false)
+            .await
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -693,6 +731,17 @@ impl TesseractBackend {
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
     ) -> Result<ExtractedDocument> {
+        self.process_input_with_policy(OcrInput::Encoded(image_bytes), config, policy, defer_element_selection)
+            .await
+    }
+
+    async fn process_input_with_policy(
+        &self,
+        image_bytes: OcrInput,
+        config: &OcrConfig,
+        policy: ImageOcrPolicy,
+        defer_element_selection: bool,
+    ) -> Result<ExtractedDocument> {
         #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
         read_counter::record(config);
         let retry_threshold = Self::script_retry_threshold(config);
@@ -727,8 +776,8 @@ impl TesseractBackend {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
                         super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                            processor.process_image_with_retry(
-                                &image_bytes[..],
+                            processor.process_source_with_retry(
+                                image_bytes.source(),
                                 &tess_config_clone,
                                 output_format,
                                 policy,
@@ -834,7 +883,7 @@ impl TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| convert_ocr_table(index, t))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,
@@ -856,6 +905,15 @@ impl OcrBackend for TesseractBackend {
 
     async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_with_dpi_policy(image_bytes, config, false).await
+    }
+
+    async fn process_rgb_pixels(
+        &self,
+        raster: Arc<crate::plugins::OcrRaster>,
+        config: &OcrConfig,
+    ) -> Result<ExtractedDocument> {
+        self.process_input_with_policy(OcrInput::Raster(raster), config, ImageOcrPolicy::Default, false)
+            .await
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
@@ -959,7 +1017,7 @@ impl OcrBackend for TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| convert_ocr_table(index, t))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,
@@ -1404,6 +1462,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let requested = vec!["deu".to_string()];
 
@@ -1440,6 +1499,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
 
         assert_eq!(
@@ -1469,30 +1529,42 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_b = TessdataEnv {
             tessdata_prefix: Some("/b/tessdata".to_string()),
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_c = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: Some(std::path::PathBuf::from("/cache")),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_d = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: None,
             system_paths: false,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_e = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Best,
+            model_store_roots: Vec::new(),
+        };
+        let env_f = TessdataEnv {
+            tessdata_prefix: Some("/a/tessdata".to_string()),
+            cache_dir: None,
+            system_paths: true,
+            model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: vec![std::path::PathBuf::from("/store")],
         };
 
         let baseline = TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_a);
@@ -1526,6 +1598,11 @@ mod tests {
             baseline,
             TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_e),
             "the tessdata model set must take part in the key: it selects the cache directory"
+        );
+        assert_ne!(
+            baseline,
+            TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_f),
+            "XBERG_MODEL_PATH must take part in the key: it adds read-only search directories"
         );
         assert_ne!(
             baseline,
@@ -1564,6 +1641,7 @@ mod tests {
             cache_dir: Some(temp_dir.path().to_path_buf()),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), None, &tessdata_env)
             .expect("the probe must resolve the fixture tessdata directory and read its languages");
@@ -1637,6 +1715,7 @@ mod tests {
             cache_dir: Some(temp_dir.path().to_path_buf()),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), None, &tessdata_env)
             .expect("the probe must resolve the fixture tessdata directory and read its languages");
@@ -1682,6 +1761,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), Some(&override_dir), &tessdata_env)
             .expect("the probe must resolve the configured tessdata directory");
@@ -1725,6 +1805,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let backend = TesseractBackend::new();
 
@@ -2917,6 +2998,7 @@ mod probe_tests {
             cache_dir: Some(cache.path().to_path_buf()),
             system_paths: false,
             model: crate::core::config::TessdataModel::Best,
+            model_store_roots: Vec::new(),
         };
 
         let result = TesseractBackend::query_available_languages(&["eng".to_string()], None, &env);
@@ -2993,5 +3075,57 @@ mod probe_tests {
             },
         );
         assert!(table.has_header);
+    }
+
+    /// The sparse-retry read (`allow_bounded_inferred_upscale = true`) of an uncompressed raster
+    /// must agree with the read of the same page as a PNG: the raw route may not change the text.
+    #[tokio::test]
+    async fn bounded_upscale_read_of_a_raster_matches_the_png_read() {
+        let png = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/images/test_hello_world.png"
+        ))
+        .expect("fixture image");
+        let rgb = image::load_from_memory(&png).expect("decode fixture").to_rgb8();
+        let (width, height) = rgb.dimensions();
+        let mut normalized = std::io::Cursor::new(Vec::new());
+        rgb.write_to(&mut normalized, image::ImageFormat::Png)
+            .expect("re-encode as RGB8 PNG");
+        let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(rgb.into_raw(), width, height).expect("raster"));
+
+        let tessdata = tempfile::tempdir().expect("private tessdata");
+        // The bundled model when built in, else a cached one; with neither there is nothing to read with.
+        let model = xberg_tesseract::bundled_eng_traineddata()
+            .map(|bytes| bytes.to_vec())
+            .or_else(|| {
+                let home = std::env::var_os("HOME")?;
+                std::fs::read(std::path::Path::new(&home).join(".cache/xberg/tessdata/fast/eng.traineddata")).ok()
+            });
+        let Some(model) = model else {
+            eprintln!("skipped: no English tessdata model available");
+            return;
+        };
+        std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");
+        let config = OcrConfig {
+            tessdata_path: Some(tessdata.path().to_path_buf()),
+            language: vec!["eng".to_string()],
+            tesseract_config: Some(crate::types::TesseractConfig {
+                language: vec!["eng".to_string()],
+                use_cache: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let backend = TesseractBackend::new();
+        let from_png = backend
+            .process_image_with_dpi_policy(bytes::Bytes::from(normalized.into_inner()), &config, true)
+            .await
+            .expect("PNG read");
+        let from_raster = backend
+            .process_raster_with_dpi_policy(raster, &config, true)
+            .await
+            .expect("raster read");
+        assert_eq!(from_raster.content, from_png.content);
+        assert!(!from_png.content.trim().is_empty(), "the fixture must be readable");
     }
 }

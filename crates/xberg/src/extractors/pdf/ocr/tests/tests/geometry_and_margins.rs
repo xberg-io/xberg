@@ -58,10 +58,10 @@ fn undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin() {
         y1: 40.0,
     };
     let mut result = crate::types::ExtractedDocument {
-        tables: vec![crate::types::Table {
+        tables: vec![std::sync::Arc::new(crate::types::Table {
             bounding_box: Some(region),
             ..Default::default()
-        }],
+        })],
         formulas: vec![crate::types::Formula {
             latex: "x^2".to_string(),
             bbox: Some(region),

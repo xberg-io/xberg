@@ -72,6 +72,7 @@ RUN mkdir -p /build/.cargo && { \
 
 COPY Cargo.toml Cargo.lock ./
 COPY vendored/sysinfo/ vendored/sysinfo/
+COPY vendored/model2vec-rs/ vendored/model2vec-rs/
 COPY crates/xberg/ crates/xberg/
 COPY crates/xberg-gliner/ crates/xberg-gliner/
 COPY crates/xberg-cli/ crates/xberg-cli/

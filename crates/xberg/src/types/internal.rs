@@ -349,7 +349,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
                 serde_json::Value::String(extraction_method.as_str().to_string()),
             );
         }
-        doc.tables = result.tables;
+        doc.tables = result.tables.into_iter().map(std::sync::Arc::unwrap_or_clone).collect();
         doc.images = result.images.unwrap_or_default();
         doc.uris = result.uris.unwrap_or_default();
         doc.children = result.children;
@@ -869,7 +869,7 @@ impl InternalElement {
 
 /// Attribute keys that are internal plumbing and must never reach the public
 /// `DocumentNode::attributes` surface.
-fn is_internal_only_attribute(key: &str) -> bool {
+pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
     key == MARKDOWN_PLAIN_TEXT_ATTRIBUTE
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
         || key == HARD_LINE_BREAKS_ATTRIBUTE

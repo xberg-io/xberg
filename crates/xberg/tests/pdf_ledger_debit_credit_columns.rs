@@ -50,7 +50,7 @@ fn trimmed(row: &[String]) -> Vec<&str> {
     row.iter().map(|cell| cell.trim()).collect()
 }
 
-fn describe(tables: &[Table]) -> String {
+fn describe(tables: &[std::sync::Arc<Table>]) -> String {
     tables
         .iter()
         .map(|table| format!("page {}:\n{}", table.page_number, xberg::table_to_markdown(table)))

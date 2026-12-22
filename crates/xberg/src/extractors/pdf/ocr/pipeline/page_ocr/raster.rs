@@ -4,17 +4,13 @@
 
 use super::super::*;
 use super::*;
-use crate::extractors::pdf::ocr::rendering::rgb_for_png_encode;
-use image::ImageEncoder;
-use image::codecs::png::PngEncoder;
+use crate::extractors::pdf::ocr::rendering::{EncodedPage, raster_page_from_image};
 // rayon's work-stealing pool needs OS threads; wasm32 has none, so the parallel encode
 // path below falls back to sequential `.iter()` there. Gate the import to match. ~keep
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use crate::core::config::concurrency::ForkSafeCollect as _;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
-use std::io::Cursor;
-use std::sync::Arc;
 
 impl<'a> PageOcrContext<'a> {
     /// Render this batch's pages, or encode the caller's own images, and report their bytes.
@@ -240,49 +236,19 @@ impl<'a> PageOcrContext<'a> {
             // at its own encode step. The batch's own footprint is bounded by `batch_size`,
             // which the thread budget decides; `max_content_size` does not bound it. ~keep
             validate_png_encode_pages_individually(slice.iter(), security_limits)?;
-            #[allow(clippy::type_complexity)]
+            // The caller's pages stay borrowed, so each raster is a copy of its page's RGB8
+            // pixels, admitted exactly as the PNG encode of that page was. ~keep
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            let encoded: crate::Result<Vec<(usize, Arc<Vec<u8>>, u32, u32)>> = slice
+            let encoded: crate::Result<Vec<EncodedPage>> = slice
                 .par_iter()
                 .enumerate()
-                .map(|(offset, image)| {
-                    let page_idx = batch_start + offset;
-                    let default_security_limits = crate::extractors::security::SecurityLimits::default();
-                    let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                    let rgb_image = rgb_for_png_encode(image, security_limits)?;
-                    let (width, height) = rgb_image.dimensions();
-                    let mut image_bytes = Cursor::new(Vec::new());
-                    let encoder = PngEncoder::new(&mut image_bytes);
-                    encoder
-                        .write_image(rgb_image.as_raw(), width, height, image::ColorType::Rgb8.into())
-                        .map_err(|e| crate::XbergError::Parsing {
-                            message: format!("Failed to encode image: {}", e),
-                            source: None,
-                        })?;
-                    Ok((page_idx, Arc::new(image_bytes.into_inner()), width, height))
-                })
+                .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
                 .fork_safe_collect();
-            #[allow(clippy::type_complexity)]
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            let encoded: crate::Result<Vec<(usize, Arc<Vec<u8>>, u32, u32)>> = slice
+            let encoded: crate::Result<Vec<EncodedPage>> = slice
                 .iter()
                 .enumerate()
-                .map(|(offset, image)| {
-                    let page_idx = batch_start + offset;
-                    let default_security_limits = crate::extractors::security::SecurityLimits::default();
-                    let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                    let rgb_image = rgb_for_png_encode(image, security_limits)?;
-                    let (width, height) = rgb_image.dimensions();
-                    let mut image_bytes = Cursor::new(Vec::new());
-                    let encoder = PngEncoder::new(&mut image_bytes);
-                    encoder
-                        .write_image(rgb_image.as_raw(), width, height, image::ColorType::Rgb8.into())
-                        .map_err(|e| crate::XbergError::Parsing {
-                            message: format!("Failed to encode image: {}", e),
-                            source: None,
-                        })?;
-                    Ok((page_idx, Arc::new(image_bytes.into_inner()), width, height))
-                })
+                .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
                 .collect();
             (Some(slice), encoded?)
         } else {
@@ -328,7 +294,7 @@ impl<'a> PageOcrContext<'a> {
                 pages
             };
             #[cfg(not(feature = "pdf"))]
-            let encoded: Vec<(usize, Arc<Vec<u8>>, u32, u32)> = Vec::new();
+            let encoded: Vec<EncodedPage> = Vec::new();
             (None::<Cow<'_, [image::DynamicImage]>>, encoded)
         };
 
@@ -336,7 +302,12 @@ impl<'a> PageOcrContext<'a> {
         // phases both index this one-entry set, never the render the substitution replaced. ~keep
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let encoded = if let Some(scan) = stored_scan {
-            vec![(0, Arc::clone(&scan.data), scan.render.0, scan.render.1)]
+            vec![(
+                0,
+                rendering::PageSource::Png(std::sync::Arc::clone(&scan.data)),
+                scan.render.0,
+                scan.render.1,
+            )]
         } else {
             encoded
         };

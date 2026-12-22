@@ -61,10 +61,10 @@ impl OcrBackend for RichOcrBackend {
         let mut document = ExtractedDocument::default();
         document.content = OCR_TEXT.to_string();
         document.mime_type = Cow::Borrowed("text/plain");
-        document.tables = vec![Table {
+        document.tables = vec![std::sync::Arc::new(Table {
             cells: vec![vec!["a".to_string(), "b".to_string()]],
             ..Default::default()
-        }];
+        })];
         document.detected_languages = Some(vec!["eng".to_string()]);
         document.llm_usage = Some(vec![LlmUsage {
             model: "stub/vlm".to_string(),

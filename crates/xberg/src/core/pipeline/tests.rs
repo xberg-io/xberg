@@ -3180,7 +3180,10 @@ mod document_counts {
                 pages: Some(page_structure(5)),
                 ..Default::default()
             },
-            tables: vec![Table::default(), Table::default()],
+            tables: vec![
+                std::sync::Arc::new(Table::default()),
+                std::sync::Arc::new(Table::default()),
+            ],
             images: Some(vec![ExtractedImage::default()]),
             pages: None,
             ..Default::default()

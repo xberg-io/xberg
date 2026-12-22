@@ -55,6 +55,15 @@ REPORT_PARTS = "parts"  # the download folder; without `merge-multiple` each sha
 FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words", "retention-days": 1, "if-no-files-found": "ignore"}
 FINDINGS_ONLY = "${{ runner.temp }}/words/findings.json"  # an upload without the word lists ~keep
 NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
+# The nightly shard also sends the file that records how its read step ended: a shard that died before that step has
+# no findings, and the report names it from this file, which the folder of the shard holds. A shard that failed early
+# has uploaded that file, so a re-run of it must replace the artifact of its first try. ~keep
+RECORD_FILE = "${{ runner.temp }}/words/read-outcome.txt"
+NIGHTLY_FINDINGS_UPLOAD = {**FINDINGS_UPLOAD, "overwrite": True}
+RECORD_STEP_ENV = {"SHARD": "${{ matrix.shard }}", "READ_STEP_OUTCOME": "${{ steps.read.outcome }}"}
+RECORD_STEP_RUN = (
+    'mkdir -p "$RUNNER_TEMP/words"\necho "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"\n'
+)
 MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
 # The test files of the report: the nightly test job and the mise task both run them. ~keep
 REPORT_TEST_FILES = {
@@ -63,17 +72,96 @@ REPORT_TEST_FILES = {
     "scripts/ci/test_corpus_grading.py",
     "scripts/ci/test_corpus_grading_inputs.py",
 }
+# The outcome variables of the report step and the flag that passes each one to the script. The nightly report reads
+# the result of two jobs; the push report reads two outputs of the word check job. ~keep
+OUTCOME_FLAGS = {"BUILD_OUTCOME": "--build-outcome", "READ_OUTCOME": "--read-outcome", "TEST_OUTCOME": "--test-outcome"}
+NIGHTLY_OUTCOMES = {
+    "BUILD_OUTCOME": "${{ needs.build-cli.result }}",
+    "TEST_OUTCOME": "${{ needs.test.result }}",
+}
+PUSH_OUTCOMES = {
+    "BUILD_OUTCOME": "${{ needs.corpus-words.outputs.build }}",
+    "READ_OUTCOME": "${{ needs.corpus-words.outputs.read }}",
+}
+# The job results that run a report: the last group of its condition, `(needs.a.result == 'x' || ...)`. ~keep
+RESULT_GROUP = re.compile(r"\(((?:needs\.[\w-]+\.result == '\w+'(?: \|\| )?)+)\) \}\}$")
+STEP_REFERENCE = re.compile(r"\bsteps\.([\w-]+)\.(?:outcome|conclusion|outputs\.[\w-]+)")
+NEEDS_REFERENCE = re.compile(r"\bneeds\.([\w-]+)\.(?:result|outputs\.([\w-]+))")
 
 
-def findings_upload_violations(name: str, job: dict | None, artifact: str) -> list[str]:
-    """Keep the one upload of the findings of a shard to the name, the file and the missing-file setting."""
+def texts(node: object) -> list[str]:
+    """Every string value in a parsed workflow node."""
+    if isinstance(node, str):
+        return [node]
+    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
+    return [text for child in children for text in texts(child)]
+
+
+def outcome_reference_violations(workflow: dict) -> list[str]:
+    """Every `steps.<id>` of a job names a step of that job, and every `needs.<job>` names a job that it needs.
+
+    An `outputs.<name>` of a needed job must be one that the job declares. A reference to a step with no `id`, or to
+    an output that no job declares, is empty in a real run and passes every test of a value in a string.
+    """
+    violations = []
+    jobs = workflow["jobs"]
+    for name, job in jobs.items():
+        ids = {step["id"] for step in job.get("steps", []) if "id" in step}
+        needed = job.get("needs", [])
+        needed = [needed] if isinstance(needed, str) else needed
+        for text in texts(job):
+            for step in STEP_REFERENCE.findall(text):
+                if step not in ids:
+                    violations.append(f"{name}: steps.{step} names a step with no id")
+            for other, output in NEEDS_REFERENCE.findall(text):
+                if other not in needed:
+                    violations.append(f"{name}: needs.{other} names a job that is not in needs")
+                elif output and output not in jobs.get(other, {}).get("outputs", {}):
+                    violations.append(f"{name}: needs.{other}.outputs.{output} is not declared")
+    return violations
+
+
+def findings_upload_violations(
+    name: str, job: dict | None, artifact: str, settings: dict = FINDINGS_UPLOAD
+) -> list[str]:
+    """Keep the one upload of the findings of a shard to the name, the files and the missing-file setting."""
     if job is None:
         return [f"{name}: the job is missing"]
     uploads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     uploads = [s for s in uploads if str(s["with"]["name"]).startswith("corpus-findings")]
-    if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **FINDINGS_UPLOAD}:
-        return [f"{name}: one upload sends findings.json of the shard as {artifact} and ignores a missing file"]
+    if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **settings}:
+        return [f"{name}: one upload sends the findings of the shard as {artifact} with {settings}"]
     return []
+
+
+def read_outcome_record_violations(job: dict | None) -> list[str]:
+    """Keep the step that records how the read step of a shard ended: its text, its source and its place.
+
+    It runs after the read step, whatever the read step did, and before the upload that sends the file. The outcome
+    comes from the read step itself, since the result of the matrix job is one value for every shard. ~keep
+    """
+    if job is None:
+        return ["check: the job is missing"]
+    steps = job["steps"]
+    reads = [i for i, s in enumerate(steps) if "corpus-baseline.py run" in s.get("run", "")]
+    records = [i for i, s in enumerate(steps) if "read-outcome.txt" in s.get("run", "")]
+    uploads = [i for i, s in enumerate(steps) if str(s.get("with", {}).get("name", "")).startswith("corpus-findings")]
+    if len(reads) != 1 or steps[reads[0]].get("id") != "read":
+        return ["check: the step that reads the documents has the id read"]
+    if len(records) != 1 or len(uploads) != 1 or not reads[0] < records[0] < uploads[0]:
+        return ["check: one step records the outcome of the read step, after it and before the upload"]
+    step = steps[records[0]]
+    condition = step.get("if", "")
+    violations = []
+    if "always()" not in condition or "github.event_name == 'schedule'" not in condition:
+        violations.append("check: the outcome of the read step is recorded after a failed read, for a nightly run")
+    if COMPLETE_MANUAL_RUN not in condition:
+        violations.append("check: the outcome of the read step is recorded for a manual run that does not rebaseline")
+    if step.get("env") != RECORD_STEP_ENV:
+        violations.append(f"check: the record step reads {RECORD_STEP_ENV}")
+    if step.get("run") != RECORD_STEP_RUN:
+        violations.append("check: the record step writes the shard and the outcome to read-outcome.txt")
+    return violations
 
 
 def report_job_violations(
@@ -83,13 +171,16 @@ def report_job_violations(
     needs: str,
     event: str,
     shards: int,
+    outcomes: dict[str, str],
     gate: str | None = None,
     manual: str | None = None,
+    extra_needs: tuple[str, ...] = (),
 ) -> list[str]:
     """Keep the report job to its permissions, its one trigger on main, its queue and the token of the workflow.
 
     `manual` is the condition of a manual run that counts as a complete run. Without it the report never runs for a
-    manual run.
+    manual run. `extra_needs` are the jobs, besides `needs`, that leave the check unrun when they fail: the report runs
+    after each of them. `outcomes` maps each outcome variable of the report step to the expression that it reads.
     """
     if job is None:
         return [f"{name}: the report job is missing"]
@@ -105,8 +196,13 @@ def report_job_violations(
         violations.append(f"{name}: the report runs for a manual run only when it does not rebaseline")
     if "!cancelled()" not in condition or f"needs.{needs}.result == 'failure'" not in condition:
         violations.append(f"{name}: the report must run after a failed check, which is the run it reports")
-    if job.get("needs") != [needs]:
-        violations.append(f"{name}: the report reads the findings of {needs}")
+    wanted = {f"needs.{needs}.result == '{result}'" for result in ("success", "failure")}
+    wanted |= {f"needs.{other}.result == 'failure'" for other in extra_needs}
+    group = RESULT_GROUP.search(condition.strip())
+    if group is None or set(group[1].split(" || ")) != wanted:
+        violations.append(f"{name}: the report runs after exactly these job results: {sorted(wanted)}")
+    if job.get("needs") != [*extra_needs, needs]:
+        violations.append(f"{name}: the report waits for {[*extra_needs, needs]}")
     runs = [s for s in job["steps"] if "corpus-baseline.py report" in s.get("run", "")]
     if len(runs) != 1 or runs[0].get("env", {}).get("GH_TOKEN") != "${{ github.token }}":
         violations.append(f"{name}: one step runs the report with the token of the workflow")
@@ -116,6 +212,15 @@ def report_job_violations(
         not runs[0]["run"].rstrip().endswith(f" {REPORT_PARTS}/*")
     ):
         violations.append(f"{name}: the report names its repository, its commit and the shard folders")
+    else:
+        for key, source in outcomes.items():
+            if runs[0].get("env", {}).get(key) != source:
+                violations.append(f"{name}: {key} must read {source}")
+            if f'{OUTCOME_FLAGS[key]} "${key}"' not in runs[0]["run"]:
+                violations.append(f"{name}: the report passes {key} as {OUTCOME_FLAGS[key]}")
+        for key, flag in OUTCOME_FLAGS.items():
+            if key not in outcomes and (key in runs[0].get("env", {}) or flag in runs[0]["run"]):
+                violations.append(f"{name}: the report takes no {flag}")
     if gate and gate not in condition:
         violations.append(f"{name}: the report runs only when the word check selected documents")
     downloads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
@@ -225,17 +330,32 @@ def focused_pr_violations(workflow: dict) -> list[str]:
     report = workflow["jobs"].get(CORPUS_REPORT_JOB)
     gate = f"needs.{CORPUS_WORDS_JOB}.outputs.run == 'true'"
     violations.extend(
-        report_job_violations(CORPUS_REPORT_JOB, report, needs=CORPUS_WORDS_JOB, event="push", shards=1, gate=gate)
+        report_job_violations(
+            CORPUS_REPORT_JOB,
+            report,
+            needs=CORPUS_WORDS_JOB,
+            event="push",
+            shards=1,
+            outcomes=PUSH_OUTCOMES,
+            gate=gate,
+        )
     )
     words = workflow["jobs"].get(CORPUS_WORDS_JOB)
     violations.extend(findings_upload_violations(CORPUS_WORDS_JOB, words, "corpus-findings-part-0"))
-    if words is not None and words.get("outputs") != {"run": "${{ steps.select.outputs.run }}"}:
-        violations.append(f"{CORPUS_WORDS_JOB}: the job hands the verdict of its select step to the report job")
+    handed = {
+        "run": "${{ steps.select.outputs.run }}",
+        "build": "${{ steps.build.outcome }}",
+        "read": "${{ steps.read.outcome }}",
+    }
+    if words is not None and words.get("outputs") != handed:
+        what = "the verdict and the outcomes of the build and read steps"
+        violations.append(f"{CORPUS_WORDS_JOB}: the job hands {what} to the report")
     violations.extend(
         f"{name}: only the report job holds issues: write"
         for name, job in workflow["jobs"].items()
         if name != CORPUS_REPORT_JOB and "issues" in job.get("permissions", {})
     )
+    violations.extend(outcome_reference_violations(workflow))
     return violations
 
 
@@ -340,8 +460,65 @@ def edit_step(job: str, match: str, edit: Callable[[dict], None]) -> Callable[[d
     return change
 
 
+def drop_the_record_step(workflow: dict) -> None:
+    steps = workflow["jobs"]["check"]["steps"]
+    steps.remove(next(s for s in steps if "read-outcome.txt" in s.get("run", "")))
+
+
+def record_after_the_upload(workflow: dict) -> None:
+    steps = workflow["jobs"]["check"]["steps"]
+    record = next(s for s in steps if "read-outcome.txt" in s.get("run", ""))
+    steps.remove(record)
+    steps.append(record)
+
+
 def drop_the_word_check_outputs(workflow: dict) -> None:
     del workflow["jobs"]["corpus-words"]["outputs"]
+
+
+def drop_the_build_outcome_output(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]["outputs"]["build"]
+
+
+def drop_the_outcome_flags(job: str) -> Callable[[dict], None]:
+    """A change of the workflow that makes the report step of `job` ignore how the build and read steps ended."""
+
+    def strip(step: dict) -> None:
+        for flag in ('--build-outcome "$BUILD_OUTCOME" ', '--read-outcome "$READ_OUTCOME" '):
+            step["run"] = step["run"].replace(flag, "")
+
+    return edit_step(job, "--expect", strip)
+
+
+def read_outcome_from_the_matrix_job(workflow: dict) -> None:
+    def pass_it(step: dict) -> None:
+        step["env"]["READ_OUTCOME"] = "${{ needs.check.result }}"
+        step["run"] = step["run"].replace("--expect", '--read-outcome "$READ_OUTCOME" --expect')
+
+    edit_step("report", "--expect", pass_it)(workflow)
+
+
+def report_without_the_build_result(workflow: dict) -> None:
+    job = workflow["jobs"][NIGHTLY_REPORT_JOB]
+    job["if"] = job["if"].replace(" || needs.build-cli.result == 'failure'", "")
+
+
+def take_the_outcome_from(job: str, key: str, source: str) -> Callable[[dict], None]:
+    """A change of the workflow that makes the report step of `job` read the outcome `key` from `source`."""
+    return edit_step(job, "--expect", lambda step: step["env"].update({key: source}))
+
+
+def report_without_the_test_outcome(workflow: dict) -> None:
+    job = workflow["jobs"][NIGHTLY_REPORT_JOB]
+    job["if"] = job["if"].replace("needs.test.result == 'failure' ||", "")
+    job["needs"].remove("test")
+
+
+def drop_the_test_outcome_flag(workflow: dict) -> None:
+    def strip(step: dict) -> None:
+        step["run"] = step["run"].replace(' --test-outcome "$TEST_OUTCOME"', "")
+
+    edit_step("report", "--expect", strip)(workflow)
 
 
 def report_without_the_selection_gate(workflow: dict) -> None:
@@ -364,6 +541,14 @@ CORPUS_WORDS_MUTATIONS = (
     drop_the_report_job,
     upload_findings_only_after_a_green_check,
     drop_the_word_check_outputs,
+    drop_the_build_outcome_output,
+    drop_the_outcome_flags("corpus-report"),
+    edit_step("corpus-words", "cargo build --locked", lambda step: step.pop("id")),
+    edit_step("corpus-words", "Read the documents and compare", lambda step: step.pop("id")),
+    take_the_outcome_from("corpus-report", "BUILD_OUTCOME", "${{ needs.corpus-words.outputs.read }}"),
+    take_the_outcome_from("corpus-report", "READ_OUTCOME", "${{ needs.corpus-words.outputs.build }}"),
+    take_the_outcome_from("corpus-report", "BUILD_OUTCOME", "success"),
+    take_the_outcome_from("corpus-report", "READ_OUTCOME", "success"),
     report_without_the_selection_gate,
     edit_step("corpus-report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 1 ", "--expect 2 "))),
     lambda workflow: workflow["jobs"]["corpus-report"]["concurrency"].pop("queue"),
@@ -415,10 +600,19 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     shards = len(check.get("strategy", {}).get("matrix", {}).get("shard", []))
     violations.extend(
         report_job_violations(
-            NIGHTLY_REPORT_JOB, report, needs="check", event="schedule", shards=shards, manual=COMPLETE_MANUAL_RUN
+            NIGHTLY_REPORT_JOB,
+            report,
+            needs="check",
+            event="schedule",
+            shards=shards,
+            manual=COMPLETE_MANUAL_RUN,
+            extra_needs=("test", "build-cli"),
+            outcomes=NIGHTLY_OUTCOMES,
         )
     )
-    violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD))
+    violations.extend(outcome_reference_violations(workflow))
+    violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD, NIGHTLY_FINDINGS_UPLOAD))
+    violations.extend(read_outcome_record_violations(check or None))
     for name, job in workflow["jobs"].items():
         if "permissions" in job and name != NIGHTLY_REPORT_JOB:
             violations.append(f"{name}: a job must not widen the permissions")
@@ -833,12 +1027,83 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             edit_step("check", "corpus-findings", lambda s: s["with"].update(name=NIGHTLY_UPLOAD.replace("-part", ""))),
             edit_step("check", "corpus-findings", lambda s: s["with"].update(path=FINDINGS_ONLY)),
             edit_step("check", "corpus-findings", lambda s: s["with"].update({"if-no-files-found": "error"})),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(path=f"{FINDINGS_ONLY}\n{RECORD_FILE}\n")),
+            edit_step("check", "corpus-findings", lambda s: s["with"].pop("overwrite")),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(overwrite=False)),
+            edit_step("check", "corpus-baseline.py run", lambda s: s.pop("id")),
+            edit_step("check", "read-outcome.txt", lambda s: s["env"].update(READ_STEP_OUTCOME="success")),
+            edit_step("check", "read-outcome.txt", lambda s: s["env"].update(SHARD="0/2")),
+            edit_step("check", "read-outcome.txt", lambda s: s.update({"if": s["if"].replace("always() && ", "")})),
+            edit_step(
+                "check", "read-outcome.txt", lambda s: s.update({"if": s["if"].replace(COMPLETE_MANUAL_RUN, "")})
+            ),
+            edit_step("check", "read-outcome.txt", lambda s: s.update(run=s["run"].replace("read-outcome", "outcome"))),
+            edit_step("check", "read-outcome.txt", lambda s: s.update(run=s["run"].replace("$SHARD ", ""))),
+            drop_the_record_step,
+            record_after_the_upload,
             report_with_a_secret,
             upload_findings_from_a_manual_run,
             require_a_reference,
+            report_without_the_build_result,
+            lambda workflow: workflow["jobs"]["report"]["needs"].remove("build-cli"),
+            take_the_outcome_from("report", "BUILD_OUTCOME", "success"),
+            read_outcome_from_the_matrix_job,
+            take_the_outcome_from("report", "TEST_OUTCOME", "success"),
+            take_the_outcome_from("report", "BUILD_OUTCOME", "${{ needs.check.result }}"),
+            take_the_outcome_from("report", "BUILD_OUTCOME", "${{ needs.build-cli.outputs.build }}"),
+            drop_the_outcome_flags("report"),
+            report_without_the_test_outcome,
+            drop_the_test_outcome_flag,
         ]:
             with self.subTest(change=change.__name__):
                 assert corpus_baseline_violations(mutated(change))
+
+
+class OutcomeReferenceTests(unittest.TestCase):
+    def load(self, name: str) -> dict:
+        return yaml.safe_load((WORKFLOWS / name).read_text())
+
+    def test_every_outcome_that_a_corpus_workflow_reads_names_a_step_or_a_job_that_exists(self) -> None:
+        for name in (CORPUS_BASELINE_WORKFLOW, FOCUSED_PR_WORKFLOW):
+            with self.subTest(name):
+                assert outcome_reference_violations(self.load(name)) == []
+
+    def test_a_reference_to_a_step_with_no_id_or_a_job_that_is_not_needed_is_rejected(self) -> None:
+        def drop_id(job: str, match: str) -> Callable[[dict], None]:
+            return edit_step(job, match, lambda step: step.pop("id"))
+
+        def without_output(job: str, output: str) -> Callable[[dict], None]:
+            return lambda workflow: workflow["jobs"][job]["outputs"].pop(output)
+
+        def without_need(job: str, need: str) -> Callable[[dict], None]:
+            return lambda workflow: workflow["jobs"][job]["needs"].remove(need)
+
+        changes = {
+            FOCUSED_PR_WORKFLOW: {
+                "the build step has no id": drop_id("corpus-words", "cargo build --locked"),
+                "the read step has no id": drop_id("corpus-words", "Read the documents and compare"),
+                "the select step has no id": drop_id("corpus-words", "'id': 'select'"),
+                "the build output is gone": without_output("corpus-words", "build"),
+                "the read output is gone": without_output("corpus-words", "read"),
+                "the report does not need the word check": without_need("corpus-report", "corpus-words"),
+                "the report reads a job that does not exist": take_the_outcome_from(
+                    "corpus-report", "BUILD_OUTCOME", "${{ needs.nothing.result }}"
+                ),
+            },
+            CORPUS_BASELINE_WORKFLOW: {
+                "the report does not need the build job": without_need("report", "build-cli"),
+                "the report does not need the test job": without_need("report", "test"),
+                "the report reads an output that the build job does not declare": take_the_outcome_from(
+                    "report", "BUILD_OUTCOME", "${{ needs.build-cli.outputs.build }}"
+                ),
+            },
+        }
+        for name, workflow_changes in changes.items():
+            for label, change in workflow_changes.items():
+                with self.subTest(f"{name}: {label}"):
+                    workflow = self.load(name)
+                    change(workflow)
+                    assert outcome_reference_violations(workflow)
 
 
 class MainOnlyCiTests(unittest.TestCase):

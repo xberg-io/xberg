@@ -98,7 +98,7 @@ reject_local_exceptions() {
 # that was already detected from the file. The list is asserted in both directions below, so a
 # new crate without a manifest license fails, and an entry that stops being needed fails too.
 # The negative controls set it empty because their scratch graphs are not the shipped set.
-no_license_field_ok="${XBERG_NO_LICENSE_FIELD_OK-nom-exif model2vec-rs allo-isolate}"
+no_license_field_ok="${XBERG_NO_LICENSE_FIELD_OK-nom-exif allo-isolate}"
 
 command -v cargo-deny >/dev/null || {
   echo "error: cargo-deny is not installed; run 'mise install'" >&2

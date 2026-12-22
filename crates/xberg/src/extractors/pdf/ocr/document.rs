@@ -3162,7 +3162,7 @@ fn flip_document_bboxes_to_bottom_left(doc: &mut crate::types::internal::Interna
             flip_bbox_to_bottom_left(bbox, height);
         }
     }
-    crate::types::internal::table_grid::transform_retained_grid_bboxes(doc, &[], |bbox| {
+    crate::types::internal::table_grid::transform_retained_grid_bboxes(doc, &[] as &[crate::types::Table], |bbox| {
         flip_bbox_to_bottom_left(bbox, height)
     });
 }
@@ -3350,10 +3350,13 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
             .as_mut()
             .filter(|document| crate::extraction::derive::is_adopted_ocr_document(document))
     {
-        result.tables = std::mem::take(&mut document.tables);
+        result.tables = std::mem::take(&mut document.tables)
+            .into_iter()
+            .map(std::sync::Arc::new)
+            .collect();
     }
     super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px);
-    let mut backend_tables = std::mem::take(&mut result.tables);
+    let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut result.tables));
     let mut raw_backend_elements = result.ocr_elements.take().unwrap_or_default();
     let (element_layout_width, element_layout_height) =
         resolved_ocr_layout_dimensions(&result.metadata, image_width_px, image_height_px);

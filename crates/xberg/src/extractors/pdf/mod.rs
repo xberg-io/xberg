@@ -543,7 +543,6 @@ where
 enum PdfSource<'a> {
     Borrowed(&'a [u8]),
     /// A heap buffer, or a file mapping from [`crate::core::io::open_file_bytes`].
-    #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
     Shared(bytes::Bytes),
     /// A borrowed caller buffer together with the one shared copy every reader of it takes,
     /// so the page count, the layout pass and the native engine do not each copy the slice.
@@ -568,7 +567,7 @@ impl<'a> PdfSource<'a> {
     /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
     fn to_shared(&self) -> bytes::Bytes {
         match self {
-            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Borrowed(bytes) => crate::core::io::owned_or_copy(None, bytes),
             Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
         }
     }
@@ -576,7 +575,7 @@ impl<'a> PdfSource<'a> {
     /// Take the shared copy of a borrowed source now, so every later reader shares it.
     fn into_copied(self) -> Self {
         match self {
-            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            Self::Borrowed(bytes) => Self::Copied(bytes, crate::core::io::owned_or_copy(None, bytes)),
             source => source,
         }
     }
@@ -1318,7 +1317,7 @@ fn record_implausible_text_pages(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) {
+) -> ocr::PlausibilityScan {
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let thresholds = ocr_config.effective_thresholds();
@@ -1355,39 +1354,38 @@ fn record_implausible_text_pages(
         );
     }
 
-    let implausible_pages = scan.implausible;
-    if implausible_pages.is_empty() {
-        return;
-    }
+    let implausible_pages = scan.implausible.clone();
+    if !implausible_pages.is_empty() {
+        let mut merged = pdf_metadata.pdf_specific.scanned_pages.clone().unwrap_or_default();
+        merged.extend(implausible_pages.iter().copied());
+        merged.sort_unstable();
+        merged.dedup();
+        pdf_metadata.pdf_specific.scanned_pages = Some(merged);
 
-    let mut merged = pdf_metadata.pdf_specific.scanned_pages.clone().unwrap_or_default();
-    merged.extend(implausible_pages.iter().copied());
-    merged.sort_unstable();
-    merged.dedup();
-    pdf_metadata.pdf_specific.scanned_pages = Some(merged);
-
-    // GH#1890: this must call the routing predicate, never re-derive it. The earlier
-    // `config.ocr.is_none() && ocr_near_empty_fallback != Some(true)` agreed with
-    // `near_empty_ocr_fallback_applies` only until GH#1752 added `Some(false)`: with an `ocr`
-    // block and the fallback switched off, the `else if` in `extract_core_native` that gates the
-    // routing does not run AND that condition suppressed this warning, so the caller got garbage
-    // text with no diagnostic at all. `Some(true)` with no `ocr` block and no registered automatic
-    // backend diverged the same way. ~keep
-    if !near_empty_ocr_fallback_applies(config, native_text) {
-        crate::core::diagnostics::push_warning_deduped(
-            warnings,
-            crate::types::ProcessingWarning {
-                source: std::borrow::Cow::Borrowed("ocr"),
-                message: std::borrow::Cow::Owned(format!(
-                    "Page(s) {implausible_pages:?} do not read as any real detectable language, \
-                     suggesting a wrong glyph-to-Unicode mapping (issue #1696), but the automatic \
-                     OCR fallback does not run for this extraction, so they were not routed to \
-                     OCR. Set `ocr`, and leave `ocr_near_empty_fallback` unset or set it to \
-                     `true`, to route these pages to OCR."
-                )),
-            },
-        );
+        // GH#1890: this must call the routing predicate, never re-derive it. The earlier
+        // `config.ocr.is_none() && ocr_near_empty_fallback != Some(true)` agreed with
+        // `near_empty_ocr_fallback_applies` only until GH#1752 added `Some(false)`: with an `ocr`
+        // block and the fallback switched off, the `else if` in `extract_core_native` that gates the
+        // routing does not run AND that condition suppressed this warning, so the caller got garbage
+        // text with no diagnostic at all. `Some(true)` with no `ocr` block and no registered automatic
+        // backend diverged the same way. ~keep
+        if !near_empty_ocr_fallback_applies(config, native_text) {
+            crate::core::diagnostics::push_warning_deduped(
+                warnings,
+                crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("ocr"),
+                    message: std::borrow::Cow::Owned(format!(
+                        "Page(s) {implausible_pages:?} do not read as any real detectable language, \
+                         suggesting a wrong glyph-to-Unicode mapping (issue #1696), but the automatic \
+                         OCR fallback does not run for this extraction, so they were not routed to \
+                         OCR. Set `ocr`, and leave `ocr_near_empty_fallback` unset or set it to \
+                         `true`, to route these pages to OCR."
+                    )),
+                },
+            );
+        }
     }
+    scan
 }
 
 /// Whether `OcrStrategy::ScannedPages` folds the per-page text-quality gate into its page
@@ -3902,6 +3900,35 @@ impl InternalDocumentExtractor for PdfExtractor {
         crate::pdf::render::with_task_render_warnings(self.extract_core(content.into(), mime_type, config, None)).await
     }
 
+    /// Takes the caller's shared buffer as the native document's source, so the upload is
+    /// never copied; the borrowed [`extract_content`](Self::extract_content) path copies once.
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        #[cfg(feature = "tokio-runtime")]
+        let source = content.as_ptr() as usize..content.as_ptr() as usize + content.len();
+        let result = crate::pdf::render::with_task_render_warnings(self.extract_core(
+            PdfSource::Shared(content),
+            mime_type,
+            config,
+            None,
+        ))
+        .await;
+        #[cfg(feature = "tokio-runtime")]
+        {
+            // A cached result must not pin the caller's whole buffer through an image slice.
+            return result.map(|mut document| {
+                detach_from_source(&mut document, &source);
+                document
+            });
+        }
+        #[cfg(not(feature = "tokio-runtime"))]
+        result
+    }
+
     #[cfg(feature = "tokio-runtime")]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let bytes = load_pdf_source(path).await?;
@@ -4217,17 +4244,6 @@ impl PdfExtractor {
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         let mut routing = native_routing::OcrRoutingState::default();
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !native_text_stopped_by_time_limit(config) {
-            record_implausible_text_pages(
-                config,
-                &mut pdf_metadata,
-                &native_text,
-                boundaries.as_deref(),
-                &mut routing.fallback_warnings,
-            );
-        }
 
         // Only formula recognition and VLM regions read the rasters on the native path.
         #[cfg(all(

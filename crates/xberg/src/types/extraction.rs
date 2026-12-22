@@ -4,6 +4,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::djot::DjotContent;
 use super::document_structure::DocumentStructure;
@@ -151,7 +152,11 @@ pub struct ExtractedDocument {
     #[cfg_attr(feature = "api", schema(nullable = false))]
     pub extraction_method: Option<ExtractionMethod>,
     /// Tables extracted from the document, each with structured cell data.
-    pub tables: Vec<Table>,
+    // Held as `Arc<Table>` so the same allocation is shared with `PageContent::tables`;
+    // serializes as a plain array of tables. ~keep
+    #[serde(with = "super::serde_helpers::serde_vec_arc")]
+    #[cfg_attr(feature = "api", schema(value_type = Vec<Table>))]
+    pub tables: Vec<Arc<Table>>,
 
     /// Cheap structural counts (pages, tables, images).
     ///
@@ -1074,7 +1079,11 @@ impl ExtractedDocument {
             content: ocr.content,
             mime_type: Cow::Owned(ocr.mime_type),
             extraction_method: Some(ExtractionMethod::Ocr),
-            tables: ocr.tables.into_iter().map(super::tables::Table::from_ocr).collect(),
+            tables: ocr
+                .tables
+                .into_iter()
+                .map(|table| Arc::new(super::tables::Table::from_ocr(table)))
+                .collect(),
             ocr_elements: ocr.ocr_elements,
             ..Default::default()
         }

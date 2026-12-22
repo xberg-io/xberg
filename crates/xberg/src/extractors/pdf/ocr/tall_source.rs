@@ -154,7 +154,13 @@ pub(super) async fn try_replace(
         note_unrecovered(original, ocr, source, raster, Unrecovered::InsufficientReadEvidence);
         return Ok(false);
     };
-    let mut attempt = Attempt::new(document, page, Some((*width, *height, png.len())), config, ocr);
+    let mut attempt = Attempt::new(
+        document,
+        page,
+        Some((*width, *height, png.retained_bytes())),
+        config,
+        ocr,
+    );
     attempt.read_width = Some(read_width);
     let thresholds = ocr.quality_thresholds.clone().unwrap_or_default();
     let mut source_refusal = None;
@@ -285,7 +291,7 @@ pub(super) async fn probe_anchored_occurrences(
         tracing::trace!("anchored OCR discovery declined selected raster geometry");
         return Ok(());
     }
-    let attempt = Attempt::new(pdf, page, Some((*width, *height, png.len())), config, ocr);
+    let attempt = Attempt::new(pdf, page, Some((*width, *height, png.retained_bytes())), config, ocr);
     let (source, collapsed_only) = if let Some(source) = indexed::IndexedSource::load(&attempt) {
         (source, false)
     } else {
@@ -1491,7 +1497,12 @@ mod tests {
         let mut refusal = None;
         assert!(certify(&document, 0, Some(128), 2 * 1024 * 1024, &mut refusal).is_some());
         assert!(refusal.is_none());
-        let raster = (0, Arc::new(Vec::new()), 128, 2050);
+        let raster = (
+            0,
+            crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(Vec::new())),
+            128,
+            2050,
+        );
         let mut original = recognized("The clean original", 1.0, 0.0, 3);
         assert!(
             !try_replace(&mut original, backend, config, ocr, (&document, 0), &raster)
@@ -1519,7 +1530,12 @@ mod tests {
         let ocr = OcrConfig::default();
         four_bit_gray_refusal_requires_the_full_memory_budget();
         supported_blank_gray_flate_keeps_generic_warning(&backend, &config, &ocr).await;
-        let raster = (0, Arc::new(Vec::new()), 850, 6000);
+        let raster = (
+            0,
+            crate::extractors::pdf::ocr::rendering::PageSource::Png(Arc::new(Vec::new())),
+            850,
+            6000,
+        );
         let reason = "the painted scan uses 4-bit DeviceGray with Flate, which source-image strips do not support";
 
         for (extra_paint, confidence, specific_warning, total_warnings) in

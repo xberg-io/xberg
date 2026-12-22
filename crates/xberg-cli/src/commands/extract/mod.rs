@@ -237,7 +237,7 @@ pub(super) fn write_document_file(result: &ExtractedDocument, binary_format: Opt
         .with_context(|| format!("Failed to write output file '{}'", path.display()))
 }
 
-fn document_bytes(result: &ExtractedDocument, binary_format: Option<&str>) -> Result<Vec<u8>> {
+pub(super) fn document_bytes(result: &ExtractedDocument, binary_format: Option<&str>) -> Result<Vec<u8>> {
     let Some(binary_format) = binary_format else {
         return Ok(result.content.as_bytes().to_vec());
     };

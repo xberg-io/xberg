@@ -430,7 +430,10 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
         element.geometry = geometry(&element.geometry)?;
     }
     for table in &mut candidate.tables {
-        table.bounding_box.iter_mut().for_each(mirror_box);
+        std::sync::Arc::make_mut(table)
+            .bounding_box
+            .iter_mut()
+            .for_each(mirror_box);
     }
     for document in [
         candidate.ocr_internal_document.as_mut(),
@@ -913,7 +916,7 @@ mod tests {
                 height: width,
             };
         }
-        candidate.tables[0].bounding_box = Some(BoundingBox {
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).bounding_box = Some(BoundingBox {
             x0: 40.0,
             y0: 20.0,
             x1: 160.0,
@@ -1063,9 +1066,9 @@ mod tests {
             x1: 190.0,
             y1: 160.0,
         };
-        candidate.tables[0].bounding_box = Some(table_box);
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).bounding_box = Some(table_box);
         let mut internal = InternalDocument::new("ocr");
-        internal.tables.push(candidate.tables[0].clone());
+        internal.tables.push(candidate.tables[0].as_ref().clone());
         let mut element = InternalElement::text(ElementKind::Paragraph, "Cash", 0);
         element.bbox = Some(table_box);
         element.ocr_geometry = Some(crate::types::OcrBoundingGeometry::Rectangle {
@@ -1149,7 +1152,7 @@ mod tests {
         let candidate = super::super::tests::table_candidate();
         let mut cases = Vec::new();
         let mut changed = candidate.clone();
-        changed.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut changed.tables[0]).cells[0][1] = "31,299".into();
         changed.content = changed.content.replace("31,290", "31,299");
         cases.push(changed);
         let mut changed = candidate.clone();
@@ -1187,7 +1190,7 @@ mod tests {
         assert!(accepted(&original, &candidate));
         assert!(!accepted(&original, &super::super::tests::table_candidate()));
         let mut changed = candidate.clone();
-        changed.tables[0].cells[0][1] = "31,299".into();
+        std::sync::Arc::make_mut(&mut changed.tables[0]).cells[0][1] = "31,299".into();
         changed.content = changed.content.replace("31,290", "31,299");
         assert!(!accepted(&original, &changed));
         let mut changed = candidate.clone();
@@ -1289,7 +1292,9 @@ mod tests {
         original.metadata.additional.insert("word_count".into(), 2.into());
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
-        original.tables.push(crate::types::Table::default());
+        original
+            .tables
+            .push(std::sync::Arc::new(crate::types::Table::default()));
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
         original.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
@@ -1376,6 +1381,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         assert!(existing_osd_directory_in(&config, &environment).is_none());
         assert_eq!(

@@ -169,18 +169,8 @@ pub(crate) async fn extract_file(
     config: &ExtractionConfig,
 ) -> Result<ExtractedDocument> {
     let path = path.as_ref();
-
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
-
-    #[cfg(feature = "otel")]
-    {
-        let span = tracing::Span::current();
-        span.record(
-            crate::telemetry::conventions::DOCUMENT_FILENAME,
-            crate::telemetry::spans::sanitize_path(path),
-        );
-    }
 
     // `token.cancel()` below needs a token to signal, but `config.cancel_token` is
     // `None` on every binding-driven and CLI-driven call (see
@@ -191,27 +181,75 @@ pub(crate) async fn extract_file(
     // wasm32 / without `tokio-runtime` there is no timeout to enforce, so no token
     // is ever needed.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let owned_config_with_cancel_token;
+    let owned_config_with_cancel_token = super::time_limit::for_entry_point(config);
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let config: &ExtractionConfig = if config.extraction_timeout_secs.is_some() {
-        // ~keep Boxed: held across the awaits below, it would put ~10 KiB in this future, which `instrument` copies.
-        let mut owned = Box::new(config.clone());
-        owned.ensure_cancel_token();
-        // Each timed extraction gets its own soft-stop state, so a caller's token that is
-        // reused for another extraction never starts out stopped.
-        owned.cancel_token = owned
-            .cancel_token
-            .as_ref()
-            .map(crate::cancellation::CancellationToken::scoped);
-        super::time_limit::arm(
-            owned.cancel_token.as_ref(),
-            owned.extraction_timeout_secs.unwrap_or_default(),
-        );
-        owned_config_with_cancel_token = owned;
-        &owned_config_with_cancel_token
+    let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
+
+    let work = super::document_slot::scoped(config, extract_file_ungated(path, mime_type, config));
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>> =
+        Box::pin(work);
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let result = if let Some(secs) = config.extraction_timeout_secs {
+        let started = web_time::Instant::now();
+        let mut work = work;
+        match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut work).await {
+            Ok(inner) => {
+                if let Some(token) = config.cancel_token.as_ref().filter(|token| token.time_limit_reached()) {
+                    super::time_limit::finish_grace(Ok(inner), token, secs, started)
+                } else {
+                    inner
+                }
+            }
+            Err(_elapsed) => match super::time_limit::begin_grace(config.cancel_token.as_ref(), secs, started) {
+                Ok(token) => {
+                    let outcome = tokio::time::timeout(super::time_limit::PARTIAL_RESULT_GRACE, &mut work).await;
+                    super::time_limit::finish_grace(outcome, token, secs, started)
+                }
+                Err(timeout) => Err(timeout),
+            },
+        }
     } else {
-        config
+        work.await
     };
+
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    let result = {
+        // Without a usable tokio timer (no 'tokio-runtime' feature, or the WASM build,
+        // where `std::time::Instant::now()` panics) there is no timer to enforce a
+        // timeout, but the default ExtractionConfig sets extraction_timeout_secs, so
+        // erroring here would reject every default call. Ignore the unenforceable
+        // limit and run the extraction instead. ~keep
+        if config.extraction_timeout_secs.is_some() {
+            tracing::debug!(
+                "extraction_timeout_secs is ignored on this target (no usable tokio timer); running without a timeout"
+            );
+        }
+        work.await
+    };
+
+    #[cfg(feature = "otel")]
+    if let Err(ref e) = result {
+        crate::telemetry::spans::record_error_on_current_span(e);
+    }
+
+    result
+}
+
+async fn extract_file_ungated(
+    path: &Path,
+    mime_type: Option<&str>,
+    config: &ExtractionConfig,
+) -> Result<ExtractedDocument> {
+    #[cfg(feature = "otel")]
+    {
+        let span = tracing::Span::current();
+        span.record(
+            crate::telemetry::conventions::DOCUMENT_FILENAME,
+            crate::telemetry::spans::sanitize_path(path),
+        );
+    }
 
     let extraction_future = Box::pin(async {
         let ocr_disabled = config.effective_disable_ocr();
@@ -253,56 +291,7 @@ pub(crate) async fn extract_file(
         extraction_future,
     ));
 
-    // without a JS/WASI shim), which aborts the whole module with an uncatchable
-    // `unreachable` trap. `tokio-runtime` can be enabled transitively on that target
-    // (e.g. by `layout-tract` inside `wasm-target`), so gating on the feature alone is
-    // not enough — explicitly exclude wasm32 here, matching `run_timed_extraction` in
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let result = if let Some(secs) = config.extraction_timeout_secs {
-        let started = web_time::Instant::now();
-        let mut extraction_future = extraction_future;
-        match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut extraction_future).await {
-            Ok(inner) => {
-                if let Some(token) = config.cancel_token.as_ref().filter(|token| token.time_limit_reached()) {
-                    super::time_limit::finish_grace(Ok(inner), token, secs, started)
-                } else {
-                    inner
-                }
-            }
-            Err(_elapsed) => match super::time_limit::begin_grace(config.cancel_token.as_ref(), secs, started) {
-                Ok(token) => {
-                    let outcome =
-                        tokio::time::timeout(super::time_limit::PARTIAL_RESULT_GRACE, &mut extraction_future).await;
-                    super::time_limit::finish_grace(outcome, token, secs, started)
-                }
-                Err(timeout) => Err(timeout),
-            },
-        }
-    } else {
-        extraction_future.await
-    };
-
-    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-    let result = {
-        // Without a usable tokio timer (no 'tokio-runtime' feature, or the WASM build,
-        // where `std::time::Instant::now()` panics) there is no timer to enforce a
-        // timeout, but the default ExtractionConfig sets extraction_timeout_secs, so
-        // erroring here would reject every default call. Ignore the unenforceable
-        // limit and run the extraction instead. ~keep
-        if config.extraction_timeout_secs.is_some() {
-            tracing::debug!(
-                "extraction_timeout_secs is ignored on this target (no usable tokio timer); running without a timeout"
-            );
-        }
-        extraction_future.await
-    };
-
-    #[cfg(feature = "otel")]
-    if let Err(ref e) = result {
-        crate::telemetry::spans::record_error_on_current_span(e);
-    }
-
-    result
+    extraction_future.await
 }
 
 pub(in crate::core::extractor) async fn extract_file_with_extractor(
@@ -738,11 +727,11 @@ mod tests {
         ExtractedDocument {
             content: "| Name | Age |\n| --- | --- |\n| Ada | 36 |".to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            tables: vec![Table {
+            tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec!["Name".to_string(), "Age".to_string()]],
                 page_number: 1,
                 ..Default::default()
-            }],
+            })],
             document: Some(DocumentStructure {
                 nodes: vec![DocumentNode {
                     id: "table-0".to_string(),
@@ -1097,13 +1086,7 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
     if let Some(ocr) = normalized.ocr.as_ref()
         && let Some(tessdata) = ocr.tessdata_bytes.as_ref()
     {
-        let mut keys: Vec<&String> = tessdata.keys().collect();
-        keys.sort();
-        for key in keys {
-            hasher.update(key.as_bytes());
-            hasher.update(&(tessdata[key].len() as u64).to_le_bytes());
-            hasher.update(&tessdata[key]);
-        }
+        hasher.update(&tessdata.digest());
     }
 
     let hash = hasher.finalize();
@@ -1122,6 +1105,7 @@ fn get_extraction_cache() -> Option<&'static crate::cache::GenericCache> {
 
 pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_pages(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
@@ -1135,16 +1119,20 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     let (extractor, is_builtin) = super::helpers::get_extractor_with_layout_pages(mime_type, pages)?;
 
+    let run_extractor = || async {
+        match shared {
+            Some(shared) => extractor.extract_shared(shared.clone(), mime_type, config).await,
+            None => extractor.extract_content(content, mime_type, config).await,
+        }
+    };
     let extraction = async {
         #[cfg(feature = "otel")]
         {
             let stage_span = crate::telemetry::spans::extraction_stage_span(extractor.name(), extractor.priority());
-            Box::pin(extractor.extract_content(content, mime_type, config))
-                .instrument(stage_span)
-                .await
+            Box::pin(run_extractor()).instrument(stage_span).await
         }
         #[cfg(not(feature = "otel"))]
-        Box::pin(extractor.extract_content(content, mime_type, config)).await
+        Box::pin(run_extractor()).await
     };
     #[cfg(all(
         feature = "pdf",
@@ -1291,6 +1279,45 @@ mod cache_key_tests {
     }
 
     #[test]
+    fn tessdata_digest_is_computed_once_per_map_across_cache_keys_and_clones() {
+        use crate::core::config::{OcrConfig, TessdataBytes};
+        use std::collections::HashMap;
+
+        let models: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        let config = |models: &TessdataBytes| ExtractionConfig {
+            ocr: Some(OcrConfig {
+                tessdata_bytes: Some(models.clone()),
+                ..OcrConfig::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(models.digests_computed(), 0, "nothing is hashed until a key needs it");
+        let first = hash_extraction_config(&config(&models), "image/png");
+        for _ in 0..3 {
+            assert_eq!(hash_extraction_config(&config(&models), "image/png"), first);
+        }
+        assert_eq!(
+            models.digests_computed(),
+            1,
+            "four cache keys over one shared map hash the models once"
+        );
+
+        let equal: TessdataBytes = HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[1, 2, 3]))]).into();
+        assert_eq!(
+            hash_extraction_config(&config(&equal), "image/png"),
+            first,
+            "equal bytes in a new map share a key"
+        );
+        let different: TessdataBytes =
+            HashMap::from([("eng".to_string(), bytes::Bytes::from_static(&[3, 2, 1]))]).into();
+        assert_ne!(
+            hash_extraction_config(&config(&different), "image/png"),
+            first,
+            "different bytes change the key"
+        );
+    }
+
+    #[test]
     #[cfg(feature = "ocr")]
     fn tessdata_bytes_changes_the_cache_key() {
         use crate::core::config::OcrConfig;
@@ -1303,14 +1330,14 @@ mod cache_key_tests {
 
         let a = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(eng),
+                tessdata_bytes: Some(eng.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()
         };
         let b = ExtractionConfig {
             ocr: Some(OcrConfig {
-                tessdata_bytes: Some(deu),
+                tessdata_bytes: Some(deu.into()),
                 ..OcrConfig::default()
             }),
             ..Default::default()
