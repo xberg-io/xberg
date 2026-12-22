@@ -6986,10 +6986,11 @@ fn decode_cjk_raw_charcode(char_code: u32, enc_name: &str, cid_system_info: &Opt
 
     let enc = select_cjk_legacy_encoding(enc_name, ordering)?;
 
-    // Reconstruct the raw bytes from the 2-byte char_code (big-endian) ~keep
-    let bytes: [u8; 2] = [((char_code >> 8) & 0xFF) as u8, (char_code & 0xFF) as u8];
+    // The code's own bytes: a single-byte code must not gain a NUL lead byte. ~keep
+    let bytes = char_code.to_be_bytes();
+    let start = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len() - 1);
 
-    let (decoded, _, errors) = enc.decode(&bytes);
+    let (decoded, _, errors) = enc.decode(&bytes[start..]);
     if errors {
         return None;
     }

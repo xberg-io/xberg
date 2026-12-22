@@ -329,6 +329,66 @@ pub(crate) enum ByteMode {
     /// fixed width for the whole stream — see `get_byte_mode` for when this
     /// is selected over the fixed-width variants above.
     Codespace(std::sync::Arc<crate::fonts::cid_cmap::CidCMap>),
+    /// Mixed-width codespace of a predefined legacy CMap named by `/Encoding`.
+    Legacy(LegacyCodespace),
+}
+
+/// The codespaces Adobe's legacy predefined CMaps (ISO 32000-1 Table 118)
+/// declare: one-byte codes beside longer ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegacyCodespace {
+    /// Two bytes after a lead of 0x81-0xFE: GBK, GB-EUC, ETen-B5, HKscs-B5, KSC-EUC, KSCms-UHC, EUC.
+    Common,
+    /// GBpc-EUC and B5pc: 0xFD-0xFF are single bytes.
+    MacChinese,
+    /// KSCpc-EUC: 0x81-0x84 and 0xFE are single bytes.
+    MacKorean,
+    /// GBK2K: a second byte of 0x30-0x39 makes a four-byte code.
+    Gbk2k,
+    /// CNS-EUC: the 0x8E lead opens a four-byte code.
+    CnsEuc,
+}
+
+impl LegacyCodespace {
+    /// `None` for the fixed-width names of the same families (`GB-H`, `KSC-H`, `CNS1-H`, `Uni*`).
+    fn from_name(name: &str) -> Option<Self> {
+        if name.contains("UCS2") || name.contains("UTF") {
+            None
+        } else if name.starts_with("GBpc-EUC") || name.starts_with("B5pc") {
+            Some(Self::MacChinese)
+        } else if name.starts_with("KSCpc-EUC") {
+            Some(Self::MacKorean)
+        } else if name.starts_with("GBK2K") {
+            Some(Self::Gbk2k)
+        } else if name.starts_with("CNS-EUC") {
+            Some(Self::CnsEuc)
+        } else if ["EUC", "GBK", "B5", "KSCms"].iter().any(|family| name.contains(family)) {
+            Some(Self::Common)
+        } else {
+            None
+        }
+    }
+
+    /// Byte length of the code at the start of `rest`; one for a code the string cuts short.
+    fn code_length(self, rest: &[u8]) -> usize {
+        let Some(&lead) = rest.first() else {
+            return 1;
+        };
+        let lead_range = match self {
+            Self::MacChinese => 0x81..=0xFC,
+            Self::MacKorean => 0x85..=0xFD,
+            Self::Common | Self::Gbk2k | Self::CnsEuc => 0x81..=0xFE,
+        };
+        if !lead_range.contains(&lead) {
+            return 1;
+        }
+        let length = match (self, rest.get(1)) {
+            (Self::Gbk2k, Some(0x30..=0x39)) => 4,
+            (Self::CnsEuc, _) if lead == 0x8E => 4,
+            _ => 2,
+        };
+        if length <= rest.len() { length } else { 1 }
+    }
 }
 
 /// True when a Type0 font's `/Encoding` is a UTF-8 (variable-width) CMap —
@@ -362,6 +422,13 @@ pub(crate) fn get_byte_mode(font: Option<&FontInfo>) -> ByteMode {
 
     if let Some(mode) = byte_mode_from_embedded_codespace(font) {
         return mode;
+    }
+
+    // A predefined `/Encoding` name fixes the codespace, so it outranks the ToUnicode width. ~keep
+    if let crate::fonts::Encoding::Standard(name) = &font.encoding
+        && let Some(codespace) = LegacyCodespace::from_name(name)
+    {
+        return ByteMode::Legacy(codespace);
     }
 
     // If the ToUnicode CMap declares a 2-byte codespace range, always use
@@ -425,9 +492,9 @@ fn byte_mode_from_standard_encoding_name(name: &str) -> ByteMode {
         ByteMode::TwoByte
     } else if name.contains("RKSJ") {
         ByteMode::ShiftJIS
-    } else if name.contains("EUC")
-        || name.contains("GBK")
-        || name.contains("GBpc")
+    } else if let Some(codespace) = LegacyCodespace::from_name(name) {
+        ByteMode::Legacy(codespace)
+    } else if name.contains("GBpc")
         || name.contains("GB-")
         || name.contains("CNS")
         || name.contains("B5")
@@ -478,6 +545,13 @@ impl<'a> Iterator for TextCharIter<'a> {
                 } else {
                     (b as u32, 1)
                 }
+            }
+            ByteMode::Legacy(codespace) => {
+                let len = codespace.code_length(&self.bytes[self.index..]);
+                let code = self.bytes[self.index..self.index + len]
+                    .iter()
+                    .fold(0u32, |code, &b| (code << 8) | u32::from(b));
+                (code, len)
             }
             ByteMode::Codespace(cid_map) => {
                 let len = cid_map.code_length(self.bytes, self.index).max(1);
