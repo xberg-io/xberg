@@ -342,10 +342,11 @@ fn text_layer_ratio_gives_a_form_the_render_mode_of_each_draw() {
 
 #[test]
 fn text_layer_ratio_reads_nested_forms_and_stops_at_a_cycle() {
+    // The inner form sets its own mode; without that it takes the mode of its draw.
     let doc = page_with_forms(
         "/Fm0 Do",
         "BT 3 Tr /F1 12 Tf (aa) Tj ET /Fm1 Do",
-        "BT /F1 12 Tf (b) Tj ET /Fm0 Do /Fm1 Do",
+        "BT 0 Tr /F1 12 Tf (b) Tj ET /Fm0 Do /Fm1 Do",
     );
     assert_ratio(&doc, 2, 3);
 }
