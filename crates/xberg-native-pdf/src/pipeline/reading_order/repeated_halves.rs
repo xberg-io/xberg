@@ -141,14 +141,14 @@ fn side_changes(inked: &[&TextSpan], window: std::ops::RangeInclusive<usize>, gu
     sides.windows(2).filter(|pair| pair[0].1 != pair[1].1).count()
 }
 
-/// A span the page's text analysis may read: upright, finite and untagged, or tagged only as
-/// untyped pagination, which names no region (`resolve_untyped_pagination` places it by position).
+/// A span the page's text analysis may read: upright, finite and untagged, or tagged as untyped
+/// pagination or layout. Neither tag names a region, so the position of the span types it later. ~keep
 fn is_inked_span(span: &TextSpan) -> bool {
-    let untyped = matches!(
+    let typed_by_place = matches!(
         span.artifact_type,
-        Some(ArtifactType::Pagination(PaginationSubtype::Other))
+        Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
     );
-    (span.artifact_type.is_none() || untyped) && is_flow_geometry(span)
+    (span.artifact_type.is_none() || typed_by_place) && is_flow_geometry(span)
 }
 
 #[cfg(test)]
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn two_copies_written_in_turn_read_in_stream_order_with_or_without_pagination_tags() {
-        for artifact_type in [None, untyped_pagination()] {
+        for artifact_type in [None, untyped_pagination(), Some(ArtifactType::Layout)] {
             let reading_order = two_copies(artifact_type.clone());
             let expected: Vec<String> = reading_order.iter().map(|span| span.text.clone()).collect();
             let mut spans = rows(written(reading_order));
