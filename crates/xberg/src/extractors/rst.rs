@@ -1371,10 +1371,11 @@ impl RstExtractor {
             }
 
             if Self::is_simple_table_separator(trimmed) {
+                let closing = Self::simple_table_closing_border(&lines[i..]);
                 let mut table_lines = Vec::new();
                 while i < lines.len() {
-                    let tl = lines[i].trim();
-                    if tl.is_empty() {
+                    // Blank lines above the closing border are inside the table ~keep
+                    if lines[i].trim().is_empty() && table_lines.len() >= closing.unwrap_or(0) {
                         break;
                     }
                     table_lines.push(lines[i]);
@@ -1674,13 +1675,74 @@ impl RstExtractor {
         trimmed.contains('=')
     }
 
+    /// The number of lines from the top border `lines[0]` through the closing border, found as
+    /// docutils finds it: the second border under the top one, or the first that a blank line or
+    /// the end of the text follows. `None` when the lines cannot be a table with a closing border.
+    fn simple_table_closing_border(lines: &[&str]) -> Option<usize> {
+        let top = lines.first()?;
+        let columns = Self::simple_table_column_ranges(top);
+        // A lone `=====` line is a transition or a heading underline ~keep
+        if columns.len() < 2 {
+            return None;
+        }
+        let indent = columns[0].0;
+        let mut borders = 0;
+        let mut text_in_a_gap = false;
+        for (n, line) in lines.iter().enumerate().skip(1) {
+            let text = line.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if line.len() - line.trim_start().len() < indent {
+                return None;
+            }
+            if Self::is_simple_table_separator(text) {
+                if text_in_a_gap || text.len() != top.trim().len() {
+                    return None;
+                }
+                borders += 1;
+                if borders == 2 || lines.get(n + 1).is_none_or(|next| next.trim().is_empty()) {
+                    return Some(n + 1);
+                }
+            } else if text.chars().all(|c| c == '-' || c == ' ') {
+                // A span line lets the text above it cross the gaps ~keep
+                text_in_a_gap = false;
+            } else {
+                text_in_a_gap |= Self::last_column_with_text(line, &columns).is_none();
+            }
+        }
+        None
+    }
+
+    /// The index of the last column of `line` that holds text, or `None` when text sits between two columns.
+    fn last_column_with_text(line: &str, columns: &[(usize, usize)]) -> Option<usize> {
+        let mut display_col = 0;
+        let mut last = 0;
+        for ch in line.chars() {
+            if !ch.is_whitespace() {
+                // A bisection, so that a table with many columns stays fast ~keep
+                let column = columns
+                    .partition_point(|&(start, _)| start <= display_col)
+                    .checked_sub(1)?;
+                // The rightmost column has no right edge ~keep
+                if display_col >= columns[column].1 && column + 1 < columns.len() {
+                    return None;
+                }
+                last = column;
+            }
+            display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+        }
+        Some(last)
+    }
+
     /// The number of lines at the start of `block` that belong to a simple table.
     ///
-    /// `block` starts at the top border and runs to the next blank line. With three or more
-    /// border lines (top, header and closing), the table ends at the last border. With fewer,
-    /// the closing border cannot be told from the header border, so the lines after the last
-    /// border end the table at their first explicit markup line, which is never a row. A line
-    /// above the last border is a row, whatever it starts with.
+    /// `block` starts at the top border and runs to the first blank line at or under the closing
+    /// border, or to the first blank line when there is none. With three or more border lines
+    /// (top, header and closing), the table ends at the last border. With fewer, the lines after
+    /// the last border end the table at their first explicit markup line. A `.. ` line with text
+    /// in a later column and none between the columns is not markup: it is a row with an empty
+    /// first cell. A line above the last border is a row, whatever it starts with.
     fn simple_table_end(block: &[&str]) -> usize {
         let borders: Vec<usize> = (0..block.len())
             .filter(|&n| Self::is_simple_table_separator(block[n].trim()))
@@ -1689,11 +1751,13 @@ impl RstExtractor {
         if borders.len() >= 3 {
             return after_last_border;
         }
+        let columns = Self::simple_table_column_ranges(block.first().copied().unwrap_or_default());
+        let is_row = |line: &str| Self::last_column_with_text(line, &columns).is_some_and(|last| last > 0);
         block[after_last_border..]
             .iter()
             .position(|line| {
                 let t = line.trim();
-                t.starts_with(".. ") || t == ".."
+                t == ".." || (t.starts_with(".. ") && !is_row(line))
             })
             .map_or(block.len(), |n| after_last_border + n)
     }
@@ -2608,6 +2672,7 @@ Second paragraph.
         let doc =
             extract_rst("=====  =====\nName   Age\n=====  =====\nAlice  30\n=====  =====\nClosing words here\n").await;
 
+        assert_eq!(doc.tables.len(), 1, "{:?}", doc.tables);
         assert_eq!(doc.tables[0].cells.len(), 2, "{:?}", doc.tables[0].cells);
         assert!(
             element_text(&doc).contains("Closing words here"),
@@ -2627,5 +2692,126 @@ Second paragraph.
         for word in ["ab", "cd", "Closing", "words", "here"] {
             assert!(cells.split_whitespace().any(|w| w == word), "{word} lost: {cells}");
         }
+    }
+
+    const HEADER: &str = "=======  =======\nKolone   Ketto\n=======  =======\nalfa     bravo\n";
+    const BORDER: &str = "=======  =======\n";
+
+    async fn table_cells(rst: &str) -> Vec<Vec<Vec<String>>> {
+        extract_rst(rst)
+            .await
+            .tables
+            .into_iter()
+            .map(|table| table.cells)
+            .collect()
+    }
+
+    fn rows(rows: &[[&str; 2]]) -> Vec<Vec<String>> {
+        rows.iter().map(|row| row.map(String::from).to_vec()).collect()
+    }
+
+    /// A blank line does not end a table that a border closes further down.
+    #[tokio::test]
+    async fn should_read_a_simple_table_past_blank_lines_up_to_its_closing_border() {
+        let expected = rows(&[
+            ["Kolone", "Ketto"],
+            ["alfa", "bravo"],
+            ["..", "charlie delta"],
+            ["golf", "hotel"],
+        ]);
+        for body in [
+            "..       charlie delta\n\ngolf     hotel\n",
+            "\n..       charlie delta\ngolf     hotel\n",
+            "..       charlie delta\n   \ngolf     hotel\n",
+        ] {
+            let cells = table_cells(&format!("{HEADER}{body}{BORDER}\nOutro.\n")).await;
+            assert_eq!(cells, vec![expected.clone()], "{body:?}");
+        }
+    }
+
+    /// The only border under the top one closes a table with no header.
+    #[tokio::test]
+    async fn should_read_a_headerless_simple_table_past_a_blank_line() {
+        let cells = table_cells(&format!("{BORDER}..       41\n\ngolf     hotel\n{BORDER}\nOutro.\n")).await;
+
+        assert_eq!(cells, vec![rows(&[["..", "41"], ["golf", "hotel"]])]);
+    }
+
+    /// The second border closes the table, also when text is glued under it.
+    #[tokio::test]
+    async fn should_close_a_simple_table_at_its_second_border_when_text_is_glued_below() {
+        let cells = table_cells(&format!("{HEADER}\ngolf     hotel\n{BORDER}india juliett\n")).await;
+
+        assert_eq!(
+            cells,
+            vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]])]
+        );
+    }
+
+    /// A wide character takes two columns, the last column may run over its border, and a row over a
+    /// span line may cross the gap.
+    #[tokio::test]
+    async fn should_find_the_closing_border_under_rows_that_docutils_accepts() {
+        for body in [
+            "\u{6771}\u{4eac}     bravo\n",
+            "charlie  delta and more words\n",
+            "charlie delta echo\n----------------\n",
+        ] {
+            let cells = table_cells(&format!("{HEADER}{body}\ngolf     hotel\n{BORDER}\nOutro.\n")).await;
+            assert_eq!(cells.len(), 1, "{body:?} {cells:?}");
+            assert_eq!(cells[0].last(), rows(&[["golf", "hotel"]]).last(), "{body:?} {cells:?}");
+        }
+    }
+
+    /// With text between two columns, a border of another length or a line left of the table,
+    /// a later border does not close this table: it ends at the blank line.
+    #[test]
+    fn should_not_join_a_simple_table_with_no_closing_border_to_a_later_table() {
+        let second = format!("{BORDER}Papa     Romeo\n{BORDER}sierra   tango\n{BORDER}");
+        let wider = "========  =======\nPapa      Romeo\n========  =======\nsierra    tango\n========  =======\n";
+        let indented = "  =====  =====\n  Name   Age\n  =====  =====\n  ab     cd\n\n\
+            =====  =====\nef     gh\n=====  =====\n";
+        for rst in [
+            format!("{HEADER}\nMiddle quebec sierra words.\n\n{second}"),
+            format!("{HEADER}\n{wider}"),
+            indented.to_string(),
+        ] {
+            let doc = RstExtractor::build_internal_document(&rst, false);
+            assert_eq!(doc.tables.len(), 2, "{rst:?} {:?}", doc.tables);
+        }
+    }
+
+    /// A lone line of `=` is a transition, not the top of a table that the next heading closes.
+    #[test]
+    fn should_not_read_a_transition_and_a_later_heading_as_a_table() {
+        let rst = "=======\n\nMiddle sierra.\n\nHeading\n=======\n\nMore tango.\n";
+
+        let doc = RstExtractor::build_internal_document(rst, false);
+
+        assert!(doc.tables.is_empty(), "{:?}", doc.tables);
+    }
+
+    /// With no closing border, a `..` line with text in a later column is a row with an empty first cell.
+    #[tokio::test]
+    async fn should_keep_a_row_with_an_empty_first_cell_in_a_table_with_no_closing_border() {
+        let cells = table_cells(&format!("{HEADER}..       charlie delta\ngolf     hotel\n")).await;
+
+        assert_eq!(
+            cells,
+            vec![rows(&[
+                ["Kolone", "Ketto"],
+                ["alfa", "bravo"],
+                ["..", "charlie delta"],
+                ["golf", "hotel"],
+            ])]
+        );
+    }
+
+    /// A `.. ` line with text in the first column only is markup, not a row.
+    #[tokio::test]
+    async fn should_end_a_headerless_simple_table_before_markup_in_the_first_column() {
+        let cells = table_cells("=======  =======\nab       cd\n=======  =======\n.. x\n").await;
+
+        assert_eq!(cells, vec![rows(&[["ab", "cd"]])]);
     }
 }
