@@ -264,6 +264,7 @@ mod tests {
                 &verdicts,
                 0,
                 &config,
+                &Default::default(),
                 |_, source, flat| ownership.prepend_policy(source, flat),
             );
             assert_eq!(text, flat);

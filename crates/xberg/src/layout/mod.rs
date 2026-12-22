@@ -234,8 +234,17 @@ enum AvailabilityState {
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
 ))]
+struct Availability {
+    owner_pid: u32,
+    state: AvailabilityState,
+}
+
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
 struct ModelAvailability {
-    state: Mutex<AvailabilityState>,
+    state: Mutex<Availability>,
     changed: Condvar,
 }
 
@@ -255,21 +264,37 @@ struct AvailabilityAttempt<'a> {
 impl ModelAvailability {
     const fn new() -> Self {
         Self {
-            state: Mutex::new(AvailabilityState::Unknown),
+            state: Mutex::new(Availability {
+                owner_pid: 0,
+                state: AvailabilityState::Unknown,
+            }),
             changed: Condvar::new(),
         }
     }
 
-    fn lock_state(&self) -> MutexGuard<'_, AvailabilityState> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock_state(&self) -> MutexGuard<'_, Availability> {
+        self.lock_state_for_pid(crate::fork_safety::current_pid())
+    }
+
+    fn lock_state_for_pid(&self, pid: u32) -> MutexGuard<'_, Availability> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.owner_pid != pid {
+            state.owner_pid = pid;
+            // A parent fork during a load leaves `Loading` set with no thread in the child to
+            // finish it; retry in the child instead of waiting on the parent's dead Condvar.
+            if matches!(state.state, AvailabilityState::Loading) {
+                state.state = AvailabilityState::Unknown;
+            }
+        }
+        state
     }
 
     fn begin_default_attempt(&self) -> Option<AvailabilityAttempt<'_>> {
         let mut state = self.lock_state();
         loop {
-            match *state {
+            match state.state {
                 AvailabilityState::Unknown => {
-                    *state = AvailabilityState::Loading;
+                    state.state = AvailabilityState::Loading;
                     return Some(AvailabilityAttempt {
                         availability: self,
                         completed: false,
@@ -294,15 +319,15 @@ impl ModelAvailability {
 
     fn record_default_result(&self, succeeded: bool) -> bool {
         let mut state = self.lock_state();
-        match (*state, succeeded) {
+        match (state.state, succeeded) {
             (AvailabilityState::Available, _) | (AvailabilityState::Failed, _) => false,
             (_, true) => {
-                *state = AvailabilityState::Available;
+                state.state = AvailabilityState::Available;
                 self.changed.notify_all();
                 false
             }
             (AvailabilityState::Unknown | AvailabilityState::Loading, false) => {
-                *state = AvailabilityState::Failed;
+                state.state = AvailabilityState::Failed;
                 self.changed.notify_all();
                 true
             }
@@ -311,15 +336,15 @@ impl ModelAvailability {
 
     fn abandon_default_attempt(&self) {
         let mut state = self.lock_state();
-        if matches!(*state, AvailabilityState::Loading) {
-            *state = AvailabilityState::Unknown;
+        if matches!(state.state, AvailabilityState::Loading) {
+            state.state = AvailabilityState::Unknown;
             self.changed.notify_all();
         }
     }
 
     #[cfg(feature = "pdf")]
     fn settled(&self) -> Option<bool> {
-        match *self.lock_state() {
+        match self.lock_state().state {
             AvailabilityState::Available => Some(true),
             AvailabilityState::Failed => Some(false),
             AvailabilityState::Unknown | AvailabilityState::Loading => None,
@@ -804,6 +829,21 @@ mod availability_tests {
 
         let failing = availability.begin_default_attempt().unwrap();
         failing.finish(false);
+        assert_eq!(availability.settled(), Some(true));
+    }
+
+    #[test]
+    fn an_inherited_loading_state_is_retried_instead_of_waiting_forever() {
+        let availability = ModelAvailability::new();
+        {
+            let parent_pid = crate::fork_safety::current_pid().wrapping_add(1);
+            let mut state = availability.lock_state_for_pid(parent_pid);
+            state.state = AvailabilityState::Loading;
+        }
+        let attempt = availability
+            .begin_default_attempt()
+            .expect("a child retries an inherited Loading state instead of waiting");
+        attempt.finish(true);
         assert_eq!(availability.settled(), Some(true));
     }
 

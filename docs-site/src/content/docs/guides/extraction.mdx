@@ -841,6 +841,12 @@ the document.
 
 **Tip:** Use 300 DPI when rendering pages for OCR or vision models. The default 150 DPI may reduce recognition accuracy on small text.
 
+### Bounded single-page rendering
+
+`xberg::pdf::render::render_pdf_page_to_png_with_limits` takes explicit source-byte, native raster working-set and encoded-PNG limits, while `BoundedPdfRenderSession` opens and census-checks a document once and also bounds the admitted page count and each page's crop- and rotation-adjusted canvas edge and pixel area before allocation. Plain `render_pdf_page_to_png` and `PdfRenderSession` keep their existing behavior.
+
+For untrusted or pinned PDFs, Xberg enforces the input, canvas and encoded-output bounds inside the call, but the caller owns the isolated, killable worker process around it: enforce process memory and a hard wall-clock deadline there, kill and reap the child on timeout, and cap aggregate pages and output bytes across calls. An async timeout in the parent does not stop synchronous PDF rendering inside the worker.
+
 ## MIME Type Detection
 
 Xberg prefers bounded content inspection and falls back to a supported filename extension. Files with unknown or

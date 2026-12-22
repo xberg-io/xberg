@@ -149,7 +149,11 @@ input byte budget (`XBERG_MAX_QUEUED_JOB_BYTES`) is reached.
 At most `XBERG_MAX_CONCURRENT_REQUESTS` jobs extract at once, in slots separate
 from synchronous requests; a queued job stays `pending` until one is free. The
 limit counts running jobs: a job that times out frees its slot at once, while
-blocking work it started may still finish in the background.
+blocking work it started may still finish in the background. Across every path
+(synchronous `/extract`, async jobs, MCP and embedded calls), extraction of
+documents is additionally bounded by one process-wide semaphore sized to the
+thread budget (`ConcurrencyConfig.max_threads`, the cgroup CPU quota, or the
+default cap).
 
 ```bash title="Terminal"
 curl -F "files=@document.pdf" http://localhost:8000/extract-async
@@ -257,7 +261,8 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 | 499    | `CancelledError`           | Extraction cancelled (`/process`, `/v1/convert/file`) |
 | 500    | Internal errors            | Server errors     |
 | 501    | `MissingDependencyError`   | A required optional dependency is missing (`/process`, `/v1/convert/file`) |
-| 504    | `TimeoutError`             | Extraction exceeded its time limit (`/process`, `/v1/convert/file`) |
+| 503    | `Error`                    | Every request admission slot was busy at the request deadline (or startup warming is unfinished on `/ready`) |
+| 504    | `TimeoutError` / `Error`   | Extraction exceeded its time limit, or the request exceeded `XBERG_REQUEST_TIMEOUT_SECS`, including while waiting for the process-wide document slot (`/process`, `/v1/convert/file`, `/extract`, `/extract-async`, `/v1/convert/file/async`) |
 
 Async Docling conversions report conversion failures in `GET /v1/status/poll/{task_id}` (`task_status: "failure"` with `error_message`) and in `GET /v1/result/{task_id}` (`status: "failure"` with `errors[].error_message`) rather than as an HTTP error status.
 
@@ -316,9 +321,9 @@ The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in
 | `XBERG_API_TOKEN`                 | unset       | Bearer token (or `X-Api-Key`) required on every route except `GET /health` and `GET /ready` |
 | `XBERG_ALLOW_UNAUTHENTICATED`     | `false`     | Allow binding a non-loopback host without a token          |
 | `XBERG_CORS_ORIGINS`              | unset       | Comma-separated allowed origins (`*` allows all)           |
-| `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`. `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
-| `XBERG_REQUEST_TIMEOUT_SECS`      | unset       | Deadline for one extraction request, including its wait for a slot. A request still queued gets `503`, a running one is cancelled and gets `504`. Async jobs are bounded by `XBERG_JOB_TIMEOUT_SECS` instead |
-| `XBERG_MAX_INPUTS_PER_REQUEST`    | unset       | Most inputs one `/extract` or `/extract-async` request may carry; more gets `400` |
+| `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`; `serve --warm` takes an equivalent value and overrides it (an empty value disables warming). `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
+| `XBERG_REQUEST_TIMEOUT_SECS`      | unset       | Deadline for one extraction request, including its wait for a request admission slot and a document slot. A request still queued on request admission gets `503`; an admitted request that hits the deadline, including while waiting for a document slot or running, is cancelled and gets `504`. Async jobs are bounded by `XBERG_JOB_TIMEOUT_SECS` instead |
+| `XBERG_MAX_INPUTS_PER_REQUEST`    | unset       | Most inputs one `/extract` or `/extract-async` request, or one MCP `extract_batch` call, may carry; more gets `400` (HTTP) or an invalid-params error (MCP) |
 | `XBERG_MAX_QUEUED_JOB_BYTES`      | `1073741824` | Input bytes that pending and running async jobs may hold together; more gets `429`. An empty queue accepts a job of any size. `0` removes the limit |
 
 ### Authentication and CORS

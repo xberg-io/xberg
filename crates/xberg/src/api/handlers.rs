@@ -338,10 +338,9 @@ where
         if let Some(super::admission::MaxInputs(limit)) = max_inputs
             && request.inputs.len() > limit
         {
-            return Err(ApiError::validation(crate::error::XbergError::validation(format!(
-                "Too many inputs: {} exceeds the limit of {limit} per request",
-                request.inputs.len()
-            ))));
+            return Err(ApiError::validation(crate::error::XbergError::validation(
+                crate::core::config::request_limits::too_many_inputs_message(request.inputs.len(), limit),
+            )));
         }
         Ok(request)
     }
@@ -843,6 +842,8 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
         (status = 413, description = "Payload too large", body = crate::api::types::ErrorResponse),
         (status = 415, description = "Unsupported Content-Type", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -1471,6 +1472,8 @@ pub(crate) struct DisallowLocalUriInputs;
         // 415: an undeclared status that the handler can actually return is a contract
         // violation, and the API conformance suite fails on it. ~keep
         (status = 429, description = "Too many active jobs", body = crate::api::types::ErrorResponse),
+        (status = 503, description = "Server busy - every request admission slot was busy at the request deadline", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit or the request exceeded its deadline, including while waiting for a document slot", body = crate::api::types::ErrorResponse),
     )
 )]
 pub(crate) async fn extract_async_handler(

@@ -29,7 +29,7 @@ pub use self::types::SvgOptions;
 pub use self::types::{
     ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
     ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, SpreadsheetConfig,
-    TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
+    TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
 };
 
 #[cfg(test)]
