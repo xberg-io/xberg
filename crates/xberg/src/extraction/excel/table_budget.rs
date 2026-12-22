@@ -10,6 +10,7 @@ use crate::extractors::security::{
 };
 use crate::{Result, XbergError};
 
+mod fair;
 mod legacy;
 mod ods;
 mod truncated;
@@ -232,8 +233,8 @@ fn skip_on_cell_limit(
 ) -> Result<()> {
     match result {
         Err(error) if recoverable && is_cell_limit(&error) => {
-            if let Some(counts) = cell_limit_counts(&error) {
-                skipped.cell_limit_errors.insert(index, counts);
+            if let Some((cells, _)) = cell_limit_counts(&error) {
+                skipped.cell_limit_errors.insert(index, (cells, skipped.max_cells));
             }
             before.restore(budget);
             skipped.indices.insert(index);
@@ -377,26 +378,64 @@ pub(super) fn validate_xlsx<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     limits: &SecurityLimits,
 ) -> Result<SkippedSheets> {
+    let names = workbook.sheet_names();
+    match fair::validate_xlsx_fair(workbook, &names, limits) {
+        Ok(Some(skipped)) => Ok(skipped),
+        // Measurement stops at the table-cell limit, but can still spend more iterations than the
+        // sequential preflight did. Keep that preflight as the fallback for anything it rejects.
+        Ok(None) | Err(_) => validate_xlsx_sequential(workbook, &names, limits),
+    }
+}
+
+fn validate_xlsx_sequential<R: Read + Seek>(
+    workbook: &mut calamine::Xlsx<R>,
+    names: &[String],
+    limits: &SecurityLimits,
+) -> Result<SkippedSheets> {
     let mut budget = SecurityBudget::from_limits(limits);
     let mut skipped = SkippedSheets::new(limits);
     let mut formula_text = FormulaText {
         used: 0,
         max: limits.max_content_size,
     };
-    for (index, name) in workbook.sheet_names().into_iter().enumerate() {
+    let mut preflight = XlsxPreflight::new(limits, &mut skipped, &mut formula_text);
+    for (index, name) in names.iter().enumerate() {
+        preflight.preflight_sheet(workbook, index, name, &mut budget)?;
+    }
+    Ok(skipped)
+}
+
+/// Per-workbook XLSX preflight state shared by the sequential and fair allocation paths.
+struct XlsxPreflight<'a> {
+    limits: &'a SecurityLimits,
+    skipped: &'a mut SkippedSheets,
+    formula_text: &'a mut FormulaText,
+}
+
+impl<'a> XlsxPreflight<'a> {
+    fn new(limits: &'a SecurityLimits, skipped: &'a mut SkippedSheets, formula_text: &'a mut FormulaText) -> Self {
+        Self {
+            limits,
+            skipped,
+            formula_text,
+        }
+    }
+
+    fn preflight_sheet<R: Read + Seek>(
+        &mut self,
+        workbook: &mut calamine::Xlsx<R>,
+        index: usize,
+        name: &str,
+        budget: &mut SecurityBudget,
+    ) -> Result<()> {
+        let limits = self.limits;
+        let skipped = &mut *self.skipped;
+        let formula_text = &mut *self.formula_text;
         let text_before = formula_text.used;
-        let charges_before = Charges::of(&budget);
+        let charges_before = Charges::of(budget);
         let mut unavailable = UnavailableFormulas::default();
-        preflight_sheet_rows(index, &mut budget, &mut skipped, |budget, progress| {
-            validate_xlsx_sheet(
-                workbook,
-                &name,
-                limits,
-                budget,
-                progress,
-                &mut formula_text,
-                &mut unavailable,
-            )
+        preflight_sheet_rows(index, budget, skipped, |budget, progress| {
+            validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable)
         })?;
         // Formula text of rows and sheets the preflight dropped is not output, so it is not charged.
         if skipped.contains(index) {
@@ -408,28 +447,20 @@ pub(super) fn validate_xlsx<R: Read + Seek>(
             // The formula text cannot be shown, so the cells it would have occupied are not charged either:
             // read the sheet again from the start without them.
             formula_text.used = text_before;
-            charges_before.restore(&mut budget);
+            charges_before.restore(budget);
             skipped.forget(index);
             let count = unavailable.count;
             let mut unavailable = UnavailableFormulas {
                 suppressed: true,
                 ..Default::default()
             };
-            preflight_sheet_rows(index, &mut budget, &mut skipped, |budget, progress| {
-                validate_xlsx_sheet(
-                    workbook,
-                    &name,
-                    limits,
-                    budget,
-                    progress,
-                    &mut formula_text,
-                    &mut unavailable,
-                )
+            preflight_sheet_rows(index, budget, skipped, |budget, progress| {
+                validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable)
             })?;
             skipped.suppressed_formulas.insert(index, count.max(unavailable.count));
         }
+        Ok(())
     }
-    Ok(skipped)
 }
 
 /// Bytes of formula text, output for cells without a saved result, charged against `max_content_size`
