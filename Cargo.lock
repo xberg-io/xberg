@@ -11193,6 +11193,7 @@ dependencies = [
  "yaml_serde",
  "zeroize",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -11394,6 +11395,7 @@ dependencies = [
  "weezl 0.2.1",
  "xberg-child-test",
  "zeroize",
+ "zune-jpeg",
 ]
 
 [[package]]
