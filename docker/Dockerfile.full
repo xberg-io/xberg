@@ -229,11 +229,13 @@ RUN apt-get update && \
 
 # A single Hugging Face 500 failed the 1.3.10 image build and, through the chart gate, skipped
 # the Helm chart (#2175); retry the warm so a transient hub error cannot sink a release. ~keep
-# The Hugging Face models go into a root-owned read-only store that XBERG_MODEL_PATH names, not
-# into /app/.xberg: replicas share one page-cache copy and a volume over /app/.xberg does not hide
-# them. No `--cache-dir`: it would put them in a cache the runtime never reads. The layout copies
-# warm stages under the cache directory duplicate the store, so they are removed. The store is not
-# sealed: inode numbers recorded at build time do not survive the image being unpacked. ~keep
+# The Hugging Face models and warmed Tesseract language data go into a root-owned read-only
+# store that XBERG_MODEL_PATH names, not into /app/.xberg: replicas share one page-cache copy and
+# a volume over /app/.xberg does not hide them. No `--cache-dir`: it would put HF models in a
+# cache the runtime never reads. The layout copies warm stages under /app/.xberg duplicate the
+# store, so they are removed; the Tesseract packs are moved into the store under tessdata/fast.
+# The store is not sealed: inode numbers recorded at build time do not survive the image being
+# unpacked. ~keep
 RUN for attempt in 1 2 3 4 5; do \
         XBERG_CACHE_DIR=/app/.xberg HF_HUB_CACHE=/usr/share/xberg/models \
             /usr/local/bin/xberg cache warm --format json && break; \
@@ -241,11 +243,17 @@ RUN for attempt in 1 2 3 4 5; do \
         echo "cache warm attempt $attempt failed; retrying" >&2; \
         sleep $((attempt * 20)); \
     done && \
-    rm -rf /app/.xberg/layout && \
+    mkdir -p /usr/share/xberg/models/tessdata && \
+    mv /app/.xberg/tessdata/fast /usr/share/xberg/models/tessdata/fast && \
+    rm -rf /app/.xberg/tessdata /app/.xberg/layout && \
+    chmod 0755 /usr/share/xberg/models/tessdata /usr/share/xberg/models/tessdata/fast && \
+    find /usr/share/xberg/models/tessdata/fast -type f -exec chmod 0644 {} + && \
+    test ! -e /app/.xberg/tessdata && \
+    test -n "$(find /usr/share/xberg/models/tessdata/fast -maxdepth 1 -name eng.traineddata -print -quit)" && \
     test -z "$(find /usr/share/xberg/models \( \( -type f ! -perm -0444 \) -o \( -type d ! -perm -0555 \) \) -print -quit)" && \
     test -n "$(find /usr/share/xberg/models -path '*/snapshots/*' -name '*.onnx' -print -quit)" && \
     chown -R xberg:xberg /app/.xberg && \
-    echo "All models ready (PaddleOCR + layout detection)"
+    echo "All models ready (PaddleOCR + layout detection + Tesseract tessdata)"
 
 # Inspection only -- `docker inspect` on a shipped image shows which build id went into it. It has
 # no runtime effect: `cache_version_tag` reads the value through `env!`, i.e. baked in at

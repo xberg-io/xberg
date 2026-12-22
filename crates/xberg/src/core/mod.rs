@@ -67,7 +67,8 @@ pub(crate) mod worker_context;
 pub use config::HierarchyConfig;
 pub use config::{
     ChunkingConfig, EmbeddingConfig, EmbeddingModelType, ExtractionConfig, ImageExtractionConfig,
-    LanguageDetectionConfig, OcrConfig, OutputFormat, PageConfig, PostProcessorConfig, TokenReductionOptions,
+    LanguageDetectionConfig, OcrConfig, OutputFormat, PageConfig, PostProcessorConfig, TextLayerImagePolicy,
+    TokenReductionOptions,
 };
 #[cfg(feature = "api-types")]
 pub use server_config::ServerConfig;

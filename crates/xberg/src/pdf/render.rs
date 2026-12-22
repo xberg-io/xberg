@@ -715,7 +715,10 @@ pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> O
         all(feature = "formula-recognition", feature = "layout-detection"),
         test
     )),
-    allow(dead_code, reason = "only the `ocr` page assembly and formula/layout region mapping call it")
+    allow(
+        dead_code,
+        reason = "only the `ocr` page assembly and formula/layout region mapping call it"
+    )
 )]
 pub(crate) fn pixel_bbox_to_pdf_points(
     bbox: crate::types::BoundingBox,
@@ -1645,19 +1648,27 @@ pub struct PdfPageRenderLimits {
 
 /// Render a single zero-based PDF page as a PNG with explicit byte limits.
 ///
-/// This synchronous worker entry point checks input length before parsing, validates the requested
-/// page before raster work, and uses the native checked raster allowance. It checks the PNG length
-/// after encoding, before returning bytes. The raster allowance covers the native render allocations
-/// it accounts for. It does not bound total process memory or PDF parser work.
+/// This synchronous worker entry point checks input length and DPI before parsing, rejects an
+/// out-of-range page index before raster work, and uses the native checked raster allowance. It
+/// checks the PNG length after encoding, before returning bytes. The raster allowance covers the
+/// native render allocations it accounts for; [`BoundedPdfRenderSession`] adds explicit canvas edge
+/// and pixel bounds. This API does not bound total process memory or PDF parser work.
 ///
-/// For untrusted inputs, the caller must run this function in an isolated, killable process with a
-/// memory limit and a wall-clock deadline, and cap the input before reading it into memory. A timeout
-/// on an awaiting thread does not stop synchronous PDF work.
+/// # Caller-owned worker process boundary
+///
+/// For untrusted or pinned inputs, the caller owns the killable worker process around this entry
+/// point: spawn a dedicated process that invokes this function, enforce a process memory limit and
+/// a hard wall-clock deadline there (not only on an awaiting async task), and kill and reap that
+/// process when the deadline expires. Read the input under the caller's byte cap before calling;
+/// a timeout or cancellation on an awaiting thread cannot stop synchronous PDF work inside this
+/// process. The caller also owns cancellation between pages and any aggregate output or page-count
+/// limits across calls.
 ///
 /// # Errors
 ///
-/// Returns a validation error when the input is empty or over its limit, or the encoded PNG exceeds
-/// its limit. Invalid PDFs, out-of-range pages and failures under the raster allowance return errors.
+/// Returns a validation error when the input is empty or over its limit, the DPI is not positive,
+/// or the encoded PNG exceeds its limit. Invalid PDFs, out-of-range pages and failures under the
+/// raster allowance return errors.
 #[cfg_attr(alef, alef(skip))]
 pub fn render_pdf_page_to_png_with_limits(
     pdf_bytes: &[u8],
@@ -1667,6 +1678,7 @@ pub fn render_pdf_page_to_png_with_limits(
     limits: PdfPageRenderLimits,
 ) -> Result<Vec<u8>> {
     validate_bounded_render_input(pdf_bytes, limits.max_input_bytes)?;
+    validate_bounded_render_dpi(dpi)?;
     let session = PdfRenderSession::open(pdf_bytes, password)?;
     render_bounded_page(&session, page_index, dpi, limits, None)
 }
@@ -1736,8 +1748,8 @@ impl BoundedPdfRenderSession {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid page index, a render outside the native geometry
-    /// or working-set limits, or a PNG larger than the encoded-output limit.
+    /// Returns an error for an invalid page index, a non-positive DPI, a render outside the native
+    /// geometry or working-set limits, or a PNG larger than the encoded-output limit.
     pub fn render_page_to_png(&self, page_index: usize, dpi: Option<i32>) -> Result<Vec<u8>> {
         let canvas = (self.limits.max_raster_edge.get(), self.limits.max_raster_pixels.get());
         render_bounded_page(&self.session, page_index, dpi, self.limits.page, Some(canvas))
@@ -1754,6 +1766,18 @@ fn validate_bounded_render_input(pdf_bytes: &[u8], max_input_bytes: std::num::No
     Ok(())
 }
 
+fn validate_bounded_render_dpi(dpi: Option<i32>) -> Result<()> {
+    if let Some(dpi) = dpi
+        && dpi <= 0
+    {
+        return Err(XbergError::Validation {
+            message: format!("PDF page render DPI must be positive, got {dpi}"),
+            source: None,
+        });
+    }
+    Ok(())
+}
+
 fn render_bounded_page(
     session: &PdfRenderSession,
     page_index: usize,
@@ -1761,6 +1785,7 @@ fn render_bounded_page(
     limits: PdfPageRenderLimits,
     canvas: Option<(u32, u64)>,
 ) -> Result<Vec<u8>> {
+    validate_bounded_render_dpi(dpi)?;
     session.check_page_index(page_index)?;
     let doc = &session.document;
     let render_dpi = dpi.unwrap_or(150).max(1) as u32;
@@ -2230,6 +2255,94 @@ mod tests {
         )
         .expect_err("the same page exceeds the actual encoded output cap");
         assert!(output_refused.to_string().contains("output limit"));
+    }
+
+    #[test]
+    fn bounded_single_page_render_rejects_empty_input_nonpositive_dpi_and_malformed_pdfs() {
+        use std::num::NonZeroUsize;
+
+        let pdf = build_minimal_pdf_with_mediabox(612.0, 792.0);
+        let limits = PdfPageRenderLimits {
+            max_input_bytes: NonZeroUsize::new(pdf.len()).unwrap(),
+            max_raster_working_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
+            max_output_bytes: NonZeroUsize::new(1024 * 1024).unwrap(),
+        };
+
+        let empty = render_pdf_page_to_png_with_limits(&[], 0, Some(72), None, limits)
+            .expect_err("zero-byte input must be refused before parsing");
+        assert!(matches!(empty, XbergError::Validation { .. }), "{empty:?}");
+        assert!(empty.to_string().contains("input limit"), "{empty}");
+
+        for dpi in [Some(0), Some(-1)] {
+            let refused = render_pdf_page_to_png_with_limits(&pdf, 0, dpi, None, limits)
+                .expect_err("a non-positive DPI request must be refused before rasterization");
+            assert!(matches!(refused, XbergError::Validation { .. }), "{refused:?}");
+            assert!(refused.to_string().contains("DPI must be positive"), "{refused}");
+        }
+
+        let malformed = render_pdf_page_to_png_with_limits(b"not a PDF", 0, Some(72), None, limits)
+            .expect_err("malformed PDF bytes must fail parsing");
+        assert!(matches!(malformed, XbergError::Parsing { .. }), "{malformed:?}");
+    }
+
+    #[test]
+    fn bounded_pdf_session_rejects_zero_page_count_empty_input_and_nonpositive_dpi() {
+        use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+
+        let pdf = build_minimal_pdf_with_mediabox(612.0, 792.0);
+        let page = PdfPageRenderLimits {
+            max_input_bytes: NonZeroUsize::new(pdf.len()).unwrap(),
+            max_raster_working_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
+            max_output_bytes: NonZeroUsize::new(1024 * 1024).unwrap(),
+        };
+        let limits = PdfRenderSessionLimits {
+            page,
+            max_pages: NonZeroUsize::new(1).unwrap(),
+            max_raster_edge: NonZeroU32::new(4096).unwrap(),
+            max_raster_pixels: NonZeroU64::new(4_000_000).unwrap(),
+        };
+
+        let empty = BoundedPdfRenderSession::open(&[], None, limits)
+            .err()
+            .expect("empty input must be refused");
+        assert!(empty.to_string().contains("input limit"), "{empty}");
+
+        let session = BoundedPdfRenderSession::open(&pdf, None, limits).expect("valid session");
+        for dpi in [Some(0), Some(-72)] {
+            let refused = session
+                .render_page_to_png(0, dpi)
+                .expect_err("non-positive DPI must be refused");
+            assert!(matches!(refused, XbergError::Validation { .. }), "{refused:?}");
+            assert!(refused.to_string().contains("DPI must be positive"), "{refused}");
+        }
+
+        use lopdf::{Document, Object, dictionary};
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0,
+            }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog);
+        let mut zero_pages = Vec::new();
+        document.save_to(&mut zero_pages).expect("serialize zero-page PDF");
+        let refused = BoundedPdfRenderSession::open(
+            &zero_pages,
+            None,
+            PdfRenderSessionLimits {
+                page: PdfPageRenderLimits {
+                    max_input_bytes: NonZeroUsize::new(zero_pages.len()).unwrap(),
+                    ..page
+                },
+                ..limits
+            },
+        )
+        .err()
+        .expect("a zero-page PDF must fail bounded admission");
+        assert!(refused.to_string().contains("page count is zero"), "{refused}");
     }
 
     fn bounded_session_fixture(understated: bool) -> Vec<u8> {
