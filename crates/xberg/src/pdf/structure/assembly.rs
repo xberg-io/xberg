@@ -3395,6 +3395,104 @@ fn line_column_band(
     Some((left, right))
 }
 
+/// Maximum baseline difference, in points, within which two segments count as sharing a column
+/// line boundary when checking the cross-column word break between the foot of the left column
+/// and the head of the right column.
+const COLUMN_BREAK_BASELINE_TOLERANCE: f32 = 0.5;
+
+/// Lowest left-column baseline and highest right-column baseline across every upright body
+/// segment of the page, classified by `side_of` (`Some(false)` left, `Some(true)` right).
+fn column_baseline_extremes(
+    paragraphs: &[PdfParagraph],
+    side_of: impl Fn(&crate::pdf::hierarchy::SegmentData) -> Option<bool>,
+) -> (Option<f32>, Option<f32>) {
+    let mut left_bottom: Option<f32> = None;
+    let mut right_top: Option<f32> = None;
+    for segment in paragraphs
+        .iter()
+        .filter(|paragraph| !paragraph.is_page_furniture)
+        .flat_map(|paragraph| paragraph.lines.iter())
+        .flat_map(|line| line.segments.iter())
+    {
+        if segment.text.trim().is_empty() || !segment.is_unrotated() {
+            continue;
+        }
+        let baseline = segment.upright_baseline();
+        if !baseline.is_finite() {
+            continue;
+        }
+        match side_of(segment) {
+            Some(false) => left_bottom = Some(left_bottom.map_or(baseline, |low| low.min(baseline))),
+            Some(true) => right_top = Some(right_top.map_or(baseline, |high| high.max(baseline))),
+            None => {}
+        }
+    }
+    (left_bottom, right_top)
+}
+
+/// Whether a hyphen join crosses from the last line of the left column to the first line of the
+/// right column. That single transition is a real wrapped word across the column break; every
+/// other pair on opposite sides of the page corridor stays apart (#4767, #4810).
+fn column_break_wrap_joins(
+    previous_seg: &crate::pdf::hierarchy::SegmentData,
+    next_seg: &crate::pdf::hierarchy::SegmentData,
+    column_corridor: Option<(f32, f32)>,
+    page_paragraphs: &[PdfParagraph],
+) -> bool {
+    if !previous_seg.has_same_rotation(next_seg)
+        || !previous_seg.is_unrotated()
+        || !crosses_visual_line_break(previous_seg, next_seg)
+    {
+        return false;
+    }
+    let (previous_left, previous_right) = previous_seg.upright_advance_extent();
+    let (next_left, next_right) = next_seg.upright_advance_extent();
+    if !(previous_left.is_finite()
+        && previous_right.is_finite()
+        && previous_right > previous_left
+        && next_left.is_finite()
+        && next_right.is_finite()
+        && next_right > next_left)
+    {
+        return false;
+    }
+    let (left_bottom, right_top) = if let Some(corridor) = column_corridor {
+        if segment_column_side(previous_seg, corridor) != Some(false)
+            || segment_column_side(next_seg, corridor) != Some(true)
+        {
+            return false;
+        }
+        column_baseline_extremes(page_paragraphs, |segment| segment_column_side(segment, corridor))
+    } else {
+        if previous_right > next_left {
+            return false;
+        }
+        let split = (previous_right + next_left) * 0.5;
+        column_baseline_extremes(page_paragraphs, |segment| {
+            let (left, right) = segment.upright_advance_extent();
+            if !(left.is_finite() && right.is_finite() && right > left) {
+                return None;
+            }
+            if right <= split {
+                Some(false)
+            } else if left >= split {
+                Some(true)
+            } else {
+                None
+            }
+        })
+    };
+    let (Some(left_bottom), Some(right_top)) = (left_bottom, right_top) else {
+        return false;
+    };
+    let previous_baseline = previous_seg.upright_baseline();
+    let next_baseline = next_seg.upright_baseline();
+    previous_baseline.is_finite()
+        && next_baseline.is_finite()
+        && (previous_baseline - left_bottom).abs() <= COLUMN_BREAK_BASELINE_TOLERANCE
+        && (right_top - next_baseline).abs() <= COLUMN_BREAK_BASELINE_TOLERANCE
+}
+
 /// Whether `next_seg` continues `previous_seg` in the same column, so the two paragraph lines
 /// may be joined when their words need no space between them. Geometry-less segments keep the
 /// text-only decision used by callers with synthetic positions.
@@ -3404,6 +3502,7 @@ fn lines_join_in_same_column(
     next_line: &PdfLine,
     next_seg: &crate::pdf::hierarchy::SegmentData,
     column_corridor: Option<(f32, f32)>,
+    page_paragraphs: &[PdfParagraph],
 ) -> bool {
     if let Some(corridor) = column_corridor
         && let (Some(previous_side), Some(next_side)) = (
@@ -3412,7 +3511,10 @@ fn lines_join_in_same_column(
         )
         && previous_side != next_side
     {
-        return false;
+        return column_break_wrap_joins(previous_seg, next_seg, Some(corridor), page_paragraphs);
+    }
+    if column_corridor.is_none() && column_break_wrap_joins(previous_seg, next_seg, None, page_paragraphs) {
+        return true;
     }
     let same_visual_line =
         previous_seg.has_same_rotation(next_seg) && !crosses_visual_line_break(previous_seg, next_seg);
@@ -3433,6 +3535,7 @@ fn paragraphs_join_without_space(
     next: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     column_corridor: Option<(f32, f32)>,
+    page_paragraphs: &[PdfParagraph],
 ) -> bool {
     if !mergeable_line_paragraph(previous) || !mergeable_line_paragraph(next) {
         return false;
@@ -3470,7 +3573,15 @@ fn paragraphs_join_without_space(
             )
         }
     };
-    joins && lines_join_in_same_column(previous_line, previous_seg, next_line, next_seg, column_corridor)
+    joins
+        && lines_join_in_same_column(
+            previous_line,
+            previous_seg,
+            next_line,
+            next_seg,
+            column_corridor,
+            page_paragraphs,
+        )
 }
 
 /// Keep the words of a page unchanged when a paragraph break falls between two lines that join
@@ -3489,14 +3600,14 @@ fn merge_split_line_paragraphs<'a>(
     );
     if !paragraphs
         .windows(2)
-        .any(|pair| paragraphs_join_without_space(&pair[0], &pair[1], hyphen_witnesses, column_corridor))
+        .any(|pair| paragraphs_join_without_space(&pair[0], &pair[1], hyphen_witnesses, column_corridor, paragraphs))
     {
         return Cow::Borrowed(paragraphs);
     }
     let mut merged: Vec<PdfParagraph> = Vec::with_capacity(paragraphs.len());
     for paragraph in paragraphs {
         if let Some(previous) = merged.last_mut()
-            && paragraphs_join_without_space(previous, paragraph, hyphen_witnesses, column_corridor)
+            && paragraphs_join_without_space(previous, paragraph, hyphen_witnesses, column_corridor, paragraphs)
         {
             previous.lines.extend(paragraph.lines.iter().cloned());
             previous.block_bbox = previous.block_bbox.zip(paragraph.block_bbox).map(|(left, right)| {
@@ -6737,6 +6848,125 @@ mod tests {
             "missing extents fall back to the text-only decision"
         );
         assert_eq!(paragraphs[0].text, "Alt-return");
+    }
+
+    fn column_break_page(right_x: f32) -> Vec<PdfParagraph> {
+        let left = paragraph_from_lines([
+            column_line(
+                vec![column_segment(
+                    "writes each value into a book and reads it again when the",
+                    50.0,
+                    236.0,
+                    117.0,
+                )],
+                117.0,
+            ),
+            column_line(
+                vec![column_segment(
+                    "wind turns to the north so that nobody has to guess con-",
+                    50.0,
+                    238.0,
+                    81.0,
+                )],
+                81.0,
+            ),
+        ]);
+        let right = paragraph_from_lines([
+            column_line(
+                vec![column_segment(
+                    "tradictory what the weather was on that day and the notes",
+                    right_x,
+                    236.0,
+                    476.0,
+                )],
+                476.0,
+            ),
+            column_line(
+                vec![column_segment(
+                    "town the keeper of the tower writes each value into a",
+                    right_x + 20.0,
+                    218.0,
+                    285.0,
+                )],
+                285.0,
+            ),
+        ]);
+        vec![left, right]
+    }
+
+    #[test]
+    fn a_hyphen_at_the_foot_of_the_left_column_joins_the_top_of_the_right_column() {
+        let page = column_break_page(309.0);
+        let corridor = super::super::pipeline::page_column_corridor_segments(
+            page.iter()
+                .flat_map(|paragraph| paragraph.lines.iter())
+                .flat_map(|line| line.segments.iter()),
+        );
+        assert!(corridor.is_some(), "the two-column page has a corridor: {corridor:?}");
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(paragraphs.len(), 1, "the two column pieces join into one paragraph");
+        assert!(
+            paragraphs[0].text.contains("guess contradictory what"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+    }
+
+    #[test]
+    fn the_column_break_join_does_not_require_a_page_corridor() {
+        let page = column_break_page(294.0);
+        let corridor = super::super::pipeline::page_column_corridor_segments(
+            page.iter()
+                .flat_map(|paragraph| paragraph.lines.iter())
+                .flat_map(|line| line.segments.iter()),
+        );
+        assert!(corridor.is_none(), "a 6pt gutter leaves no page corridor: {corridor:?}");
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(paragraphs.len(), 1);
+        assert!(
+            paragraphs[0].text.contains("guess contradictory what"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+    }
+
+    #[test]
+    fn a_hyphen_above_the_foot_of_the_left_column_does_not_join_the_right_column() {
+        let mut page = column_break_page(309.0);
+        page.push(paragraph_from_lines([column_line(
+            vec![column_segment(
+                "a later line at the foot of the left column",
+                50.0,
+                236.0,
+                60.0,
+            )],
+            60.0,
+        )]));
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| element.text.contains("contradictory")),
+            "only the last left-column line may carry a word into the right column"
+        );
+        assert!(
+            document.elements.iter().any(|element| element.text.ends_with("con-")),
+            "the hyphen stays on the line that did not end its column"
+        );
     }
 
     #[test]
