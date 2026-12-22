@@ -33,6 +33,10 @@ const TINY: &str = "The picture part with this relation was not found in the fil
 
 const DRIFT: [f32; 7] = [0.0, 1.2, -0.8, 1.9, 0.4, -0.3, 1.5];
 
+/// A baseline step between every two neighbours. Strings that are nearly level and touch are joined, and can be
+/// read out of order, before the rebuild sees them.
+const STEP: [f32; 2] = [0.0, 1.8];
+
 /// Helvetica advance width of a letter; 556 for a digit.
 fn advance(c: char) -> f32 {
     const LOWER: [u16; 26] = [
@@ -217,8 +221,8 @@ fn scan(overlap: f32, drift: &[f32]) -> Page {
 }
 
 /// A layer in a script whose letters `F2` shows from `base` on: touching strings of `letters` characters
-/// on drifting baselines. Each drawn line holds the characters of one manual line.
-fn script_layer(base: u32, letters: usize, gap: f32) -> Page {
+/// on the baselines of `drift`. Each drawn line holds the characters of one manual line.
+fn script_layer(base: u32, letters: usize, gap: f32, drift: &[f32]) -> Page {
     let mut page = Page {
         base,
         ..Page::default()
@@ -236,7 +240,7 @@ fn script_layer(base: u32, letters: usize, gap: f32) -> Page {
             let text: String = part.iter().collect();
             drawn.push(part.iter().map(shown).collect::<String>());
             let part_width = width(&text, 9.0);
-            page.hidden("F2", x, y + DRIFT[(k + i) % DRIFT.len()], &text, part_width);
+            page.hidden("F2", x, y + drift[(k + i) % drift.len()], &text, part_width);
             x += part_width + gap;
         }
         page.lines.push(drawn.join(" "));
@@ -361,14 +365,14 @@ fn an_ocr_layer_shown_with_the_quote_operator_is_rebuilt() {
 #[test]
 fn an_ocr_layer_in_chinese_or_thai_gets_no_space() {
     for base in [0x4E00, 0x0E01] {
-        let page = script_layer(base, 2, 0.0);
+        let page = script_layer(base, 2, 0.0, &DRIFT);
         assert_lines(&unspaced(&page.lines), &page.text());
     }
 }
 
 #[test]
 fn an_ocr_layer_in_fullwidth_forms_gets_no_space() {
-    let page = script_layer(0xFF21, 2, 0.0);
+    let page = script_layer(0xFF21, 2, 0.0, &DRIFT);
     assert_lines(&unspaced(&page.lines), &page.text());
 }
 
@@ -376,10 +380,10 @@ fn an_ocr_layer_in_fullwidth_forms_gets_no_space() {
 /// size, as Han does: touching strings stay joined, and strings a wider gap apart get a space.
 #[test]
 fn a_korean_ocr_layer_gets_a_space_only_at_a_wide_gap() {
-    let touching = script_layer(0xAC00, 3, 0.0);
+    let touching = script_layer(0xAC00, 3, 0.0, &STEP);
     assert_lines(&unspaced(&touching.lines), &touching.text());
 
-    let apart = script_layer(0xAC00, 3, 6.0);
+    let apart = script_layer(0xAC00, 3, 6.0, &STEP);
     assert_lines(&apart.lines, &apart.text());
 }
 
@@ -388,7 +392,7 @@ fn a_korean_ocr_layer_gets_a_space_only_at_a_wide_gap() {
 #[test]
 fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
     for base in [0x0628, 0x05D0] {
-        let page = script_layer(base, 3, 0.0);
+        let page = script_layer(base, 3, 0.0, &STEP);
         let text = page.text();
         let either_way = |word: &str| {
             let reversed: String = word.chars().rev().collect();

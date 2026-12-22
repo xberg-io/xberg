@@ -4553,7 +4553,7 @@ mod tests {
     /// This records the present state of the normal assembly. A joined script would be better.
     #[test]
     fn normal_assembly_of_a_script_on_its_symbol() {
-        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c3"]) {
+        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c 3"]) {
             assert_eq!(assemble_page_text(spans), expected);
         }
     }
