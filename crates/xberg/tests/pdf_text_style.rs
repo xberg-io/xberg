@@ -799,3 +799,44 @@ fn pdf_text_style_a_run_ends_on_its_last_letter_so_a_gap_of_spaces_stays_whole()
         "the text is the same with and without the structure"
     );
 }
+
+/// The Markdown escape of an underscore depends on the characters beside it. A change of font or colour next to an
+/// underscore writes no markup, so the escape is the one of the text without a style.
+#[test]
+fn pdf_text_style_a_change_beside_an_underscore_keeps_its_escape() {
+    let cases: [(&str, Vec<Run>); 4] = [
+        (
+            "YMMi_H",
+            vec![("the name YMMi", "F1", Fill::Black), ("_H is set", "F3", Fill::Black)],
+        ),
+        (
+            "(5\"_1)",
+            vec![("a pipe (5\"", "F1", Fill::Black), ("_1) of steel", "F1", RED)],
+        ),
+        (
+            "(_)",
+            vec![
+                ("a blank (", "F1", Fill::Black),
+                ("_", "F3", RED),
+                (") to fill", "F1", Fill::Black),
+            ],
+        ),
+        ("a_b", vec![("the name a_", "F1", BLUE), ("b is set", "F1", RED)]),
+    ];
+    for (needle, runs) in cases {
+        let bytes = pdf(&[line(72.0, 700.0, 12.0, &runs)]);
+        let on = extract_as(&bytes, true, "plain");
+        assert!(on.content.contains(needle), "the premise: {:?}", on.content);
+        assert!(
+            styled(&on, "xberg.font").len() + styled(&on, "color").len() > 1,
+            "the premise: {needle} has a style boundary"
+        );
+        for format in TEXT_FORMATS {
+            assert_eq!(
+                extract_as(&bytes, true, format).content,
+                extract_as(&bytes, false, format).content,
+                "{needle} {format}"
+            );
+        }
+    }
+}
