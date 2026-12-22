@@ -8935,6 +8935,7 @@ dependencies = [
  "yaml_serde",
  "zeroize",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -9045,6 +9046,7 @@ dependencies = [
  "uuid",
  "weezl 0.2.1",
  "zeroize",
+ "zune-jpeg",
 ]
 
 [[package]]
