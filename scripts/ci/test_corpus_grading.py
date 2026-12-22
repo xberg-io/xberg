@@ -522,6 +522,47 @@ class ClosingTests(Grading):
         assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
         assert "every lost word is back" in self.issue(n)["comment_list"][-1]
 
+    def restored(self, before: str, after: str, later: str, truth: str | None = None) -> str:
+        """The state of the issue of a document that read `before`, then `after` when the reference was replaced, then
+        `later`. Each text follows the same twenty words.
+        """
+        pad = " ".join(vocab("latin", 20))
+        self.stage({"p/h.dat": (f"{pad} {before}", f"{pad} {after}", truth and f"{pad} {truth}")})
+        self.night()
+        n = self.one_group()
+        self.rebaseline()
+        self.night(commit=FLOW.H2)
+        assert self.issue(n)["state"] == "open", "the control: the loss is still there"
+        self.now({"p/h.dat": f"{pad} {later}"})
+        self.night(commit=FLOW.H3)
+        return self.issue(n)["state"]
+
+    def test_should_close_a_group_after_a_rebaseline_when_the_word_is_back_with_a_hyphen(self) -> None:
+        assert self.restored("wellknown", "", "well-known") == "closed"
+
+    def test_should_close_a_group_after_a_rebaseline_when_the_word_is_back_beside_a_hyphenated_copy(self) -> None:
+        assert self.restored("wellknown well-known", "well-known", "wellknown well-known") == "closed"
+
+    def test_should_close_a_group_after_a_rebaseline_when_the_word_is_back_and_the_hyphen_is_not(self) -> None:
+        assert self.restored("wellknown well-known", "", "wellknown well known") == "closed"
+
+    def test_should_keep_a_group_open_after_a_rebaseline_when_only_a_hyphenated_copy_of_before_is_there(self) -> None:
+        assert self.restored("wellknown well-known", "well-known", "well-known again") == "open"
+
+    def test_should_keep_a_group_open_after_a_rebaseline_when_only_the_hyphenated_copy_of_two_is_back(self) -> None:
+        """The reference held the word and a hyphenated copy, and the document lost both."""
+        assert self.restored("wellknown well-known", "", "well-known") == "open"
+
+    def test_should_keep_a_group_open_when_a_hyphenated_copy_new_at_the_loss_stands_for_one_of_two(self) -> None:
+        assert self.restored("wellknown wellknown", "well-known", "well-known again") == "open"
+
+    def test_should_close_a_group_after_a_rebaseline_when_the_copies_that_count_are_back(self) -> None:
+        """Three copies are lost and the truth holds one, so one copy is enough and none is not."""
+        assert self.restored("zorb zorb zorb", "", "zorb", truth="zorb") == "closed"
+
+    def test_should_keep_a_group_open_after_a_rebaseline_when_the_copies_of_before_are_there_only(self) -> None:
+        assert self.restored("zorb zorb zorb", "zorb", "zorb zorb") == "open"
+
     def test_should_close_a_group_filed_before_the_grading_when_nothing_is_lost_now(self) -> None:
         words = self.lose()
         self.night()
@@ -560,6 +601,82 @@ class ClosingTests(Grading):
         self.now({f"p/g{k}.dat": " ".join(words) for k in (1, 2)})
         self.night(commit=FLOW.H2)
         assert self.issue(n)["state"] == "open"
+
+
+class UngradedTests(Grading):
+    """A run that compares no word says nothing about a lost word, so it closes and changes no group of lost words."""
+
+    lose = ClosingTests.lose
+    rebaseline = ClosingTests.rebaseline
+
+    def ungraded(self, line: str, new: str) -> None:
+        """Change a line of the manifest of the reference, so that its words do not compare with the run."""
+        manifest = self.ref / "manifest.tsv"
+        text = manifest.read_text(encoding="utf-8")
+        assert text.count(line) == 1
+        manifest.write_text(text.replace(line, new), encoding="utf-8")
+
+    def assert_the_group_stays(self, line: str, new: str, said: str, *, legacy: bool = False) -> None:
+        words = self.lose()
+        self.night()
+        n = self.one_group()
+        if legacy:
+            self.drop_grading_mark(n)
+        before = self.issue(n)
+        self.ungraded(line, new)
+        _, text, data = self.night(commit=FLOW.H2)
+        assert said in text
+        assert self.issue(n) == before, "no comment, no new body and no close"
+        assert data["words_graded"] is False
+        self.ungraded(new or "# output-format", line + ("" if new else "# output-format"))
+        self.now({f"p/g{k}.dat": " ".join(words) for k in (1, 2)})
+        _, _, data = self.night(commit=FLOW.H3)
+        assert data["words_graded"] is True
+        assert self.issue(n)["state"] == "closed", "the control: a run that grades the words closes the group"
+
+    def test_should_keep_a_group_when_the_reference_has_an_older_word_format(self) -> None:
+        self.assert_the_group_stays("# words-format 2\n", "", "NOTCOMPARED")
+
+    def test_should_keep_a_group_when_the_reference_has_another_output_format(self) -> None:
+        self.assert_the_group_stays("# output-format plain\n", "# output-format markdown\n", "FORMAT")
+
+    def test_should_not_rewrite_a_group_filed_before_the_grading_when_no_word_is_graded(self) -> None:
+        self.assert_the_group_stays("# words-format 2\n", "", "NOTCOMPARED", legacy=True)
+
+    def test_should_keep_a_group_after_a_rebaseline_when_no_word_is_graded(self) -> None:
+        words = self.lose()
+        self.night()
+        n = self.one_group()
+        self.rebaseline()
+        self.now({f"p/g{k}.dat": " ".join(words) for k in (1, 2)})
+        line, other = "# output-format plain\n", "# output-format markdown\n"
+        self.ungraded(line, other)
+        self.night(commit=FLOW.H2)
+        assert self.issue(n)["state"] == "open"
+        self.ungraded(other, line)
+        self.night(commit=FLOW.H3)
+        assert self.issue(n)["state"] == "closed", "the control: a run that grades the words closes the group"
+
+    def test_should_recover_a_document_that_reads_again_when_no_word_is_graded(self) -> None:
+        text = " ".join(vocab("latin", 20))
+        self.stage({f"p/o{k}.dat": (text, text, None) for k in range(10)})
+        self.night(env={"XBERG_FAKE_FAIL": "p/o0.dat"})
+        n = self.one_group()
+        self.ungraded("# words-format 2\n", "")
+        self.night(commit=FLOW.H2)
+        assert self.issue(n)["state"] == "closed"
+
+
+class RewriteTests(Grading):
+    def test_should_leave_no_other_reading_of_an_earlier_write_to_the_same_folder(self) -> None:
+        self.stage({"p/a.dat": ("non-linear stays", "nonlinear stays", None)})
+        assert (self.ref / "other" / "p" / "a.dat.tsv").is_file(), "the control: the first write leaves one"
+        code, text = self.cli(self.ref, "--noise-passes", "1")
+        assert code == 0, text
+        assert not (self.ref / "other" / "p" / "a.dat.tsv").exists()
+        self.now({"p/a.dat": "non-linear stays"})
+        code, text, data = self.night()
+        assert (code, data["rows"]) == (0, []), text
 
 
 class NotebookTests(Grading):

@@ -238,6 +238,10 @@ line was written before the line-end join, so its words cannot be compared with 
 `NOTCOMPARED` line, grades no word and still checks the status of every document. It writes its own lists in the
 current format, and the next green run publishes them as the reference.
 
+A run that grades no word (`NOTCOMPARED`, `FORMAT`) sets `words_graded` to false in `findings.json`. Its report
+leaves each document that lost words as it is, and closes no issue for it. A document that did not read before and
+reads now still recovers.
+
 The config file `corpus-baseline/config.json` sets `output_format`. The reference run and the nightly run read it, so
 both read the content at the same format and a change of the default of the extractor moves neither. `run` stops when
 the config names no format. The manifest of a reference records the format in a `# output-format <name>` line. If the
@@ -260,8 +264,9 @@ the word, so a reference from before this change differs for documents in those 
 
 Rebaselining replaces the reference, and the new reference may include the losses of open groups. A rebaseline never
 closes an issue by itself. Each group records, for each document, the lost words and the copies of each word that the
-document holds once they are back. The next complete report grades each open group of the old reference against the
-words of its run:
+reference held, less the copies that did not count: as a word, and in the other reading of a hyphen. A word is back
+when the comparison of a run finds none of these copies missing, so `well-known` brings back `wellknown`. The next
+complete report grades each open group of the old reference against the words of its run:
 
 - When every document holds every lost word again, the group closes as completed, with a comment that names the new
   reference.

@@ -59,17 +59,19 @@ def row(
     held: dict[str, int] | None = None,
 ) -> dict:
     """A finding row, built by the script's own row builder: `words` are the words that count, and `held` the words
-    that the document still reads.
+    that the document still reads. The reference held both.
     """
     lost = dict(words) if kind == "lost" else {}
     ref = {path: {"mime": mime, "words": 120}}
-    built = CORPUS.regression_row(path, ref, {"mime": mime}, kind, lost, Counter(held or {}))
+    want = Counter(held or {}) + Counter(lost)
+    back_at = CORPUS.copies_back(want, Counter(), lost, lost)
+    built = CORPUS.regression_row(path, ref, {"mime": mime}, kind, lost, back_at)
     return {**built, "reference_commit": REF}
 
 
 def part(rows: list | tuple = (), ok: list | None = None, ref: str | None = REF, **more: Any) -> dict:
     """The findings.json of one shard."""
-    base = {"version": 1, "shard": None, "scope": "all", "run": []}
+    base = {"version": 1, "shard": None, "scope": "all", "run": [], "words_graded": True}
     return {**base, **more, "reference": {"commit": ref}, "ok": list(ok or []), "rows": list(rows)}
 
 
@@ -182,8 +184,9 @@ class Reporting:
         folder.mkdir()
         lists, words = data.get("_lists"), data.get("_words", {})
         (folder / "findings.json").write_text(json.dumps({k: v for k, v in data.items() if not k.startswith("_")}))
-        if lists:
-            shutil.copytree(Path(lists) / "words", folder / "words")
+        for name in ("words", "other") if lists else ():
+            if (Path(lists) / name).is_dir():
+                shutil.copytree(Path(lists) / name, folder / name)
         for path, counts in words.items():
             (folder / "words" / path).parent.mkdir(parents=True, exist_ok=True)
             (folder / "words" / f"{path}.tsv").write_text(CORPUS.tsv_of(Counter(counts)), encoding="utf-8")

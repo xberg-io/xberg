@@ -896,10 +896,12 @@ def write_lists(
             dst = out / "words" / (f + ".tsv")
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(tsv_of(core), encoding="utf-8")
+            held = out / OTHER_DIR / (f + ".tsv")
             if other := stable_other(runs, f):
-                held = out / OTHER_DIR / (f + ".tsv")
                 held.parent.mkdir(parents=True, exist_ok=True)
                 held.write_text(tsv_of(other), encoding="utf-8")
+            else:
+                held.unlink(missing_ok=True)  # an earlier write to the same folder may have left one
         cells = [f, first["status"], str(sum(core.values())), str(first["ocr"]), str(int(not same)), str(first["cost"])]
         rows.append("\t".join([*cells, first["mime"]]))
     (out / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -937,19 +939,18 @@ def regression_row(
     now: Record | None,
     kind: str,
     lost: dict[str, int],
-    held: Counter[str] | None = None,
+    back_at: dict[str, tuple[int, int]] | None = None,
 ) -> Record:
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
 
     `lost` holds the words that count, as `counted_loss` grades them. A word that the reading does not hold is no part
-    of any row. `held` holds the words that the document reads now; `back_at` gives, for each listed word, the copies
-    that the document holds once the lost copies are back, so a later run can grade the loss against any reference.
+    of any row. `back_at` (`copies_back`) gives, for each listed word, the copies that mean the loss is back, so a
+    later run can grade the loss against any reference.
     """
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
     top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
-    held = held or Counter()
     return {
-        "back_at": [[w, held[w] + n] for w, n in top],
+        "back_at": [[w, *back_at[w]] for w, _ in top] if back_at else [],
         "path": f,
         "mime": mime,
         "kind": kind,
@@ -960,6 +961,22 @@ def regression_row(
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
         "reference_commit": None,
     }
+
+
+def missing_copies(want: int, was: int, core: int, other: int) -> int:
+    """The copies of a word that are missing: `want` and `was` count it in the reference, as a word and in the other
+    reading of a hyphen (`other_readings`), and `core` and `other` count it in the document now. Zero or less is none.
+    """
+    return min(want - core, want + was - core - other)
+
+
+def copies_back(
+    want: Counter[str], was: Counter[str], lost: dict[str, int], counted: dict[str, int]
+) -> dict[str, tuple[int, int]]:
+    """For each counted word, the `want` and `was` with which `missing_copies` finds none once the loss is back: the
+    counts of the reference, less the lost copies that do not count.
+    """
+    return {w: (want[w] - lost[w] + n, was[w]) for w, n in counted.items()}
 
 
 def lost_words(
@@ -980,7 +997,7 @@ def lost_words(
     was, other = readings
     lost: dict[str, int] = {}
     for w in sorted(want):
-        missing = min(want[w] - core[w], want[w] + was[w] - core[w] - other[w])
+        missing = missing_copies(want[w], was[w], core[w], other[w])
         if missing > 0:
             if (f, w, want[w], core[w]) in ledger:
                 accepted.append(f"ACCEPTED {f} {w} {want[w]}->{core[w]} (ledger line)")
@@ -1075,7 +1092,8 @@ def judge(
             counted = counted_loss(lost, core, reading, source, bool(first["ocr"] or ref[f]["ocr"]))
             found += [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
             if counted and rows is not None:
-                rows.append(regression_row(f, ref, first, "lost", counted, core))
+                back_at = copies_back(want, readings[0], lost, counted)
+                rows.append(regression_row(f, ref, first, "lost", counted, back_at))
             elif not counted:
                 notes.append(f"UNCONFIRMED {f} reading={source}: {sum(lost.values())} lost tokens, none counted")
         if same and not ref[f]["noise"]:
@@ -1129,8 +1147,13 @@ def thin_output(ref: dict[str, Record] | None, mine: list[str], runs: list[dict[
     return []
 
 
-def write_findings(a: argparse.Namespace, rows: list[Record], found: list[str], ok: list[str]) -> None:
-    """`findings.json` beside the lists: what `report` files. A loss that the ledger accepts is in no row."""
+def write_findings(
+    a: argparse.Namespace, rows: list[Record], found: list[str], ok: list[str], *, words_graded: bool
+) -> None:
+    """`findings.json` beside the lists: what `report` files. A loss that the ledger accepts is in no row.
+
+    `words_graded` is false when no word was compared (`word_comparability`): no row then says nothing about a word.
+    """
     commit_file = a.reference / "commit.txt" if a.reference else None
     commit = commit_file.read_text(encoding="utf-8").strip() if commit_file and commit_file.exists() else None
     run_level = [{"kind": line.split()[0], "text": line} for line in found if line.split()[0] in RUN_KINDS]
@@ -1140,6 +1163,7 @@ def write_findings(a: argparse.Namespace, rows: list[Record], found: list[str], 
         "reference": {"commit": commit},
         "scope": "only" if a.only else "all",
         "ok": ok,
+        "words_graded": words_graded,
         "rows": sorted(({**r, "reference_commit": commit} for r in rows), key=lambda r: r["path"]),
         "run": run_level,
     }
@@ -1206,7 +1230,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if found:
         print("\n".join(found))
     ok = sorted(f for f in mine if stable_core(runs, f)[0]["status"] == "ok")
-    write_findings(a, rows, found, ok)
+    write_findings(a, rows, found, ok, words_graded=ref is not None and word_comparability(a)[0])
     print(f"CHECKED {len(mine)} documents, {noisy} noisy, {len(found)} findings, lists in {a.out}")
     return 1 if found else 0
 
@@ -1380,7 +1404,7 @@ NAMES_LISTED = 10
 
 
 def back_of(rows: list[Record]) -> dict[str, list[list[Any]]]:
-    """For each lost document, its words and the copies of each that mean the loss is back (`back_at`). A document
+    """For each lost document, its words and the counts of each that mean the loss is back (`copies_back`). A document
     with more lost words than its row lists has none: a later run could not see every lost word come back.
     """
     return {
@@ -1589,6 +1613,7 @@ class Reporter:
         self.lists = lists or []  # the folders of the shards: each holds the word lists of the run beside findings.json
         self.rows = [r for d in data for r in d["rows"]]
         self.ok = {p for d in data for p in d["ok"]}
+        self.words_graded = all(d["words_graded"] for d in data)
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
         self.push = push
@@ -1833,22 +1858,25 @@ class Reporter:
         not read keeps its last state and never counts as a change. The body is written in place and always shows the
         current state; the comment is a short note of what changed. A group filed before the grading has no `oracle`
         mark, so its body is written again in the new form with no comparison and no comment, unless a document
-        recovered.
+        recovered. A run that graded no word says nothing about a lost word, so it recovers only a document that did
+        not read before.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
-        gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
+        graded = {p for p, kind in state["docs"].items() if p in self.ok and (self.words_graded or kind != "lost")}
+        gone = sorted(graded - by_path.keys())
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
         legacy = "oracle" not in state
         before = {} if legacy else state["counts"]
         changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
+        again = legacy and self.words_graded
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
             link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
             text = f"No lost word is left at {short}. The fix landed after {low[:7]} and up to {short}:"
             self.close(issue, f"{text} {link}", "completed")
-        elif gone or changed or legacy or not back_of(mine).keys() <= {*state.get("back", {}), *state.get("cut", [])}:
+        elif gone or changed or again or not back_of(mine).keys() <= {*state.get("back", {}), *state.get("cut", [])}:
             docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
             counts = {p: before.get(p) for p in kept} | {r["path"]: row_counts(r) for r in mine}
             worse, better, other = [], [], []
@@ -1995,14 +2023,14 @@ class Reporter:
             self.newer_cache[sha] = self.call("GET", f"compare/{self.a.commit}...{sha}")["status"] == "ahead"
         return self.newer_cache[sha]
 
-    def run_words(self, path: str) -> Counter[str] | None:
-        """The words that this run read for a document, from the word lists beside the findings; none when the run
-        did not read it.
+    def run_words(self, path: str) -> tuple[Counter[str], Counter[str]] | None:
+        """The words that this run read for a document and their other readings, from the word lists beside the
+        findings; none when the run did not read it, or graded no word because its words do not compare.
         """
-        if path not in self.ok:
+        held = [folder for folder in self.lists if (folder / "words" / (path + ".tsv")).is_file()]
+        if path not in self.ok or not held or not self.words_graded:
             return None
-        found = [folder / "words" / (path + ".tsv") for folder in self.lists]
-        return next((parse_tsv(f.read_text(encoding="utf-8")) for f in found if f.is_file()), None)
+        return reference_words(held[0], path), reference_other(held[0], path)
 
     def grade_back(self, state: Record) -> tuple[list[str], list[str], list[str]]:
         """The documents of a group whose lost words are all back in this run, those that still lose one, and those
@@ -2015,7 +2043,7 @@ class Reporter:
                 (back if path in self.ok else still).append(path)
             elif targets is None or (now := self.run_words(path)) is None:
                 unknown.append(path)
-            elif all(now[w] >= n for w, n in targets):
+            elif all(missing_copies(n, was, now[0][w], now[1][w]) <= 0 for w, n, was in targets):
                 back.append(path)
             else:
                 still.append(path)
