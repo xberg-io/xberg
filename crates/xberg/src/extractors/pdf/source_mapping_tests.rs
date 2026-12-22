@@ -57,7 +57,7 @@ const SENTINEL: &str = "Mapped source sentinel prose fills the only page of this
 
 /// A one-page text PDF plus an unreferenced, uncompressed stream of `padding` noise bytes: bulk
 /// that no page reads.
-fn padded_text_pdf(padding: usize) -> Vec<u8> {
+pub(super) fn padded_text_pdf(padding: usize) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 
