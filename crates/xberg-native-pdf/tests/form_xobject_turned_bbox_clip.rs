@@ -1,0 +1,144 @@
+//! The Form XObject `/BBox` clip (ISO 32000-1:2008 §8.10.1) judges turned text where it lies.
+//!
+//! The box of a turned run holds the run's own extents: the width is the advance along its baseline.
+//! The clip once compared that box with the form's box on the page, so a turned line was judged at a
+//! place where it is not: a line inside the box was dropped, and a line outside it could be kept.
+//!
+//! Every PDF here is built by hand.
+
+use xberg_native_pdf::PdfDocument;
+
+/// The form's box, in form space: room for a line of 30 Courier characters at 10 pt.
+const FORM_BOX: &str = "[0 -3 200 10]";
+/// The line the box holds. 24 characters, 144 pt at 10 pt Courier.
+const INSIDE: &str = "footer line in the frame";
+
+/// A page that places a form through `placement`. The form draws [`INSIDE`] at its origin and
+/// `outside`, when given, at `outside_at` in form space.
+fn pdf(placement: &str, outside: Option<(&str, f32, f32)>) -> Vec<u8> {
+    let mut form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\n");
+    if let Some((text, x, y)) = outside {
+        form.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"));
+    }
+    let page = format!("q {placement} cm /Fm0 Do Q\n");
+
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox {FORM_BOX} /Resources << /Font << /F1 5 0 R >> >> \
+             /Length {} >>\nstream\n{form}\nendstream",
+            form.len()
+        ),
+    ];
+
+    let mut buf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(buf.len());
+        buf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = buf.len();
+    let size = objects.len() + 1;
+    buf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    buf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    buf
+}
+
+/// The non-space characters of the span layer and of the character layer.
+fn layers(bytes: Vec<u8>) -> (String, String) {
+    let document = PdfDocument::from_bytes(bytes).expect("parse");
+    let spans = document
+        .extract_spans(0)
+        .expect("spans")
+        .iter()
+        .flat_map(|span| span.text.chars())
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let characters = document
+        .extract_chars(0)
+        .expect("chars")
+        .iter()
+        .map(|character| character.char)
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    (spans, characters)
+}
+
+fn sorted(text: &str) -> Vec<char> {
+    let mut characters: Vec<char> = text.chars().filter(|character| !character.is_whitespace()).collect();
+    characters.sort_unstable();
+    characters
+}
+
+/// Both layers hold the line inside the box, and nothing else.
+fn assert_only_the_inside_line(bytes: Vec<u8>) {
+    let (spans, characters) = layers(bytes);
+    assert_eq!(sorted(&spans), sorted(INSIDE), "span layer: {spans:?}");
+    assert_eq!(sorted(&characters), sorted(INSIDE), "character layer: {characters:?}");
+}
+
+#[test]
+fn a_line_at_90_degrees_inside_the_box_is_kept() {
+    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", None));
+}
+
+#[test]
+fn a_line_at_180_degrees_inside_the_box_is_kept() {
+    assert_only_the_inside_line(pdf("-1 0 0 -1 400 400", None));
+}
+
+#[test]
+fn a_line_at_270_degrees_inside_the_box_is_kept() {
+    assert_only_the_inside_line(pdf("0 -1 1 0 300 500", None));
+}
+
+#[test]
+fn a_slanted_line_inside_the_box_is_kept() {
+    assert_only_the_inside_line(pdf("-0.70711 0.70711 -0.70711 -0.70711 400 300", None));
+}
+
+/// A mirrored line reads from right to left on the page, and its glyphs stand above the baseline.
+#[test]
+fn a_mirrored_line_inside_the_box_is_kept() {
+    assert_only_the_inside_line(pdf("-1 0 0 1 400 400", None));
+}
+
+#[test]
+fn an_upright_line_outside_the_box_is_dropped() {
+    assert_only_the_inside_line(pdf("1 0 0 1 300 300", Some(("DRAFT COPY", 0.0, 300.0))));
+}
+
+/// The line stands 60 pt outside the box. Its width read as a page width puts its middle back inside.
+#[test]
+fn a_turned_line_outside_the_box_is_dropped() {
+    let outside = "DRAFT COPY OF A PAGE";
+    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", Some((outside, 0.0, 60.0))));
+    assert_only_the_inside_line(pdf("0 -1 1 0 300 500", Some((outside, 0.0, -60.0))));
+}
+
+/// The line stands just above the box. Each of its characters, read as an upright box, has its
+/// middle inside.
+#[test]
+fn a_turned_line_just_outside_the_box_is_dropped() {
+    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", Some(("DRAFT COPY", 0.0, 12.0))));
+}
+
+#[test]
+fn a_turned_line_far_from_the_box_is_dropped() {
+    for placement in [
+        "-1 0 0 -1 400 400",
+        "-0.70711 0.70711 -0.70711 -0.70711 400 300",
+        "-1 0 0 1 400 400",
+    ] {
+        assert_only_the_inside_line(pdf(placement, Some(("DRAFT COPY", 0.0, 100.0))));
+    }
+}

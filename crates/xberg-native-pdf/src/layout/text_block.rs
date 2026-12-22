@@ -354,52 +354,12 @@ impl TextSpan {
     /// Mirrors [`crate::elements::PathContent::rendered_bbox`]: a derived accessor
     /// rather than a second stored rectangle that could drift out of sync.
     pub fn page_bbox(&self) -> Rect {
-        if self.rotation_degrees == 0.0 {
-            return self.bbox;
-        }
-        // Conjugate the run frame by the clockwise page rotation already
-        // applied to `bbox`: the run origin's image is a fixed, known corner
-        // of the mapped rect; a rotation conjugates to itself, a mirror to
-        // `θ - 2·rot`. ~keep
-        let rot = self.page_rotation_applied.rem_euclid(360);
-        let theta = if self.mirrored {
-            self.rotation_degrees - 2.0 * rot as f32
-        } else {
-            self.rotation_degrees
-        }
-        .to_radians();
-        let (sin, cos) = theta.sin_cos();
-        // Writing axis and the across-line axis, the same pair the assembler
-        // resolves displacements onto (ISO 32000-1 §9.4.4). A mirrored run
-        // (negative determinant) carries its across-axis on the clockwise
-        // side of the baseline: v is reflected, not rotated. ~keep
-        let (ux, uy) = (cos, sin);
-        let (vx, vy) = if self.mirrored { (sin, -cos) } else { (-sin, cos) };
-        let b = self.bbox;
-        // Image of the run origin under the applied page rotation — the
-        // anchor the run frame pivots about in `bbox`'s current frame. ~keep
-        let (px, py) = match rot {
-            90 => (b.x, b.y + b.height),
-            180 => (b.x + b.width, b.y + b.height),
-            270 => (b.x + b.width, b.y),
-            _ => (b.x, b.y),
-        };
-        let corners = [
-            (b.x, b.y),
-            (b.x + b.width, b.y),
-            (b.x, b.y + b.height),
-            (b.x + b.width, b.y + b.height),
-        ]
-        .map(|(cx, cy)| {
-            let (dx, dy) = (cx - px, cy - py);
-            (px + dx * ux + dy * vx, py + dx * uy + dy * vy)
-        });
-
-        let min_x = corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
-        let max_x = corners.iter().map(|c| c.0).fold(f32::NEG_INFINITY, f32::max);
-        let min_y = corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min);
-        let max_y = corners.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max);
-        Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+        turned_box(
+            self.bbox,
+            self.rotation_degrees,
+            self.mirrored,
+            self.page_rotation_applied,
+        )
     }
 
     /// Decompose the span into individual characters.
@@ -488,6 +448,57 @@ impl TextSpan {
             matrix: Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
         }
     }
+}
+
+/// Where a run box lies on the page: `run_box` holds the advance as its width and the font size as
+/// its height, and this turns those extents about the run origin. See [`TextSpan::page_bbox`]. ~keep
+fn turned_box(run_box: Rect, rotation_degrees: f32, mirrored: bool, page_rotation_applied: i32) -> Rect {
+    if rotation_degrees == 0.0 {
+        return run_box;
+    }
+    // Conjugate the run frame by the clockwise page rotation already
+    // applied to `bbox`: the run origin's image is a fixed, known corner
+    // of the mapped rect; a rotation conjugates to itself, a mirror to
+    // `θ - 2·rot`. ~keep
+    let rot = page_rotation_applied.rem_euclid(360);
+    let theta = if mirrored {
+        rotation_degrees - 2.0 * rot as f32
+    } else {
+        rotation_degrees
+    }
+    .to_radians();
+    let (sin, cos) = theta.sin_cos();
+    // Writing axis and the across-line axis, the same pair the assembler
+    // resolves displacements onto (ISO 32000-1 §9.4.4). A mirrored run
+    // (negative determinant) carries its across-axis on the clockwise
+    // side of the baseline: v is reflected, not rotated. ~keep
+    let (ux, uy) = (cos, sin);
+    let (vx, vy) = if mirrored { (sin, -cos) } else { (-sin, cos) };
+    let b = run_box;
+    // Image of the run origin under the applied page rotation — the
+    // anchor the run frame pivots about in `bbox`'s current frame. ~keep
+    let (px, py) = match rot {
+        90 => (b.x, b.y + b.height),
+        180 => (b.x + b.width, b.y + b.height),
+        270 => (b.x + b.width, b.y),
+        _ => (b.x, b.y),
+    };
+    let corners = [
+        (b.x, b.y),
+        (b.x + b.width, b.y),
+        (b.x, b.y + b.height),
+        (b.x + b.width, b.y + b.height),
+    ]
+    .map(|(cx, cy)| {
+        let (dx, dy) = (cx - px, cy - py);
+        (px + dx * ux + dy * vx, py + dx * uy + dy * vy)
+    });
+
+    let min_x = corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
+    let max_x = corners.iter().map(|c| c.0).fold(f32::NEG_INFINITY, f32::max);
+    let min_y = corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min);
+    let max_y = corners.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max);
+    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
 /// A single character with its position and styling.
@@ -641,6 +652,13 @@ impl Default for TextChar {
 }
 
 impl TextChar {
+    /// Where the character lies on the page, for a box still in user space, as the extractor
+    /// builds it: [`Self::bbox`] holds the advance as its width, whatever the rotation. ~keep
+    pub(crate) fn page_bbox(&self) -> Rect {
+        let mirrored = self.matrix.is_some_and(|[a, b, c, d, ..]| a * d - b * c < 0.0);
+        turned_box(self.bbox, self.rotation_degrees, mirrored, 0)
+    }
+
     /// Get the rotation angle in radians.
     pub fn rotation_radians(&self) -> f32 {
         self.rotation_degrees.to_radians()

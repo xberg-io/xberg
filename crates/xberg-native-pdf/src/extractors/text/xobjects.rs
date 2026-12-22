@@ -564,7 +564,9 @@ impl<'doc> TextExtractor<'doc> {
                                 let cy = b.y + b.height * 0.5;
                                 cx >= min_x - TOL && cx <= max_x + TOL && cy >= min_y - TOL && cy <= max_y + TOL
                             };
-                            let inside = |s: &TextSpan| inside_bbox(&s.bbox);
+                            // A turned run's `bbox` holds the advance as its width, so
+                            // judge where the run lies on the page. ~keep
+                            let inside = |s: &TextSpan| inside_bbox(&s.page_bbox());
                             // Fast path: when every span this form painted is
                             // already inside its /BBox (the conformant majority —
                             // and where this clip is a no-op anyway), skip the
@@ -573,7 +575,7 @@ impl<'doc> TextExtractor<'doc> {
                             // pays for the rebuild. Cheap O(form-spans) scan, no
                             // allocation; keeps large form-heavy docs fast. ~keep
                             let spans_stray = self.spans[spans_before..].iter().any(|s| !inside(s));
-                            let chars_stray = self.chars[chars_before..].iter().any(|c| !inside_bbox(&c.bbox));
+                            let chars_stray = self.chars[chars_before..].iter().any(|c| !inside_bbox(&c.page_bbox()));
                             if spans_stray || chars_stray {
                                 // Out-of-BBox spans exist. Distinguish a real
                                 // figure form (whose stray out-of-BBox text is a
@@ -606,7 +608,7 @@ impl<'doc> TextExtractor<'doc> {
                                             &mut self.chars,
                                             &mut self.char_holds,
                                             chars_before,
-                                            |character| inside_bbox(&character.bbox),
+                                            |character| inside_bbox(&character.page_bbox()),
                                         );
                                     }
                                 }
