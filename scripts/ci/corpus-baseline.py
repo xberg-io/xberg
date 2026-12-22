@@ -1632,7 +1632,7 @@ def part_files(parts: list[Path], name: str) -> list[Path]:
 
 
 def unread_shards(files: list[Path], written: set[str | None]) -> list[str]:
-    """The shards that recorded a read step that never started and wrote no findings, as `I/N`, in order.
+    """The shards that recorded a skipped or cancelled read step and wrote no findings, as `I/N`, in order.
 
     A line of `read-outcome.txt` is the name of the shard, a space and the outcome of its read step. A line of any
     other form is ignored.
@@ -1644,10 +1644,10 @@ def unread_shards(files: list[Path], written: set[str | None]) -> list[str]:
 
 
 def missing_shard_failures(a: argparse.Namespace, data: list[dict], want: int, outcomes: list[Path]) -> list[str]:
-    """What the run issue says when a shard wrote no findings and no step before the read step is to blame.
+    """What the run issue says when a shard wrote no findings and neither the tests nor the build failed.
 
-    A shard whose read step never started names itself from its own `read-outcome.txt`. The result of a matrix job is
-    one value for all shards, so it names a shard only when no shard recorded its outcome, as in a push run. ~keep
+    A shard whose read step was skipped or cancelled is named from its own `read-outcome.txt`; any other lost shard is
+    counted. `--read-outcome` serves a run with no outcome file, as a push run is. ~keep
     """
     unread = unread_shards(outcomes, {d["shard"] for d in data})
     failures = [f"the documents of shard {s} were not read, see {a.run_url}" for s in unread]

@@ -54,9 +54,10 @@ REPORT_PARTS = "parts"  # the download folder; without `merge-multiple` each sha
 FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words/findings.json", "retention-days": 1, "if-no-files-found": "ignore"}
 NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
 # The nightly shard also sends the file that records how its read step ended: a shard that died before that step has
-# no findings, and the report names it from this file. The two paths are one block scalar: they end in a newline. ~keep
+# no findings, and the report names it from this file. The two paths are one block scalar: they end in a newline. A
+# shard that failed early has uploaded that file, so a re-run of it must replace the artifact of its first try. ~keep
 RECORD_FILE = "${{ runner.temp }}/words/read-outcome.txt"
-NIGHTLY_FINDINGS_UPLOAD = {**FINDINGS_UPLOAD, "path": f"{FINDINGS_UPLOAD['path']}\n{RECORD_FILE}\n"}
+NIGHTLY_FINDINGS_UPLOAD = {**FINDINGS_UPLOAD, "path": f"{FINDINGS_UPLOAD['path']}\n{RECORD_FILE}\n", "overwrite": True}
 RECORD_STEP_ENV = {"SHARD": "${{ matrix.shard }}", "READ_STEP_OUTCOME": "${{ steps.read.outcome }}"}
 RECORD_STEP_RUN = (
     'mkdir -p "$RUNNER_TEMP/words"\necho "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"\n'
@@ -65,11 +66,10 @@ MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
 # The test files of the report: the nightly test job and the mise task both run them. ~keep
 REPORT_TEST_FILES = {"scripts/ci/test_corpus_report.py", "scripts/ci/test_corpus_report_flow.py"}
 # The outcome variables of the report step and the flag that passes each one to the script. The nightly report reads
-# the result of three jobs; the push report reads two outputs of the word check job. ~keep
+# the result of two jobs; the push report reads two outputs of the word check job. ~keep
 OUTCOME_FLAGS = {"BUILD_OUTCOME": "--build-outcome", "READ_OUTCOME": "--read-outcome", "TEST_OUTCOME": "--test-outcome"}
 NIGHTLY_OUTCOMES = {
     "BUILD_OUTCOME": "${{ needs.build-cli.result }}",
-    "READ_OUTCOME": "${{ needs.check.result }}",
     "TEST_OUTCOME": "${{ needs.test.result }}",
 }
 PUSH_OUTCOMES = {
@@ -123,7 +123,7 @@ def findings_upload_violations(
     uploads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     uploads = [s for s in uploads if str(s["with"]["name"]).startswith("corpus-findings")]
     if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **settings}:
-        return [f"{name}: one upload sends the findings of the shard as {artifact} and ignores a missing file"]
+        return [f"{name}: one upload sends the findings of the shard as {artifact} with {settings}"]
     return []
 
 
@@ -211,6 +211,9 @@ def report_job_violations(
                 violations.append(f"{name}: {key} must read {source}")
             if f'{OUTCOME_FLAGS[key]} "${key}"' not in runs[0]["run"]:
                 violations.append(f"{name}: the report passes {key} as {OUTCOME_FLAGS[key]}")
+        for key, flag in OUTCOME_FLAGS.items():
+            if key not in outcomes and (key in runs[0].get("env", {}) or flag in runs[0]["run"]):
+                violations.append(f"{name}: the report takes no {flag}")
     if gate and gate not in condition:
         violations.append(f"{name}: the report runs only when the word check selected documents")
     downloads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
@@ -474,9 +477,18 @@ def drop_the_outcome_flags(job: str) -> Callable[[dict], None]:
     """A change of the workflow that makes the report step of `job` ignore how the build and read steps ended."""
 
     def strip(step: dict) -> None:
-        step["run"] = step["run"].replace('--build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" ', "")
+        for flag in ('--build-outcome "$BUILD_OUTCOME" ', '--read-outcome "$READ_OUTCOME" '):
+            step["run"] = step["run"].replace(flag, "")
 
     return edit_step(job, "--expect", strip)
+
+
+def read_outcome_from_the_matrix_job(workflow: dict) -> None:
+    def pass_it(step: dict) -> None:
+        step["env"]["READ_OUTCOME"] = "${{ needs.check.result }}"
+        step["run"] = step["run"].replace("--expect", '--read-outcome "$READ_OUTCOME" --expect')
+
+    edit_step("report", "--expect", pass_it)(workflow)
 
 
 def report_without_the_build_result(workflow: dict) -> None:
@@ -992,6 +1004,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             edit_step("check", "corpus-findings", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
             edit_step("check", "corpus-findings", lambda s: s["with"].update({"if-no-files-found": "error"})),
             edit_step("check", "corpus-findings", lambda s: s["with"].update(path=FINDINGS_UPLOAD["path"])),
+            edit_step("check", "corpus-findings", lambda s: s["with"].pop("overwrite")),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(overwrite=False)),
             edit_step("check", "corpus-baseline.py run", lambda s: s.pop("id")),
             edit_step("check", "read-outcome.txt", lambda s: s["env"].update(READ_STEP_OUTCOME="success")),
             edit_step("check", "read-outcome.txt", lambda s: s["env"].update(SHARD="0/2")),
@@ -1009,7 +1023,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             report_without_the_build_result,
             lambda workflow: workflow["jobs"]["report"]["needs"].remove("build-cli"),
             take_the_outcome_from("report", "BUILD_OUTCOME", "success"),
-            take_the_outcome_from("report", "READ_OUTCOME", "success"),
+            read_outcome_from_the_matrix_job,
             take_the_outcome_from("report", "TEST_OUTCOME", "success"),
             take_the_outcome_from("report", "BUILD_OUTCOME", "${{ needs.check.result }}"),
             take_the_outcome_from("report", "BUILD_OUTCOME", "${{ needs.build-cli.outputs.build }}"),

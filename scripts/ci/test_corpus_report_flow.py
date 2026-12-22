@@ -2249,7 +2249,7 @@ class ShardReadOutcomeTests(Base):
     the outcome of the step. ~keep
     """
 
-    NIGHTLY = ("--expect", "2", "--build-outcome", "success", "--read-outcome", "failure")
+    NIGHTLY = ("--expect", "2", "--build-outcome", "success")
 
     def run_issue_body(self) -> str:
         found = self.by_title(RUN_TITLE)
@@ -2322,7 +2322,7 @@ class ShardReadOutcomeTests(Base):
         assert self.by_title(RUN_TITLE) == []
         assert len(self.groups()) == 1
 
-    def test_should_fall_back_to_the_job_result_when_no_shard_recorded_an_outcome(self) -> None:
+    def test_should_count_the_shards_when_no_shard_recorded_an_outcome(self) -> None:
         body = self.run_with((), ())
         assert "only 0 of 2 shards wrote findings" in body, body
 

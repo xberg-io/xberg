@@ -217,8 +217,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/words"
           echo "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"
 
-      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard that
-      # died before it wrote them leaves only its outcome file, and the report names that shard. ~keep
+      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard whose
+      # read step was skipped or cancelled and that wrote no findings is named from its outcome file; any other shard
+      # with no findings is counted. A re-run of a failed shard replaces the artifact of its first try. ~keep
       - name: Upload the findings of this shard
         if: >-
           ${{ always() &&
@@ -231,6 +232,7 @@ jobs:
             ${{ runner.temp }}/words/read-outcome.txt
           retention-days: 1
           if-no-files-found: ignore
+          overwrite: true
 
   publish:
     if: >-
@@ -303,11 +305,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REBASELINE: ${{ inputs.rebaseline }}
           BUILD_OUTCOME: ${{ needs.build-cli.result }}
-          READ_OUTCOME: ${{ needs.check.result }}
           TEST_OUTCOME: ${{ needs.test.result }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --test-outcome "$TEST_OUTCOME" \
+            --build-outcome "$BUILD_OUTCOME" --test-outcome "$TEST_OUTCOME" \
             --expect 2 parts/*
