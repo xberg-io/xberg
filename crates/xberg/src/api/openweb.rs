@@ -611,6 +611,24 @@ mod tests {
     }
 
     #[test]
+    fn openweb_config_rejects_redaction_llm_stage_on_server_env_credentials() {
+        let error = openweb_config_with(
+            &crate::ExtractionConfig::default(),
+            Some(r#"{"redaction":{"ner":{"backend":"llm","llm":{"model":"openai/gpt-4o-mini"}}}}"#),
+            false,
+        )
+        .expect_err("a caller redaction LLM stage needs the operator's opt-in");
+
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error.body.message,
+            "Validation error: Caller extraction config may not use the server's \
+             LLM credentials for redaction.ner.llm; the server operator must set \
+             XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it"
+        );
+    }
+
+    #[test]
     fn openweb_config_rejects_caller_tessdata_path() {
         let error = openweb_config(
             &crate::ExtractionConfig::default(),
