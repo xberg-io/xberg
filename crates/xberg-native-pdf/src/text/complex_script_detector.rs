@@ -140,7 +140,9 @@ pub fn has_spaceless_script(text: &str) -> bool {
 
 /// Whether `text` starts with a combining mark of any script, which belongs to the letter before it.
 pub fn starts_with_combining_mark(text: &str) -> bool {
-    text.chars().next().is_some_and(unicode_normalization::char::is_combining_mark)
+    text.chars()
+        .next()
+        .is_some_and(unicode_normalization::char::is_combining_mark)
 }
 
 /// Check if a character code is any complex script

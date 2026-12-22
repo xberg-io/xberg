@@ -65,6 +65,8 @@ struct Page {
     marks: Vec<String>,
     /// The code point that `F2` shows for `A`; `B` to `Z` follow it.
     base: u32,
+    /// The page draws its content through a Form XObject.
+    in_form: bool,
 }
 
 impl Page {
@@ -108,16 +110,23 @@ impl Page {
             self.base
         );
         let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
+        let page_body = if self.in_form { "/Fm0 Do" } else { &body };
+        let fonts = "<< /Font << /F1 5 0 R /F2 6 0 R >> >>";
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R \
-             /F2 6 0 R >> >> >>"
+             /F2 6 0 R >> /XObject << /Fm0 8 0 R >> >> >>"
                 .to_owned(),
-            format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+            format!("<< /Length {} >>\nstream\n{page_body}\nendstream", page_body.len()),
             format!("{font} >>"),
             format!("{font} /ToUnicode 7 0 R >>"),
             format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources {fonts} /Length {} >>\n\
+                 stream\n{body}\nendstream",
+                body.len()
+            ),
         ];
         let mut pdf = String::from("%PDF-1.4\n");
         let mut offsets = Vec::new();
@@ -126,11 +135,11 @@ impl Page {
             let _ = write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1);
         }
         let xref = pdf.len();
-        pdf.push_str("xref\n0 8\n0000000000 65535 f \n");
+        pdf.push_str("xref\n0 9\n0000000000 65535 f \n");
         for offset in offsets {
             let _ = write!(pdf, "{offset:010} 00000 n \n");
         }
-        let _ = write!(pdf, "trailer << /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        let _ = write!(pdf, "trailer << /Size 9 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
         pdf.into_bytes()
     }
 
@@ -216,7 +225,11 @@ fn script_layer(base: u32, letters: usize, gap: f32) -> Page {
     };
     for (i, line) in MANUAL.iter().enumerate() {
         let (mut x, y) = (72.0, 700.0 - i as f32 * 16.0);
-        let codes: Vec<char> = line.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()).collect();
+        let codes: Vec<char> = line
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
         let shown = |c: &char| char::from_u32(base + u32::from(*c) - u32::from('A')).expect("a letter of the script");
         let mut drawn = Vec::new();
         for (k, part) in codes.chunks_exact(letters).enumerate() {
@@ -244,11 +257,22 @@ fn counts<'a>(words: impl Iterator<Item = &'a str>) -> HashMap<&'a str, usize> {
     })
 }
 
+/// The tokens of `text` without the rules and the column bars of a table.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .filter(|word| !word.chars().all(|c| matches!(c, '|' | '-')))
+}
+
 /// Every drawn word is a token of its own, and no other token appears but the marks.
 fn assert_words(page: &Page, text: &str) {
     let drawn = counts(page.lines.iter().flat_map(|line| line.split_whitespace()));
-    let marks: std::collections::HashSet<&str> = page.marks.iter().map(String::as_str).collect();
-    let read = counts(text.split_whitespace().filter(|word| !marks.contains(word)));
+    let mut read = counts(words(text));
+    for mark in &page.marks {
+        if let Some(count) = read.get_mut(mark.as_str()) {
+            *count -= 1;
+        }
+    }
+    read.retain(|_, count| *count > 0);
     assert_eq!(read, drawn, "{text}");
 }
 
@@ -276,23 +300,17 @@ fn short_marks_do_not_join_the_labels_of_a_drawing() {
 }
 
 #[test]
-fn short_marks_change_nothing_else_on_the_page() {
+fn short_marks_change_no_word_of_the_page() {
     let mut page = drawing(3.5, 8.0);
     let plain = page.text();
     page.add_marks();
     let marked = page.text();
-    let without_marks = |text: &str| -> Vec<String> {
-        text.lines()
-            .map(|line| {
-                line.split_whitespace()
-                    .filter(|word| !page.marks.iter().any(|mark| mark == word))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .filter(|line| !line.is_empty())
-            .collect()
-    };
-    assert_eq!(without_marks(&marked), without_marks(&plain));
+    let mut read = counts(words(&marked));
+    for mark in &page.marks {
+        *read.get_mut(mark.as_str()).expect("each mark is read") -= 1;
+    }
+    read.retain(|_, count| *count > 0);
+    assert_eq!(read, counts(words(&plain)), "{marked}");
 }
 
 #[test]
@@ -312,6 +330,29 @@ fn touching_words_of_an_ocr_layer_stay_apart() {
 #[test]
 fn overlapping_words_of_an_ocr_layer_keep_their_line() {
     let page = scan(0.6, &DRIFT);
+    let text = page.text();
+    assert_words(&page, &text);
+    assert_lines(&page.lines, &text);
+}
+
+/// Many scanners write the text layer into a Form XObject.
+#[test]
+fn an_ocr_layer_inside_a_form_is_rebuilt() {
+    let mut page = scan(0.6, &DRIFT);
+    page.in_form = true;
+    let text = page.text();
+    assert_words(&page, &text);
+    assert_lines(&page.lines, &text);
+}
+
+/// The quote operator shows a string as `Tj` does, after a move to the next line. With no leading set, the string
+/// stays at its place.
+#[test]
+fn an_ocr_layer_shown_with_the_quote_operator_is_rebuilt() {
+    let mut page = scan(0.6, &DRIFT);
+    for op in &mut page.ops {
+        *op = op.replace(") Tj ET", ") ' ET");
+    }
     let text = page.text();
     assert_words(&page, &text);
     assert_lines(&page.lines, &text);
@@ -353,7 +394,12 @@ fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
             let reversed: String = word.chars().rev().collect();
             word.to_owned().min(reversed)
         };
-        let mut drawn: Vec<String> = page.lines.iter().flat_map(|l| l.split_whitespace()).map(either_way).collect();
+        let mut drawn: Vec<String> = page
+            .lines
+            .iter()
+            .flat_map(|l| l.split_whitespace())
+            .map(either_way)
+            .collect();
         let mut read: Vec<String> = text
             .split_whitespace()
             .filter(|word| !page.marks.iter().any(|mark| mark == word))
@@ -369,7 +415,10 @@ fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
 fn composed(text: &str) -> String {
     "aceglmnoprsuwyz"
         .chars()
-        .zip("\u{E1}\u{107}\u{E9}\u{1F5}\u{13A}\u{1E3F}\u{144}\u{F3}\u{1E55}\u{155}\u{15B}\u{FA}\u{1E83}\u{FD}\u{17A}".chars())
+        .zip(
+            "\u{E1}\u{107}\u{E9}\u{1F5}\u{13A}\u{1E3F}\u{144}\u{F3}\u{1E55}\u{155}\u{15B}\u{FA}\u{1E83}\u{FD}\u{17A}"
+                .chars(),
+        )
         .fold(text.to_owned(), |text, (letter, accented)| {
             text.replace(&format!("{letter}\u{301}"), &accented.to_string())
         })

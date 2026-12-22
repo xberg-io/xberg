@@ -292,3 +292,60 @@ fn image_codec_class_prefers_ccitt_and_skips_images_under_the_size_floor() {
     assert_eq!(PdfDocument::image_codec_class(&handles[..1]), ImageCodecClass::Other);
     assert_eq!(PdfDocument::image_codec_class(&[]), ImageCodecClass::None);
 }
+
+/// A page whose content is `content`, with the Form XObjects `/Fm0` and `/Fm1` of the two given contents.
+/// Each form can draw both.
+fn page_with_forms(content: &str, first: &str, second: &str) -> PdfDocument {
+    let font = "/Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>";
+    let resources = format!("<<{font} /XObject <</Fm0 5 0 R /Fm1 6 0 R>>>>");
+    let form = format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources {resources}");
+    PdfDocument::from_bytes(pdf_from_objects(&[
+        b"<</Type /Catalog /Pages 2 0 R>>".to_vec(),
+        b"<</Type /Pages /Kids [3 0 R] /Count 1>>".to_vec(),
+        format!("<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources {resources}>>")
+            .into_bytes(),
+        stream_object("", content.as_bytes()),
+        stream_object(&form, first.as_bytes()),
+        stream_object(&form, second.as_bytes()),
+    ]))
+    .expect("fixture must open")
+}
+
+#[track_caller]
+fn assert_ratio(doc: &PdfDocument, invisible: u16, shown: u16) {
+    let expected = f32::from(invisible) / f32::from(shown);
+    assert_eq!(doc.text_layer_invisible_ratio(0).to_bits(), expected.to_bits());
+}
+
+#[test]
+fn text_layer_ratio_counts_the_quote_operators() {
+    let text = "BT /F1 12 Tf 20 100 Td (dd) Tj 3 Tr (a) Tj (bb) ' 0 0 (ccc) \" ET";
+    assert_ratio(&page_with_forms(text, "", ""), 6, 8);
+}
+
+#[test]
+fn text_layer_ratio_counts_a_form_each_time_the_page_draws_it() {
+    let page = "BT /F1 12 Tf 20 100 Td (vvvvvvvvvv) Tj ET /Fm0 Do /Fm0 Do";
+    let doc = page_with_forms(page, "BT 3 Tr /F1 12 Tf 20 100 Td (hhhhhh) Tj ET", "");
+    assert_ratio(&doc, 12, 22);
+}
+
+#[test]
+fn text_layer_ratio_gives_a_form_the_render_mode_of_each_draw() {
+    let form = "BT /F1 12 Tf 20 100 Td (ffff) Tj ET";
+    let doc = page_with_forms("/Fm0 Do q 3 Tr /Fm0 Do Q /Fm0 Do", form, "");
+    assert_ratio(&doc, 4, 12);
+    // The mode that a form sets does not reach the page after it.
+    let doc = page_with_forms("/Fm0 Do BT /F1 12 Tf (vvvv) Tj ET", "3 Tr", "");
+    assert_ratio(&doc, 0, 4);
+}
+
+#[test]
+fn text_layer_ratio_reads_nested_forms_and_stops_at_a_cycle() {
+    let doc = page_with_forms(
+        "/Fm0 Do",
+        "BT 3 Tr /F1 12 Tf (aa) Tj ET /Fm1 Do",
+        "BT /F1 12 Tf (b) Tj ET /Fm0 Do /Fm1 Do",
+    );
+    assert_ratio(&doc, 2, 3);
+}

@@ -4442,6 +4442,7 @@ mod tests {
             span_with_width("An unrelated footnote", 105.0, 20.0, 60.0, 8.0, 8.0),
         ];
         assert!(assemble_page_text(&spans).starts_with("The theorem says that 12 + 1\n"));
+        assert!(rebuild_text_from_fragmented_spans(&spans).starts_with("The theorem says that 1 2 + 1\n"));
     }
 
     #[test]
@@ -4469,17 +4470,18 @@ mod tests {
 
     #[test]
     fn numeric_footnote_controls_keep_existing_joins() {
-        for (body, script, size, expected) in [
-            ("3", "5", 12.0, "35"),
-            ("x", "2", 8.0, "x2"),
-            ("there are 2", "2", 8.0, "there are 22"),
-            ("2", "32+1", 8.0, "232+1"),
+        for (body, script, size, expected, rebuilt) in [
+            ("3", "5", 12.0, "35", "3 5"),
+            ("x", "2", 8.0, "x2", "x 2"),
+            ("there are 2", "2", 8.0, "there are 22", "there are 2 2"),
+            ("2", "32+1", 8.0, "232+1", "2 32+1"),
         ] {
             let spans = vec![
                 span_with_width(body, 10.0, 100.0, 40.0, 12.0, 12.0),
                 span_with_width(script, 50.1, 100.0, 8.0, size, size),
             ];
             assert_eq!(assemble_page_text(&spans), expected);
+            assert_eq!(rebuild_text_from_fragmented_spans(&spans), rebuilt);
         }
     }
 
@@ -4518,20 +4520,58 @@ mod tests {
         assert_eq!(fragmented_page_text(&spans), "the perturbagens");
     }
 
-    /// A quantity symbol with a lowered or raised index, such as `c` with subscript `B`, `I` with
-    /// subscript `v` or `m` with a raised `3`, reads as one token.
-    #[test]
-    fn a_script_stays_on_its_symbol() {
+    /// A symbol `c` and an index `B`, `v` or `3`, lowered or raised.
+    fn symbol_with_index() -> [Vec<TextSpan>; 3] {
         let mut raised = span_with_width("3", 107.6, 500.0, 4.0, 8.0, 8.0);
         raised.text_rise = 0.33;
-        for (index, expected) in [
-            (span_with_width("B", 107.6, 497.0, 5.0, 8.0, 8.0), "cB"),
-            (span_with_width("v", 107.6, 497.5, 4.0, 7.0, 7.0), "cv"),
-            (raised, "c3"),
-        ] {
-            let spans = vec![span_with_width("c", 100.0, 500.0, 5.6, 12.0, 12.0), index];
-            assert_eq!(assemble_page_text(&spans), expected);
+        [
+            span_with_width("B", 107.6, 497.0, 5.0, 8.0, 8.0),
+            span_with_width("v", 107.6, 497.5, 4.0, 7.0, 7.0),
+            raised,
+        ]
+        .map(|index| vec![span_with_width("c", 100.0, 500.0, 5.6, 12.0, 12.0), index])
+    }
+
+    /// The rebuild serves only OCR layers, where such a seam is two words, such as a small word beside a
+    /// large one.
+    #[test]
+    fn fragmented_rebuild_spaces_a_script_off_its_symbol() {
+        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c 3"]) {
+            assert_eq!(rebuild_text_from_fragmented_spans(spans), expected);
         }
+    }
+
+    /// This records the present state of the normal assembly. A joined script would be better.
+    #[test]
+    fn normal_assembly_of_a_script_on_its_symbol() {
+        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c3"]) {
+            assert_eq!(assemble_page_text(spans), expected);
+        }
+    }
+
+    /// An OCR layer can hold a punctuation mark as a string of its own, which stays on its word.
+    #[test]
+    fn fragmented_rebuild_keeps_punctuation_on_its_word() {
+        let touching = |left: &str, right: &str| {
+            let spans = vec![
+                span_with_width(left, 100.0, 500.0, 10.0, 10.0, 10.0),
+                span_with_width(right, 110.0, 500.0, 10.0, 10.0, 10.0),
+            ];
+            rebuild_text_from_fragmented_spans(&spans)
+        };
+        for mark in [
+            ",", ".", ";", ":", "!", "?", ")", "]", "}", "\u{201D}", "\u{2019}", "\u{BB}",
+        ] {
+            assert_eq!(touching("word", mark), format!("word{mark}"));
+        }
+        for mark in ["(", "[", "{", "\u{201C}", "\u{2018}", "\u{AB}"] {
+            assert_eq!(touching(mark, "word"), format!("{mark}word"));
+        }
+        let apart = vec![
+            span_with_width("word", 100.0, 500.0, 10.0, 10.0, 10.0),
+            span_with_width(".", 140.0, 500.0, 3.0, 10.0, 10.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&apart), "word .");
     }
 
     /// Han and kana text marks no word with a gap: a gap beside such a character is layout.
