@@ -1925,6 +1925,9 @@ public func tessdataModelFromJson<GenericIntoRustString: IntoRustString>(_ json:
 public func textDirectionFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TextDirection {
     try { let val = __swift_bridge__$text_direction_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TextDirection(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func textLayerImagePolicyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TextLayerImagePolicy {
+    try { let val = __swift_bridge__$text_layer_image_policy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TextLayerImagePolicy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func tierStrategyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> TierStrategy {
     try { let val = __swift_bridge__$tier_strategy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return TierStrategy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2788,6 +2791,9 @@ public func __alef_phantom_vec_tessdata_model() -> RustVec<TessdataModel> {
 }
 public func __alef_phantom_vec_text_direction() -> RustVec<TextDirection> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_text_direction())
+}
+public func __alef_phantom_vec_text_layer_image_policy() -> RustVec<TextLayerImagePolicy> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_text_layer_image_policy())
 }
 public func __alef_phantom_vec_tier_strategy() -> RustVec<TierStrategy> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_tier_strategy())
@@ -15027,8 +15033,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}()))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ text_layer_image_policy: TextLayerImagePolicy, _ text_layer_max_image_dimension: Optional<UInt32>) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), {text_layer_image_policy.isOwned = false; return text_layer_image_policy.ptr;}(), text_layer_max_image_dimension.intoFfiRepr()))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -15102,6 +15108,14 @@ extension ImageExtractionConfigRef {
 
     public func svg() -> SvgOptions {
         SvgOptions(ptr: __swift_bridge__$ImageExtractionConfig$svg(ptr))
+    }
+
+    public func textLayerImagePolicy() -> RustString {
+        RustString(ptr: __swift_bridge__$ImageExtractionConfig$text_layer_image_policy(ptr))
+    }
+
+    public func textLayerMaxImageDimension() -> Optional<UInt32> {
+        __swift_bridge__$ImageExtractionConfig$text_layer_max_image_dimension(ptr).intoSwiftRepr()
     }
 }
 extension ImageExtractionConfig: Vectorizable {
@@ -39577,6 +39591,86 @@ extension TextDirection: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_TextDirection$len(vecPtr)
+    }
+}
+
+
+public class TextLayerImagePolicy: TextLayerImagePolicyRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$TextLayerImagePolicy$_free(ptr)
+        }
+    }
+}
+public class TextLayerImagePolicyRefMut: TextLayerImagePolicyRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class TextLayerImagePolicyRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension TextLayerImagePolicyRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$TextLayerImagePolicy$to_string(ptr))
+    }
+}
+extension TextLayerImagePolicy: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_TextLayerImagePolicy$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_TextLayerImagePolicy$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: TextLayerImagePolicy) {
+        __swift_bridge__$Vec_TextLayerImagePolicy$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (TextLayerImagePolicy(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TextLayerImagePolicyRef> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TextLayerImagePolicyRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<TextLayerImagePolicyRefMut> {
+        let pointer = __swift_bridge__$Vec_TextLayerImagePolicy$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return TextLayerImagePolicyRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<TextLayerImagePolicyRef> {
+        UnsafePointer<TextLayerImagePolicyRef>(OpaquePointer(__swift_bridge__$Vec_TextLayerImagePolicy$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_TextLayerImagePolicy$len(vecPtr)
     }
 }
 

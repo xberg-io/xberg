@@ -418,8 +418,8 @@ enum Commands {
     /// Start the API server
     ///
     /// Configuration is loaded with the following precedence (highest to lowest):
-    /// 1. CLI arguments (--host, --port)
-    /// 2. Environment variables (XBERG_HOST, XBERG_PORT)
+    /// 1. CLI arguments (--host, --port, --warm)
+    /// 2. Environment variables (XBERG_HOST, XBERG_PORT, XBERG_WARM)
     /// 3. Config file (TOML, YAML, or JSON)
     /// 4. Built-in defaults (127.0.0.1:8000)
     ///
@@ -433,6 +433,10 @@ enum Commands {
         /// Port to bind to. CLI arg overrides config file and env vars.
         #[arg(short, long)]
         port: Option<u16>,
+
+        /// Model families to build before GET /ready answers 200, comma-separated: layout, embeddings. Equivalent to XBERG_WARM and overrides it; an empty value disables startup warming.
+        #[arg(long, value_name = "FAMILIES")]
+        warm: Option<String>,
 
         /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
         #[arg(short, long)]
@@ -1180,11 +1184,12 @@ fn main() -> Result<()> {
         Commands::Serve {
             host: cli_host,
             port: cli_port,
+            warm: cli_warm,
             config: config_path,
         } => {
             let mut extraction_config = load_config(config_path.clone(), true)?;
             extraction_config.apply_env_overrides()?;
-            serve_command(cli_host, cli_port, extraction_config, config_path)?;
+            serve_command(cli_host, cli_port, cli_warm, extraction_config, config_path)?;
         }
 
         #[cfg(feature = "mcp")]
@@ -1502,6 +1507,24 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod feature_profile_tests {
     use super::*;
+
+    #[cfg(feature = "api")]
+    #[test]
+    fn should_parse_serve_warm_flag() {
+        let parse = |args: &[&str]| {
+            let args = ["xberg", "serve"].into_iter().chain(args.iter().copied());
+            match Cli::try_parse_from(args).expect("clap should parse serve").command {
+                Commands::Serve { warm, .. } => warm,
+                _ => panic!("expected Commands::Serve"),
+            }
+        };
+        assert_eq!(parse(&[]), None);
+        assert_eq!(
+            parse(&["--warm", "layout,embeddings"]),
+            Some("layout,embeddings".to_string())
+        );
+        assert_eq!(parse(&["--warm", ""]), Some(String::new()));
+    }
 
     #[test]
     fn version_json_includes_embedded_build_id() {

@@ -63,3 +63,36 @@ fn yolov10_output_dimensions_preserve_batched_and_unbatched_shapes() {
     let error = yolov10_output_dimensions(&[2]).expect_err("unsupported rank");
     assert_eq!(error.to_string(), "Invalid model output: Unexpected output shape: [2]");
 }
+
+#[test]
+fn dropping_a_foreign_pid_session_leaks_instead_of_destroying_it() {
+    let Some(session) = crate::fork_safety::tiny_ort_session_for_test() else {
+        return;
+    };
+    let foreign = crate::fork_safety::current_pid().wrapping_add(1);
+    let before = crate::fork_safety::leaked_drop_count();
+    let model = YoloModel {
+        session: crate::fork_safety::PidSession::with_pid(foreign, session),
+        input_name: "X".to_string(),
+        variant: YoloVariant::DocLayNet,
+        input_width: 640,
+        input_height: 640,
+        model_name: "test".to_string(),
+    };
+    drop(model);
+    assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+
+    let Some(own_session) = crate::fork_safety::tiny_ort_session_for_test() else {
+        return;
+    };
+    let own = YoloModel {
+        session: crate::fork_safety::PidSession::new(own_session),
+        input_name: "X".to_string(),
+        variant: YoloVariant::DocLayNet,
+        input_width: 640,
+        input_height: 640,
+        model_name: "test".to_string(),
+    };
+    drop(own);
+    assert_eq!(crate::fork_safety::leaked_drop_count(), before + 1);
+}

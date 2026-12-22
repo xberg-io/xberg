@@ -890,7 +890,7 @@ impl InternalElement {
 
 /// Attribute keys that are internal plumbing and must never reach the public
 /// `DocumentNode::attributes` surface.
-fn is_internal_only_attribute(key: &str) -> bool {
+pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
     key == MARKDOWN_PLAIN_TEXT_ATTRIBUTE
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
         || key == HARD_LINE_BREAKS_ATTRIBUTE
