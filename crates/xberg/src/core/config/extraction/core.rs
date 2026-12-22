@@ -1507,6 +1507,69 @@ mod tests {
         );
     }
 
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    const PAGE_TABLES_REGISTRY_CHILD_ROOT: &str = "XBERG_CONFIG_PAGE_TABLES_REGISTRY_CHILD";
+
+    #[test]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn needs_page_tables_reads_custom_post_processors_from_the_registry() {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let child = format!("{module}::needs_page_tables_reads_custom_post_processors_from_the_registry_child");
+        crate::utils::test_support::run_child_test(&child, PAGE_TABLES_REGISTRY_CHILD_ROOT, "registry", |_| {});
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by needs_page_tables_reads_custom_post_processors_from_the_registry"]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
+    fn needs_page_tables_reads_custom_post_processors_from_the_registry_child() {
+        if crate::utils::test_support::child_test_root(PAGE_TABLES_REGISTRY_CHILD_ROOT).is_none() {
+            return;
+        }
+        use crate::plugins::{
+            Plugin, PostProcessor, ProcessingStage, register_post_processor, unregister_post_processor,
+        };
+        use std::sync::Arc;
+
+        struct Probe;
+        impl Plugin for Probe {
+            fn name(&self) -> &str {
+                "needs-page-tables-probe"
+            }
+            fn version(&self) -> String {
+                "0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+        #[async_trait::async_trait]
+        impl PostProcessor for Probe {
+            async fn process(
+                &self,
+                _result: &mut crate::types::ExtractedDocument,
+                _config: &ExtractionConfig,
+            ) -> crate::Result<()> {
+                Ok(())
+            }
+            fn processing_stage(&self) -> ProcessingStage {
+                ProcessingStage::Late
+            }
+        }
+
+        let config = ExtractionConfig::default();
+        assert!(!config.needs_page_tables(), "built-ins only: one copy of each table");
+        register_post_processor(Arc::new(Probe)).expect("register the public probe post-processor");
+        let result = config.needs_page_tables();
+        unregister_post_processor("needs-page-tables-probe").expect("remove the probe post-processor");
+        assert!(
+            result,
+            "a post-processor registered through the public API must make needs_page_tables keep pages[].tables"
+        );
+    }
+
     #[test]
     fn pages_are_requested_only_by_the_flag_or_an_option_that_needs_them() {
         assert!(!pages_requested(&ExtractionConfig::default()));

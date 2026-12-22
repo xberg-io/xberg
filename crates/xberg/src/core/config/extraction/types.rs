@@ -863,6 +863,7 @@ impl ImageExtractionConfig {
     ///
     /// A text-layer-specific bound wins; otherwise the existing `max_image_dimension` bound is
     /// used, falling back to its documented default of 4096 pixels.
+    #[cfg(any(test, feature = "pdf"))]
     pub(crate) fn effective_text_layer_max_image_dimension(&self) -> u32 {
         self.text_layer_max_image_dimension
             .filter(|&value| value > 0)
