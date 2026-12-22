@@ -2,7 +2,7 @@ use super::*;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
-use crate::ocr::hocr_parser::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
+use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;

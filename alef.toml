@@ -10,8 +10,11 @@
 # ~keep
 alef_version = "1.0.0"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
+# Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
+# descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current
+# clippy flags as manual_c_str_literals and clone_on_copy. ~keep
 # This supported allow-list applies only to generated Rust bindings. ~keep
-extra_clippy_allows = ["redundant_closure"]
+extra_clippy_allows = ["redundant_closure", "manual_c_str_literals", "clone_on_copy"]
 languages = [
   "python",
   "node",

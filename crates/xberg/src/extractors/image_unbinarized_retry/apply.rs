@@ -1,5 +1,5 @@
 use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
-use crate::ocr::hocr_parser::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
+use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
@@ -391,9 +391,7 @@ fn insert_line_attribute_placeholders(
     }
     let mut updated = Vec::with_capacity(fields.len() + inserted_counts.iter().sum::<usize>());
     for (offset, inserted) in inserted_counts.iter().enumerate() {
-        for _ in 0..*inserted {
-            updated.push("");
-        }
+        updated.resize(updated.len() + *inserted, "");
         if let Some(field) = fields.get(offset) {
             updated.push(*field);
         }
@@ -452,8 +450,8 @@ fn apply_inside_insertions(element: &mut InternalElement, insertions: &[(usize, 
         inserted_counts[offset] += 1;
     }
     let mut lines = Vec::with_capacity(original_line_count + insertions.len());
-    for offset in 0..=original_line_count {
-        lines.extend(buckets[offset].iter().copied());
+    for (offset, bucket) in buckets.iter().enumerate() {
+        lines.extend(bucket.iter().copied());
         if let Some(line) = original_lines.get(offset) {
             lines.push(*line);
         }
