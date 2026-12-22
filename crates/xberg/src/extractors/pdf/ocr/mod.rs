@@ -38,6 +38,8 @@ mod column_retry;
 ))]
 mod column_selection;
 mod document;
+#[cfg(all(feature = "ocr", feature = "quality", not(target_arch = "wasm32")))]
+pub(crate) use document::restored_row_budget;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 mod half_turn;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

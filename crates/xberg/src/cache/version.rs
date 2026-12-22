@@ -235,8 +235,9 @@
 /// Invalidate cached results whose PDF/OCR result now carries typed per-page coordinate frames and whose OCR table boxes use the PDF page frame (#4265). ~keep
 /// Invalidate cached PDFs whose placed pictures lost small labels when the stated resolution was near the OCR target (#4502). ~keep
 /// Invalidate cached page content whose Markdown, HTML or Djot rendering now slices pages from one document rendering, changing list numbering and footnote definitions on multi-page results (#3880). ~keep
+/// Invalidate cached OCR results of scanned pages whose second read lost a heading inside a table's box (#4608). ~keep
 /// Invalidate cached OCR results of poor scan pages whose merged second read dropped words or mixed rows (#4683). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 133;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 134;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
