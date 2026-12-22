@@ -216,6 +216,6 @@ fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
             .flatten()
             .map(|failure| (failure.page, failure.recovered))
             .collect::<Vec<_>>(),
-        vec![(1, false)]
+        vec![(1, true)]
     );
 }

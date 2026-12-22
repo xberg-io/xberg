@@ -172,8 +172,8 @@ async fn read_symbol_layer_pages(
     };
     let config = route.config;
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    if let (Some(token), Some(secs)) = (config.cancel_token.as_ref(), config.extraction_timeout_secs) {
-        token.pace_page_reads(std::time::Duration::from_secs(secs));
+    if let Some(token) = config.cancel_token.as_ref() {
+        token.pace_page_reads();
     }
     let fabricated = route.pdf_metadata.pdf_specific.fabricated_text_pages.as_deref();
     let run = ocr::extract_mixed_ocr_native_with_layout_pages(
