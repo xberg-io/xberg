@@ -1,0 +1,64 @@
+//! The page text of a read without native glyphs: the read, with the native lines put in by position.
+
+use super::super::hidden_layer::{missing_native_lines, place_lines};
+use super::MergeGeometrySession;
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+/// What a page lends to its join: the read's line boxes come from its paragraphs, and the page
+/// document takes the same lines as the text.
+pub(super) struct PlacedPage<'a> {
+    pub(super) number: u32,
+    pub(super) scale: Option<(f32, f32)>,
+    pub(super) paragraphs: &'a mut ahash::AHashMap<u32, Vec<crate::pdf::structure::types::PdfParagraph>>,
+    pub(super) documents: &'a mut ahash::AHashMap<u32, InternalDocument>,
+}
+
+/// The read with the lines of `native` that it lacks placed by position. `None` when the read adds
+/// no word to the native text.
+pub(super) fn join(
+    page: PlacedPage<'_>,
+    geometry: &mut MergeGeometrySession<'_>,
+    native: &str,
+    read: &str,
+) -> Option<String> {
+    let missing = missing_native_lines(native, read)?;
+    // Geometry is optional evidence: without it the lines follow the read. ~keep
+    let boxes = geometry
+        .page_boxes(page.number, page.paragraphs.get(&page.number), page.scale)
+        .ok()
+        .flatten();
+    let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
+    if let Some(document) = page.documents.get_mut(&page.number) {
+        insert_lines(document, read, &placed);
+        // A rebuild from the paragraphs would drop the native lines. ~keep
+        page.paragraphs.remove(&page.number);
+    }
+    Some(joined)
+}
+
+/// Insert each line before the element that starts with the read line it precedes.
+fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
+    let read_lines: Vec<&str> = read.trim_end().lines().collect();
+    for &(before, line) in placed {
+        let element = InternalElement::text(
+            ElementKind::OcrText {
+                level: crate::types::ocr_elements::OcrElementLevel::Block,
+            },
+            line,
+            0,
+        );
+        let target = read_lines.get(before).and_then(|next| {
+            let next = next.trim();
+            document
+                .elements
+                .iter()
+                .position(|element| element.text.lines().next().is_some_and(|first| first.trim() == next))
+        });
+        match target.filter(|_| document.relationships.is_empty()) {
+            Some(at) => document.elements.insert(at, element),
+            None => {
+                document.push_element(element);
+            }
+        }
+    }
+}

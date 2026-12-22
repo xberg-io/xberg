@@ -352,6 +352,12 @@ fn apply_outlined_pages(
     misread: &[u32],
     has_boundaries: bool,
 ) {
+    // A page that already fails is read today with its native glyphs, and stays read that way. ~keep
+    let already_read = |page: &u32| decision.whole_doc_failure || decision.failing_pages.contains(page);
+    let dropped: Vec<u32> = outlined.uncovered.iter().copied().filter(already_read).collect();
+    outlined.uncovered.retain(|page| !dropped.contains(page));
+    outlined.sparse_body.retain(|page| !dropped.contains(page));
+    outlined.margin_only.retain(|page| !dropped.contains(page));
     let margin_only = std::mem::take(&mut outlined.margin_only);
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
     // checks of an ordinary failing page: the band rule would put its native lines back without them.
@@ -559,6 +565,10 @@ fn whole_read_hints(
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
+    let uncovered = &route.outlined_ocr_pages.uncovered;
+    if !uncovered.is_empty() {
+        hints.get_or_insert_with(Default::default).textless = uncovered.clone();
+    }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     if let Some(reads) = &gate.probe_reads {
         hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
@@ -669,6 +679,7 @@ async fn targeted_script_retry(
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.uncovered;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
@@ -690,6 +701,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    textless,
                 },
             )
             .await,
@@ -906,6 +918,7 @@ async fn run_targeted_pages_ocr(
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.uncovered;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -924,6 +937,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                textless,
             },
             gate.probe_reads.clone(),
         ),
@@ -941,6 +955,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            textless,
         },
     )
     .await;

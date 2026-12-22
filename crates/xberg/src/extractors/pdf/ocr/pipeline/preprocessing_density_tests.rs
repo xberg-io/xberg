@@ -331,6 +331,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

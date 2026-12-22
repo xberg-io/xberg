@@ -1,0 +1,700 @@
+use super::*;
+
+fn page_with_content(content: &str) -> PdfDocument {
+    page_with_media_box("0 0 612 792", content)
+}
+
+fn page_with_media_box(media_box: &str, content: &str) -> PdfDocument {
+    page_with_xobjects(media_box, content, &[])
+}
+
+fn page_with_xobjects(media_box: &str, content: &str, xobjects: &[(&str, String)]) -> PdfDocument {
+    page_with_rotation(media_box, content, xobjects, 0)
+}
+
+/// A page whose resources name each XObject of `xobjects`, as objects 6 and up, turned by `rotation`.
+fn page_with_rotation(media_box: &str, content: &str, xobjects: &[(&str, String)], rotation: i32) -> PdfDocument {
+    let names: Vec<_> = xobjects
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| format!("/{name} {} 0 R", 6 + index))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Rotate {rotation} /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> /XObject << {} >> >> >>",
+            names.join(" ")
+        ),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    objects.extend(xobjects.iter().map(|(_, body)| body.clone()));
+    pdf_of_objects(&objects)
+}
+
+/// The document whose objects are `objects`, numbered from 1 in order, with the first as the catalog.
+fn pdf_of_objects(objects: &[String]) -> PdfDocument {
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    PdfDocument::from_bytes(pdf).unwrap()
+}
+
+fn text_at(y: u32, text: &str) -> String {
+    format!("BT /F1 10 Tf 72 {y} Td ({text}) Tj ET\n")
+}
+
+#[test]
+fn text_inside_the_top_and_bottom_bands_is_not_body_text() {
+    let page = page_with_content(&(text_at(750, "Running header") + &text_at(40, "Page 7")));
+    assert_eq!(body_nonspace(&page, 0), Some(0));
+}
+
+#[test]
+fn white_text_inside_a_band_is_body_text() {
+    let page = page_with_content(&format!("1 g {}", text_at(760, "Whiteheading")));
+    page.set_keep_white_text(true);
+    assert_eq!(body_nonspace(&page, 0), Some("Whiteheading".len()));
+}
+
+#[test]
+fn text_in_render_mode_3_inside_a_band_is_body_text() {
+    let page = page_with_content(&format!("3 Tr {}", text_at(760, "Hiddenheading")));
+    assert_eq!(body_nonspace(&page, 0), Some("Hiddenheading".len()));
+}
+
+#[test]
+fn text_in_render_mode_7_inside_a_band_is_body_text() {
+    let page = page_with_content(&format!("7 Tr {}", text_at(760, "Clippedheading")));
+    assert_eq!(body_nonspace(&page, 0), Some("Clippedheading".len()));
+}
+
+#[test]
+fn hidden_text_counts_beside_visible_margin_text() {
+    let content = format!("{}3 Tr {}", text_at(780, "Visible"), text_at(30, "Hiddenfooter"));
+    assert_eq!(
+        body_nonspace(&page_with_content(&content), 0),
+        Some("VisibleHiddenfooter".len())
+    );
+}
+
+#[test]
+fn hidden_margin_text_counts_beside_white_margin_text_the_read_drops() {
+    // The read drops the white footer and keeps the render mode 3 one. Both hold 12 non-space
+    // characters, so two reads under different white-text rules would count the same. ~keep
+    let content = format!(
+        "{}3 Tr {}0 Tr 1 g {}",
+        text_at(780, "Visible"),
+        text_at(30, "Hiddenfooter"),
+        text_at(50, "Whitefooter1")
+    );
+    let page = page_with_content(&content);
+    page.set_keep_white_text(false);
+    let native = "VisibleHiddenfooter".len();
+
+    let body = body_nonspace(&page, 0);
+
+    assert_eq!(body, Some(native));
+    assert_eq!(
+        native_allowance(body, native),
+        (native, false),
+        "the page keeps the native-line check"
+    );
+}
+
+#[test]
+fn white_margin_text_the_read_drops_leaves_a_margin_only_page() {
+    let page = page_with_content(&format!(
+        "{}1 g {}",
+        text_at(780, "Visible"),
+        text_at(30, "Whitefooter1")
+    ));
+    page.set_keep_white_text(false);
+    let body = body_nonspace(&page, 0);
+    assert_eq!(body, Some(0));
+    assert_eq!(native_allowance(body, "Visible".len()), (0, true));
+}
+
+#[test]
+fn dark_text_inside_a_band_stays_margin_text() {
+    let page = page_with_content(&format!("0.5 g {}", text_at(760, "Greyheading")));
+    assert_eq!(body_nonspace(&page, 0), Some(0));
+}
+
+#[test]
+fn text_between_the_bands_is_body_text() {
+    let page = page_with_content(&(text_at(750, "Running header") + &text_at(400, "Body line")));
+    assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
+}
+
+#[test]
+fn text_just_inside_the_band_edge_is_body_text() {
+    // The band starts at 712.8 pt on a 792 pt page; a line whose glyphs start below it is body text. ~keep
+    let page = page_with_content(&text_at(700, "Almost header"));
+    assert_eq!(body_nonspace(&page, 0), Some("Almostheader".len()));
+    let page = page_with_content(&text_at(90, "Almost footer"));
+    assert_eq!(body_nonspace(&page, 0), Some("Almostfooter".len()));
+}
+
+#[test]
+fn artifact_text_between_the_bands_is_not_body_text() {
+    let marked = format!(
+        "/Artifact << /Type /Pagination >> BDC\n{}EMC\n",
+        text_at(400, "Folio 12")
+    );
+    let page = page_with_content(&(marked + &text_at(300, "Real text")));
+    assert_eq!(body_nonspace(&page, 0), Some("Realtext".len()));
+}
+
+#[test]
+fn the_bands_follow_a_media_box_that_does_not_start_at_the_origin() {
+    // The box spans y 200 to 992, so the bands are 200 to 279.2 and 912.8 to 992. ~keep
+    let page = page_with_media_box(
+        "0 200 612 992",
+        &(text_at(960, "Running header") + &text_at(230, "Page 7")),
+    );
+    assert_eq!(body_nonspace(&page, 0), Some(0));
+    let page = page_with_media_box(
+        "0 200 612 992",
+        &(text_at(960, "Running header") + &text_at(600, "Body line")),
+    );
+    assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
+}
+
+#[test]
+fn a_page_with_margin_text_only_claims_no_native_allowance() {
+    assert_eq!(native_allowance(Some(0), 14), (0, true));
+    assert_eq!(native_allowance(Some(8), 14), (14, false));
+    assert_eq!(native_allowance(None, 14), (14, false));
+}
+
+/// Three rows of 16 curved, glyph-sized outlines at the pitch of 10 pt text, under `header` in the
+/// top margin, then `filler`.
+fn outlined_rows_under(header: &str, filler: &str) -> PdfDocument {
+    page_with_content(&(text_at(750, header) + &outlined_rows_ops() + filler))
+}
+
+fn glyph_outline(x: i32, y: i32) -> String {
+    format!(
+        "{x} {y} m {} {} {} {} {x} {} c h f\n",
+        x + 8,
+        y + 2,
+        x + 8,
+        y + 8,
+        y + 10
+    )
+}
+
+/// `rows` rows of `columns` outlines. `turned` draws each row as a column.
+fn outlines(rows: i32, columns: i32, turned: bool) -> String {
+    let mut content = String::new();
+    for row in 0..rows {
+        for column in 0..columns {
+            let (x, y) = (72 + column * 12, 400 - row * 30);
+            let (x, y) = if turned { (y, x) } else { (x, y) };
+            content += &glyph_outline(x, y);
+        }
+    }
+    content
+}
+
+fn outlined_rows_ops() -> String {
+    outlines(3, 16, false)
+}
+
+fn form(content: &str) -> String {
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+/// `rows` rows of 16 letters, each two crossing strokes.
+fn stroked_letters(rows: i32) -> String {
+    let mut content = String::new();
+    for row in 0..rows {
+        for letter in 0..16 {
+            let (x, y) = (72 + letter * 12, 400 - row * 30);
+            content += &format!(
+                "{x} {y} m {} {} l S {x} {} m {} {y} l S\n",
+                x + 8,
+                y + 10,
+                y + 10,
+                x + 8
+            );
+        }
+    }
+    content
+}
+
+/// A page-sized gray image of hollow glyph boxes in three rows, coded in hex, `bits` to a sample.
+fn hex_scan(bits: usize) -> String {
+    let (width, height) = (612usize, 792usize);
+    let ink = |x: usize, y: usize| {
+        let (column, row) = (x.wrapping_sub(72), y.wrapping_sub(300));
+        let inside = column < 240 && row < 80 && column % 12 < 7 && row % 30 < 9;
+        inside && (column % 12 == 0 || column % 12 == 6 || row % 30 == 0 || row % 30 == 8)
+    };
+    let mut hex = String::new();
+    for y in 0..height {
+        if bits == 8 {
+            (0..width).for_each(|x| hex += if ink(x, y) { "00" } else { "ff" });
+        } else {
+            for byte in 0..width.div_ceil(8) {
+                let value = (0..8).fold(0u8, |value, bit| value << 1 | u8::from(!ink(byte * 8 + bit, y)));
+                hex += &format!("{value:02x}");
+            }
+        }
+    }
+    format!(
+        "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray \
+         /BitsPerComponent {bits} /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream",
+        hex.len() + 1
+    )
+}
+
+const SCAN: &[u8] = include_bytes!("../../../../tests/fixtures/ocr/raster_prose_stubs_2313.pdf");
+const SCAN_TEXT: &str =
+    "Minutes of the municipal library planning committee and public consultation working group Page 7";
+
+/// The one-picture page of prose under its header and page number, with `extra` drawn after them.
+fn scanned_page(extra: &str) -> PdfDocument {
+    scanned_page_edited(|content| content, extra)
+}
+
+/// The page of [`scanned_page`] with its content stream changed by `edit`.
+fn scanned_page_edited(edit: impl FnOnce(String) -> String, extra: &str) -> PdfDocument {
+    let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+    let page = pdf.get_pages()[&1];
+    let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+    let content = edit(String::from_utf8(pdf.get_page_content(page)).unwrap());
+    pdf.get_object_mut(stream)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .set_plain_content(format!("{content}\n{extra}").into_bytes());
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    PdfDocument::from_bytes(bytes).unwrap()
+}
+
+fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Plain,
+        ocr: Some(Default::default()),
+        ..Default::default()
+    };
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: text.len(),
+        page_number: 1,
+    }];
+    candidates(doc, &config, text, &boundaries)
+}
+
+fn listed(pages: &OutlinedPages) -> Vec<u32> {
+    let mut listed = pages.margin_only.clone();
+    listed.extend(&pages.sparse_body);
+    listed
+}
+
+/// Whether the page of `content`, whose native layer is `text`, goes to OCR.
+fn is_sent(content: &str, text: &str) -> bool {
+    !listed(&pages_of(&page_with_content(content), text)).is_empty()
+}
+
+fn under_header(content: &str) -> bool {
+    is_sent(&(text_at(750, "Running header") + content), "Running header")
+}
+
+#[test]
+fn a_scan_under_native_header_and_footer_is_sent_whatever_its_encoding() {
+    assert_eq!(listed(&pages_of(&scanned_page(""), SCAN_TEXT)), vec![1], "Flate gray");
+    let content = format!(
+        "q 612 0 0 792 0 0 cm /Im0 Do Q\n{}{}",
+        text_at(760, "Running header"),
+        text_at(20, "Page 7")
+    );
+    for bits in [8, 1] {
+        let page = page_with_xobjects("0 0 612 792", &content, &[("Im0", hex_scan(bits))]);
+        let pages = pages_of(&page, "Running header Page 7");
+        assert_eq!(pages.margin_only, vec![1], "{bits} bits, coded in hex");
+    }
+}
+
+#[test]
+fn rows_of_glyph_outlines_and_stroked_letters_are_sent() {
+    assert!(under_header(&outlined_rows_ops()), "filled outlines");
+    assert!(under_header(&stroked_letters(3)), "stroked letters");
+    let layered = format!("/OC << /Type /OCG /Name (Notes) >> BDC\n{}EMC\n", stroked_letters(3));
+    assert!(under_header(&layered), "a layer that the page shows");
+}
+
+#[test]
+fn outlined_text_in_a_form_is_sent() {
+    let content = text_at(750, "Running header") + "/Fm0 Do\n";
+    let page = page_with_xobjects("0 0 612 792", &content, &[("Fm0", form(&outlined_rows_ops()))]);
+    assert_eq!(pages_of(&page, "Running header").margin_only, vec![1]);
+}
+
+#[test]
+fn outlined_text_on_a_rotated_page_is_sent() {
+    for (rotation, turned) in [(90, true), (180, false), (270, true)] {
+        let content = text_at(750, "Running header") + &outlines(3, 16, turned);
+        let page = page_with_rotation("0 0 612 792", &content, &[], rotation);
+        assert_eq!(listed(&pages_of(&page, "Running header")), vec![1], "turned {rotation}");
+    }
+}
+
+#[test]
+fn light_text_on_a_dark_scan_is_sent() {
+    let content = format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops());
+    assert!(is_sent(&(content + "0.5 g " + &text_at(20, "Page 7")), "Page 7"));
+}
+
+#[test]
+fn short_rows_add_weight_but_prove_no_text() {
+    let labels = |rows: i32| {
+        let mut content = String::new();
+        for row in 0..rows {
+            (0..3).for_each(|column| content += &glyph_outline(400 + column * 12, 700 - row * 30));
+        }
+        content
+    };
+    // Three rows of 6 are 18 marks, under the 48 that a text weighs. Ten rows of 3 add 30. ~keep
+    assert!(!under_header(&outlines(3, 6, false)));
+    assert!(under_header(&(outlines(3, 6, false) + &labels(10))));
+    assert!(!under_header(&labels(16)), "short rows alone");
+}
+
+#[test]
+fn two_rows_of_lettering_on_a_photo_are_not_sent() {
+    let photo = "0.5 g 0 100 612 600 re f 0 g\n";
+    assert!(!under_header(&format!("{photo}{}", outlines(2, 40, false))));
+    assert!(under_header(&format!("{photo}{}", outlines(3, 40, false))));
+}
+
+#[test]
+fn a_stamp_beside_a_short_letter_is_not_sent() {
+    let body = "Please find the signed copy of the agreement enclosed with this letter for your records";
+    let stamp = text_at(600, body) + &outlined_rows_ops();
+    assert!(
+        !is_sent(&stamp, body),
+        "48 marks are less than twice the characters of the body"
+    );
+    assert!(is_sent(&(text_at(600, body) + &outlines(5, 40, false)), body));
+}
+
+#[test]
+fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
+    let mut grid = String::new();
+    for line in 0..20 {
+        grid += &format!("72 {0} m 540 {0} l S\n", 200 + line * 20);
+        grid += &format!("{0} 200 m {0} 580 l S\n", 72 + line * 24);
+    }
+    let mut dots = String::from("[1 3] 0 d\n");
+    (0..6).for_each(|row| dots += &format!("72 {0} m 540 {0} l S\n", 400 - row * 20));
+    let mut squares = String::new();
+    for row in 0..6 {
+        (0..16).for_each(|column| squares += &format!("{} {} 8 8 re f\n", 72 + column * 12, 400 - row * 30));
+    }
+    for (kind, content) in [("grid", grid), ("leaders", dots), ("squares", squares)] {
+        assert!(!under_header(&content), "{kind}");
+    }
+}
+
+#[test]
+fn a_chart_under_margin_text_is_not_sent() {
+    // Thin rules, wide bars and glyph-sized markers on a slope: vector ink that is not text. ~keep
+    let mut chart = String::new();
+    for rule in 0..20 {
+        let y = 200 + rule * 20;
+        chart += &format!("72 {y} m 540 {y} l S\n");
+    }
+    for bar in 0..12 {
+        chart += &format!("{} 200 30 {} re f\n", 80 + bar * 38, 40 + bar * 15);
+    }
+    (0..20).for_each(|marker| chart += &glyph_outline(80 + marker * 22, 150 + marker * 25));
+    let content = text_at(780, "Quarterly report") + &chart + &text_at(20, "Page 1");
+    assert!(!is_sent(&content, "Quarterly report Page 1"));
+}
+
+#[test]
+fn rows_that_a_page_clip_hides_are_not_sent() {
+    let clipped = |clip: &str| under_header(&format!("q {clip} n\n{}Q\n", outlined_rows_ops()));
+    assert!(clipped("0 0 612 792 re W"));
+    assert!(clipped("50 300 500 200 re W*"));
+    assert!(!clipped("0 0 50 50 re W"));
+    assert!(!clipped("0 360 612 100 re W"), "two rows remain");
+}
+
+#[test]
+fn a_margin_only_page_with_sparse_ink_is_still_sent() {
+    // Three rows are 48 marks, the least that counts as a text. The long header would need 2 marks
+    // per header character if the page kept its native allowance. ~keep
+    let header = "Annual Report of the Planning Committee, Summary Tables of the Quarter";
+    let native = header.chars().filter(|c| !c.is_whitespace()).count();
+    assert!(native * MIN_MARKS_PER_NATIVE_CHARACTER > MIN_UNCOVERED_MARKS);
+    assert_eq!(pages_of(&outlined_rows_under(header, ""), header).margin_only, vec![1]);
+}
+
+#[test]
+fn a_page_with_body_text_beside_outlines_is_a_sparse_body_page() {
+    let content = text_at(600, "Body line") + &outlined_rows_ops();
+    let pages = pages_of(&page_with_content(&content), "Body line");
+    assert_eq!(pages.sparse_body, vec![1]);
+    assert!(pages.margin_only.is_empty() && pages.hidden_layer.is_empty());
+}
+
+#[test]
+fn a_page_of_body_text_alone_is_not_sent() {
+    let body = "Sheet title of the drawing set number twelve";
+    assert!(!is_sent(&text_at(600, body), body));
+}
+
+#[test]
+fn a_picture_of_prose_with_painted_body_text_is_a_sparse_body_page() {
+    let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
+    let pages = pages_of(&scanned_page(body), "Body line of the page");
+    assert!(pages.margin_only.is_empty());
+    assert_eq!(pages.sparse_body, vec![1]);
+}
+
+#[test]
+fn a_picture_of_prose_with_hidden_margin_text_is_sent() {
+    for hide in ["1 g ", "3 Tr "] {
+        let hidden = format!("BT /F1 12 Tf {hide}72 780 Td (Hidden heading) Tj ET\n");
+        let pages = pages_of(&scanned_page(&hidden), "Hidden heading");
+        assert_eq!(listed(&pages), vec![1], "text drawn with `{hide}`");
+    }
+}
+
+#[test]
+fn hidden_text_on_a_page_with_painted_text_keeps_the_native_line_check() {
+    let hidden = "BT /F1 12 Tf 3 Tr 72 400 Td (Hidden body line of the page) Tj ET\n";
+    let pages = pages_of(&scanned_page(hidden), "Hidden body line of the page");
+    assert!(pages.margin_only.is_empty());
+    assert_eq!(pages.sparse_body, vec![1]);
+}
+
+#[test]
+fn a_picture_of_prose_whose_text_layer_paints_nothing_goes_to_the_probe_then_the_band_rule() {
+    let hidden = |content: String| content.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr");
+    let pages = pages_of(&scanned_page_edited(hidden, ""), SCAN_TEXT);
+    assert_eq!(pages.margin_only, vec![1], "{:?}", pages.sparse_body);
+    assert_eq!(
+        pages.hidden_layer,
+        vec![1],
+        "the hidden-layer probe judges the page first"
+    );
+    assert!(pages.sparse_body.is_empty());
+}
+
+fn nonspace_count(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+#[test]
+fn a_layer_of_200_characters_is_sent_and_one_of_201_is_not() {
+    for (total, expected) in [(200, vec![1]), (201, vec![])] {
+        let header = "x".repeat(60);
+        let lines: Vec<String> = [60, 60, 60, total - 180]
+            .into_iter()
+            .map(|part| header[..part].to_string())
+            .collect();
+        let text = lines.join("\n");
+        assert_eq!(nonspace_count(&text), total);
+        let ops: String = lines
+            .iter()
+            .zip([780, 770, 760, 750])
+            .map(|(line, y)| text_at(y, line))
+            .collect();
+        let page = page_with_content(&(ops + &outlined_rows_ops()));
+        assert_eq!(
+            listed(&pages_of(&page, &text)),
+            expected,
+            "a layer of {total} characters"
+        );
+    }
+}
+
+#[test]
+fn a_page_with_no_text_layer_is_left_to_the_empty_page_route() {
+    assert!(listed(&pages_of(&page_with_content(&outlined_rows_ops()), "")).is_empty());
+}
+
+#[test]
+fn every_scan_of_a_long_document_is_sent() {
+    let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+    let scan = pdf.get_pages()[&1];
+    let page = pdf.get_object(scan).unwrap().as_dict().unwrap().clone();
+    let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+    let mut kids = vec![lopdf::Object::Reference(scan)];
+    (1..12).for_each(|_| kids.push(lopdf::Object::Reference(pdf.add_object(page.clone()))));
+    let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+    pages.set("Count", 12);
+    pages.set("Kids", lopdf::Object::Array(kids));
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    let doc = PdfDocument::from_bytes(bytes).unwrap();
+    let text = [SCAN_TEXT; 12].join("\n");
+    let boundaries: Vec<PageBoundary> = (0..12)
+        .map(|page| PageBoundary {
+            byte_start: page * (SCAN_TEXT.len() + 1),
+            byte_end: page * (SCAN_TEXT.len() + 1) + SCAN_TEXT.len(),
+            page_number: page as u32 + 1,
+        })
+        .collect();
+    let pages = candidates(&doc, &ocr_config(), &text, &boundaries);
+    assert_eq!(listed(&pages), (1..=12).collect::<Vec<u32>>());
+}
+
+fn with_block(edit: impl FnOnce(&mut ExtractionConfig)) -> bool {
+    let mut config = ocr_config();
+    edit(&mut config);
+    requested(&config)
+}
+
+#[test]
+fn the_search_stops_at_each_refusal_of_the_automatic_route() {
+    assert!(with_block(|_| {}));
+    assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
+    assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Force));
+    assert!(!with_block(
+        |config| config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
+    ));
+    assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Disabled));
+    assert!(!with_block(
+        |config| config.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.5 }
+    ));
+}
+
+#[test]
+fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
+    crate::plugins::ensure_ocr_backends_initialized();
+    let without_block = ExtractionConfig::default();
+    let with_block = ocr_config();
+    assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
+    assert!(requested(&without_block), "an automatic backend is registered");
+
+    crate::plugins::registry::without_test_ocr_backends(|| {
+        assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
+        assert!(!requested(&without_block), "no OCR block and no automatic backend");
+        assert!(requested(&with_block), "an OCR block names its own backend");
+    });
+}
+
+#[test]
+fn a_page_that_paints_no_text_is_found_whatever_text_it_holds_that_does_not_paint() {
+    let paints_nothing =
+        |content: &str| super::super::ocr::VisibleRasterProof::paints_no_text(&page_with_content(content), 0);
+    assert!(paints_nothing("q Q"), "no text at all");
+    assert!(paints_nothing("BT /F1 12 Tf 72 400 Td (   ) Tj ET\n"), "blank text");
+    assert!(
+        paints_nothing("BT /F1 12 Tf 3 Tr 72 400 Td (Hidden) Tj ET\n"),
+        "render mode 3"
+    );
+    assert!(!paints_nothing("BT /F1 12 Tf 72 400 Td (Shown) Tj ET\n"));
+    assert!(!super::super::ocr::VisibleRasterProof::paints_no_text(
+        &scanned_page(""),
+        0
+    ));
+    let unreadable = super::super::ocr::VisibleRasterProof::paints_no_text(&page_with_content("q Q"), 5);
+    assert!(!unreadable, "a page that cannot be read counts as painting");
+}
+
+/// A document with one page for each of `contents`, all sharing one Helvetica font.
+fn document_of_pages(contents: &[String]) -> PdfDocument {
+    let kids: Vec<_> = (0..contents.len())
+        .map(|page| format!("{} 0 R", 4 + 2 * page))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            contents.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for (page, content) in contents.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + 2 * page
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
+    pdf_of_objects(&objects)
+}
+
+const BODY_LINE: &str = "Body line";
+
+/// The candidates of a document whose pages each hold the native text `BODY_LINE`.
+fn candidates_of_pages(contents: &[String], config: &ExtractionConfig) -> OutlinedPages {
+    let text = vec![BODY_LINE; contents.len()].join("\n");
+    let boundaries: Vec<PageBoundary> = (0..contents.len())
+        .map(|page| PageBoundary {
+            byte_start: page * (BODY_LINE.len() + 1),
+            byte_end: page * (BODY_LINE.len() + 1) + BODY_LINE.len(),
+            page_number: page as u32 + 1,
+        })
+        .collect();
+    candidates(&document_of_pages(contents), config, &text, &boundaries)
+}
+
+fn ocr_config() -> ExtractionConfig {
+    ExtractionConfig {
+        ocr: Some(Default::default()),
+        ..Default::default()
+    }
+}
+
+/// Body text above three outlined rows.
+fn outlined_page() -> String {
+    text_at(600, BODY_LINE) + &outlined_rows_ops()
+}
+
+#[test]
+fn every_outlined_page_of_a_long_document_is_sent() {
+    let pages = candidates_of_pages(&vec![outlined_page(); 40], &ocr_config());
+    assert_eq!(pages.sparse_body, (1..=40).collect::<Vec<u32>>());
+}
+
+#[test]
+fn a_page_that_is_not_sent_takes_no_rank() {
+    let mut contents = vec![text_at(600, BODY_LINE); 40];
+    contents.extend(vec![outlined_page(); 3]);
+    let pages = candidates_of_pages(&contents, &ocr_config());
+    assert_eq!(pages.sparse_body, vec![41, 42, 43]);
+}
+
+#[test]
+fn a_cancelled_run_reads_no_page() {
+    let token = crate::cancellation::CancellationToken::new();
+    let config = ExtractionConfig {
+        cancel_token: Some(token.clone()),
+        ..ocr_config()
+    };
+    let contents = vec![outlined_page(); 3];
+    assert_eq!(candidates_of_pages(&contents, &config).sparse_body, vec![1, 2, 3]);
+    token.cancel();
+    assert!(listed(&candidates_of_pages(&contents, &config)).is_empty());
+}

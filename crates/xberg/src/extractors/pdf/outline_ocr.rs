@@ -7,7 +7,19 @@ use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
+#[path = "outline_ocr/uncovered.rs"]
+mod uncovered;
+
 const MAX_NATIVE_NONSPACE: usize = 200;
+/// A page with fewer rows of uncovered marks holds a logo, a title or a caption, not a text to read.
+const MIN_UNCOVERED_ROWS: usize = 3;
+/// The least weight of marks that is a text, whatever the native layer holds: three rows of 16.
+const MIN_UNCOVERED_MARKS: usize = 48;
+const MIN_MARKS_PER_NATIVE_CHARACTER: usize = 2;
+/// The check render walks a page of spot colour once for each path paint. This many pixels of walk is
+/// about 500 paints on a letter page; a page that needs more stays native.
+const MAX_CHECK_PLANE_PIXELS: u64 = 1 << 29;
+
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
 // budget keeps that much with room.
@@ -46,8 +58,9 @@ pub(super) fn candidates(
         return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
+    let max_bytes = super::ocr::preview_byte_limit(config);
     let mut pages = OutlinedPages::default();
-    for (page, margin_only, hidden) in boundaries
+    for (page, margin_only, hidden, added) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
         .filter_map(|boundary| {
@@ -75,9 +88,20 @@ pub(super) fn candidates(
             // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
             let scan = !outlined && !stroked && raster.has_prose_picture(doc, index);
             let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
-            (outlined || stroked || scan).then_some((page, margin_only || hidden, hidden))
+            if outlined || stroked || scan {
+                return Some((page, margin_only || hidden, hidden, false));
+            }
+            // The pages below are those the checks above leave: the measure of uncovered marks only adds. ~keep
+            let ink = uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS);
+            ink.is_some_and(|ink| sends(ink, allowance)).then(|| {
+                let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
+                (page, margin_only || hidden, hidden, true)
+            })
         })
     {
+        if added {
+            pages.uncovered.push(page);
+        }
         if margin_only {
             pages.margin_only.push(page);
         } else {
@@ -88,6 +112,13 @@ pub(super) fn candidates(
         }
     }
     pages
+}
+
+/// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
+/// does not stand for.
+fn sends(ink: uncovered::Uncovered, allowance: usize) -> bool {
+    ink.text_rows >= MIN_UNCOVERED_ROWS
+        && ink.marks >= MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
 }
 
 /// The native text a page may hold before the ink must outweigh it, and whether the page holds visible
@@ -364,6 +395,10 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
     }
     rows
 }
+
+#[cfg(test)]
+#[path = "outline_ocr/uncovered_tests.rs"]
+mod uncovered_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1438,7 +1473,8 @@ mod tests {
 
     #[test]
     fn the_pictures_of_a_document_share_one_pixel_budget() {
-        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document, a fifth does not.
+        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document. The fifth has no
+        // picture proof, and the measure of uncovered marks sends it.
         let doc = scan_pages(5);
         let text = [SCAN_TEXT; 5].join("\n");
         let boundaries: Vec<PageBoundary> = (0..5)
@@ -1453,7 +1489,7 @@ mod tests {
             ..Default::default()
         };
         let pages = candidates(&doc, &config, &text, &boundaries);
-        assert_eq!(pages.margin_only, vec![1, 2, 3, 4]);
+        assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5]);
         assert!(pages.sparse_body.is_empty());
     }
 

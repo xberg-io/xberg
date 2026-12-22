@@ -19,6 +19,8 @@ use xberg_native_pdf::object::Object;
 mod embedded_gap;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use embedded_gap::embedded_gap_placement;
+mod placed_lines;
+pub(in crate::extractors::pdf::ocr) use placed_lines::place_lines;
 #[path = "hidden_layer/visible_raster.rs"]
 mod visible_raster;
 pub(in crate::extractors::pdf) use visible_raster::VisibleRasterProof;
@@ -1000,9 +1002,9 @@ fn plain_table_transcript(text: &str, tables: &[crate::types::Table]) -> Option<
     })
 }
 
-/// The read with each native line that it does not hold as a run of its words added after it. `None` when the
-/// read adds no alphanumeric word that the native text lacks, or a text is over the word bound.
-pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Option<String> {
+/// The native lines that `candidate` does not hold as a run of its words. `None` when the read adds no
+/// alphanumeric word that the native text lacks, or a text is over the word bound.
+pub(super) fn missing_native_lines<'a>(native: &'a str, candidate: &str) -> Option<Vec<&'a str>> {
     let candidate_words = bounded_words(candidate)?;
     let native_words = bounded_words(native)?;
     let native_set: std::collections::HashSet<_> = native_words.iter().copied().collect();
@@ -1012,13 +1014,20 @@ pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Optio
     {
         return None;
     }
-    let mut merged = candidate.trim_end().to_string();
-    for line in native.lines() {
+    let missing = native.lines().filter(|line| {
         let words: Vec<_> = line.split_whitespace().collect();
-        if !words.is_empty() && count_sequence(&candidate_words, &words) == 0 {
-            merged.push('\n');
-            merged.push_str(line.trim());
-        }
+        !words.is_empty() && count_sequence(&candidate_words, &words) == 0
+    });
+    Some(missing.collect())
+}
+
+/// The read with each native line that it does not hold added after it. `None` as for
+/// [`missing_native_lines`].
+pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Option<String> {
+    let mut merged = candidate.trim_end().to_string();
+    for line in missing_native_lines(native, candidate)? {
+        merged.push('\n');
+        merged.push_str(line.trim());
     }
     Some(merged)
 }

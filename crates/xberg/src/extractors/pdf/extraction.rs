@@ -45,6 +45,8 @@ pub(crate) type PdfExtractionPhaseResult = (
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct OutlinedPages {
+    /// The pages that only the measure of uncovered marks adds: OCR reads them without their native glyphs.
+    pub(crate) uncovered: Vec<u32>,
     /// A little real text sits on the page; the OCR read must keep every native line.
     pub(crate) sparse_body: Vec<u32>,
     /// Only margin text sits on the page; OCR reads it like any failing page.

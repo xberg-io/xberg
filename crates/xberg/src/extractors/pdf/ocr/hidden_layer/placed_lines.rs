@@ -1,0 +1,97 @@
+//! The native lines that a read lacks, put where they stand on the page.
+//!
+//! A read without native glyphs holds none of the painted native lines, so each one has a known
+//! place: between the lines of the read that are above it and below it.
+
+use super::super::document::{LineAt, PageLineBoxes, line_key};
+
+/// The read with the lines of `missing` inserted by position, and for each of them the index of the
+/// read line it now precedes (the number of read lines when it follows them all). A line without a
+/// box follows the read.
+pub(in crate::extractors::pdf::ocr) fn place_lines<'a>(
+    read: &str,
+    missing: &[&'a str],
+    boxes: Option<&PageLineBoxes>,
+) -> (String, Vec<(usize, &'a str)>) {
+    let read_lines: Vec<&str> = read.trim_end().lines().collect();
+    let centre = |lines: &[LineAt], key: &str| {
+        lines
+            .iter()
+            .find(|line| line.key == key)
+            .map(|line| (line.bbox.top + line.bbox.bottom) / 2.0)
+    };
+    let read_centres: Vec<Option<f32>> = read_lines
+        .iter()
+        .map(|line| boxes.and_then(|boxes| centre(&boxes.ocr, &line_key(line))))
+        .collect();
+    let mut placed: Vec<(usize, &str)> = missing
+        .iter()
+        .map(|&line| {
+            // The vertical axis points up: a line below `height` has a lower centre. ~keep
+            let before = boxes
+                .and_then(|boxes| centre(&boxes.layer, &line_key(line)))
+                .and_then(|height| read_centres.iter().position(|y| y.is_some_and(|y| y < height)));
+            (before.unwrap_or(read_lines.len()), line.trim())
+        })
+        .collect();
+    placed.sort_by_key(|&(before, _)| before);
+
+    let mut lines = Vec::with_capacity(read_lines.len() + placed.len());
+    let mut next = placed.iter().peekable();
+    for index in 0..=read_lines.len() {
+        while let Some(&(_, line)) = next.next_if(|&&(before, _)| before == index) {
+            lines.push(line);
+        }
+        lines.extend(read_lines.get(index).copied());
+    }
+    (lines.join("\n"), placed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::document::LineBox;
+    use super::*;
+
+    fn at(line: &str, bottom: f32) -> LineAt {
+        LineAt::new(
+            line,
+            LineBox {
+                left: 72.0,
+                top: bottom,
+                right: 540.0,
+                bottom: bottom + 10.0,
+            },
+        )
+    }
+
+    #[test]
+    fn a_header_precedes_the_read_and_a_footer_follows_it() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Running header", 750.0), at("Page 7", 30.0)],
+            ocr: vec![at("first body line", 500.0), at("second body line", 480.0)],
+        };
+        let (text, _) = place_lines(
+            "first body line\nsecond body line\n",
+            &["Running header", "Page 7"],
+            Some(&boxes),
+        );
+        assert_eq!(text, "Running header\nfirst body line\nsecond body line\nPage 7");
+    }
+
+    #[test]
+    fn a_line_between_two_read_lines_goes_between_them() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Figure 2", 400.0)],
+            ocr: vec![at("above", 500.0), at("below", 300.0)],
+        };
+        let (text, placed) = place_lines("above\nbelow", &["Figure 2"], Some(&boxes));
+        assert_eq!(text, "above\nFigure 2\nbelow");
+        assert_eq!(placed, vec![(1, "Figure 2")]);
+    }
+
+    #[test]
+    fn without_boxes_the_lines_follow_the_read() {
+        let (text, _) = place_lines("read", &["Running header", "Page 7"], None);
+        assert_eq!(text, "read\nRunning header\nPage 7");
+    }
+}

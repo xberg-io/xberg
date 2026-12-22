@@ -139,6 +139,7 @@ async fn selected_page_with(
             preserve_native: &[],
             native_script: &[],
             band_kept,
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -175,6 +176,7 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
             preserve_native: &[],
             native_script: &[],
             band_kept,
+            textless: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
