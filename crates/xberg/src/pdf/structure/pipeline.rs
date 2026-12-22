@@ -7580,6 +7580,24 @@ pub(crate) fn margin_band_of_extent(bottom: f32, top: f32, frame: PageBandFrame)
     }
 }
 
+/// Which margin band the extent `bottom..top` reaches into: `Some(true)` when any of it lies in
+/// the top band, `Some(false)` when any of it lies in the bottom band, `None` when it lies in the
+/// body between them.
+///
+/// The cross-page repeated-text filter uses this one test both to count a paragraph as a margin
+/// line and to decide whether `include_headers` or `include_footers` keeps it, so a line
+/// straddling a band edge is never removed as one band while failing the keep decision for the
+/// same band.
+pub(crate) fn margin_band_reached_by_extent(bottom: f32, top: f32, frame: PageBandFrame) -> Option<bool> {
+    if top > frame.top_band_edge() {
+        Some(true)
+    } else if bottom < frame.bottom_band_edge() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 pub(super) fn running_margin_key(
     paragraph: &PdfParagraph,
     frame: PageBandFrame,
