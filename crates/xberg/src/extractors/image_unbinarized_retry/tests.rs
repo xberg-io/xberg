@@ -727,6 +727,84 @@ fn a_changed_read_of_unknown_size_keeps_no_word_boxes() {
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
 
+/// The first row of `TWO_ALIKE` with a word in its gap.
+const ALPHA_BRAVO_DELTA: LineSpec = (
+    "alpha bravo delta",
+    [10, 10, 300, 40],
+    &[
+        ("alpha", [10, 10, 70, 40]),
+        ("bravo", [100, 10, 200, 40]),
+        ("delta", [230, 10, 300, 40]),
+    ],
+);
+
+fn boxes_of((_, _, words): LineSpec) -> Vec<OcrWordBox> {
+    words.iter().map(|(text, bounds)| word_box(text, *bounds)).collect()
+}
+
+/// The word boxes of a read after its row `alpha delta` became `alpha bravo delta`, when the read held the
+/// boxes of the row `kept` alone before.
+fn word_lines_after_the_change(kept: LineSpec) -> Vec<Vec<OcrWordBox>> {
+    let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &[kept]);
+    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+    assert_eq!(primary.content, "alpha bravo delta");
+    word_lines_of(&primary).to_vec()
+}
+
+/// A row of fewer words is not the row that changed, though each word of it is the same.
+#[test]
+fn a_row_of_fewer_words_at_the_place_of_a_changed_one_keeps_its_boxes() {
+    let kept: LineSpec = ("alpha", [10, 10, 70, 40], &[("alpha", [10, 10, 70, 40])]);
+    assert_eq!(
+        word_lines_after_the_change(kept),
+        [boxes_of(kept), boxes_of(ALPHA_BRAVO_DELTA)]
+    );
+}
+
+/// A row with another word is not the row that changed, though each word of it has the same box.
+#[test]
+fn a_row_with_another_word_at_the_place_of_a_changed_one_keeps_its_boxes() {
+    let kept: LineSpec = (
+        "alpha gamma",
+        [10, 10, 300, 40],
+        &[("alpha", [10, 10, 70, 40]), ("gamma", [230, 10, 300, 40])],
+    );
+    assert_eq!(
+        word_lines_after_the_change(kept),
+        [boxes_of(kept), boxes_of(ALPHA_BRAVO_DELTA)]
+    );
+}
+
+/// The second read changes the rows of both documents of a read, so the word boxes of both change too.
+#[test]
+fn both_documents_of_a_changed_read_hold_the_boxes_of_the_words_they_print() {
+    let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &TWO_ALIKE[..1]);
+    primary.internal_document = primary.ocr_internal_document.clone();
+    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+    for document in [&primary.ocr_internal_document, &primary.internal_document] {
+        let document = document.as_ref().unwrap();
+        assert_eq!(document.elements[0].text, "alpha bravo delta");
+        assert_eq!(document.ocr_word_lines, [boxes_of(ALPHA_BRAVO_DELTA)]);
+    }
+}
+
+/// A raster with a side of no pixels cannot place a box: the read keeps none, and no fraction is infinite or
+/// not a number.
+#[test]
+fn a_changed_read_with_a_side_of_no_pixels_keeps_no_word_boxes() {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    for side in [
+        OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+        OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+    ] {
+        let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &TWO_ALIKE[..1]);
+        primary.metadata.additional.insert(side.into(), 0.into());
+        assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+        let kept = word_lines_of(&primary);
+        assert!(kept.is_empty(), "{side}: {kept:?}");
+    }
+}
+
 /// A read that keeps no word boxes (it was turned or cut up) gets none from the second read.
 #[test]
 fn a_changed_read_with_no_word_boxes_stays_without() {

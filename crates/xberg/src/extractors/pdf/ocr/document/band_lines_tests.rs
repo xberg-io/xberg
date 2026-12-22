@@ -313,6 +313,19 @@ fn a_redrawn_table_row_of_the_read_stays_beside_the_band_line() {
     assert_eq!(text.matches("sample page").count(), 2, "{text:?}");
 }
 
+/// An OCR text with no escapes holds a pair of marks (`*HHA*`) as the words of the read do, and its text as
+/// Markdown does not.
+#[test]
+fn a_redrawn_row_with_a_pair_of_unescaped_marks_leaves() {
+    let redrawn = ahash::AHashSet::from_iter(["frr running header *hha*".to_string()]);
+    let text = "FRR Running header *HHA*\nBody text of the page.";
+    let first = band_lines_to_put_first("#### Running header ####", text, PlainOcrRows::every(), &redrawn)
+        .expect("the layer row prints");
+    let page = text_with_layer_first(text, &first);
+    assert!(!page.contains("FRR"), "{page:?}");
+    assert_eq!(page.matches("Running header").count(), 1, "{page:?}");
+}
+
 /// The OCR text escapes a mark that Markdown reads (`\#`), and the words of the read do not.
 #[test]
 fn a_redrawn_row_with_an_escaped_mark_leaves() {
