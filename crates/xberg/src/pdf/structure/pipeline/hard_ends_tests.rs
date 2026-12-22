@@ -140,14 +140,18 @@ fn hard_end_splits_after_each_end_mark_whatever_the_next_line_starts_with() {
 
 #[test]
 fn hard_end_reads_the_line_past_its_blank_segments() {
-    // A blank segment holds a wide advance and sits far from the column: read as the first or the last
-    // segment, it would block the mark by its advance, its left edge or the line's right edge.
+    // A blank segment holds a wide advance and sits far from the column. Read as the first segment of the
+    // next line, it would block the mark by its advance or its left edge. Read as the last segment of the
+    // line that ends, it would leave no room on that line.
+    let first = line(vec![
+        segment("Alpha beta.", 0.0, 150.0, None),
+        segment(" ", 195.0, 5.0, None),
+    ]);
     let next = line(vec![
         segment(" ", 90.0, 5.0, Some((500.0, 5.0))),
         segment("Gamma delta", 0.0, 55.0, Some((25.0, 5.0))),
-        segment(" ", 400.0, 5.0, None),
     ]);
-    let mut page = three_lines("Alpha beta.", next);
+    let mut page = vec![paragraph(vec![edge_line(), first, next])];
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, true, false]);
 }
