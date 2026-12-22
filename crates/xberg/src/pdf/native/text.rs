@@ -709,7 +709,23 @@ fn push_rebuild_seam(
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
         // A space glyph on either side of the seam already marks the gap. ~keep
         append_visual_word_gap(result, gap, span.font_size);
+        if starts_inside_previous(prev, span, gap) {
+            result.push(' ');
+        }
     }
+}
+
+/// Whether a span starts inside the span before it by more than the word gap, and both spans are words: each
+/// holds at least four characters, and the seam joins two letters. A run folded along a curve is one long span
+/// of letters, and two such spans overlap on the page axis. Short spans and a digit or symbol at the seam are
+/// math, table cells and script marks, which overlap as upright layout and stay joined. ~keep
+fn starts_inside_previous(prev: &TextSpan, span: &TextSpan, gap: f32) -> bool {
+    const MIN_WORD_CHARS: usize = 4;
+    gap < -span.font_size * VISUAL_WORD_GAP_RATIO
+        && prev.text.chars().count() >= MIN_WORD_CHARS
+        && span.text.chars().count() >= MIN_WORD_CHARS
+        && prev.text.chars().next_back().is_some_and(char::is_alphabetic)
+        && span.text.chars().next().is_some_and(char::is_alphabetic)
 }
 
 /// Whether a seam of the fragmented rebuild keeps the line's word-gap test, half the line's largest
@@ -4508,6 +4524,63 @@ mod tests {
         ];
         assert_eq!(rebuild_text_from_fragmented_spans(&spans), "the per-\nturbagens");
         assert_eq!(fragmented_page_text(&spans), "the perturbagens");
+    }
+
+    /// Two spans folded along curves overlap on the page axis: the second starts well inside the first, so it is
+    /// a new word. A kerned pair overlaps by a few hundredths of an em and stays one word.
+    #[test]
+    fn fragmented_rebuild_separates_a_span_that_starts_inside_the_one_before() {
+        let spans = vec![
+            span_with_width("NORTH", 100.0, 500.0, 60.0, 12.0, 12.0),
+            span_with_width("STREET", 140.0, 500.0, 50.0, 12.0, 12.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "NORTH STREET");
+        let kerned = vec![
+            span_with_width("A", 100.0, 500.0, 8.0, 12.0, 12.0),
+            span_with_width("V", 107.4, 500.0, 8.0, 12.0, 12.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&kerned), "AV");
+    }
+
+    /// A span shorter than four characters on either side of a deep overlap stays joined: a math symbol or a
+    /// table cell, not a word.
+    #[test]
+    fn fragmented_rebuild_joins_a_deep_overlap_of_a_short_span() {
+        for (left, right) in [("NORTH", "AB"), ("AB", "STREET")] {
+            let spans = vec![
+                span_with_width(left, 100.0, 500.0, 60.0, 12.0, 12.0),
+                span_with_width(right, 140.0, 500.0, 50.0, 12.0, 12.0),
+            ];
+            assert_eq!(rebuild_text_from_fragmented_spans(&spans), format!("{left}{right}"));
+        }
+    }
+
+    /// A digit or a symbol at the seam of a deep overlap stays joined: only two letters make two words.
+    #[test]
+    fn fragmented_rebuild_joins_a_deep_overlap_beside_a_digit_or_symbol() {
+        for (left, right) in [
+            ("NORTH1", "STREET"),
+            ("NORTH", "1STREET"),
+            ("NORTH.", "STREET"),
+            ("NORTH", "(STREET"),
+        ] {
+            let spans = vec![
+                span_with_width(left, 100.0, 500.0, 60.0, 12.0, 12.0),
+                span_with_width(right, 140.0, 500.0, 50.0, 12.0, 12.0),
+            ];
+            assert_eq!(rebuild_text_from_fragmented_spans(&spans), format!("{left}{right}"));
+        }
+    }
+
+    /// Upright words that overlap by less than the depth test, 0.083 em here, are one run: the overlap is
+    /// kerning or a tight layout, not a second word.
+    #[test]
+    fn fragmented_rebuild_joins_an_upright_overlap_inside_the_depth_test() {
+        let spans = vec![
+            span_with_width("NORTH", 100.0, 500.0, 60.0, 12.0, 12.0),
+            span_with_width("STREET", 159.0, 500.0, 50.0, 12.0, 12.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "NORTHSTREET");
     }
 
     /// A quantity symbol with a lowered or raised index, such as `c` with subscript `B`, `I` with
