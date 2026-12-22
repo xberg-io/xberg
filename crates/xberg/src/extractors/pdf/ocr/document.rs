@@ -416,6 +416,9 @@ fn pair_free_rows(
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct RowsToRestore<'a> {
     pub(crate) rows: Vec<&'a str>,
+    /// For each row of `rows`, the lines of the page's OCR text that may hold a copy of it: `None` is
+    /// any line (a restore with no geometry has no entry). ~keep
+    pub(crate) regions: Vec<Option<Vec<usize>>>,
     pub(crate) misread: Vec<MisreadOcrRow>,
 }
 /// One OCR row that misreads a native row put first: the page it was matched on (`None` for a
@@ -1460,6 +1463,9 @@ pub(crate) struct LayerFirst {
     /// The OCR rows that misread a row of `lines`: each leaves the OCR text and the structured
     /// page of its own page once, so the row is printed once, as the native read it. ~keep
     pub(crate) misread_ocr_rows: Vec<MisreadOcrRow>,
+    /// For each row of `lines`, the lines of the page's OCR text whose words may cover it. `None`, or a
+    /// row with no entry, is any line. Only the word budget reads it. ~keep
+    pub(crate) row_regions: Vec<Option<Vec<usize>>>,
     /// Whether the band rule of a margin-only page paired `misread_ocr_rows`: only such a row can
     /// leave the OCR text where the structured page holds no line of it. ~keep
     pub(crate) band_rule: bool,
@@ -1705,6 +1711,14 @@ fn layer_lines_missing_and_owned<'a>(
 ) -> RowsToRestore<'a> {
     let layer_keys: std::collections::HashSet<String> = layer.lines().map(line_key).collect();
     let index = OcrRowIndex::new(&boxes.ocr);
+    // The lines of the OCR text that own the place of a row: the only boxed lines that can hold a copy of it. ~keep
+    let region_of = |owner: &LineBox| -> Vec<usize> {
+        index
+            .band(owner)
+            .filter(|at| owner.owns(&boxes.ocr[*at].bbox))
+            .filter_map(|at| row_lines.get(at).copied().flatten())
+            .collect()
+    };
     let candidates = MisreadCandidates::new(boxes.ocr.iter().map(|line| line.key.as_str()));
     let misread_at = |at: usize, native_key: String| MisreadOcrRow {
         page: None,
@@ -1744,13 +1758,13 @@ fn layer_lines_missing_and_owned<'a>(
                 if owned_row_covers_source(&key, &boxes.ocr[at].key) {
                     read.spend(at, &key);
                 } else {
-                    missing.push((row, line));
+                    missing.push((row, line, owner.as_ref().map(&region_of)));
                     if candidates.misreads(&NativeRow::new(&key, false), at) {
                         misread.push(misread_at(at, key));
                     }
                 }
             }
-            None => unplaced.push((row, line)),
+            None => unplaced.push((row, line, owner)),
         }
     }
     // A row the geometry cannot place (no native box with its text, or no single OCR row that
@@ -1759,23 +1773,21 @@ fn layer_lines_missing_and_owned<'a>(
     // equal one. ~keep
     let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced
         .into_iter()
-        .partition(|(_, line)| line.contains(super::super::unmapped_glyphs::is_lost_glyph));
+        .partition(|(_, line, _)| line.contains(super::super::unmapped_glyphs::is_lost_glyph));
     let mut pool = candidates.pool(&ocr_used);
-    for (row, line) in unmarked.into_iter().chain(marked) {
+    for (row, line, owner) in unmarked.into_iter().chain(marked) {
         let key = line_key(line);
         if read.take_whole(&key) {
             continue;
         }
-        missing.push((row, line));
+        missing.push((row, line, owner.as_ref().map(&region_of)));
         if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&key, false), row) {
             misread.push(misread_at(at, key));
         }
     }
-    missing.sort_unstable_by_key(|(row, _)| *row);
-    RowsToRestore {
-        rows: missing.into_iter().map(|(_, line)| line).collect(),
-        misread,
-    }
+    missing.sort_unstable_by_key(|(row, ..)| *row);
+    let (rows, regions) = missing.into_iter().map(|(_, line, region)| (line, region)).unzip();
+    RowsToRestore { rows, regions, misread }
 }
 /// The words of each OCR row of a page, and which of them a layer row has taken. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -2041,6 +2053,7 @@ fn layer_first_of(layer: &str, restore: RowsToRestore<'_>, mut plain_rows: Plain
         lost_glyphs,
         source_layer: layer.to_string(),
         misread_ocr_rows,
+        row_regions: restore.regions,
     })
 }
 /// The rows of `geometry` that the OCR text lines without a line box (the rows of a recognised
@@ -2066,6 +2079,24 @@ fn rows_the_ocr_text_lacks_too<'a>(
             !key.is_empty() && !boxed.contains(key.as_str())
         })
         .unzip();
+    // A line with no box (the cells of a recognised table) has no place to own: it may hold a copy of any
+    // row. A row the geometry could not place has no other line to look at. ~keep
+    let geometry = RowsToRestore {
+        regions: geometry
+            .regions
+            .into_iter()
+            .map(|region| {
+                Some(
+                    region
+                        .into_iter()
+                        .flatten()
+                        .chain(unboxed_lines.iter().copied())
+                        .collect(),
+                )
+            })
+            .collect(),
+        ..geometry
+    };
     if unboxed.is_empty() {
         return Some(geometry);
     }
@@ -2073,11 +2104,12 @@ fn rows_the_ocr_text_lacks_too<'a>(
     let text = layer_lines_absent_from_ocr(layer, &unboxed)?;
     let mut lacking = KeyCounts::new(text.rows.iter().map(|row| line_key(row)));
     let geometry_row_count = geometry.rows.len();
-    let rows: Vec<&'a str> = geometry
+    let (rows, regions): (Vec<&'a str>, Vec<Option<Vec<usize>>>) = geometry
         .rows
         .into_iter()
-        .filter(|row| lacking.take(&line_key(row)))
-        .collect();
+        .zip(geometry.regions)
+        .filter(|(row, _)| lacking.take(&line_key(row)))
+        .unzip();
     if rows.is_empty() {
         return None;
     }
@@ -2095,7 +2127,7 @@ fn rows_the_ocr_text_lacks_too<'a>(
         line: row.line.and_then(|at| unboxed_lines.get(at).copied()),
         ..row
     }));
-    Some(RowsToRestore { rows, misread })
+    Some(RowsToRestore { rows, regions, misread })
 }
 /// The line of each OCR row of `boxes` in the page's OCR text: the n-th row with a key is the n-th
 /// line with it, provided both inventories have the same number of occurrences. ~keep
@@ -2552,6 +2584,7 @@ fn finish_layer_prepend_on_page(
         lost_glyphs: first.lost_glyphs,
         source_layer: first.source_layer.clone(),
         misread_ocr_rows: Vec::new(),
+        row_regions: first.row_regions.clone(),
     };
     let mut removed_from_document = ahash::AHashSet::new();
     if !first.misread_ocr_rows.is_empty() {

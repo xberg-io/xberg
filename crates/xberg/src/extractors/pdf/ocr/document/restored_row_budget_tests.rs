@@ -6,6 +6,7 @@ fn layer(lines: &str) -> LayerFirst {
         lines: lines.into(),
         lost_glyphs: 0,
         source_layer: lines.into(),
+        row_regions: Vec::new(),
         misread_ocr_rows: Vec::new(),
     }
 }
@@ -393,4 +394,139 @@ fn spaces_at_the_edges_of_a_line_do_not_keep_a_filled_line() {
     finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
     assert_eq!(flat, "TOTAL 100");
     assert_eq!(element_texts(&structured), ["TOTAL 100"]);
+}
+
+fn row_box(row: usize) -> super::LineBox {
+    let top = row as f32 * 12.0;
+    super::LineBox {
+        left: 0.0,
+        top,
+        right: 500.0,
+        bottom: top + 10.0,
+    }
+}
+
+/// A page whose layer rows sit on rows 0.. in order and whose OCR rows sit on the rows given. ~keep
+fn boxed_page(layer: &[&str], ocr: &[(&str, usize)]) -> super::PageLineBoxes {
+    super::PageLineBoxes {
+        layer: layer
+            .iter()
+            .enumerate()
+            .map(|(row, line)| super::LineAt::new(line, row_box(row)))
+            .collect(),
+        ocr: ocr
+            .iter()
+            .map(|(line, row)| super::LineAt::new(line, row_box(*row)))
+            .collect(),
+    }
+}
+
+/// The text of a boxed page after its native rows are restored, from the layer rows and the OCR rows. ~keep
+fn restored_on_boxed_page(layer: &[&str], ocr: &[(&str, usize)]) -> String {
+    let ocr_text = ocr.iter().map(|(line, _)| *line).collect::<Vec<_>>().join("\n");
+    let boxes = boxed_page(layer, ocr);
+    let first = super::layer_lines_to_put_first(
+        &layer.join("\n"),
+        &ocr_text,
+        false,
+        &crate::core::config::OcrQualityThresholds::default(),
+        Some(&boxes),
+        super::PlainOcrRows::every(),
+    )
+    .expect("the misread row is restored");
+    let mut flat = ocr_text;
+    finish_mixed_layer_prepend(&mut flat, None, &first);
+    flat
+}
+
+const BOXED_LAYER: [&str; 5] = ["Unit 495", "Gamma 12", "Delta 60", "Epsilon 81", "Zeta 93"];
+
+#[test]
+fn a_copy_on_a_line_the_row_does_not_own_does_not_cover_a_restored_row() {
+    let flat = restored_on_boxed_page(
+        &BOXED_LAYER,
+        &[
+            ("Unlt 495x", 0),
+            ("Gamma 12", 1),
+            ("Delta 60", 2),
+            ("Epsilon 81", 3),
+            ("Zeta 93", 4),
+            ("Unit 495", 9),
+        ],
+    );
+    assert_eq!(count(&flat, "Unit"), 2, "{flat:?}");
+    assert_eq!(count(&flat, "495"), 2, "{flat:?}");
+}
+
+#[test]
+fn a_restored_row_is_covered_by_words_the_ocr_text_reads_without_a_line_box() {
+    let layer = ["Unit 495", "Gamma 12", "Delta 60", "Epsilon 81", "Zeta 93"];
+    let ocr_text = "Unlt 495x\nGamma 12\nDelta 60\nEpsilon 81\nZeta 93\n| Unit | 495 | extra |";
+    let mut boxes = boxed_page(
+        &layer,
+        &[("Unlt 495x", 0), ("Gamma 12", 1), ("Delta 60", 2), ("Epsilon 81", 3)],
+    );
+    boxes.ocr.push(super::LineAt::new("Zeta 93", row_box(4)));
+    let first = super::layer_lines_to_put_first(
+        &layer.join("\n"),
+        ocr_text,
+        false,
+        &crate::core::config::OcrQualityThresholds::default(),
+        Some(&boxes),
+        super::PlainOcrRows::every(),
+    )
+    .expect("the row is restored: no OCR row holds it whole");
+    let mut flat = ocr_text.to_owned();
+    finish_mixed_layer_prepend(&mut flat, None, &first);
+    assert_eq!(count(&flat, "Unit"), 1, "{flat:?}");
+}
+
+fn layer_in(lines: &str, regions: Vec<Option<Vec<usize>>>) -> LayerFirst {
+    LayerFirst {
+        row_regions: regions,
+        ..layer(lines)
+    }
+}
+
+const REGION_PAGE: &str = "Unlt 495x\nGamma 12\nUnit 495";
+
+fn written_in(regions: Vec<Option<Vec<usize>>>) -> String {
+    let first = layer_in("Unit 495", regions);
+    super::restored_row_budget::without_covered_words(&first, REGION_PAGE, &ahash::AHashSet::new()).lines
+}
+
+#[test]
+fn a_copy_on_a_line_of_the_region_covers_the_row() {
+    assert_eq!(written_in(vec![Some(vec![2])]), "");
+}
+
+#[test]
+fn a_copy_on_a_line_outside_the_region_does_not_cover_the_row() {
+    assert_eq!(written_in(vec![Some(vec![0, 1])]), "Unit 495");
+}
+
+#[test]
+fn an_empty_region_holds_no_copy() {
+    assert_eq!(written_in(vec![Some(Vec::new())]), "Unit 495");
+}
+
+#[test]
+fn a_row_without_a_region_is_covered_by_a_copy_on_any_line() {
+    assert_eq!(written_in(vec![None]), "");
+    assert_eq!(written_in(Vec::new()), "");
+}
+
+#[test]
+fn each_row_reads_its_own_region() {
+    let first = layer_in("Unit 495\nUnit 495", vec![Some(vec![2]), Some(vec![0])]);
+    let written = super::restored_row_budget::without_covered_words(&first, REGION_PAGE, &ahash::AHashSet::new()).lines;
+    assert_eq!(written, "Unit 495");
+}
+
+#[test]
+fn a_run_may_not_cross_from_the_region_into_a_line_outside_it() {
+    let first = layer_in("Gamma 12 Unit", vec![Some(vec![1])]);
+    let written =
+        super::restored_row_budget::without_covered_words(&first, "Gamma 12\nUnit 495", &ahash::AHashSet::new()).lines;
+    assert_eq!(written, "Gamma 12 Unit");
 }

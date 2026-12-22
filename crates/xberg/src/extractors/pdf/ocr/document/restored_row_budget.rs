@@ -6,6 +6,10 @@
 //! copies that belong to native rows that are not restored. Words that the OCR text holds in
 //! other places do not make a copy of a row.
 //!
+//! A row that the geometry placed has a region: the OCR lines that own its place, and the lines with no
+//! box, such as the cells of a table. A copy outside its region is no copy. A restore with no geometry
+//! has no region, so any line of the page holds a copy.
+//!
 //! The text layer is exact for case and OCR is not. A copy is a run with the case of the row. A run
 //! that differs from the row only in case misreads it: the row is written, the run is spent, and
 //! each OCR line that the run fills whole leaves the page. ~keep
@@ -43,7 +47,7 @@ pub(super) fn without_covered_words(
             *left = left.saturating_sub(elsewhere);
         }
     }
-    let lines = written_lines(&first.lines, &mut budget, &mut run);
+    let lines = written_lines(&first.lines, &first.row_regions, &mut budget, &mut run);
     let mut misread_ocr_rows = first.misread_ocr_rows.clone();
     if !run.filled.is_empty() {
         let keys: Vec<String> = ocr_text.lines().map(line_key).collect();
@@ -59,19 +63,21 @@ pub(super) fn without_covered_words(
         lost_glyphs: first.lost_glyphs,
         source_layer: first.source_layer.clone(),
         misread_ocr_rows,
+        row_regions: Vec::new(),
     }
 }
 
-fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String {
+fn written_lines(lines: &str, regions: &[Option<Vec<usize>>], budget: &mut Budget, run: &mut OcrWords) -> String {
     let mut out: Vec<&str> = Vec::new();
     let mut changed = false;
-    for row in lines.split('\n') {
+    for (at, row) in lines.split('\n').enumerate() {
         let need = word_counts(std::iter::once(row));
         let held = !need.is_empty()
             && need
                 .iter()
                 .all(|(key, count)| budget.get(key).is_some_and(|left| left >= count));
-        let copy = if held { run.take(row) } else { None };
+        let region = regions.get(at).and_then(|region| region.as_deref());
+        let copy = if held { run.take(row, region) } else { None };
         let Some(copy) = copy else {
             out.push(row);
             continue;
@@ -151,21 +157,25 @@ impl OcrWords {
     }
 
     /// Marks the first unused run of the words of `row`, in its order, as used: a run with the case
-    /// of the row first, else a run that differs only in case. Returns `None` and marks nothing when
-    /// the OCR text holds neither. ~keep
-    fn take(&mut self, row: &str) -> Option<Copy> {
+    /// of the row first, else a run that differs only in case. A run lies on the lines of `region`,
+    /// or on any line when it is `None`. Returns `None` and marks nothing when the OCR text holds
+    /// neither. ~keep
+    fn take(&mut self, row: &str, region: Option<&[usize]>) -> Option<Copy> {
         let need: Vec<String> = row.split_whitespace().filter_map(exact_word).collect();
         if need.is_empty() || need.len() > self.words.len() {
             return None;
         }
         let folded: Vec<String> = need.iter().map(|word| word.to_lowercase()).collect();
+        let inside: Option<ahash::AHashSet<usize>> = region.map(|lines| lines.iter().copied().collect());
         let find = |matches: &dyn Fn(&Token, usize) -> bool| {
             (0..=self.words.len() - need.len()).find(|&at| {
                 !self.used[at..at + need.len()].contains(&true)
                     && self.words[at..at + need.len()]
                         .iter()
                         .enumerate()
-                        .all(|(offset, token)| matches(token, offset))
+                        .all(|(offset, token)| {
+                            inside.as_ref().is_none_or(|lines| lines.contains(&token.line)) && matches(token, offset)
+                        })
             })
         };
         let (start, copy) = match find(&|token, offset| token.exact == need[offset]) {
