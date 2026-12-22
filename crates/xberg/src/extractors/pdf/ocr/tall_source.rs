@@ -401,6 +401,19 @@ fn dictionary_ratio_is_diagnostic(ocr: &OcrConfig) -> bool {
         .all(|language| language == "eng")
 }
 
+/// The tokens of `text`, scaled by the share of its measured words that the engine was sure of.
+///
+/// The text of a poor page holds the words of two reads, but the word counts describe the first
+/// read alone. A plain token count lets a long garbled text outweigh the page's real words, so
+/// the measured share stands for the whole text. With no measured word every token counts. ~keep
+fn sure_tokens(text: &str, words: u32, low_confidence_words: u32) -> u64 {
+    let tokens = text.split_whitespace().count() as u64;
+    if words == 0 {
+        return tokens;
+    }
+    tokens * u64::from(words.saturating_sub(low_confidence_words)) / u64::from(words)
+}
+
 fn should_replace_with_source_evidence(
     original_text: &str,
     quality: RecognitionQuality,
@@ -410,7 +423,8 @@ fn should_replace_with_source_evidence(
 ) -> bool {
     recovered.psm == Some(quality.psm)
         && recovered.words > quality.words
-        && recovered.text.split_whitespace().count() > original_text.split_whitespace().count()
+        && sure_tokens(&recovered.text, recovered.words, recovered.low_confidence_words)
+            > sure_tokens(original_text, quality.words, quality.low_confidence_words)
         && recovered.confidence_sum > quality.mean_confidence * f64::from(recovered.words)
         && (!dictionary_diagnostic
             || recovered.worst_dictionary_invalid <= quality.dictionary_invalid
@@ -1146,6 +1160,31 @@ mod tests {
                 RecognitionQuality::from_result(&original).unwrap(),
                 &recovered
             ));
+        }
+    }
+
+    /// The text holds more tokens than the engine measured words, as the merged text of two reads
+    /// does. Only the share of low-confidence words differs between the two cases.
+    #[test]
+    fn a_longer_text_blocks_the_strips_only_when_the_engine_was_sure_of_its_words() {
+        let longer = "one two three four five six seven eight";
+        for (low_confidence_words, replaced) in [(3, true), (0, false)] {
+            let mut original = recognized(longer, 40.0, 0.3, 4);
+            original
+                .metadata
+                .additional
+                .insert(Cow::Borrowed("low_conf_word_count"), low_confidence_words.into());
+            let mut recovered = TextAccumulator::default();
+            assert!(recovered.add(recognized("The clean source has six words", 96.0, 0.0, 6)));
+            assert_eq!(
+                should_replace(
+                    &original.content,
+                    RecognitionQuality::from_result(&original).unwrap(),
+                    &recovered
+                ),
+                replaced,
+                "{low_confidence_words} of 4 measured words are of low confidence"
+            );
         }
     }
 
