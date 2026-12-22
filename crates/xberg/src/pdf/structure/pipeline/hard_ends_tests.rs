@@ -243,6 +243,20 @@ fn hard_end_reads_the_edge_from_a_line_below() {
 }
 
 #[test]
+fn hard_end_reads_the_edge_from_the_nearest_500_lines_only() {
+    for (between, marked) in [(499, true), (500, false)] {
+        let mut lines = vec![edge_line()];
+        lines.extend((0..between).map(|_| text_line("A line with no end mark", 150.0, None)));
+        lines.push(text_line("Alpha.", 150.0, None));
+        lines.push(text_line("Bravo.", 30.0, Some((40.0, 10.0))));
+        let mut page = vec![paragraph(lines)];
+        mark_hard_ends(&mut page);
+        let count = marks(&page).iter().filter(|mark| **mark).count();
+        assert_eq!(count, usize::from(marked), "{between} lines between");
+    }
+}
+
+#[test]
 fn hard_end_marks_each_repeat_of_the_same_line() {
     let repeated = || text_line("Alpha.", 150.0, Some((40.0, 10.0)));
     let mut page = vec![paragraph(vec![edge_line(), repeated(), repeated(), repeated()])];

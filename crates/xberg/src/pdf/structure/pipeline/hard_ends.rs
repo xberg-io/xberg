@@ -18,6 +18,10 @@ const CLOSERS: &[char] = &[')', ']', '}', '"', '\'', '\u{201d}', '\u{2019}', '\u
 /// Marks that belong to the word before them and never start a paragraph.
 const TRAILING_MARKS: &[char] = &['.', ',', ';', ':', '!', '?', '%', '\u{2026}', '\u{3001}', '\u{3002}'];
 
+/// The lines above and below a line that are read for the right edge of its region. More than a printed
+/// column holds, so only a generated page reaches it; without it the pass is quadratic in the lines of a page.
+const REGION_REACH_LINES: usize = 500;
+
 /// Where a line lies, in its upright frame.
 #[derive(Clone, Copy)]
 struct Row<'a> {
@@ -101,10 +105,11 @@ fn is_plain(paragraph: &PdfParagraph) -> bool {
 }
 
 /// The widest right edge among the lines that `walk` reaches on the same side, aligned with `prev`.
-/// The walk stops at a line with no position and at a plain line that is not in the column.
+/// The walk stops at a line with no position, at a plain line that is not in the column, and after
+/// `REGION_REACH_LINES` lines.
 fn reach<'a, 'b: 'a>(walk: impl Iterator<Item = &'a Flat<'b>>, prev: &Row<'_>, side: Side) -> f32 {
     let mut edge = prev.right;
-    for other in walk {
+    for other in walk.take(REGION_REACH_LINES) {
         let Some(other_row) = &other.row else { break };
         if other.side == side && aligned(prev, other_row) {
             edge = edge.max(other_row.right);
