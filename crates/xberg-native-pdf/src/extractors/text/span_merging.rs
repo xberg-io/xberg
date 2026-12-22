@@ -5,9 +5,7 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
-use super::turned_runs::{
-    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
-};
+use super::turned_runs::{FoldMarks, RunAnchor, RunPitch, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs};
 use super::*;
 use crate::text::complex_script_detector::is_han_or_kana;
 
@@ -31,6 +29,7 @@ impl<'doc> TextExtractor<'doc> {
                 FoldMarks {
                     continues_pen: self.pen_continuations.contains(&key),
                     ocr_layer: self.ocr_layer_spans.contains(&key),
+                    word_break: false,
                 }
             })
             .collect();
@@ -98,14 +97,23 @@ impl<'doc> TextExtractor<'doc> {
         let mut along = 0.0f32;
         let mut local: Vec<TextSpan> = Vec::with_capacity(run.len());
         let mut marks = Vec::with_capacity(run.len());
+        // The run judges each word break itself, on the pitch of its own glyphs: the fold's per-pair
+        // test cannot tell the gap of a glyph run drawn on a curve from kerning. ~keep
+        let pitch = RunPitch::of(run.iter().map(|(span, _)| span));
         for (mut span, mut mark) in run {
             if let (Some(previous), Some(previous_span)) = (anchors.last(), local.last()) {
                 let pen = previous.along + previous_span.bbox.width;
-                along = previous.along + previous.offset_to(&span).0;
-                // A span at the pen continues it, as one a `TJ` array left there does: the fold
-                // reads its gap as drawn, not as the rounding of the turned matrix. ~keep
-                if (along - pen).abs() <= PEN_TOLERANCE_EM * span.font_size {
-                    along = pen;
+                let step = previous.offset_to(&span).0;
+                along = previous.along + step;
+                if !mark.continues_pen {
+                    if pitch.breaks(step, along - pen, span.font_size) {
+                        // The fold joins a span that starts a word with a space, as it does one that a
+                        // split of a joined word left, and the mark keeps the kerning guard from undoing it. ~keep
+                        span.split_boundary_before = true;
+                        mark.word_break = true;
+                    } else {
+                        along = pen;
+                    }
                     mark.continues_pen = true;
                 }
             }
@@ -572,6 +580,12 @@ impl<'doc> TextExtractor<'doc> {
                         {
                             space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.9);
                         }
+                    }
+
+                    // A turned run judged this break on the pitch of its own glyphs, which the kerning
+                    // guard cannot see: a gap under the guard's ceiling is still a word gap there. ~keep
+                    if space_decision.source == SpaceSource::IntraWordKerning && marks[span_idx].word_break {
+                        space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.9);
                     }
 
                     // OCR text layer (render mode 3): the producer shows each recognised word as its

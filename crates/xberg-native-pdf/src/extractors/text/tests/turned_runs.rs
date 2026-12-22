@@ -87,23 +87,171 @@ fn label_turned_45_reads_as_one_word() {
     span_reading(&spans, "UPRIGHT");
 }
 
+/// The word gap of a run, in points at [`SIZE`]: a gap past this breaks a word. ~keep
+const WORD_GAP: f32 = 1.5;
+
+/// The turn from one glyph to the next on a curve, in degrees. Each glyph of a curve has its own matrix, so
+/// each is a span of its own, and seven glyphs are the seven spans of a chain that can judge its pitch. ~keep
+const CURVE_STEP: f32 = 4.0;
+
+/// A bend that stays a bend at every angle: a turn within 5 degrees of a quadrant snaps to it, so a
+/// smaller one would vanish at 90 and 180 degrees. ~keep
+const BEND: f32 = 8.0;
+
+/// The angle of the glyph at `index` of a curve that starts at `degrees`. ~keep
+fn on_a_curve(degrees: f32) -> impl Fn(usize) -> f32 {
+    move |index| degrees + CURVE_STEP * index as f32
+}
+
 #[test]
-fn separate_placements_on_one_turned_baseline_never_join() {
-    // An axis title and its tick label, or two labels: the glyph after the gap does not continue
-    // the pen, so the run ends there, whatever the gap. A `Tm` that continues a fixed-pitch run
-    // within half a cell joins it in the run buffer, upright as at -30 degrees; that is the run
-    // buffer's rule, not the fold's, so -30 degrees starts at half a cell. ~keep
+fn a_gap_past_a_word_gap_on_a_turned_baseline_breaks_the_word() {
+    // The glyph after the gap starts on the advance line of the glyph before it, so the run goes on
+    // through it, and the run writes the gap as a space: one line, two words. The gaps are 0.2, 0.3,
+    // 0.45 and 0.7 em at any angle, and the gap that joins two words of one piece of text is not
+    // read as two placements. The run is seven spans, as a chain needs to judge a gap by its own
+    // pitch, and each glyph turns from the one before, so the buffer joins none of them. ~keep
+    for degrees in [35.0, 90.0, 180.0, -50.0] {
+        for em in [0.2, 0.3, 0.45, 0.7] {
+            let spans = extract(&glyph_run("OLDMILL", 300.0, 300.0, on_a_curve(degrees), (2, em * SIZE)));
+            assert_eq!(texts(&spans), ["OLD MILL"], "gap {em} em, {degrees} degrees");
+        }
+    }
+}
+
+#[test]
+fn a_word_gap_on_a_turned_baseline_breaks_lowercase_words() {
+    // A gap past the run's word gap of 1.5 points is a word break at any width, here between two
+    // lowercase words. The line's own bimodal gap test needs three gaps to fire and would break
+    // `old mill` on its own, so the line has one gap. The fold's kerning guard does not meet this
+    // font: see `two_words_of_a_curve_keep_a_gap_the_kerning_guard_would_swallow`. ~keep
+    for degrees in [35.0, 90.0, 180.0, -50.0] {
+        for em in [0.16, 0.18, 0.2, 0.3, 0.45, 0.7] {
+            let spans = extract(&glyph_run("abcdefg", 300.0, 300.0, on_a_curve(degrees), (1, em * SIZE)));
+            assert_eq!(texts(&spans), ["ab cdefg"], "gap {em} em, {degrees} degrees");
+        }
+    }
+}
+
+/// The advance of one Helvetica `a`, `b`, `d`, `e`, `g`, `h`, `n`, `o`, `p`, `q` or `u` at [`SIZE`]. ~keep
+const HELVETICA_ADVANCE: f32 = 5.56;
+
+/// `extract` with a proportional font, also known by the name a span carries, its base font, which is the key
+/// the fold's kerning guard looks the font up by. Courier is monospace and takes another threshold, and a font
+/// known by its resource name only never meets the guard. ~keep
+fn extract_with_guard(stream: &str) -> Vec<TextSpan> {
+    let mut font = create_test_font();
+    font.base_font = "Helvetica".to_string();
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font.clone());
+    extractor.add_font("Helvetica".to_string(), font);
+    extractor
+        .extract_text_spans(format!("BT /F1 {SIZE} Tf\n{stream}ET").as_bytes())
+        .unwrap()
+}
+
+/// Two words of five glyphs, one show each, the second `gap_em` past the end of the first along the first's
+/// direction and turned `turn` degrees from it, as a producer sets the words of a line on an arc. ~keep
+fn two_words_on_an_arc(degrees: f32, turn: f32, gap_em: f32) -> String {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (second_sin, second_cos) = (degrees + turn).to_radians().sin_cos();
+    let along = 5.0 * HELVETICA_ADVANCE + gap_em * SIZE;
+    let (x, y) = (300.0 + along * cos, 300.0 + along * sin);
+    format!(
+        "{cos:.4} {sin:.4} {:.4} {cos:.4} 300.00 300.00 Tm (bound) Tj\n{second_cos:.4} {second_sin:.4} {:.4} {second_cos:.4} {x:.2} {y:.2} Tm (hound) Tj\n",
+        -sin, -second_sin
+    )
+}
+
+#[test]
+fn two_words_of_a_curve_keep_a_gap_the_kerning_guard_would_swallow() {
+    // The gap is 0.2 em. The guard joins two lowercase letters up to 0.21 em at this font (1.5 times half the
+    // 0.278 em space), so the gap sits in its band, and the run's word gap is 0.15 em. The turn between the
+    // words is a bend at every angle, so the two spans are one run, which judges the gap a word break and
+    // must leave it alone. ~keep
+    for degrees in [35.0, 90.0, 180.0, -50.0] {
+        let spans = extract_with_guard(&two_words_on_an_arc(degrees, BEND, 0.2));
+        assert_eq!(texts(&spans), ["bound hound"], "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_straight_chain_of_six_spans_keeps_its_glyphs_apart_at_an_advance_link() {
+    // Each step is a pen advance and a word gap of 2 points, so every link is an advance link and the
+    // chain is straight. Six spans are five pairs, too few to judge a pitch: the pen rule decides, as
+    // it does without a run, and no glyph joins. ~keep
+    for degrees in [35.0, 90.0, 180.0] {
+        let spans = extract(&pitched_run("OLDMIL", degrees, 8.0, 0.0));
+        let mut read = texts(&spans);
+        read.sort_unstable();
+        assert_eq!(read, ["D", "I", "L", "L", "M", "O"], "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_straight_chain_of_seven_spans_keeps_its_advance_links() {
+    // The same grid with one more glyph: six pairs can judge a pitch, so the chain is one run. ~keep
+    for degrees in [35.0, 90.0, 180.0] {
+        let spans = extract(&pitched_run("OLDMILL", degrees, 8.0, 0.0));
+        assert_eq!(texts(&spans), ["OLDMILL"], "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_pen_link_in_a_short_chain_stays_beside_a_straight_advance_link() {
+    // A and B meet at the pen, so they are a run of two, whether B turns from A or not. C starts a
+    // word gap on from B at B's angle: the straight advance link of a chain of three splits, the
+    // pen link stays. At 90 and 180 degrees the buffer joins no glyph, so the straight pair is two
+    // spans that only the pen rule keeps together. ~keep
+    for (degrees, turn) in [(35.0, BEND), (90.0, BEND), (180.0, BEND), (90.0, 0.0), (180.0, 0.0)] {
+        let angle = |index: usize| if index == 0 { degrees } else { degrees + turn };
+        let spans = extract(&glyph_run("ABC", 300.0, 300.0, angle, (1, 0.3 * SIZE)));
+        let mut read = texts(&spans);
+        read.sort_unstable();
+        assert_eq!(read, ["AB", "C"], "{degrees} degrees, B turns {turn}");
+    }
+}
+
+#[test]
+fn two_words_across_a_bend_join_and_at_one_angle_stay_apart() {
+    // Two words of three glyphs, a word gap apart: at most six spans at any angle, whether the buffer
+    // joins the glyphs of a word or not. When the second word turns from the first, the baseline
+    // bends at the link: text on an arc, one line. At one angle there is no bend and the chain is
+    // too short to judge a pitch, so the two placements stay apart. ~keep
+    for degrees in [35.0, 90.0, 180.0] {
+        let bent = |index: usize| if index < 3 { degrees } else { degrees + BEND };
+        let spans = extract(&glyph_run("OLDMIL", 300.0, 300.0, bent, (2, 0.2 * SIZE)));
+        assert_eq!(texts(&spans), ["OLD MIL"], "bent, {degrees} degrees");
+        let spans = extract(&glyph_run("OLDMIL", 300.0, 300.0, |_| degrees, (2, 0.2 * SIZE)));
+        let mut read = texts(&spans);
+        read.sort_unstable();
+        assert_eq!(read, ["MIL", "OLD"], "straight, {degrees} degrees");
+    }
+}
+
+#[test]
+fn a_gap_under_a_word_gap_on_a_turned_baseline_keeps_the_word_whole() {
+    // A start within the word gap of the pen is kerning and rounding, and an overlap that is a
+    // tight pair is no word break either. ~keep
     let cases = [
         (90.0, 0.2),
         (90.0, 0.5),
-        (90.0, 1.5),
-        (90.0, 4.5),
-        (180.0, 0.2),
-        (180.0, 0.5),
-        (180.0, 1.5),
+        (90.0, 1.0),
+        (180.0, 1.0),
+        (45.0, 1.0),
+        (45.0, -1.0),
+        (90.0, -0.3),
     ];
-    let tail = [(-30.0, 3.5), (-30.0, 4.5), (-30.0, 6.0), (180.0, 6.0)];
-    for (degrees, gap) in cases.into_iter().chain(tail) {
+    for (degrees, gap) in cases {
+        assert!(gap <= WORD_GAP);
+        let spans = extract(&glyph_run("OLDMILL", 300.0, 300.0, |_| degrees, (2, gap)));
+        assert_eq!(texts(&spans), ["OLDMILL"], "gap {gap}, {degrees} degrees");
+    }
+}
+
+#[test]
+fn a_glyph_past_a_word_away_does_not_continue_the_run() {
+    // Past one em of gap, two shows are two placements, such as an axis title and its tick label. ~keep
+    for (degrees, gap) in [(90.0, 12.0), (180.0, 15.0), (-30.0, 20.0)] {
         let spans = extract(&glyph_run("OLDMILL", 300.0, 300.0, |_| degrees, (2, gap)));
         let mut read = texts(&spans);
         read.sort_unstable();
@@ -112,24 +260,85 @@ fn separate_placements_on_one_turned_baseline_never_join() {
 }
 
 #[test]
-fn a_glyph_that_starts_inside_the_pen_does_not_continue_it() {
-    // The glyph after the overlap starts before the pen by more than the rounding of the matrix that
-    // drew it, so it is a separate placement and the run ends there. The overlap is a signed gap: a
-    // start before the pen is not a start at the pen. ~keep
-    let cases = [
-        (90.0, 0.15),
-        (90.0, 0.3),
-        (180.0, 0.15),
-        (180.0, 0.3),
-        (45.0, 0.15),
-        (45.0, 0.3),
-    ];
+fn a_glyph_that_starts_far_inside_the_pen_does_not_continue_it() {
+    // The glyph after the overlap starts before the pen by more than half an em: it is a separate
+    // placement and the run ends there. The overlap is a signed gap. At 90 degrees an overlap of 5.5
+    // points or more puts the next glyph within 0.5 points of the one before it across the page, and
+    // the text buffer keeps a show that starts within that band of its first as one span, before the
+    // fold sees it (measured: start f 312, next f 312.5, the buffer took it). The 90 degree cases
+    // stay at 5 points and more, outside the band. ~keep
+    let cases = [(90.0, 5.0), (90.0, 8.0), (180.0, 5.5), (45.0, 8.0)];
     for (degrees, overlap) in cases {
         let spans = extract(&glyph_run("OLDMILL", 300.0, 300.0, |_| degrees, (2, -overlap)));
         let mut read = texts(&spans);
         read.sort_unstable();
         assert_eq!(read, ["MILL", "OLD"], "overlap {overlap}, {degrees} degrees");
     }
+}
+
+/// One show per glyph of `word` from (300, 300) at `degrees`, each `pitch` points on from the one before,
+/// and `gap` points more after the glyph at index 2. A pitch other than [`ADVANCE`] is a grid: the glyphs do
+/// not follow their advance. ~keep
+fn pitched_run(word: &str, degrees: f32, pitch: f32, gap: f32) -> String {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut stream = String::new();
+    let mut step = 0.0;
+    for (index, glyph) in word.chars().enumerate() {
+        stream.push_str(&format!(
+            "{cos:.4} {sin:.4} {:.4} {cos:.4} {:.2} {:.2} Tm ({glyph}) Tj\n",
+            -sin,
+            300.0 + step * cos,
+            300.0 + step * sin
+        ));
+        step += pitch + if index == 2 { gap } else { 0.0 };
+    }
+    stream
+}
+
+#[test]
+fn a_grid_that_leaves_a_gap_after_each_glyph_keeps_its_words_whole() {
+    // A pitch of 8 points leaves 2 points, a word gap, after every 6 point glyph. The gap is no break
+    // where every step is the same: the run breaks a word on the step that exceeds the grid. ~keep
+    for degrees in [35.0, 90.0, 180.0] {
+        let spans = extract(&pitched_run("OLDMILLTOWN", degrees, 8.0, 0.0));
+        assert_eq!(texts(&spans), ["OLDMILLTOWN"], "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_step_past_the_grid_on_a_fixed_pitch_breaks_the_word() {
+    // On the same grid, a step that exceeds it by more than a word gap is a word break: 0.2, 0.3, 0.45
+    // and 0.7 em more, as for glyphs that follow their advance. ~keep
+    for degrees in [35.0, 90.0, 180.0] {
+        for em in [0.2, 0.3, 0.45, 0.7] {
+            let spans = extract(&pitched_run("OLDMILLTOWN", degrees, 8.0, em * SIZE));
+            assert_eq!(texts(&spans), ["OLD MILLTOWN"], "{em} em more, {degrees} degrees");
+        }
+    }
+}
+
+#[test]
+fn a_step_under_a_word_gap_past_the_grid_keeps_the_word_whole() {
+    for degrees in [35.0, 90.0] {
+        let spans = extract(&pitched_run("OLDMILLTOWN", degrees, 8.0, 0.1 * SIZE));
+        assert_eq!(texts(&spans), ["OLDMILLTOWN"], "{degrees} degrees");
+    }
+}
+
+#[test]
+fn two_words_on_a_curve_with_no_two_glyphs_at_one_angle_read_as_one_line() {
+    // Seventeen glyphs turn 4 degrees from each other, so the page fold sees seventeen angles. The
+    // glyph of each step lies on the advance direction of the one before, and the run reads both
+    // words, spaced, in order. The apex glyphs are within the 5 degree snap of upright. ~keep
+    let spans = extract(&glyph_run(
+        "HILLTOP SUMMITS",
+        200.0,
+        500.0,
+        |index| 4.0 * (7.0 - index as f32),
+        (6, 0.3 * SIZE),
+    ));
+    assert_eq!(texts(&spans), ["HILLTOP SUMMITS"], "{spans:?}");
+    assert!(spans[0].rotation_degrees != 0.0, "{spans:?}");
 }
 
 #[test]
