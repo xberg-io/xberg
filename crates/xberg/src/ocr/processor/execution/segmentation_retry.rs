@@ -4,8 +4,10 @@
 //! A whole-page scan is read in sparse-text mode first. That mode splits a dense, multi-column or
 //! boxed layout into fragments, so a page whose first read is poor is read again in automatic
 //! page segmentation, on a retry engine, from the thresholded image of the first engine. The two
-//! hOCR reads are two readings of one page: the better reading of each place is kept, and the page
-//! assembly runs once on the merged document.
+//! hOCR reads are two readings of one page. In each place the better reading is the skeleton, and
+//! every word of the other reading that does not sit on a skeleton word joins it. Where the two
+//! reads give one box two words, one of them stays. The page assembly runs once on the merged
+//! document.
 
 use super::super::script_retry::ModelSet;
 use super::primary_output::Output;
@@ -33,8 +35,11 @@ const AUTOMATIC_SEGMENTATION_PSM: u8 = 3;
 /// Two lines are aligned when the shared area is at least this share of the smaller line. ~keep
 const MIN_ALIGNED_SHARE: f64 = 0.5;
 /// A first-read line taller than this multiple of the median first-read line is a display line: a
-/// heading or a title, whose words the second read does not change. ~keep
+/// heading or a title, whose place keeps the lines of the first read. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
+/// A word joins a skeleton line only when the line is at most this many times as tall as the word,
+/// so a tall fragment line never collects the words of several rows. ~keep
+const MAX_LINE_TO_WORD_HEIGHT: f64 = 2.0;
 
 /// What a second read needs from the page being read.
 pub(super) struct Source<'a> {
@@ -307,37 +312,68 @@ enum Reading {
     Second,
 }
 
-/// The better reading of a place: the second only when it holds every word the first holds there,
-/// is worth more and has no more symbol-noise lines, so the merge never drops a word of the first
-/// read and a tie keeps the first.
-fn better_reading(place: &Place, first: &[Line], second: &[Line]) -> Reading {
-    let worth = |lines: &[Line], ids: &[usize]| ids.iter().map(|&id| lines[id].worth()).sum::<f64>();
-    let text = |lines: &[Line], ids: &[usize]| {
-        ids.iter()
-            .map(|&id| lines[id].text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let noise = |lines: &[Line], ids: &[usize]| ids.iter().filter(|&&id| is_symbol_noise_line(&lines[id].text)).count();
-    if place.first.is_empty() {
-        Reading::Second
-    } else if place.second.is_empty()
-        || worth(second, &place.second) <= worth(first, &place.first)
-        || !text_holds_every_word(&text(second, &place.second), &text(first, &place.first))
-        || noise(second, &place.second) > noise(first, &place.first)
-    {
-        Reading::First
-    } else {
-        Reading::Second
+impl Reading {
+    fn index(self) -> usize {
+        self as usize
     }
 }
 
-/// Whether `text` holds every word of `other`, as many times as `other` holds it.
-fn text_holds_every_word(text: &str, other: &str) -> bool {
+/// The skeleton of a place: the read that is worth more there, and the first on a tie. The second
+/// read is not the skeleton where it has more symbol-noise lines than the first, or where the first
+/// read has a display line: the heading map counts only the lines that the first read gives.
+fn skeleton_of(place: &Place, first: &[Line], second: &[Line]) -> Reading {
+    let worth = |lines: &[Line], ids: &[usize]| ids.iter().map(|&id| lines[id].worth()).sum::<f64>();
+    let noise = |lines: &[Line], ids: &[usize]| ids.iter().filter(|&&id| is_symbol_noise_line(&lines[id].text)).count();
+    if worth(second, &place.second) > worth(first, &place.first)
+        && noise(second, &place.second) <= noise(first, &place.first)
+        && !place.first.iter().any(|&id| first[id].is_display_line(first))
+    {
+        Reading::Second
+    } else {
+        Reading::First
+    }
+}
+
+/// What the merge keeps of one read: the lines that stay, the words of the lines that changed, and
+/// the words that the merge gave up.
+#[derive(Default)]
+struct ReadPlan {
+    keep: HashSet<[u32; 4]>,
+    words: HashMap<[u32; 4], Vec<WordReading>>,
+    /// Words that lost a box to a word of the first read, or that read as symbol noise in the line
+    /// they would join. The final check does not ask for them.
+    given_up: Vec<String>,
+}
+
+impl ReadPlan {
+    /// Keeps `line` with `words`, and records the words only where they are not those of the line.
+    fn keep_line(&mut self, line: &Line, words: Vec<WordReading>) {
+        self.keep.insert(line.key);
+        if texts(&words) != texts(&line.words) {
+            self.words.insert(line.key, words);
+        }
+    }
+}
+
+/// The merge of a whole page, one entry for each read, indexed by [`Reading::index`].
+#[derive(Default)]
+struct Plan {
+    reads: [ReadPlan; 2],
+}
+
+/// Whether `text` holds every word of `other` except the `given_up` ones, as many times as `other`
+/// holds each.
+fn text_holds_every_word(text: &str, other: &str, given_up: &[String]) -> bool {
     let held = word_counts(text);
-    word_counts(other)
+    let mut wanted = word_counts(other);
+    for (word, count) in word_counts(&given_up.join(" ")) {
+        if let Some(wanted) = wanted.get_mut(&word) {
+            *wanted = wanted.saturating_sub(count);
+        }
+    }
+    wanted
         .iter()
-        .all(|(word, count)| held.get(word).is_some_and(|held| held >= count))
+        .all(|(word, count)| *count == 0 || held.get(word).is_some_and(|held| held >= count))
 }
 
 /// The words of `text` and how often each occurs: two or more letters or digits, in lower case.
@@ -351,110 +387,196 @@ fn word_counts(text: &str) -> HashMap<String, usize> {
     counts
 }
 
-/// Whether two readings are the same word of the page: the same letters and boxes that overlap by half.
-fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
+/// How two word readings of one place share the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sharing {
+    /// The boxes do not overlap enough.
+    Apart,
+    /// The same letters in boxes that overlap by half of the smaller box: one word read twice.
+    SameWord,
+    /// Other letters in boxes that overlap by half of each box: two readings of one word.
+    SameBox,
+}
+
+fn sharing(a: &WordReading, b: &WordReading) -> Sharing {
     let overlap = |lo: fn(&[u32; 4]) -> (u32, u32)| {
         let ((a0, a1), (b0, b1)) = (lo(&a.bbox), lo(&b.bbox));
         f64::from(a1.min(b1).saturating_sub(a0.max(b0)))
     };
-    let (width, height) = (overlap(|r| (r[0], r[2])), overlap(|r| (r[1], r[3])));
-    let area =
-        |w: &WordReading| f64::from(w.bbox[2].saturating_sub(w.bbox[0]) * w.bbox[3].saturating_sub(w.bbox[1])).max(1.0);
-    a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
+    let shared = overlap(|r| (r[0], r[2])) * overlap(|r| (r[1], r[3]));
+    let area = |w: &WordReading| {
+        (f64::from(w.bbox[2].saturating_sub(w.bbox[0])) * f64::from(w.bbox[3].saturating_sub(w.bbox[1]))).max(1.0)
+    };
+    if shared < MIN_ALIGNED_SHARE * area(a).min(area(b)) {
+        Sharing::Apart
+    } else if a.text.eq_ignore_ascii_case(&b.text) {
+        Sharing::SameWord
+    } else if shared >= MIN_ALIGNED_SHARE * area(a).max(area(b)) {
+        Sharing::SameBox
+    } else {
+        Sharing::Apart
+    }
 }
 
-/// The words of the second read of a place go into the first-read lines of the place. A word goes
-/// to the line that holds its middle, else to the line with the nearest middle height. A first-read
-/// line that gets no word has no entry and is dropped. A line whose new words read as symbol noise
-/// where the first read's words did not keeps the first read's words.
-fn reflow_place(
-    place: &Place,
-    first: &[Line],
-    second: &[Line],
-    replacements: &mut HashMap<[u32; 4], Vec<WordReading>>,
-) {
-    let mut assigned: Vec<Vec<WordReading>> = vec![Vec::new(); place.first.len()];
-    for &second_id in &place.second {
-        for word in &second[second_id].words {
-            let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
-            let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
-            let same_word = place
-                .first
-                .iter()
-                .position(|&id| first[id].words.iter().any(|known| words_coincide(known, word)));
-            let holding = place.first.iter().position(|&id| {
-                let line = &first[id];
-                x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
-            });
-            let nearest = || {
-                place
-                    .first
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, id)| {
-                        // A word beside the line, not one far off in another column at the same height. ~keep
-                        let line = &first[**id];
-                        let beside = (line.left - f64::from(word.bbox[2]))
-                            .max(f64::from(word.bbox[0]) - line.right)
-                            .max(0.0);
-                        beside <= line.bottom - line.top
-                    })
-                    .min_by(|a, b| {
-                        let gap = |id: usize| ((first[id].top + first[id].bottom) / 2.0 - y).abs();
-                        gap(*a.1).total_cmp(&gap(*b.1))
-                    })
-                    .map(|(slot, _)| slot)
-            };
-            if let Some(slot) = same_word.or(holding).or_else(nearest) {
-                assigned[slot].push(word.clone());
-            }
-        }
-    }
-    for (slot, &id) in place.first.iter().enumerate() {
-        let mut words = std::mem::take(&mut assigned[slot]);
-        if words.is_empty() {
-            continue;
-        }
-        words.sort_by_key(|word| word.bbox[0]);
-        let rendered = words
+/// The skeleton line that takes a word, or `None` when the word keeps a row of its own. A line takes
+/// the word when the line is at most [`MAX_LINE_TO_WORD_HEIGHT`] times as tall as the word. Of those,
+/// the line that holds the middle of the word wins, else the line beside the word with the nearest
+/// middle height.
+fn hosting_line(word: &WordReading, lines: &[&Line]) -> Option<usize> {
+    let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
+    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
+    let word_height = f64::from(word.bbox[3].saturating_sub(word.bbox[1])).max(1.0);
+    let gap = |line: &Line| ((line.top + line.bottom) / 2.0 - y).abs();
+    let fitting = || {
+        lines
             .iter()
-            .map(|word| word.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if first[id].is_display_line(first)
-            || (is_symbol_noise_line(&rendered) && !is_symbol_noise_line(&first[id].text))
-        {
-            replacements.insert(first[id].key, first[id].words.clone());
+            .enumerate()
+            .filter(|(_, line)| line.bottom - line.top <= MAX_LINE_TO_WORD_HEIGHT * word_height)
+    };
+    let holding = fitting()
+        .filter(|(_, line)| x >= line.left && x <= line.right && y >= line.top && y <= line.bottom)
+        .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
+        .map(|(slot, _)| slot);
+    holding.or_else(|| {
+        fitting()
+            .filter(|(_, line)| {
+                // A word beside the line, not one far off in another column at the same height. ~keep
+                let beside = (line.left - f64::from(word.bbox[2]))
+                    .max(f64::from(word.bbox[0]) - line.right)
+                    .max(0.0);
+                beside <= line.bottom - line.top
+            })
+            .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
+            .map(|(slot, _)| slot)
+    })
+}
+
+/// A skeleton line while the words of the other read join it.
+struct Row<'a> {
+    line: &'a Line,
+    words: Vec<WordReading>,
+    /// The words that joined the row, or took the box of a skeleton word.
+    joined: Vec<WordReading>,
+    /// The skeleton words that lost their box to a joined word.
+    displaced: Vec<WordReading>,
+}
+
+fn texts(words: &[WordReading]) -> Vec<String> {
+    words.iter().map(|word| word.text.clone()).collect()
+}
+
+/// The words of `words` in lower case and in sorted order, to compare what two sets of lines hold.
+fn sorted_texts<'a>(words: impl Iterator<Item = &'a WordReading>) -> Vec<String> {
+    let mut texts: Vec<String> = words.map(|word| word.text.to_lowercase()).collect();
+    texts.sort();
+    texts
+}
+
+/// The first word of the rows that shares the page with `word` in the `wanted` way: its row and its
+/// position in the row.
+fn held_word(rows: &[Row<'_>], word: &WordReading, wanted: Sharing) -> Option<(usize, usize)> {
+    rows.iter().enumerate().find_map(|(slot, row)| {
+        let position = row.words.iter().position(|held| sharing(held, word) == wanted)?;
+        Some((slot, position))
+    })
+}
+
+/// Puts one word of the other read into the rows of the `skeleton` read, one row for each of its
+/// `lines`. Where the two reads differ at one box, the word of the first read stays: a word that the
+/// page holds without the merge is never lost to another reading of it.
+/// Returns whether a row or a word of the skeleton answers for it: `false` means that the word needs
+/// a row of its own.
+fn place_word(
+    word: &WordReading,
+    skeleton: Reading,
+    lines: &[&Line],
+    rows: &mut [Row<'_>],
+    given_up: &mut Vec<String>,
+) -> bool {
+    // A mark with no letter or digit is no word: nothing is lost when it stays out. ~keep
+    if held_word(rows, word, Sharing::SameWord).is_some() || !word.text.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    if let Some((slot, position)) = held_word(rows, word, Sharing::SameBox) {
+        let row = &mut rows[slot];
+        if skeleton == Reading::Second {
+            let displaced = std::mem::replace(&mut row.words[position], word.clone());
+            row.displaced.push(displaced);
+            row.joined.push(word.clone());
         } else {
-            replacements.insert(first[id].key, words);
+            given_up.push(word.text.clone());
         }
+        return true;
+    }
+    let Some(slot) = hosting_line(word, lines) else {
+        return false;
+    };
+    rows[slot].words.push(word.clone());
+    rows[slot].joined.push(word.clone());
+    true
+}
+
+/// Puts a row in reading order once every word has joined it. A row that now reads as symbol noise,
+/// where its line did not, goes back to the words of its line. The words that lose their place are
+/// given up in the read they come from.
+fn settle_row(row: &mut Row<'_>, host_given_up: &mut Vec<String>, guest_given_up: &mut Vec<String>) {
+    if row.joined.is_empty() {
+        return;
+    }
+    row.words.sort_by_key(|word| word.bbox[0]);
+    if is_symbol_noise_line(&texts(&row.words).join(" ")) && !is_symbol_noise_line(&row.line.text) {
+        guest_given_up.extend(texts(&row.joined));
+        row.words.clone_from(&row.line.words);
+    } else {
+        host_given_up.extend(texts(&row.displaced));
     }
 }
 
-/// Whether the first-read lines of a place, with the words that `reflow_place` gave them, still hold
-/// every word the first read holds there. A second-read word that fits no first-read line is not
-/// placed, so a place whose own words were dropped keeps the first read instead of the whole page.
-fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u32; 4], Vec<WordReading>>) -> bool {
-    let first_text = place
-        .first
+/// Merges the lines of one place that both reads cover: the lines of the `skeleton` read stay, and
+/// every word of the other read joins them unless it sits on a skeleton word. Where two readings share
+/// a word, one stays. Where they read one box differently, the reading of the first read stays and
+/// the other is given up. A word that finds no skeleton line to join keeps a row of its own, in its
+/// own line of its read.
+/// Returns whether the second read gives the page a word that the first read does not hold in this
+/// place.
+fn union_place(place: &Place, skeleton: Reading, first: &[Line], second: &[Line], plan: &mut Plan) -> bool {
+    let first_lines = place.first.iter().map(|&id| &first[id]);
+    let second_lines = place.second.iter().map(|&id| &second[id]);
+    let [first_plan, second_plan] = &mut plan.reads;
+    let (host_lines, guest_lines, host_plan, guest_plan): (Vec<&Line>, Vec<&Line>, _, _) = match skeleton {
+        Reading::First => (first_lines.collect(), second_lines.collect(), first_plan, second_plan),
+        Reading::Second => (second_lines.collect(), first_lines.collect(), second_plan, first_plan),
+    };
+    let mut rows: Vec<Row<'_>> = host_lines
         .iter()
-        .map(|&id| first[id].text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let reflowed_text = place
-        .first
-        .iter()
-        .filter_map(|&id| reflowed.get(&first[id].key))
-        .flatten()
-        .map(|word| word.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    text_holds_every_word(&reflowed_text, &first_text)
+        .map(|&line| Row {
+            line,
+            words: line.words.clone(),
+            joined: Vec::new(),
+            displaced: Vec::new(),
+        })
+        .collect();
+    let mut page_words: Vec<WordReading> = Vec::new();
+    for line in guest_lines {
+        let mut own = line.words.clone();
+        own.retain(|word| !place_word(word, skeleton, &host_lines, &mut rows, &mut guest_plan.given_up));
+        if !own.is_empty() {
+            page_words.extend_from_slice(&own);
+            guest_plan.keep_line(line, own);
+        }
+    }
+    for mut row in rows {
+        settle_row(&mut row, &mut host_plan.given_up, &mut guest_plan.given_up);
+        page_words.extend_from_slice(&row.words);
+        host_plan.keep_line(row.line, row.words);
+    }
+    let first_words = place.first.iter().flat_map(|&id| &first[id].words);
+    sorted_texts(page_words.iter()) != sorted_texts(first_words)
 }
 
 /// Merges the two hOCR reads of one page place by place, or `None` when the first read stays: no
-/// place is better read by the second, the merged text lacks a word of the first read's text, or
-/// the merge tips a page that the first read keeps into symbol-noise dominance. The page decision
+/// place gains a word from the second, the merged text lacks a word of either read that the merge
+/// did not give up, or the merge tips a page that the first read keeps into symbol-noise dominance. The page decision
 /// is the one the later noise prune asks, so a page the prune would then empty keeps its first read.
 fn merge_reads(
     first_hocr: &str,
@@ -503,53 +625,58 @@ fn merge_reads_claiming(
         .iter()
         .map(Line::from)
         .collect();
-    let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
-    let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
+    let mut plan = Plan::default();
     let mut from_second = 0usize;
     for place in places(&first, &second) {
-        match better_reading(&place, &first, &second) {
-            Reading::First => keep_first.extend(place.first.iter().map(|&id| first[id].key)),
-            Reading::Second if place.first.is_empty() => {
-                from_second += 1;
-                keep_second.extend(place.second.iter().map(|&id| second[id].key));
-            }
-            Reading::Second => {
-                let mut reflowed = HashMap::new();
-                reflow_place(&place, &first, &second, &mut reflowed);
-                if reflow_holds_first_words(&place, &first, &reflowed) {
-                    from_second += 1;
-                    keep_first.extend(
-                        place
-                            .first
-                            .iter()
-                            .map(|&id| first[id].key)
-                            .filter(|key| reflowed.contains_key(key)),
-                    );
-                    replacements.extend(reflowed);
-                } else {
-                    keep_first.extend(place.first.iter().map(|&id| first[id].key));
-                }
-            }
+        if place.second.is_empty() {
+            plan.reads[Reading::First.index()]
+                .keep
+                .extend(place.first.iter().map(|&id| first[id].key));
+        } else if place.first.is_empty() {
+            from_second += 1;
+            plan.reads[Reading::Second.index()]
+                .keep
+                .extend(place.second.iter().map(|&id| second[id].key));
+        } else {
+            let skeleton = skeleton_of(&place, &first, &second);
+            from_second += usize::from(union_place(&place, skeleton, &first, &second, &mut plan));
         }
     }
     if from_second == 0 {
         return None;
     }
+    let [first_plan, second_plan] = &plan.reads;
     let mut first_document = parse_hocr_merge_lines(
         first_hocr,
         filter,
         page_offset,
-        &keep_first,
-        Some(&replacements),
+        &first_plan.keep,
+        Some(&first_plan.words),
         table,
         protected,
     )
     .document;
-    let second_document =
-        parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, table, protected).document;
-    if !replacements.is_empty() {
-        let unworded =
-            parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, table, protected).document;
+    let second_document = parse_hocr_merge_lines(
+        second_hocr,
+        filter,
+        page_offset,
+        &second_plan.keep,
+        Some(&second_plan.words),
+        table,
+        protected,
+    )
+    .document;
+    if !first_plan.words.is_empty() {
+        let unworded = parse_hocr_merge_lines(
+            first_hocr,
+            filter,
+            page_offset,
+            &first_plan.keep,
+            None,
+            table,
+            protected,
+        )
+        .document;
         record_first_read_text(&mut first_document.elements, &unworded.elements);
     }
 
@@ -600,8 +727,16 @@ fn merge_reads_claiming(
         document.push_element(element.with_index(index as u32));
     }
     let text = flatten_hocr_elements_to_text(&document.elements);
-    // A word of the first read that no kept line holds stays with the first read. ~keep
-    (table.is_some() || text_holds_every_word(&text, first_text)).then_some(Merged { text, document })
+    // A word of either read that no kept line holds, and that the merge did not give up, stays with
+    // the first read. ~keep
+    let second_text = second
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let holds_both_reads = text_holds_every_word(&text, first_text, &first_plan.given_up)
+        && text_holds_every_word(&text, &second_text, &second_plan.given_up);
+    (table.is_some() || holds_both_reads).then_some(Merged { text, document })
 }
 
 #[cfg(test)]
@@ -695,15 +830,29 @@ mod tests {
 
     #[test]
     fn the_heading_map_counts_the_first_reads_text_of_a_reworded_line_and_nothing_of_a_second_only_line() {
-        let first = hocr(&[
-            ([10, 10, 210, 40], 40, "alpha bravo"),
-            ([10, 300, 210, 330], 80, "lonely line here"),
+        let first = hocr_boxes(&[
+            (
+                [10, 10, 300, 40],
+                &[
+                    ("alpha", [10, 10, 100, 40], 90),
+                    ("bravo", [110, 10, 200, 40], 90),
+                    ("charlie", [210, 10, 300, 40], 90),
+                ],
+            ),
+            ([10, 300, 210, 330], &[("lonely", [10, 300, 210, 330], 80)]),
         ]);
-        let second = hocr(&[
-            ([12, 12, 312, 42], 90, "alpha bravo charlie"),
-            ([12, 500, 312, 530], 90, "last paragraph here"),
+        let second = hocr_boxes(&[
+            (
+                [10, 10, 400, 40],
+                &[
+                    ("alpha", [10, 10, 100, 40], 60),
+                    ("bravo", [110, 10, 200, 40], 60),
+                    ("delta", [310, 10, 400, 40], 60),
+                ],
+            ),
+            ([12, 500, 312, 530], &[("last", [12, 500, 312, 530], 90)]),
         ]);
-        let merged = merge_reads(&first, &second, None, 0, "alpha bravo\n\nlonely line here").expect("merges");
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo charlie\n\nlonely").expect("merges");
         let counted: Vec<(&str, Option<&str>)> = merged
             .document
             .elements
@@ -720,29 +869,38 @@ mod tests {
         assert_eq!(
             counted,
             [
-                ("alpha bravo charlie", Some("alpha bravo")),
-                ("lonely line here", None),
-                ("last paragraph here", Some("")),
+                ("alpha bravo charlie delta", Some("alpha bravo charlie")),
+                ("lonely", None),
+                ("last", Some("")),
             ]
         );
     }
 
     #[test]
-    fn a_place_whose_reflow_drops_a_first_word_keeps_the_first_read_while_other_places_take_the_second() {
+    fn a_first_word_at_a_box_of_its_own_stays_while_other_places_take_the_second_read() {
         let first = hocr(&[([10, 10, 210, 40], 40, "alpha bravo")]);
         let second = hocr(&[
             ([12, 12, 812, 42], 90, "alpha charlie delta bravo"),
             ([12, 500, 312, 530], 90, "last paragraph here"),
         ]);
-        let merged = merge_reads(&first, &second, None, 0, "alpha bravo")
-            .expect("the second-only paragraph is still taken from the second read");
-        assert_eq!(merged.text, "alpha bravo\n\nlast paragraph here");
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo").expect("the second read adds words");
+        assert_eq!(merged.text, "alpha bravo charlie delta bravo\n\nlast paragraph here");
     }
 
     #[test]
-    fn a_second_read_that_lacks_a_first_word_leaves_the_first_read_whole() {
-        let first = hocr(&[([10, 10, 210, 40], 40, "alpha bravo charlie")]);
-        let second = hocr(&[([12, 12, 212, 42], 95, "alpha bravo")]);
+    fn a_second_read_that_adds_no_word_leaves_the_first_read_whole() {
+        let first = hocr_boxes(&[(
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 100, 40], 40),
+                ("bravo", [110, 10, 200, 40], 40),
+                ("charlie", [210, 10, 300, 40], 40),
+            ],
+        )]);
+        let second = hocr_boxes(&[(
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 100, 40], 95), ("bravo", [110, 10, 200, 40], 95)],
+        )]);
         assert!(merge_reads(&first, &second, None, 0, "alpha bravo charlie").is_none());
     }
 
@@ -752,10 +910,31 @@ mod tests {
             ([10, 10, 210, 40], 40, "alpha bravo"),
             ([10, 100, 210, 130], 40, "charlie delta"),
         ]);
-        let second = hocr(&[([12, 12, 312, 160], 90, "alpha bravo # $ % ^ & charlie delta")]);
-        assert!(
-            merge_reads(&first, &second, None, 0, "alpha bravo\n\ncharlie delta").is_none(),
-            "no place is better read by the second"
+        let second = hocr_boxes(&[(
+            [10, 10, 300, 130],
+            &[
+                ("alpha", [10, 10, 108, 40], 90),
+                ("bravo", [110, 10, 208, 40], 90),
+                ("#", [10, 50, 40, 80], 90),
+                ("$", [50, 50, 80, 80], 90),
+                ("%", [90, 50, 120, 80], 90),
+                ("^", [130, 50, 160, 80], 90),
+                ("&", [170, 50, 200, 80], 90),
+                ("~", [210, 50, 240, 80], 90),
+                ("|", [250, 50, 280, 80], 90),
+                ("`", [290, 50, 320, 80], 90),
+                (";", [330, 50, 360, 80], 90),
+                ("charlie", [10, 100, 108, 130], 90),
+                ("delta", [110, 100, 208, 130], 90),
+                ("echo", [210, 100, 300, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo\n\ncharlie delta")
+            .expect("the second read adds the word echo");
+        assert_eq!(
+            words_of(&merged.text),
+            ["alpha", "bravo", "charlie", "delta", "echo"],
+            "the first read is the skeleton, so the symbols of the second read stay out"
         );
     }
 
@@ -815,66 +994,53 @@ mod tests {
     }
 
     #[test]
-    fn a_reflowed_line_that_turns_into_noise_keeps_the_first_reads_words() {
-        let first = hocr(&[([10, 10, 110, 40], 40, "ANTHEM")]);
-        let second = hocr(&[([12, 12, 212, 42], 90, "ANTHEM : ~")]);
-        let (first_lines, second_lines): (Vec<Line>, Vec<Line>) = (
-            hocr_line_summaries(&first, None, None).iter().map(Line::from).collect(),
-            hocr_line_summaries(&second, None, None)
-                .iter()
-                .map(Line::from)
-                .collect(),
-        );
+    fn a_line_that_turns_into_noise_keeps_its_own_words() {
+        // The first read holds "ANTHEM"; the second adds a word whose line then reads as noise.
+        let first = hocr_boxes(&[([10, 10, 110, 40], &[("ANTHEM", [10, 10, 110, 40], 40)])]);
+        let second = hocr_boxes(&[(
+            [10, 10, 150, 40],
+            &[
+                ("ANTHEM", [10, 10, 110, 40], 90),
+                ("q", [115, 10, 125, 40], 90),
+                ("x", [127, 10, 137, 40], 90),
+                ("z", [139, 10, 149, 40], 90),
+            ],
+        )]);
+        let (first_lines, second_lines) = (lines_of(&first), lines_of(&second));
         let place = Place {
             first: vec![0],
             second: vec![0],
         };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first_lines, &second_lines, &mut replacements);
-        let words: Vec<&str> = replacements[&first_lines[0].key]
-            .iter()
-            .map(|w| w.text.as_str())
-            .collect();
-        assert_eq!(words, ["ANTHEM"], "the stray tokens of the second read stay out");
+        let mut plan = Plan::default();
+        let contributed = union_place(&place, Reading::First, &first_lines, &second_lines, &mut plan);
+        assert!(!contributed, "the page is the first read");
+        assert!(
+            !plan.reads[0].words.contains_key(&first_lines[0].key),
+            "no words joined"
+        );
+        assert_eq!(
+            plan.reads[1].given_up,
+            ["q", "x", "z"],
+            "the final check does not ask for them"
+        );
     }
 
     #[test]
-    fn a_display_line_keeps_the_first_reads_words_and_a_body_line_takes_the_second_reads() {
-        let first = hocr(&[
-            ([10, 10, 110, 70], 90, "alpha"),
-            ([10, 100, 210, 130], 90, "charlie delta"),
-            ([10, 140, 210, 170], 90, "echo foxtrot"),
-        ]);
-        let second = hocr(&[
-            ([12, 12, 212, 72], 90, "alpha bravo"),
-            ([12, 102, 212, 132], 90, "charlie delta golf"),
-            ([12, 142, 212, 172], 90, "echo foxtrot"),
-        ]);
-        let first_lines: Vec<Line> = hocr_line_summaries(&first, None, None).iter().map(Line::from).collect();
-        let second_lines: Vec<Line> = hocr_line_summaries(&second, None, None)
-            .iter()
-            .map(Line::from)
-            .collect();
-        let mut replacements = HashMap::new();
-        for slot in 0..2 {
-            let place = Place {
-                first: vec![slot],
-                second: vec![slot],
-            };
-            reflow_place(&place, &first_lines, &second_lines, &mut replacements);
-        }
-        let words = |slot: usize| -> Vec<&str> {
-            replacements[&first_lines[slot].key]
-                .iter()
-                .map(|w| w.text.as_str())
-                .collect()
+    fn a_word_joins_a_line_that_is_at_most_twice_its_height_and_no_taller_one() {
+        // The word is 30 tall. The 100 tall line holds its middle but is too tall, the 40 tall line is not.
+        let tall = line_of([10, 100, 400, 200], &[("headline", [10, 100, 400, 200])]);
+        let body = line_of([10, 300, 300, 340], &[("charlie", [10, 300, 100, 340])]);
+        let word = |bbox| WordReading {
+            bbox,
+            text: "bravo".to_owned(),
+            confidence: 90.0,
         };
-        assert_eq!(words(0), ["alpha"], "the tall line keeps the first read");
         assert_eq!(
-            words(1),
-            ["charlie", "delta", "golf"],
-            "a body line takes the second read"
+            hosting_line(&word([120, 140, 220, 170]), &[&tall]),
+            None,
+            "a tall line does not take the word"
         );
+        assert_eq!(hosting_line(&word([120, 310, 220, 340]), &[&tall, &body]), Some(1));
     }
 
     #[test]
@@ -902,6 +1068,10 @@ mod tests {
             text.contains("alpha bravo"),
             "the second read's words are in the line: {text}"
         );
+    }
+
+    fn lines_of(hocr: &str) -> Vec<Line> {
+        hocr_line_summaries(hocr, None, None).iter().map(Line::from).collect()
     }
 
     fn line_of(bbox: [u32; 4], words: &[(&str, [u32; 4])]) -> Line {
@@ -948,16 +1118,12 @@ mod tests {
             first: vec![0, 1],
             second: vec![0],
         };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first, &second, &mut replacements);
-        let words =
-            |slot: usize| -> Vec<&str> { replacements[&first[slot].key].iter().map(|w| w.text.as_str()).collect() };
-        assert_eq!(
-            words(0),
-            ["alpha", "bravo"],
-            "a word keeps the line that the first read put it in"
-        );
-        assert_eq!(words(1), ["charlie"]);
+        let mut plan = Plan::default();
+        let contributed = union_place(&place, Reading::First, &first, &second, &mut plan);
+        assert!(!contributed, "every word of the second read is a word of the first");
+        assert!(plan.reads[0].words.is_empty(), "no line changes");
+        assert_eq!(plan.reads[0].keep.len(), 2, "both first-read lines stay");
+        assert!(plan.reads[1].keep.is_empty(), "no line of the second read stays");
     }
 
     #[test]
@@ -979,40 +1145,52 @@ mod tests {
             first: vec![0],
             second: vec![0],
         };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first, &second, &mut replacements);
-        let words: Vec<&str> = replacements[&first[0].key].iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(
-            words,
-            ["capital", "program"],
+        let mut plan = Plan::default();
+        let contributed = union_place(&place, Reading::First, &first, &second, &mut plan);
+        assert!(contributed, "the word is on the page");
+        assert!(
+            plan.reads[0].words.is_empty(),
             "a word outside the line does not join it"
         );
+        let own: Vec<&str> = plan.reads[1].words[&second[0].key]
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(own, ["delta"], "it keeps a row of its own");
     }
 
     #[test]
-    fn a_reflowed_line_that_stays_text_takes_the_second_reads_words() {
-        let first = hocr(&[([10, 10, 110, 40], 40, "alpha")]);
-        let second = hocr(&[([12, 12, 212, 42], 90, "alpha bravo")]);
-        let first_lines: Vec<Line> = hocr_line_summaries(&first, None, None).iter().map(Line::from).collect();
-        let second_lines: Vec<Line> = hocr_line_summaries(&second, None, None)
-            .iter()
-            .map(Line::from)
-            .collect();
+    fn a_line_that_stays_text_takes_the_words_of_the_other_read() {
+        let first = hocr_boxes(&[([10, 10, 110, 40], &[("alpha", [10, 10, 110, 40], 40)])]);
+        let second = hocr_boxes(&[(
+            [10, 10, 212, 40],
+            &[("alpha", [10, 10, 110, 40], 90), ("bravo", [112, 10, 212, 40], 90)],
+        )]);
+        let (first_lines, second_lines) = (lines_of(&first), lines_of(&second));
         let place = Place {
             first: vec![0],
             second: vec![0],
         };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first_lines, &second_lines, &mut replacements);
-        let words: Vec<&str> = replacements[&first_lines[0].key]
+        let mut plan = Plan::default();
+        assert!(union_place(
+            &place,
+            Reading::First,
+            &first_lines,
+            &second_lines,
+            &mut plan
+        ));
+        let words: Vec<&str> = plan.reads[0].words[&first_lines[0].key]
             .iter()
-            .map(|w| w.text.as_str())
+            .map(|word| word.text.as_str())
             .collect();
         assert_eq!(words, ["alpha", "bravo"]);
     }
 
-    /// One paragraph per line with explicit word boxes: `(box of the line, [(word, box, confidence)])`.
-    fn hocr_boxes(lines: &[([u32; 4], &[(&str, [u32; 4], u32)])]) -> String {
+    /// A word with its box and its confidence.
+    type BoxedWord<'a> = (&'a str, [u32; 4], u32);
+
+    /// One paragraph per line with explicit word boxes: `(box of the line, words)`.
+    fn hocr_boxes(lines: &[([u32; 4], &[BoxedWord<'_>])]) -> String {
         let mut out = String::from("<div class='ocr_page' id='page_1' title='bbox 0 0 1000 1000; ppageno 0'>");
         for (n, (bbox, words)) in lines.iter().enumerate() {
             let [l, t, r, b] = *bbox;
@@ -1230,5 +1408,135 @@ mod tests {
         for want in ["TOTAL", "42.50", "the", "invoice", "covers", "payment", "is", "due"] {
             assert!(held.contains(&want), "the merged page lost {want:?}: {held:?}");
         }
+    }
+
+    /// A tall heading over two body lines, as the first read has them.
+    fn page_with_a_heading(heading: &[BoxedWord<'_>]) -> String {
+        hocr_boxes(&[
+            ([10, 10, 610, 80], heading),
+            (
+                [10, 100, 210, 130],
+                &[
+                    ("charlie", [10, 100, 100, 130], 40),
+                    ("delta", [110, 100, 210, 130], 40),
+                ],
+            ),
+            (
+                [10, 140, 210, 170],
+                &[("echo", [10, 140, 100, 170], 40), ("foxtrot", [110, 140, 210, 170], 40)],
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_surer_second_reading_changes_no_box_of_a_display_line_or_of_a_body_line() {
+        let first = page_with_a_heading(&[("Annual", [10, 10, 300, 80], 60), ("Report", [320, 10, 610, 80], 60)]);
+        let second = hocr_boxes(&[
+            (
+                [10, 10, 610, 80],
+                &[("Annual", [10, 10, 300, 80], 60), ("Rcport", [320, 10, 610, 80], 95)],
+            ),
+            (
+                [10, 100, 330, 130],
+                &[
+                    ("charlie", [10, 100, 100, 130], 90),
+                    ("delto", [110, 100, 210, 130], 90),
+                    ("golf", [220, 100, 330, 130], 90),
+                ],
+            ),
+        ]);
+        let first_text = "Annual Report\n\ncharlie delta\n\necho foxtrot";
+        let merged = merge_reads(&first, &second, None, 0, first_text).expect("the second read adds golf");
+        assert_eq!(merged.text, "Annual Report\n\ncharlie delta golf\n\necho foxtrot");
+    }
+
+    #[test]
+    fn a_place_with_a_display_line_stays_a_first_read_line_for_the_heading_map() {
+        let first = page_with_a_heading(&[("Annual", [10, 10, 300, 80], 40)]);
+        let second = hocr_boxes(&[(
+            [10, 10, 610, 80],
+            &[("Annual", [10, 10, 300, 80], 95), ("Report", [320, 10, 610, 80], 95)],
+        )]);
+        let first_text = "Annual\n\ncharlie delta\n\necho foxtrot";
+        let merged = merge_reads(&first, &second, None, 0, first_text).expect("the second read adds Report");
+        let heading = &merged.document.elements[0];
+        assert_eq!(heading.text, "Annual Report");
+        let counted = heading
+            .attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get(OCR_HEADING_TEXT_ATTRIBUTE))
+            .map(String::as_str);
+        assert_eq!(
+            counted,
+            Some("Annual"),
+            "the heading keeps the font mass of the first read"
+        );
+    }
+
+    #[test]
+    fn a_fragment_inside_the_better_reading_joins_its_row_in_place() {
+        let first = hocr_boxes(&[([340, 105, 380, 125], &[("xq", [340, 105, 380, 125], 20)])]);
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [400, 100, 500, 130], 90),
+                ("tonight", [520, 100, 620, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "xq").expect("the second read holds the row");
+        assert_eq!(words_of(&merged.text), ["the", "council", "xq", "voted", "tonight"]);
+    }
+
+    #[test]
+    fn at_equal_worth_the_first_read_is_the_skeleton() {
+        let first = hocr_boxes(&[(
+            [200, 100, 700, 130],
+            &[
+                ("councii", [200, 100, 320, 130], 90),
+                ("tonight", [600, 100, 700, 130], 90),
+            ],
+        )]);
+        let second = hocr_boxes(&[(
+            [200, 100, 440, 130],
+            &[
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [340, 100, 440, 130], 90),
+            ],
+        )]);
+        let merged = merge_reads(&first, &second, None, 0, "councii tonight").expect("the second read adds a word");
+        assert_eq!(
+            merged.text, "councii voted tonight",
+            "one row, the line of the first read"
+        );
+    }
+
+    #[test]
+    fn a_merge_that_lacks_a_word_of_the_second_read_keeps_the_first_read() {
+        // The second read holds "echo" twice at one box, and the merge puts it on the page once.
+        let first = hocr_boxes(&[(
+            [100, 100, 320, 130],
+            &[("alpha", [100, 100, 200, 130], 90), ("bravo", [220, 100, 320, 130], 90)],
+        )]);
+        let second = |times: usize| {
+            let mut words = vec![("alpha", [100, 100, 200, 130], 90)];
+            words.resize(1 + times, ("echo", [340, 100, 440, 130], 40));
+            hocr_boxes(&[([100, 100, 440, 130], &words)])
+        };
+        let first_text = "alpha bravo";
+        assert!(merge_reads(&first, &second(1), None, 0, first_text).is_some());
+        assert!(merge_reads(&first, &second(2), None, 0, first_text).is_none());
+    }
+
+    #[test]
+    fn a_merge_that_lacks_a_word_of_the_first_reads_text_keeps_the_first_read() {
+        let first = hocr_boxes(&[([100, 100, 200, 130], &[("alpha", [100, 100, 200, 130], 90)])]);
+        let second = hocr_boxes(&[(
+            [100, 100, 400, 130],
+            &[("alpha", [100, 100, 200, 130], 90), ("echo", [220, 100, 320, 130], 90)],
+        )]);
+        assert!(merge_reads(&first, &second, None, 0, "alpha ghost").is_none());
+        assert!(merge_reads(&first, &second, None, 0, "alpha").is_some());
     }
 }

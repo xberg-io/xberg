@@ -221,7 +221,7 @@ fn test_ocr_embedded_image_retry_text_survives_a_retry_table() {
 
 901016
 
-1
+-Titkeh 1
 
 Ko] te
 
@@ -247,27 +247,25 @@ rAX
 
 455
 
-Subtotal
-
-0, 00U
+Subtotal 0, 00U
 
 (Catv
 
 re
 
-00
+2.00 00
 
 60.000
 
 TOTAL
 
 EDC CIMB NIAGA No: xx7730
-60. 000
+60. 50.000 000
 
-Cee wwe aw ee mw wane e
+wwe aw ee mw e
 
-enerqnco mc)
-
+naar eee ee OT wane ee
+Cee sawernweew were ann « men oat enerqnco mc)
 Product Price Quantity Total
 Apple 50 10 00
 Banana 20 15 00
@@ -277,7 +275,7 @@ Total   00"#;
 
 901016
 
-1
+\-Titkeh 1
 
 Ko] te
 
@@ -303,15 +301,13 @@ rAX
 
 455
 
-Subtotal
-
-0, 00U
+Subtotal 0, 00U
 
 (Catv
 
 re
 
-00
+2.00 00
 
 60.000
 
@@ -319,11 +315,11 @@ TOTAL
 
 - EDC CIMB NIAGA No: xx7730
 
-60\. 000
+60\. 50.000 000
 
-Cee wwe aw ee mw wane e
+wwe aw ee mw e
 
-enerqnco mc)
+- naar eee ee OT wane ee Cee sawernweew were ann « men oat enerqnco mc)
 
 | Product | Price | Quantity | Total |
 | --- | --- | --- | --- |
