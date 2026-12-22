@@ -13,6 +13,8 @@ use std::collections::HashMap;
 /// The words of each line of the merged page, in reading order: the kept lines of both reads with
 /// the words that the merge gave them, and the lines of the first read that the dictionary filter
 /// took off the page. `unfiltered` holds every line of the first read, or nothing without a filter.
+/// Where a kept line covers the place of a dropped one, only the kept line is here: a later read that
+/// matched the dropped line would add its words to a line that the page does not print.
 ///
 /// A line of the second read goes before the first line of the first read that lies below it.
 pub(super) fn merged_lines(lines: [&[Line]; 2], plans: &[ReadPlan; 2], unfiltered: &[Line]) -> Vec<Vec<WordReading>> {
@@ -23,9 +25,17 @@ pub(super) fn merged_lines(lines: [&[Line]; 2], plans: &[ReadPlan; 2], unfiltere
             .filter(|line| plan.keep.contains(&line.key))
             .map(|line| (line.top, plan.words.get(&line.key).unwrap_or(&line.words).clone()))
     };
+    let printed: Vec<&Line> = [Reading::First, Reading::Second]
+        .iter()
+        .flat_map(|read| {
+            let keep = &plans[read.index()].keep;
+            lines[read.index()].iter().filter(|line| keep.contains(&line.key))
+        })
+        .collect();
     let dropped = unfiltered
         .iter()
         .filter(|line| !lines[Reading::First.index()].iter().any(|kept| kept.key == line.key))
+        .filter(|line| !printed.iter().any(|kept| kept.aligned_with(line)))
         .map(|line| (line.top, line.words.clone()));
     let mut page: Vec<(f64, Vec<WordReading>)> = kept(Reading::First).chain(dropped).collect();
     for (top, words) in kept(Reading::Second) {
@@ -147,6 +157,31 @@ mod tests {
             .map(|element| element.geometry.to_aabb().1)
             .collect();
         assert_eq!(tops, [110, 10]);
+    }
+
+    fn one_word_line(bbox: [u32; 4], text: &str) -> Line {
+        Line {
+            key: bbox,
+            left: f64::from(bbox[0]),
+            top: f64::from(bbox[1]),
+            right: f64::from(bbox[2]),
+            bottom: f64::from(bbox[3]),
+            text: text.to_owned(),
+            confidence: 80.0,
+            words: vec![word(bbox, text)],
+        }
+    }
+
+    #[test]
+    fn a_filtered_line_leaves_the_elements_only_where_a_printed_line_covers_it() {
+        let covered = one_word_line([10, 10, 110, 40], "aiqha");
+        let alone = one_word_line([10, 110, 110, 140], "zzqx");
+        let second = one_word_line([10, 12, 110, 40], "alpha");
+        let mut plans = <[ReadPlan; 2]>::default();
+        plans[Reading::Second.index()].keep.insert(second.key);
+        let page = merged_lines([&[], &[second]], &plans, &[covered, alone]);
+        let texts: Vec<&str> = page.iter().flatten().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["alpha", "zzqx"]);
     }
 
     #[test]
