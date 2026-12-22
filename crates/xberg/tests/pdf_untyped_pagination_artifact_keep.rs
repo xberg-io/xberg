@@ -386,6 +386,23 @@ fn layout_text_that_is_not_painted_stays_dropped_on_upright_and_turned_pages() {
     }
 }
 
+/// Native extraction does not track clip paths, so text that a clip path cuts off is printed, tagged or not.
+#[test]
+fn layout_text_outside_a_clip_path_is_printed_as_untagged_text_is() {
+    let clipped = |tag, y, text| Line {
+        state: "0 0 1 1 re W n",
+        ..line(tag, y, text)
+    };
+    let page = Page::new(vec![
+        line(None, 700, BODY),
+        clipped(Some(LAYOUT), 500, "Clipped layout peony"),
+        clipped(None, 460, "Clipped untagged poppy"),
+    ]);
+    let pages = [with_body(page, 420)];
+    assert_count(&pages, "Clipped layout peony", "clipped layout text", |_| 1);
+    assert_count(&pages, "Clipped untagged poppy", "clipped untagged text", |_| 1);
+}
+
 #[test]
 fn layout_text_that_the_page_prints_twice_at_one_place_is_read_once() {
     for second in [None, Some(LAYOUT)] {

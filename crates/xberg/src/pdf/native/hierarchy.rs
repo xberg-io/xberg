@@ -1280,8 +1280,9 @@ fn extract_final_spans_from_page_with_primes(
         }
         xberg_native_pdf::document::reorder_ltr_key_value_rows(&mut page_text_data.spans);
     }
-    // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
-    // stream-column test judges, and its position can split a column that the stream order reads whole.
+    // ~keep The reading-order passes read the tags typed by place as extracted: a retyped span joins the flow that
+    // the stream-column test judges, and its position can split a column that the stream order reads whole. Only the
+    // repeated-halves pass counts such a span as flow before this point.
     resolve_position_typed_artifacts(doc, page_index, &mut page_text_data);
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
@@ -1315,12 +1316,6 @@ fn is_typed_by_place(span: &xberg_native_pdf::layout::TextSpan) -> bool {
         span.artifact_type,
         Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
     )
-}
-
-/// ~keep A layout run with no letter or digit is decoration: dot leaders, ruled lines of dashes, single symbols.
-fn is_layout_decoration(span: &xberg_native_pdf::layout::TextSpan) -> bool {
-    span.artifact_type == Some(xberg_native_pdf::extractors::text::ArtifactType::Layout)
-        && !span.text.chars().any(char::is_alphanumeric)
 }
 
 /// ~keep A tag that `is_typed_by_place` accepts names no region, so its position decides. Programs put running
@@ -1373,7 +1368,7 @@ fn resolve_position_typed_artifacts(
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
-        if !is_typed_by_place(span) || is_layout_decoration(span) {
+        if !is_typed_by_place(span) || span.is_layout_decoration() {
             continue;
         }
         let bbox = span.page_bbox();

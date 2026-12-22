@@ -38,9 +38,9 @@ const MAX_REPEATS_PER_TEXT: usize = 64;
 /// right copy's and written before it. The offset must place the copies beside each other across
 /// a share of the content width, and in stream order the spans between the first left text and
 /// the last right text change side exactly once, so a stream that alternates between the halves
-/// row by row is left to the geometric order. Untyped pagination tags (`Pagination(Other)`) are
-/// ignored: a producer tags some header cells and not others, and the decision must not depend on
-/// which. Typed pagination, layout and other artifacts take no part in the analysis.
+/// row by row is left to the geometric order. Untyped pagination tags (`Pagination(Other)`) and
+/// layout tags are ignored: a producer tags some header cells and not others, and the decision must
+/// not depend on which. Layout decoration, typed pagination and other artifacts take no part.
 pub(super) fn order_by_repeated_halves(spans: &mut [TextSpan]) -> bool {
     let inked: Vec<&TextSpan> = spans.iter().filter(|span| is_inked_span(span)).collect();
     let distinct: HashSet<usize> = inked.iter().map(|span| span.sequence).collect();
@@ -148,7 +148,7 @@ fn is_inked_span(span: &TextSpan) -> bool {
         span.artifact_type,
         Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
     );
-    (span.artifact_type.is_none() || typed_by_place) && is_flow_geometry(span)
+    (span.artifact_type.is_none() || typed_by_place) && !span.is_layout_decoration() && is_flow_geometry(span)
 }
 
 #[cfg(test)]
@@ -245,6 +245,23 @@ mod tests {
 
             assert_eq!(texts(&spans), expected, "tag {artifact_type:?}");
         }
+    }
+
+    #[test]
+    fn layout_decoration_does_not_move_the_edges_of_the_content() {
+        let mut reading_order = two_copies(None);
+        let expected: Vec<String> = reading_order.iter().map(|span| span.text.clone()).collect();
+        // A leader far outside the table would widen the content until the copies no longer fit it. ~keep
+        reading_order.push(TextSpan {
+            artifact_type: Some(ArtifactType::Layout),
+            ..span("..........", 1200.0, 300.0, 60.0, 8.0)
+        });
+        let mut spans = rows(written(reading_order));
+
+        assert!(order_by_stream_columns(&mut spans));
+
+        let read: Vec<&str> = texts(&spans).into_iter().filter(|text| *text != "..........").collect();
+        assert_eq!(read, expected);
     }
 
     #[test]

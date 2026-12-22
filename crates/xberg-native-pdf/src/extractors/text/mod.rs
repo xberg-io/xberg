@@ -2411,7 +2411,7 @@ pub enum ArtifactType {
     Layout,
     /// Page artifacts (full-page backgrounds, watermarks)
     Page,
-    /// Background graphics or decorations
+    /// Background graphics or decorations. Also used for `/Layout` text that is invisible by its render mode.
     Background,
 }
 
