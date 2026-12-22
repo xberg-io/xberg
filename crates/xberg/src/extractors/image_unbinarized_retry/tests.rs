@@ -10,6 +10,7 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use std::sync::{Arc, Mutex};
 
 type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
+type OwnedLineSpec = (String, [u32; 4], Vec<(String, [u32; 4])>);
 
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
     let [left, top, right, bottom] = bounds;
@@ -43,12 +44,29 @@ fn line(text: &str, bounds: [u32; 4]) -> OcrElement {
 
 /// One OCR line with its word boxes, as the Tesseract backend returns them.
 fn document(lines: &[LineSpec]) -> ExtractedDocument {
+    let owned: Vec<OwnedLineSpec> = lines
+        .iter()
+        .map(|(text, bounds, words)| {
+            (
+                (*text).to_owned(),
+                *bounds,
+                words
+                    .iter()
+                    .map(|(word, bounds)| ((*word).to_owned(), *bounds))
+                    .collect(),
+            )
+        })
+        .collect();
+    document_owned(&owned)
+}
+
+fn document_owned(lines: &[OwnedLineSpec]) -> ExtractedDocument {
     let mut elements = Vec::new();
     for (text, bounds, _) in lines {
         elements.push(line(text, *bounds));
     }
     for (_, _, words) in lines {
-        for (text, bounds) in *words {
+        for (text, bounds) in words {
             elements.push(word(text, *bounds));
         }
     }
@@ -58,7 +76,7 @@ fn document(lines: &[LineSpec]) -> ExtractedDocument {
             ElementKind::OcrText {
                 level: OcrElementLevel::Block,
             },
-            (*text).to_owned(),
+            text.clone(),
             0,
         );
         element.bbox = Some(BoundingBox {
@@ -224,6 +242,119 @@ fn repeated_words_keep_the_default_occurrence_and_add_only_the_missing_one() {
     let words = words_of(&primary);
     assert_eq!(words.iter().filter(|word| **word == "time").count(), 2);
     assert_eq!(words.iter().filter(|word| **word == "person").count(), 1);
+}
+
+const REPEATED_PROSE: [&str; 4] = [
+    "The committee reviewed the quarterly figures and agreed to publish the summary tables",
+    "in the appendix. Each table lists the account, the period and the amount reported.",
+    "Members asked for a short note on each change since the last report was released,",
+    "and the treasurer said the notes would be ready before the next regular meeting.",
+];
+
+/// Repeated paragraphs like a page of repeated minutes, optionally missing one word from
+/// `primary` to model a word only the unbinarized read recovered.
+fn repeated_prose_document(repeats: usize, missing: Option<(usize, usize)>) -> ExtractedDocument {
+    let mut lines = Vec::new();
+    let mut top = 40u32;
+    for repeat in 0..repeats {
+        for (line_in_paragraph, text) in REPEATED_PROSE.iter().enumerate() {
+            let line_index = repeat * REPEATED_PROSE.len() + line_in_paragraph;
+            let all_words: Vec<&str> = text.split_whitespace().collect();
+            let weights: Vec<u32> = all_words.iter().map(|word| word.len() as u32 + 1).collect();
+            let words: Vec<(String, [u32; 4])> = all_words
+                .iter()
+                .enumerate()
+                .filter(|(word_index, _)| missing != Some((line_index, *word_index)))
+                .map(|(word_index, word)| {
+                    let left = 40 + weights[..word_index].iter().sum::<u32>() * 8;
+                    let right = left + weights[word_index] * 8;
+                    ((*word).to_owned(), [left, top, right, top + 28])
+                })
+                .collect();
+            let line_text = words
+                .iter()
+                .map(|(word, _)| word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let width: u32 = weights.iter().sum::<u32>() * 8;
+            lines.push((line_text, [40, top, 40 + width, top + 28], words));
+            top += 50;
+        }
+        top += 30;
+    }
+    document_owned(&lines)
+}
+
+#[test]
+fn coordinate_fit_ignores_a_mismatched_anchor() {
+    let mut anchors: Vec<(f64, f64)> = (0..10)
+        .map(|value| (f64::from(value) * 20.0, f64::from(value) * 20.0))
+        .collect();
+    anchors.push((180.0, 900.0));
+    let fit = fit_axis(&anchors);
+    assert!((fit.scale - 1.0).abs() < 1e-9, "{fit:?}");
+    assert!(fit.offset.abs() < 1e-9, "{fit:?}");
+}
+
+#[test]
+fn identical_reads_of_repeated_paragraphs_add_no_words() {
+    let mut primary = repeated_prose_document(6, None);
+    let candidate = repeated_prose_document(6, None);
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
+}
+
+#[test]
+fn repeated_paragraphs_add_a_word_only_the_second_read_holds_once() {
+    let mut primary = repeated_prose_document(6, Some((9, 1)));
+    let candidate = repeated_prose_document(6, None);
+    let expected_content = candidate.content.clone();
+    let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, expected_content);
+    assert_eq!(words_of(&primary), expected_words);
+}
+
+#[test]
+fn a_repeated_line_only_the_second_read_has_is_added_at_its_own_position() {
+    let mut primary = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+    ]);
+    let candidate = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 200, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        (
+            "echo foxtrot",
+            [10, 100, 200, 130],
+            &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+        ),
+        (
+            "alpha bravo",
+            [10, 300, 200, 330],
+            &[("alpha", [10, 300, 70, 330]), ("bravo", [80, 300, 140, 330])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo\n\necho foxtrot\n\nalpha bravo");
+    assert_eq!(
+        words_of(&primary),
+        ["alpha", "bravo", "echo", "foxtrot", "alpha", "bravo"]
+    );
 }
 
 fn scan_config() -> OcrConfig {
