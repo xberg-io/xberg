@@ -55,7 +55,7 @@ pub(super) use hidden_layer::VisibleRasterProof;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use hidden_layer::embedded_gap_placement;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(in crate::extractors::pdf) use hidden_layer::preview_byte_limit;
+pub(in crate::extractors::pdf) use hidden_layer::{adds_text_preserving_native, preview_byte_limit};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod layer_token_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

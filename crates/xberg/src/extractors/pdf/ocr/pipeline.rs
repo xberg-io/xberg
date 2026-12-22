@@ -1241,8 +1241,10 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
         content,
         config,
         AllPagesFailedPolicy::PreserveNative,
+        // The native path has already run layout detection for a configured layout; the probe
+        // reads the picture it replaces and must not run layout a second time. ~keep
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(None),
+        MixedLayoutInputs::Prepared(None),
     ))
     .await;
     super::super::ensure_pdf_not_cancelled(config)?;
