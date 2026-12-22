@@ -74,16 +74,26 @@ const LITERAL_BODIES: [&str; 12] = [
     "line-block",
 ];
 
+/// The directives whose title can go on below the line of the directive, up to a blank line.
+#[cfg(feature = "office")]
+const TITLED: [&str; 3] = ["admonition", "sidebar", "topic"];
+
 /// The directives whose body starts on the line of the directive, so that line can open a literal block.
 #[cfg(feature = "office")]
-const BODY_ON_DIRECTIVE_LINE: [&str; 11] = [
+const BODY_ON_DIRECTIVE_LINE: [&str; 17] = [
     "attention",
     "caution",
+    "compound",
     "danger",
+    "epigraph",
     "error",
+    "footer",
+    "header",
+    "highlights",
     "hint",
     "important",
     "note",
+    "pull-quote",
     "seealso",
     "tip",
     "todo",
@@ -316,9 +326,81 @@ impl RstReferences<'_> {
     /// The column of the first character of `line` that is not white space. A tab reaches to the next
     /// multiple of eight columns.
     fn column(line: &str) -> usize {
-        line.chars()
-            .take_while(|c| c.is_whitespace())
+        Self::width(&line[..line.len() - line.trim_start().len()])
+    }
+
+    /// The number of columns that `start`, the start of a line, takes.
+    fn width(start: &str) -> usize {
+        start
+            .chars()
             .fold(0, |column, c| if c == '\t' { (column / 8 + 1) * 8 } else { column + 1 })
+    }
+
+    /// The text after the marker of a list item, if `text` starts with one: a bullet, or a number, a
+    /// letter, a short Roman number or `#` with `.`, `)` or `( )`. `Etc.` is a word and no marker.
+    fn after_list_marker(text: &str) -> Option<&str> {
+        let (marker, rest) = text.split_once(char::is_whitespace)?;
+        let number = marker.strip_suffix('.').or_else(|| {
+            let number = marker.strip_suffix(')')?;
+            Some(number.strip_prefix('(').unwrap_or(number))
+        });
+        let is_number = number.is_some_and(|number| {
+            !number.is_empty()
+                && (number == "#"
+                    || number.chars().all(|c| c.is_ascii_digit())
+                    || number.chars().all(|c| "ivxIVX".contains(c))
+                    || (number.len() == 1 && number.starts_with(|c: char| c.is_ascii_alphabetic())))
+        });
+        let is_marker = is_number || matches!(marker, "-" | "*" | "+" | "•" | "‣" | "⁃");
+        is_marker.then(|| rest.trim_start())
+    }
+
+    /// Whether `text` starts a field: `:name: value`. A role, as in ``:ref:`a: b` ``, is no field.
+    fn is_field(text: &str) -> bool {
+        text.strip_prefix(':')
+            .and_then(|rest| rest.split_once(": "))
+            .is_some_and(|(name, _)| !name.is_empty() && !name.starts_with(char::is_whitespace) && !name.contains(":`"))
+    }
+
+    /// The text of `line` after the markers of the list items that start on it, and the column of it.
+    fn item_text(line: &str) -> (&str, usize) {
+        let mut text = line.trim_start();
+        while let Some(rest) = Self::after_list_marker(text) {
+            text = rest;
+        }
+        (text, Self::width(&line[..line.len() - text.len()]))
+    }
+
+    /// On which lines a block, such as a directive or a list item, can start: below a blank line, a border
+    /// or an underline, at a change of the indent, and below another item or explicit markup. Every other
+    /// line continues the paragraph above it, whatever it looks like.
+    fn block_starts(lines: &[&str]) -> Vec<bool> {
+        let mut starts = vec![true; lines.len()];
+        for index in 1..lines.len() {
+            let above = lines[index - 1].trim_end();
+            if above.is_empty() {
+                continue;
+            }
+            let trimmed = above.trim_start();
+            let (text, text_column) = Self::item_text(above);
+            let column = Self::column(lines[index]);
+            let is_item = starts[index - 1] && text.len() < trimmed.len();
+            let is_field = starts[index - 1] && Self::is_field(text);
+            let is_explicit = starts[index - 1] && trimmed.starts_with(".. ");
+            starts[index] = match Self::column(above).cmp(&column) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Equal => {
+                    let is_border = trimmed.len() > 2 && trimmed.chars().all(|c| c.is_ascii_punctuation() || c == ' ');
+                    is_item || is_field || is_explicit || is_border
+                }
+                // Text on the line of a directive, a field or an item goes on below it ~keep
+                std::cmp::Ordering::Less if is_explicit => {
+                    Self::directive(trimmed).is_some_and(|(_, argument)| argument.is_empty())
+                }
+                std::cmp::Ordering::Less => !is_field && !(is_item && text_column == column),
+            };
+        }
+        starts
     }
 
     /// The name and the argument of `trimmed`, if it starts a directive: `.. name:: argument`. The name
@@ -402,6 +484,7 @@ impl RstReferences<'_> {
     /// after a paragraph that ends in `::`, and the rows of a simple table. `ends` are the block ends.
     fn literal_lines(lines: &[&str], ends: &[usize]) -> Vec<bool> {
         let closers = Self::table_closers(lines);
+        let starts = Self::block_starts(lines);
         let mut literal = vec![false; lines.len()];
         let mut index = 0;
         while index < lines.len() {
@@ -418,32 +501,78 @@ impl RstReferences<'_> {
                 let name = name.to_ascii_lowercase();
                 if LITERAL_BODIES.contains(&name.as_str()) {
                     literal[index + 1..ends[index]].fill(true);
-                } else if BODY_ON_DIRECTIVE_LINE.contains(&name.as_str()) && argument.ends_with("::") {
-                    Self::mark_literal_block(lines, index, true, &mut literal);
+                } else if starts[index] && TITLED.contains(&name.as_str()) {
+                    // A title that ends in `::` opens no literal block ~keep
+                    let column = Self::column(lines[index]);
+                    let is_title = |line: &&str| !line.trim().is_empty() && Self::column(line) > column;
+                    index += 1 + lines[index + 1..].iter().take_while(|line| is_title(line)).count();
+                    continue;
+                } else if trimmed.ends_with("::")
+                    && (!starts[index] || (BODY_ON_DIRECTIVE_LINE.contains(&name.as_str()) && !argument.is_empty()))
+                {
+                    Self::mark_literal_block(lines, index, starts[index], &mut literal);
                 }
             } else if let Some(&closer) = closers.get(&index) {
-                literal[index + 1..=closer].fill(true);
+                // A line right under the table must not carry the search on to the border of a later table ~keep
+                let closer = RstExtractor::simple_table_closer(lines, index).unwrap_or(closer);
+                let columns = RstExtractor::simple_table_column_ranges(lines[index]);
+                let gap = columns[0].1..columns[1].0;
+                for row in index + 1..=closer {
+                    if !Self::is_comment(lines[row].trim()) || Self::is_dotted_row(lines, row, &gap) {
+                        literal[row] = true;
+                    }
+                }
             } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
-                Self::mark_literal_block(lines, index, false, &mut literal);
+                Self::mark_literal_block(lines, index, starts[index], &mut literal);
             }
             index += 1;
         }
         literal
     }
 
+    /// Whether the `..` on `lines[row]` starts a table row and not a comment. A row leaves `gap`, the
+    /// columns between the first two cells, blank and has text after it. For a `..` alone, the text is on
+    /// the next line.
+    fn is_dotted_row(lines: &[&str], row: usize, gap: &std::ops::Range<usize>) -> bool {
+        if lines[row].trim() == ".." {
+            return lines
+                .get(row + 1)
+                .is_some_and(|next| !next.trim().is_empty() && Self::column(next) >= gap.end);
+        }
+        let mut cells = lines[row].chars().skip(gap.start);
+        cells.by_ref().take(gap.len()).all(char::is_whitespace) && cells.any(|c| !c.is_whitespace())
+    }
+
     /// Mark the literal block of the paragraph on `lines[index]`: the deeper lines below it, or else the
     /// quoted lines at its column, which start with one punctuation character and end at a blank line.
-    /// A paragraph on the line of a directive has the column of the body below it.
-    fn mark_literal_block(lines: &[&str], index: usize, on_directive_line: bool, literal: &mut [bool]) {
-        let opener = Self::column(lines[index]);
+    /// `starts` is the entry of the line in `block_starts`. The text of a list item starts after its marker.
+    /// A paragraph on the line of a directive or a field has the column of the body below it, which is the
+    /// column of its least indented line.
+    fn mark_literal_block(lines: &[&str], index: usize, starts: bool, literal: &mut [bool]) {
+        let (text, opener) = if starts {
+            Self::item_text(lines[index])
+        } else {
+            (lines[index].trim_start(), Self::column(lines[index]))
+        };
+        let has_body = starts && (text.starts_with(".. ") || Self::is_field(text));
         let Some(first) = (index + 1..lines.len()).find(|&next| !lines[next].trim().is_empty()) else {
             return;
         };
         let column = Self::column(lines[first]);
-        if on_directive_line && column <= opener {
+        if has_body && column <= opener {
             return;
         }
-        let paragraph = if on_directive_line { column } else { opener };
+        let paragraph = if has_body {
+            lines[first..]
+                .iter()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| Self::column(line))
+                .take_while(|&column| column > opener)
+                .min()
+                .unwrap_or(column)
+        } else {
+            opener
+        };
         let quote = lines[first].trim().chars().next().filter(char::is_ascii_punctuation);
         for next in first..lines.len() {
             let trimmed = lines[next].trim();
@@ -1778,7 +1907,14 @@ impl RstExtractor {
                     && !label.chars().all(|c| c.is_ascii_digit())
                     && !label.starts_with('#');
                 if is_citation {
-                    b.push_citation(&full_text, label, None);
+                    let idx = b.push_citation(&full_text, label, None);
+                    // Markdown and HTML show the label as a footnote mark; plain output shows it in the text ~keep
+                    let plain = format!("[{label}] {full_text}");
+                    b.merge_attribute(
+                        idx,
+                        crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
+                        plain.trim_end(),
+                    );
                 } else {
                     b.push_footnote_definition(&full_text, label, None);
                 }
@@ -1804,7 +1940,8 @@ impl RstExtractor {
                         None,
                         None,
                     );
-                    let _ = idx;
+                    // Markdown and HTML show the link; plain output shows the source line ~keep
+                    b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, trimmed);
                 }
                 i += 1;
                 continue;
@@ -1882,16 +2019,10 @@ impl RstExtractor {
             }
 
             if Self::is_simple_table_separator(trimmed) {
-                let mut table_lines = Vec::new();
-                while i < lines.len() {
-                    let tl = lines[i].trim();
-                    if tl.is_empty() {
-                        break;
-                    }
-                    table_lines.push(lines[i]);
-                    i += 1;
-                }
-                let cells = Self::parse_simple_table_cells(&table_lines);
+                let end = Self::simple_table_closer(&lines, i)
+                    .map_or_else(|| Self::next_blank(&lines, i), |closer| closer + 1);
+                let cells = Self::parse_simple_table_cells(&lines[i..end]);
+                i = end;
                 if !cells.is_empty() {
                     b.push_table_from_cells(&cells, None, None);
                 }
@@ -2179,6 +2310,21 @@ impl RstExtractor {
             return false;
         }
         trimmed.contains('=')
+    }
+
+    /// The closing border of the simple table whose top border is `lines[start]`, if its borders show it.
+    ///
+    /// It is the last line equal to the top border before the first blank line, when three or more stand
+    /// there. The second of only two can be the header border, so it closes nothing.
+    fn simple_table_closer(lines: &[&str], start: usize) -> Option<usize> {
+        let top = lines[start].trim_end();
+        let borders: Vec<usize> = (start..Self::next_blank(lines, start))
+            .filter(|&index| lines[index].trim_end() == top)
+            .collect();
+        match borders[..] {
+            [_, _, .., last] if Self::simple_table_column_ranges(top).len() > 1 => Some(last),
+            _ => None,
+        }
     }
 
     /// Parse a simple RST table into cell rows.
@@ -3277,6 +3423,12 @@ Second paragraph.
                 ".. note::\n   :class: hidden\n   :name: hidden\n\n   alpha",
                 &["note", "alpha"],
             ),
+            (".. note::\n   :collapsible: hidden\n\n   alpha", &["note", "alpha"]),
+            (
+                ".. list-table:: alpha\n   :header-rows: 1\n\n   * - bravo",
+                &["alpha", "bravo"],
+            ),
+            (".. rubric:: alpha\n   :heading-level: 2", &["alpha"]),
         ] {
             let rst = format!("Start.\n\n{rst}\n\nAfter.\n");
             assert_plain(&rst, &[&["Start."][..], expected, &["After."]].concat());
@@ -3467,6 +3619,391 @@ Second paragraph.
             ".. _target::\n\n   .. literalw\n",
         ] {
             assert!(!shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// docutils shows each of these `..` lines. A list item or a field starts only where a block can start.
+    #[test]
+    fn should_keep_literal_dots_under_a_directive_a_field_or_a_list_item() {
+        for rst in [
+            ".. epigraph:: See::\n\n   .. literalw\n",
+            ".. highlights:: See::\n\n   .. literalw\n",
+            ".. pull-quote:: See::\n\n   .. literalw\n",
+            ".. compound:: See::\n\n   .. literalw\n",
+            ".. header:: See::\n\n   .. literalw\n",
+            ".. footer:: See::\n\n   .. literalw\n",
+            ".. note:: See::\n\n      .. quoted\n\n      .. literalw\n\n   Later.\n",
+            ":field: x::\n\n      .. quoted\n\n      .. literalw\n\n   Later.\n",
+            "- item::\n\n     alpha\n\n     .. literalw\n",
+            "- item::\n\n  .. literalw\n",
+            "Text::\n\n   alpha\n\n   .. literalw\n",
+            "Text\n- item::\n\n  .. quoted\n\n  .. literalw\n",
+            ".. note:: Text\n   - item::\n\n     .. quoted\n\n     .. literalw\n",
+            "Text\n:field: x::\n\n   .. quoted\n\n   .. literalw\n",
+            ":ref:`a: b` x::\n\n   .. quoted\n\n   .. literalw\n",
+            "Etc. item::\n\n  .. quoted\n\n  .. literalw\n",
+        ] {
+            assert!(shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// In a paragraph, a line that looks like a directive is text, so the block below it is literal text.
+    #[test]
+    fn should_keep_literal_dots_under_a_directive_line_that_is_part_of_a_paragraph() {
+        for rst in [
+            "Text\n.. note:: See::\n\n   .. literalw\n",
+            "Text\nmore\n.. note:: See::\n\n   .. quoted\n\n   .. literalw\n",
+            "Text\n.. admonition:: See::\n\n   .. literalw\n",
+            "Text\n.. admonition::\n\n   .. literalw\n",
+            "Text\n.. note:: See::\n\n.. literalw\n",
+            ".. note:: Text\n   .. note:: See::\n\n   .. literalw\n",
+            ".. note:: Text\n   .. admonition:: See::\n\n      .. literalw\n",
+            ".. note::\n   Text\n   .. admonition:: See::\n\n      .. literalw\n",
+            "- one\n  .. admonition:: See::\n\n     .. literalw\n",
+            ":one: two\n   .. admonition:: See::\n\n      .. literalw\n",
+            ".. [1] one\n   .. admonition:: See::\n\n      .. literalw\n",
+            "Text\n- one\n.. admonition:: See::\n\n   .. literalw\n",
+            "Text\n:one: two\n.. admonition:: See::\n\n   .. literalw\n",
+            "Text\n.. _a: https://x.example\n.. admonition:: See::\n\n   .. literalw\n",
+            ".. admonition:: Title\nText::\n\n   .. literalw\n",
+            ".. admonition:: Title\n- item::\n\n     .. literalw\n",
+            "Text\n.. topic:: Title\n   more::\n\n   .. literalw\n",
+            "Text\n--\n.. admonition:: See::\n\n   .. literalw\n",
+        ] {
+            assert!(shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// Here a block starts with no blank line above it, so the `..` line below the title is a comment.
+    #[test]
+    fn should_hide_a_comment_under_a_directive_that_starts_with_no_blank_line_above() {
+        for above in [
+            "Title\n=====\n",
+            "=====  =====\none    two\n=====  =====\nthree  four\n=====  =====\n",
+            ".. _a: https://x.example\n",
+            "- one\n",
+            ":one: two\n",
+            "Term\n   more\n",
+        ] {
+            let rst = format!("{above}.. admonition:: See::\n\n   .. literalw\n");
+            assert!(!shows_marked_line(&rst), "{rst:?}");
+        }
+        for rst in [
+            ".. admonition:: Title\n   .. note:: See::\n\n   .. literalw\n",
+            ".. topic:: Title\n   goes on::\n\n   .. literalw\n",
+            ".. sidebar:: Title\n   more\n   - item::\n\n     .. literalw\n",
+        ] {
+            assert!(!shows_marked_line(rst), "{rst:?}");
+        }
+        for above in ["Term\n", ".. note::\n", "- one\n"] {
+            let rst = format!("{above}     .. admonition:: See::\n\n        .. literalw\n");
+            assert!(!shows_marked_line(&rst), "{rst:?}");
+        }
+    }
+
+    /// docutils hides each of these `..` lines: the comment stands at the column of the text of the item,
+    /// below its literal block, or the line is not a well formed label, target or substitution.
+    #[test]
+    fn should_hide_a_comment_below_the_literal_text_of_an_item_and_a_malformed_label() {
+        for marker in [
+            "- ", "* ", "+ ", "• ", "1. ", "12) ", "(3) ", "#. ", "a. ", "iv. ", "-   ", "- 1. ",
+        ] {
+            let column = marker.chars().count();
+            let rst = format!("{marker}item::\n\n{0:1$}   alpha\n\n{0:1$}.. literalw\n", "", column);
+            assert!(!shows_marked_line(&rst), "{rst:?}");
+        }
+        for rst in [
+            "-\titem::\n\n\t   alpha\n\n\t.. literalw\n",
+            ":field: x::\n\n      alpha\n\n   .. literalw\n",
+            "- :field: x::\n\n       alpha\n\n     .. literalw\n",
+            "- one\n- item::\n\n     alpha\n\n  .. literalw\n",
+            ":one: two\n:field: x::\n\n      alpha\n\n   .. literalw\n",
+            "- one\n  more\n- item::\n\n     alpha\n\n  .. literalw\n",
+            ".. note::\n   - item::\n\n        alpha\n\n     .. literalw\n",
+            ".. note:: See::\n\n.. literalw\n",
+            ".. note:: See::\n\n      .. quoted\n\n      .. literalw\n\nAfter.\n",
+            ".. note::\n   .. literalw\n\n   shown\n",
+            "  =====  =====\n  one    two\n\n..       literalw\n\n\
+             =====  =====\nA      B\n=====  =====\none    two\n=====  =====\n",
+            ".. [1]literalw\n\n   literalw\n",
+            ".. _: x\n\n   literalw\n",
+            ".. || replace:: x\n\n   literalw\n",
+            ".. | a| replace:: x\n\n   literalw\n",
+            ".. |a|replace:: x\n\n   literalw\n",
+        ] {
+            assert!(!shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    #[test]
+    fn should_show_the_text_of_a_footnote_or_citation_with_any_label() {
+        for label in ["1", "#", "#kite", "*", "CIT-2002", "a.b_c:d+e"] {
+            let rst = format!("Start.\n\n.. [{label}] shownw\n\nAfter.\n");
+            let lines = plain_lines(&rst);
+            assert!(lines.iter().any(|line| line.contains("shownw")), "{rst:?} {lines:?}");
+        }
+    }
+
+    const BORDER: &str = "=======  =======\n";
+    const HEADER: &str = "=======  =======\nKolone   Ketto\n=======  =======\nalfa     bravo\n";
+    const TARGETS: &str = ".. _isomath: https://www.ctan.org/pkg/isomath\n\
+        .. _mathrsfs: https://www.ctan.org/pkg/mathrsfs\n";
+
+    fn table_cells(rst: &str) -> Vec<Vec<Vec<String>>> {
+        RstExtractor::build_internal_document(rst, false)
+            .tables
+            .iter()
+            .map(|table| table.cells.clone())
+            .collect()
+    }
+
+    fn rows(rows: &[[&str; 2]]) -> Vec<Vec<String>> {
+        rows.iter().map(|row| row.map(String::from).to_vec()).collect()
+    }
+
+    /// What stands right under the last border of a table reads as it does under a blank line.
+    #[test]
+    fn should_end_a_simple_table_at_the_last_of_three_or_more_borders() {
+        for (glued, shown) in [
+            (TARGETS, "https://www.ctan.org/pkg/isomath"),
+            (
+                "Closing words that cross the columns.\n",
+                "Closing words that cross the columns.",
+            ),
+            ("Section heading\n----------------\n\nMore.\n", "Section heading"),
+            (".. rubric:: Extra words here\n", "Extra words here"),
+            (".. note:: Extra words here\n", "Extra words here"),
+            (".. hidden comment words\n", "Outro."),
+        ] {
+            for (table, cells) in [
+                (
+                    format!("{HEADER}{BORDER}"),
+                    rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]]),
+                ),
+                (
+                    format!("{HEADER}{BORDER}golf     hotel\n{BORDER}"),
+                    rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]]),
+                ),
+            ] {
+                let rst = format!("Intro.\n\n{table}{glued}\nOutro.\n");
+                assert_eq!(table_cells(&rst), vec![cells], "{rst}");
+                let lines = plain_lines(&rst);
+                assert_eq!(
+                    lines,
+                    plain_lines(&format!("Intro.\n\n{table}\n{glued}\nOutro.\n")),
+                    "{rst}"
+                );
+                assert!(lines.iter().any(|line| line.contains(shown)), "{lines:?}");
+                assert!(!lines.iter().any(|line| line.contains("hidden")), "{lines:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_end_an_indented_simple_table_and_one_with_trailing_spaces_at_the_last_border() {
+        for rst in [
+            format!(
+                "- item\n\n  {}  Closing words here.\n",
+                format!("{HEADER}{BORDER}").replace('\n', "\n  ").trim_end_matches(' ')
+            ),
+            format!("{HEADER}=======  =======  \nClosing words here.\n"),
+        ] {
+            assert_eq!(
+                table_cells(&rst),
+                vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]])],
+                "{rst}"
+            );
+            assert_eq!(
+                plain_lines(&rst).last().map(|line| line.trim()),
+                Some("Closing words here."),
+                "{rst}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_a_simple_table_that_has_a_header_and_no_body() {
+        let rst = format!("{BORDER}Kolone   Ketto\n{BORDER}{BORDER}Closing words here.\n");
+
+        assert_eq!(table_cells(&rst), vec![rows(&[["Kolone", "Ketto"]])]);
+        assert_eq!(
+            plain_lines(&rst).last().map(String::as_str),
+            Some("Closing words here.")
+        );
+    }
+
+    #[test]
+    fn should_read_two_simple_tables_with_no_blank_line_between() {
+        let first = rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]]);
+        let second = [["papa", "romeo"], ["sierra", "tango"]];
+        let other = "=====  =========\npapa   romeo\n=====  =========\nsierra tango\n=====  =========\n";
+        assert_eq!(
+            table_cells(&format!("{HEADER}{BORDER}{other}")),
+            vec![first.clone(), rows(&[["papa", "romeo"], ["sierra", "tango"]])]
+        );
+        // The borders are equal, so nothing tells the second table from more rows of the first ~keep
+        assert_eq!(
+            table_cells(&format!(
+                "{HEADER}{BORDER}{BORDER}papa     romeo\n{BORDER}sierra   tango\n{BORDER}"
+            )),
+            vec![[first, rows(&second)].concat()]
+        );
+    }
+
+    /// Only a line equal to the top border, with its indent, is a border of the table.
+    #[test]
+    fn should_not_read_a_border_inside_a_cell_as_a_border_of_the_table() {
+        let cells = [["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]];
+        assert_eq!(
+            table_cells(&format!("{HEADER}         =======  =======\ngolf     hotel\n")),
+            vec![rows(&cells)]
+        );
+        let literal = "charlie  ``=======  =======``\n";
+        assert_eq!(
+            table_cells(&format!("{HEADER}{literal}golf     hotel\n")),
+            vec![rows(&[
+                cells[0],
+                cells[1],
+                ["charlie", "``=======  =======``"],
+                cells[2]
+            ])]
+        );
+    }
+
+    /// With two borders the second one can be the header border, so what stands under it is a row.
+    #[test]
+    fn should_keep_every_line_of_a_simple_table_with_fewer_than_three_borders() {
+        assert_eq!(
+            table_cells(&format!("{BORDER}alfa     bravo\n{BORDER}.. _x:   https://x.example\n")),
+            vec![rows(&[["alfa", "bravo"], [".. _x:", "https://x.example"]])]
+        );
+        assert_eq!(
+            table_cells(&format!("{HEADER}..       charlie\ngolf     hotel\n")),
+            vec![rows(&[
+                ["Kolone", "Ketto"],
+                ["alfa", "bravo"],
+                ["..", "charlie"],
+                ["golf", "hotel"]
+            ])]
+        );
+    }
+
+    /// A line of `=` with no gap is no simple table border, however often it stands there.
+    #[test]
+    fn should_not_end_a_block_with_one_column_at_its_third_border() {
+        let one = |cells: &[&str]| cells.iter().map(|cell| vec![cell.to_string()]).collect::<Vec<_>>();
+        assert_eq!(
+            table_cells("=====\nab\ncd\n=====\nef\n=====\ngh\n"),
+            vec![one(&["ab", "cd", "ef", "gh"])]
+        );
+    }
+
+    #[test]
+    fn should_end_a_simple_table_at_a_blank_line_above_its_closing_border() {
+        let rst = format!("{HEADER}..       charlie\n\nA paragraph that crosses the columns.\n\n{HEADER}{BORDER}");
+
+        assert_eq!(
+            table_cells(&rst),
+            vec![
+                rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["..", "charlie"]]),
+                rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]]),
+            ]
+        );
+        assert!(plain_lines(&rst).contains(&"A paragraph that crosses the columns.".to_string()));
+    }
+
+    #[test]
+    fn should_hide_a_comment_between_a_table_with_a_line_under_it_and_a_later_table() {
+        // The second comment has the shape of a table row, but the table above it is closed ~keep
+        for comment in [".. hidden words", "..       hidden words"] {
+            let rst = format!("{HEADER}{BORDER}Closing words here.\n\n{comment}\n\n{HEADER}{BORDER}");
+
+            assert_eq!(table_cells(&rst).len(), 2);
+            let lines = plain_lines(&rst);
+            assert!(lines.contains(&"Closing words here.".to_string()), "{lines:?}");
+            assert!(!lines.iter().any(|line| line.contains("hidden")), "{lines:?}");
+        }
+    }
+
+    /// A table row leaves the gap between its columns blank. The text of a comment runs across it.
+    #[test]
+    fn should_hide_a_comment_between_an_open_table_and_a_later_table() {
+        let wide = "==============  =====\nName            Value\n==============  =====\nalfa            bravo\n";
+        for table in [HEADER, wide] {
+            for comment in [".. hidden words\n", ".. hidden\n", "..\n   hidden words\n"] {
+                let border = table.lines().next().unwrap_or_default();
+                let rst = format!("{table}\n{comment}\n{table}{border}\n");
+                assert_eq!(table_cells(&rst).len(), 2, "{rst}");
+                for rst in [
+                    format!("{rst}\nOutro.\n"),
+                    format!(".. note::\n\n   {}", rst.replace('\n', "\n   ")),
+                ] {
+                    let lines = plain_lines(&rst);
+                    assert!(!lines.iter().any(|line| line.contains("hidden")), "{rst}{lines:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_keep_a_row_that_starts_with_two_dots_under_a_blank_line() {
+        for row in ["..       charlie\n", "..\n         charlie\n", ".. mike  charlie\n"] {
+            let rst = format!("{HEADER}\n{row}golf     hotel\n{BORDER}");
+            for rst in [rst.clone(), format!(".. note::\n\n   {}", rst.replace('\n', "\n   "))] {
+                let lines = plain_lines(&rst);
+                assert!(lines.iter().any(|line| line.contains("charlie")), "{rst}{lines:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_show_the_label_of_a_citation_in_plain_output() {
+        let rst = "Text [Ab]_ here.\n\n.. [Ab] cited words\n   and more\n\n.. [Cd]\n\nOutro.\n";
+        assert_plain(rst, &["Text [Ab] here.", "[Ab] cited words and more", "[Cd]", "Outro."]);
+
+        let markdown = crate::rendering::render_markdown(&RstExtractor::build_internal_document(rst, false));
+        assert!(markdown.contains("[^Ab]:"), "{markdown}");
+        assert!(!markdown.contains("[Ab] cited"), "{markdown}");
+    }
+
+    /// docutils reports a table with a fourth border, ends it at the third and shows the rest as text.
+    /// This reader keeps the later rows in the table, so it reads the line under the last border as markup.
+    #[test]
+    fn known_limit_markup_under_a_table_with_four_borders_is_not_shown_as_text() {
+        let table = format!("{HEADER}{BORDER}golf     hotel\n{BORDER}");
+        for (glued, shown) in [
+            (".. rubric:: Extra words\n", vec!["Extra words"]),
+            (".. hidden words\n", vec![]),
+        ] {
+            let rst = format!("{table}{glued}");
+            assert_eq!(
+                table_cells(&rst),
+                vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"], ["golf", "hotel"]])]
+            );
+            assert_eq!(plain_lines(&rst)[3..], shown, "{rst}");
+        }
+    }
+
+    /// Plain output shows the source line of a target. Markdown and HTML show the link.
+    #[test]
+    fn should_show_a_target_line_as_a_link_in_markdown_and_html_and_as_source_in_plain() {
+        let table = format!("{HEADER}{BORDER}");
+        for rst in [format!("{table}{TARGETS}"), format!("{table}\n{TARGETS}")] {
+            let doc = RstExtractor::build_internal_document(&rst, false);
+            let markdown = crate::rendering::render_markdown(&doc);
+            assert!(
+                markdown.contains("[isomath](https://www.ctan.org/pkg/isomath)"),
+                "{markdown}"
+            );
+            assert!(!markdown.contains(".. "), "{markdown}");
+            let html = crate::rendering::render_html(&doc);
+            assert!(
+                html.contains("<a href=\"https://www.ctan.org/pkg/isomath\">isomath</a>"),
+                "{html}"
+            );
+            assert!(!html.contains(".. "), "{html}");
+            let lines = plain_lines(&rst);
+            assert_eq!(lines[2..], TARGETS.lines().collect::<Vec<_>>(), "{lines:?}");
         }
     }
 }
