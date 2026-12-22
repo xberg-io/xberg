@@ -8450,6 +8450,8 @@ mod hard_end_join_tests {
             }
         }
         let document = assemble(bold, false);
+        let markdown = crate::rendering::render_markdown(&document);
+        assert_eq!(markdown.trim_end(), "**Alpha one.**\n\n**Bravo two.**");
         let parts = paragraph_elements(&document);
         assert_eq!(parts.len(), 2);
         for part in parts {

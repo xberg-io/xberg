@@ -248,15 +248,18 @@ fn hard_end_reads_the_edge_from_a_line_below() {
 
 #[test]
 fn hard_end_reads_the_edge_from_the_nearest_500_lines_only() {
-    for (between, marked) in [(499, true), (500, false)] {
+    // The line that sets the edge is the 500th line above "Alpha.", then the 501st. Past the cap, the room
+    // on "Alpha." is read from nearer lines, which leave none, so it joins the next line as without the rule.
+    for (distance, marked) in [(500, true), (501, false)] {
         let mut lines = vec![edge_line()];
-        lines.extend((0..between).map(|_| text_line("A line with no end mark", 150.0, None)));
+        lines.extend((1..distance).map(|_| text_line("A line with no end mark", 150.0, None)));
         lines.push(text_line("Alpha.", 150.0, None));
         lines.push(text_line("Bravo.", 30.0, Some((40.0, 10.0))));
         let mut page = vec![paragraph(lines)];
         mark_hard_ends(&mut page);
-        let count = marks(&page).iter().filter(|mark| **mark).count();
-        assert_eq!(count, usize::from(marked), "{between} lines between");
+        let mut expected = vec![false; distance + 2];
+        expected[distance] = marked;
+        assert_eq!(marks(&page), expected, "the edge is {distance} lines above");
     }
 }
 
