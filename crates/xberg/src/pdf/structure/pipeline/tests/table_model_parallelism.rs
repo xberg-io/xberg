@@ -1,3 +1,4 @@
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 use super::*;
 
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]

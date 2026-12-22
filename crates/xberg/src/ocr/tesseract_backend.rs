@@ -20,7 +20,8 @@ use std::sync::Arc;
 const USE_CACHE_BACKEND_OPTION: &str = "use_cache";
 
 /// Memo key for the available-language probe: `(probe languages, tessdata_path override,
-/// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set)`.
+/// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set,
+/// XBERG_MODEL_PATH roots)`.
 ///
 /// Every component is something tessdata resolution actually reads, so two calls differing in any
 /// one of them can resolve different directories and must not serve each other's answer. Keying on
@@ -33,6 +34,7 @@ type LanguagesMemoKey = (
     Option<PathBuf>,
     bool,
     crate::core::config::TessdataModel,
+    Vec<PathBuf>,
 );
 
 #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
@@ -377,6 +379,7 @@ impl TesseractBackend {
             tessdata_env.cache_dir.clone(),
             tessdata_env.system_paths,
             tessdata_env.model,
+            tessdata_env.model_store_roots.clone(),
         )
     }
 
@@ -1459,6 +1462,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let requested = vec!["deu".to_string()];
 
@@ -1495,6 +1499,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
 
         assert_eq!(
@@ -1524,30 +1529,42 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_b = TessdataEnv {
             tessdata_prefix: Some("/b/tessdata".to_string()),
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_c = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: Some(std::path::PathBuf::from("/cache")),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_d = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: None,
             system_paths: false,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let env_e = TessdataEnv {
             tessdata_prefix: Some("/a/tessdata".to_string()),
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Best,
+            model_store_roots: Vec::new(),
+        };
+        let env_f = TessdataEnv {
+            tessdata_prefix: Some("/a/tessdata".to_string()),
+            cache_dir: None,
+            system_paths: true,
+            model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: vec![std::path::PathBuf::from("/store")],
         };
 
         let baseline = TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_a);
@@ -1581,6 +1598,11 @@ mod tests {
             baseline,
             TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_e),
             "the tessdata model set must take part in the key: it selects the cache directory"
+        );
+        assert_ne!(
+            baseline,
+            TesseractBackend::languages_memo_key(&eng(), Some(override_path), &env_f),
+            "XBERG_MODEL_PATH must take part in the key: it adds read-only search directories"
         );
         assert_ne!(
             baseline,
@@ -1619,6 +1641,7 @@ mod tests {
             cache_dir: Some(temp_dir.path().to_path_buf()),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), None, &tessdata_env)
             .expect("the probe must resolve the fixture tessdata directory and read its languages");
@@ -1692,6 +1715,7 @@ mod tests {
             cache_dir: Some(temp_dir.path().to_path_buf()),
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), None, &tessdata_env)
             .expect("the probe must resolve the fixture tessdata directory and read its languages");
@@ -1737,6 +1761,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let languages = TesseractBackend::query_available_languages(&eng(), Some(&override_dir), &tessdata_env)
             .expect("the probe must resolve the configured tessdata directory");
@@ -1780,6 +1805,7 @@ mod tests {
             cache_dir: None,
             system_paths: true,
             model: crate::core::config::TessdataModel::Fast,
+            model_store_roots: Vec::new(),
         };
         let backend = TesseractBackend::new();
 
@@ -2972,6 +2998,7 @@ mod probe_tests {
             cache_dir: Some(cache.path().to_path_buf()),
             system_paths: false,
             model: crate::core::config::TessdataModel::Best,
+            model_store_roots: Vec::new(),
         };
 
         let result = TesseractBackend::query_available_languages(&["eng".to_string()], None, &env);

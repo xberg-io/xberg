@@ -135,26 +135,14 @@ async fn assert_entry_point_deadline(file: bool) {
     );
 }
 
-fn run_isolated_deadline_case(name: &str, file: bool) {
-    const CHILD: &str = "XBERG_DEADLINE_TEST_CHILD";
-    let module = module_path!().split_once("::").expect("crate module prefix").1;
-    let qualified = format!("{module}::{name}");
-    if std::env::var(CHILD).as_deref() == Ok(qualified.as_str()) {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(Box::pin(assert_entry_point_deadline(file)));
-        return;
-    }
-
+fn spawn_isolated_child(child_var: &str, qualified: &str) {
     // A child whose entry point blocks its runtime thread never reaches HANG_GUARD, so the parent
     // bounds the wait itself. Output goes to files so a full pipe cannot stall the child. ~keep
     let logs = tempfile::tempdir().unwrap();
     let (stdout_path, stderr_path) = (logs.path().join("stdout"), logs.path().join("stderr"));
     let mut child = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", &qualified, "--nocapture"])
-        .env(CHILD, &qualified)
+        .args(["--exact", qualified, "--nocapture"])
+        .env(child_var, qualified)
         .env("RUST_MIN_STACK", "16777216")
         .stdout(std::fs::File::create(&stdout_path).unwrap())
         .stderr(std::fs::File::create(&stderr_path).unwrap())
@@ -183,6 +171,21 @@ fn run_isolated_deadline_case(name: &str, file: bool) {
     );
 }
 
+fn run_isolated_deadline_case(name: &str, file: bool) {
+    const CHILD: &str = "XBERG_DEADLINE_TEST_CHILD";
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    let qualified = format!("{module}::{name}");
+    if std::env::var(CHILD).as_deref() == Ok(qualified.as_str()) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(Box::pin(assert_entry_point_deadline(file)));
+        return;
+    }
+    spawn_isolated_child(CHILD, &qualified);
+}
+
 #[test]
 fn bytes_entry_point_arms_the_processor_deadline() {
     run_isolated_deadline_case("bytes_entry_point_arms_the_processor_deadline", false);
@@ -191,4 +194,157 @@ fn bytes_entry_point_arms_the_processor_deadline() {
 #[test]
 fn file_entry_point_arms_the_processor_deadline() {
     run_isolated_deadline_case("file_entry_point_arms_the_processor_deadline", true);
+}
+
+const WAIT_HOLD: &str = "document-slot-timeout-hold";
+
+struct HoldingProcessor {
+    entered: Arc<AtomicBool>,
+    release: Arc<AtomicBool>,
+}
+
+impl Plugin for HoldingProcessor {
+    fn name(&self) -> &str {
+        WAIT_HOLD
+    }
+}
+
+#[async_trait::async_trait]
+impl PostProcessor for HoldingProcessor {
+    fn processing_stage(&self) -> ProcessingStage {
+        ProcessingStage::Early
+    }
+
+    async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> crate::Result<()> {
+        if !result.content.contains("hold-slot") {
+            return Ok(());
+        }
+        self.entered.store(true, Ordering::SeqCst);
+        while !self.release.load(Ordering::SeqCst) {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+        Ok(())
+    }
+
+    fn should_process(&self, result: &ExtractedDocument, _config: &ExtractionConfig) -> bool {
+        result.content.contains("hold-slot")
+    }
+}
+
+enum SlotInput {
+    Bytes(&'static str),
+    File(std::path::PathBuf),
+}
+
+async fn extract_slot_input(
+    input: SlotInput,
+    config: &ExtractionConfig,
+) -> Result<ExtractedDocument, crate::XbergError> {
+    match input {
+        SlotInput::Bytes(content) => {
+            Box::pin(super::super::extract_bytes(content.as_bytes(), "text/plain", config)).await
+        }
+        SlotInput::File(path) => Box::pin(super::super::extract_file(&path, Some("text/plain"), config)).await,
+    }
+}
+
+async fn assert_slot_wait_counts_toward_timeout(file: bool, entered: &Arc<AtomicBool>, release: &Arc<AtomicBool>) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    let hold = if file {
+        std::fs::write(path("hold.txt"), "hold-slot").unwrap();
+        SlotInput::File(path("hold.txt"))
+    } else {
+        SlotInput::Bytes("hold-slot")
+    };
+    let wait = if file {
+        std::fs::write(path("wait.txt"), "wait-for-slot").unwrap();
+        SlotInput::File(path("wait.txt"))
+    } else {
+        SlotInput::Bytes("wait-for-slot")
+    };
+    entered.store(false, Ordering::SeqCst);
+    release.store(false, Ordering::SeqCst);
+    let base = ExtractionConfig {
+        use_cache: false,
+        extraction_timeout_secs: None,
+        concurrency: Some(crate::core::config::ConcurrencyConfig {
+            max_threads: Some(1),
+            ..Default::default()
+        }),
+        postprocessor: Some(PostProcessorConfig {
+            enabled_processors: Some(vec![WAIT_HOLD.into()]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let first_config = base.clone();
+    let first = tokio::spawn(async move { extract_slot_input(hold, &first_config).await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !entered.load(Ordering::SeqCst) {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("the first extraction must enter its post-processor and hold the only document slot");
+
+    let second_config = ExtractionConfig {
+        extraction_timeout_secs: Some(LIMIT_SECS),
+        ..base
+    };
+    let started = Instant::now();
+    let second = tokio::time::timeout(Duration::from_secs(5), extract_slot_input(wait, &second_config)).await;
+    if second.is_err() {
+        release.store(true, Ordering::SeqCst);
+        let _ = first.await;
+        panic!("the second extraction must time out while waiting for the document slot");
+    }
+    let second = second.unwrap();
+    assert!(
+        matches!(second, Err(crate::XbergError::Timeout { limit_ms, .. }) if limit_ms == LIMIT_SECS * 1000),
+        "expected a timeout while queued for the document slot, got: {second:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the queued extraction returned after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        !release.load(Ordering::SeqCst),
+        "the second extraction must time out while the first still holds the slot"
+    );
+
+    release.store(true, Ordering::SeqCst);
+    first
+        .await
+        .expect("first extraction task must not panic")
+        .expect("the held extraction returns its document");
+}
+
+#[test]
+fn document_slot_wait_counts_toward_extraction_timeout() {
+    const CHILD: &str = "XBERG_DOCUMENT_SLOT_WAIT_TEST_CHILD";
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    let qualified = format!("{module}::document_slot_wait_counts_toward_extraction_timeout");
+    if std::env::var(CHILD).as_deref() == Ok(qualified.as_str()) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let entered = Arc::new(AtomicBool::new(false));
+            let release = Arc::new(AtomicBool::new(false));
+            register_post_processor(Arc::new(HoldingProcessor {
+                entered: Arc::clone(&entered),
+                release: Arc::clone(&release),
+            }))
+            .unwrap();
+            assert_slot_wait_counts_toward_timeout(false, &entered, &release).await;
+            assert_slot_wait_counts_toward_timeout(true, &entered, &release).await;
+        });
+        return;
+    }
+    spawn_isolated_child(CHILD, &qualified);
 }

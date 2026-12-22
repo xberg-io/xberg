@@ -38,8 +38,9 @@ pub(crate) fn model_store_roots() -> Vec<PathBuf> {
     model_store_roots_for(std::env::var_os(MODEL_PATH_ENV).as_deref())
 }
 
+/// Parse a platform path list such as `XBERG_MODEL_PATH`, preserving raw path bytes.
 #[cfg_attr(any(not(model_download), target_arch = "wasm32"), allow(dead_code))]
-fn model_store_roots_for(environment: Option<&OsStr>) -> Vec<PathBuf> {
+pub(crate) fn model_store_roots_for(environment: Option<&OsStr>) -> Vec<PathBuf> {
     environment
         .map(|value| {
             std::env::split_paths(value)

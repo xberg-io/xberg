@@ -10,6 +10,7 @@ use anyhow::Result;
 pub fn serve_command(
     cli_host: Option<String>,
     cli_port: Option<u16>,
+    cli_warm: Option<String>,
     extraction_config: xberg::ExtractionConfig,
     config_path: Option<std::path::PathBuf>,
 ) -> Result<()> {
@@ -46,9 +47,10 @@ pub fn serve_command(
         ))
         .thread_stack_size(crate::commands::extract::RUNTIME_WORKER_STACK_SIZE_BYTES)
         .build()?;
-    rt.block_on(xberg::api::serve_with_server_config(
+    rt.block_on(xberg::api::serve_with_server_config_and_warm(
         extraction_config,
         server_config.clone(),
+        cli_warm.as_deref(),
     ))
     .map_err(|error| {
         if matches!(&error, xberg::XbergError::Validation { message, .. } if message.starts_with("Refusing to bind")) {
