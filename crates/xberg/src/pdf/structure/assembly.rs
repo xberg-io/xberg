@@ -3400,31 +3400,59 @@ fn line_column_band(
 /// and the head of the right column.
 const COLUMN_BREAK_BASELINE_TOLERANCE: f32 = 0.5;
 
-/// Lowest left-column baseline and highest right-column baseline across every upright body
-/// segment of the page, classified by `side_of` (`Some(false)` left, `Some(true)` right).
+/// One column side for an upright text line, from its segments: `Some(false)` left,
+/// `Some(true)` right, and `None` when the line has no positioned text, crosses the corridor,
+/// or holds segments on both sides.
+fn line_column_side(
+    line: &PdfLine,
+    side_of: impl Fn(&crate::pdf::hierarchy::SegmentData) -> Option<bool>,
+) -> Option<bool> {
+    let mut side: Option<bool> = None;
+    for segment in &line.segments {
+        if segment.text.trim().is_empty() || !segment.is_unrotated() {
+            continue;
+        }
+        let segment_side = side_of(segment)?;
+        if side.is_some_and(|known| known != segment_side) {
+            return None;
+        }
+        side = Some(segment_side);
+    }
+    side
+}
+
+/// Lowest left-column baseline and highest right-column baseline across the page's upright body
+/// lines, classified by `side_of` (`Some(false)` left, `Some(true)` right).
+///
+/// The baseline is the line's canonical `baseline_y`, so a raised superscript or lowered
+/// subscript segment on the top-right or bottom-left line does not move the column boundary.
 fn column_baseline_extremes(
     paragraphs: &[PdfParagraph],
     side_of: impl Fn(&crate::pdf::hierarchy::SegmentData) -> Option<bool>,
 ) -> (Option<f32>, Option<f32>) {
     let mut left_bottom: Option<f32> = None;
     let mut right_top: Option<f32> = None;
-    for segment in paragraphs
+    for line in paragraphs
         .iter()
         .filter(|paragraph| !paragraph.is_page_furniture)
         .flat_map(|paragraph| paragraph.lines.iter())
-        .flat_map(|line| line.segments.iter())
     {
-        if segment.text.trim().is_empty() || !segment.is_unrotated() {
+        let Some(side) = line_column_side(line, &side_of) else {
             continue;
-        }
-        let baseline = segment.upright_baseline();
-        if !baseline.is_finite() {
+        };
+        let baseline = line.baseline_y.filter(|baseline| baseline.is_finite()).or_else(|| {
+            line.segments
+                .iter()
+                .filter(|segment| !segment.text.trim().is_empty() && segment.is_unrotated())
+                .map(crate::pdf::hierarchy::SegmentData::upright_baseline)
+                .find(|baseline| baseline.is_finite())
+        });
+        let Some(baseline) = baseline else {
             continue;
-        }
-        match side_of(segment) {
-            Some(false) => left_bottom = Some(left_bottom.map_or(baseline, |low| low.min(baseline))),
-            Some(true) => right_top = Some(right_top.map_or(baseline, |high| high.max(baseline))),
-            None => {}
+        };
+        match side {
+            false => left_bottom = Some(left_bottom.map_or(baseline, |low| low.min(baseline))),
+            true => right_top = Some(right_top.map_or(baseline, |high| high.max(baseline))),
         }
     }
     (left_bottom, right_top)
@@ -6939,6 +6967,85 @@ mod tests {
             paragraphs[0].text.contains("guess contradictory what"),
             "got {:?}",
             paragraphs[0].text
+        );
+    }
+
+    #[test]
+    fn an_inline_superscript_on_the_top_right_line_does_not_reject_the_column_break_join() {
+        let mut page = column_break_page(309.0);
+        let mut superscript = column_segment("1", 309.0 + 236.0, 4.0, 482.0);
+        superscript.font_size = 7.0;
+        superscript.height = 7.0;
+        page[1].lines[0].segments.push(superscript);
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            1,
+            "the raised superscript segment must not move the right column's top line"
+        );
+        assert!(
+            paragraphs[0].text.contains("guess contradictory what"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+    }
+
+    #[test]
+    fn an_inline_subscript_on_the_bottom_left_line_does_not_reject_the_column_break_join() {
+        let mut page = column_break_page(309.0);
+        let mut subscript = column_segment("2", 50.0, 4.0, 77.0);
+        subscript.font_size = 7.0;
+        subscript.height = 7.0;
+        page[0].lines[1].segments.insert(0, subscript);
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        let paragraphs: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect();
+        assert_eq!(
+            paragraphs.len(),
+            1,
+            "the lowered subscript segment must not move the left column's bottom line"
+        );
+        assert!(
+            paragraphs[0].text.contains("guess contradictory what"),
+            "got {:?}",
+            paragraphs[0].text
+        );
+    }
+
+    #[test]
+    fn a_right_column_line_above_the_continuation_does_not_join_the_left_hyphen() {
+        let mut page = column_break_page(309.0);
+        page.push(paragraph_from_lines([column_line(
+            vec![column_segment(
+                "a right column line above the continuation",
+                329.0,
+                218.0,
+                490.0,
+            )],
+            490.0,
+        )]));
+
+        let document = assemble_internal_document(vec![page], &[], None, &[], &Default::default());
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| element.text.contains("contradictory")),
+            "a continuation below the top right-column line must not carry the word"
+        );
+        assert!(
+            document.elements.iter().any(|element| element.text.ends_with("con-")),
+            "the hyphen stays when the right-column line is not the column top"
         );
     }
 
