@@ -710,7 +710,9 @@ fn merge_reads_claiming(
             from_second += usize::from(union_place(&place, skeleton, &first, &second, &mut plan));
         }
     }
-    if from_second == 0 {
+    // A page that is built again has taken the merge, so its tables still claim their lines. ~keep
+    let built_again = table.is_some() || protected.is_some();
+    if from_second == 0 && !built_again {
         return None;
     }
     let unfiltered: Vec<Line> = match filter {
