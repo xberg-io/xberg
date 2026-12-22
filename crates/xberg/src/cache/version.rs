@@ -238,7 +238,7 @@
 /// Invalidate cached PDFs whose pictures with two text sizes lost line ends, gained words the engine was unsure of, or had `ocr_elements` without the added labels (#4502). ~keep
 /// Invalidate cached OCR results of scanned pages whose second read lost a heading inside a table's box (#4608). ~keep
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 135;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 137;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -57,6 +57,39 @@ struct DirectiveRule {
     options: &'static [&'static str],
 }
 
+/// The directives whose body docutils or Sphinx reads as literal text, so a `..` line in it is no comment.
+#[cfg(feature = "office")]
+const LITERAL_BODIES: [&str; 12] = [
+    "code",
+    "code-block",
+    "sourcecode",
+    "doctest",
+    "testcode",
+    "testoutput",
+    "testsetup",
+    "testcleanup",
+    "math",
+    "raw",
+    "parsed-literal",
+    "line-block",
+];
+
+/// The directives whose body starts on the line of the directive, so that line can open a literal block.
+#[cfg(feature = "office")]
+const BODY_ON_DIRECTIVE_LINE: [&str; 11] = [
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "seealso",
+    "tip",
+    "todo",
+    "warning",
+];
+
 /// The options whose value is text of the document.
 #[cfg(feature = "office")]
 const OPTIONS_WITH_TEXT: [&str; 2] = ["caption", "subtitle"];
@@ -363,6 +396,91 @@ impl RstReferences<'_> {
                             .all(|c| c.is_alphanumeric() || "-_.:+".contains(c)))
                     && text.chars().next().is_none_or(char::is_whitespace)
             })
+    }
+
+    /// Which lines are literal text: the body of a directive in `LITERAL_BODIES`, the literal block
+    /// after a paragraph that ends in `::`, and the rows of a simple table. `ends` are the block ends.
+    fn literal_lines(lines: &[&str], ends: &[usize]) -> Vec<bool> {
+        let closers = Self::table_closers(lines);
+        let mut literal = vec![false; lines.len()];
+        let mut index = 0;
+        while index < lines.len() {
+            let trimmed = lines[index].trim();
+            if literal[index] {
+                index += 1;
+                continue;
+            }
+            if Self::opens_comment(lines, index) {
+                index = ends[index];
+                continue;
+            }
+            if let Some((name, argument)) = Self::directive(trimmed) {
+                let name = name.to_ascii_lowercase();
+                if LITERAL_BODIES.contains(&name.as_str()) {
+                    literal[index + 1..ends[index]].fill(true);
+                } else if BODY_ON_DIRECTIVE_LINE.contains(&name.as_str()) && argument.ends_with("::") {
+                    Self::mark_literal_block(lines, index, true, &mut literal);
+                }
+            } else if let Some(&closer) = closers.get(&index) {
+                literal[index + 1..=closer].fill(true);
+            } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
+                Self::mark_literal_block(lines, index, false, &mut literal);
+            }
+            index += 1;
+        }
+        literal
+    }
+
+    /// Mark the literal block of the paragraph on `lines[index]`: the deeper lines below it, or else the
+    /// quoted lines at its column, which start with one punctuation character and end at a blank line.
+    /// A paragraph on the line of a directive has the column of the body below it.
+    fn mark_literal_block(lines: &[&str], index: usize, on_directive_line: bool, literal: &mut [bool]) {
+        let opener = Self::column(lines[index]);
+        let Some(first) = (index + 1..lines.len()).find(|&next| !lines[next].trim().is_empty()) else {
+            return;
+        };
+        let column = Self::column(lines[first]);
+        if on_directive_line && column <= opener {
+            return;
+        }
+        let paragraph = if on_directive_line { column } else { opener };
+        let quote = lines[first].trim().chars().next().filter(char::is_ascii_punctuation);
+        for next in first..lines.len() {
+            let trimmed = lines[next].trim();
+            let is_inside = if column > paragraph {
+                trimmed.is_empty() || Self::column(lines[next]) > paragraph
+            } else {
+                column == paragraph
+                    && Self::column(lines[next]) == column
+                    && quote.is_some_and(|quote| trimmed.starts_with(quote))
+            };
+            if !is_inside {
+                break;
+            }
+            literal[next] = true;
+        }
+    }
+
+    /// For each border of a simple table with two columns or more, the next border at its column that
+    /// ends a table: one with a blank line or nothing below it.
+    fn table_closers(lines: &[&str]) -> AHashMap<usize, usize> {
+        let mut closers = AHashMap::new();
+        let mut closer_at_column = AHashMap::new();
+        for (index, line) in lines.iter().enumerate().rev() {
+            let mut groups = line.split_whitespace();
+            let is_border = groups.clone().count() > 1 && groups.all(|group| group.chars().all(|c| c == '='));
+            if !is_border {
+                continue;
+            }
+            let column = Self::column(line);
+            if let Some(&closer) = closer_at_column.get(&column) {
+                closers.insert(index, closer);
+            }
+            if lines.get(index + 1).is_none_or(|next| next.trim().is_empty()) {
+                closer_at_column.insert(column, index);
+            }
+        }
+        closers
     }
 
     /// Whether the indented block after `trimmed` is not RST markup: the literal block after a
@@ -1107,12 +1225,12 @@ impl RstExtractor {
     fn lines_outside_comments<'a>(
         lines: &[&'a str],
         ends: &[usize],
+        literal: &[bool],
         range: std::ops::Range<usize>,
         options: std::ops::Range<usize>,
         text_above: bool,
     ) -> Vec<&'a str> {
         let mut kept = Vec::new();
-        let mut literal_until = 0;
         let mut in_paragraph = text_above;
         let mut index = range.start;
         while index < range.end {
@@ -1121,17 +1239,13 @@ impl RstExtractor {
                 index = options.end;
                 continue;
             }
-            let trimmed = lines[index].trim();
-            if index >= literal_until {
-                if !in_paragraph && RstReferences::opens_comment(lines, index) {
-                    index = ends[index];
-                    continue;
-                }
-                if RstReferences::opens_inactive_block(trimmed) {
-                    literal_until = ends[index];
-                }
+            if !literal[index] && !in_paragraph && RstReferences::is_comment(lines[index].trim()) {
+                // An empty comment holds no line below it ~keep
+                let holds_lines = RstReferences::opens_comment(lines, index);
+                index = if holds_lines { ends[index] } else { index + 1 };
+                continue;
             }
-            in_paragraph = !trimmed.is_empty();
+            in_paragraph = !lines[index].trim().is_empty();
             kept.push(lines[index]);
             index += 1;
         }
@@ -1369,6 +1483,7 @@ impl RstExtractor {
         let mut references = RstReferences::collect(&lines);
         references.budget = budget.map(std::cell::RefCell::new);
         let ends = Self::block_ends(&lines);
+        let literal = RstReferences::literal_lines(&lines, &ends);
         let mut heading_char_order: Vec<char> = Vec::new();
         let mut has_overline_heading = false;
         let mut highlight_lang: Option<String> = None;
@@ -1432,6 +1547,12 @@ impl RstExtractor {
                 continue;
             }
 
+            if literal[i] && RstReferences::is_comment(trimmed) {
+                b.push_paragraph(trimmed, Vec::new(), None, None);
+                i += 1;
+                continue;
+            }
+
             if RstReferences::opens_comment(&lines, i) {
                 i = ends[i];
                 continue;
@@ -1489,6 +1610,7 @@ impl RstExtractor {
                     .chain(Self::lines_outside_comments(
                         &lines,
                         &ends,
+                        &literal,
                         i..stop,
                         continued..after_options,
                         !inline_body.is_empty(),
@@ -3258,5 +3380,90 @@ Second paragraph.
             "Start.\n\n.. note::\n   alpha::\n\n      .. shown\n\nAfter.\n",
             &["Start.", "note", "alpha:: .. shown", "After."],
         );
+    }
+
+    /// A `..` alone above a blank line is a marker and not text. The paragraph below it stays, and in a
+    /// literal block the two dots are literal text.
+    #[test]
+    fn should_hide_an_empty_comment_inside_an_admonition() {
+        for body in ["alpha\n\n   ..\n\n   bravo", "alpha\n\n   ..\n\n      bravo"] {
+            let rst = format!("Start.\n\n.. note::\n   {body}\n\nAfter.\n");
+            assert_plain(&rst, &["Start.", "note", "alpha bravo", "After."]);
+        }
+        assert_plain(".. note::\n   alpha\n\n   ..\n", &["note", "alpha"]);
+        assert_plain(
+            "Start.\n\n.. note::\n   alpha::\n\n      ..\n\nAfter.\n",
+            &["Start.", "note", "alpha:: ..", "After."],
+        );
+    }
+
+    /// Whether the plain text of `rst` holds the word of its literal `..` line.
+    fn shows_marked_line(rst: &str) -> bool {
+        plain_lines(rst).iter().any(|line| line.contains("literalw"))
+    }
+
+    /// docutils and Sphinx show each of these `..` lines: it is literal text, not a comment.
+    #[test]
+    fn should_keep_a_line_of_dots_that_is_literal_text() {
+        for name in [
+            "code",
+            "code-block",
+            "sourcecode",
+            "SourceCode",
+            "doctest",
+            "testcode",
+            "testoutput",
+            "testsetup",
+            "testcleanup",
+            "math",
+            "raw",
+            "parsed-literal",
+            "line-block",
+        ] {
+            for rst in [
+                format!(".. {name}:: rst\n\n   alpha\n\n   .. literalw\n\nAfter.\n"),
+                format!(".. note::\n\n   .. {name}:: rst\n\n      alpha\n\n      .. literalw\n\nAfter.\n"),
+            ] {
+                assert!(shows_marked_line(&rst), "{rst:?}");
+            }
+        }
+        for rst in [
+            // The literal block of a paragraph that starts on the line of a directive ~keep
+            ".. note:: See this::\n\n   .. literalw\n",
+            ".. warning:: See this::\n\n   .. literalw\n",
+            ".. seealso:: See this::\n\n      .. literalw\n",
+            // Quoted literal blocks stand at the column of their paragraph ~keep
+            "Text::\n\n.. literalw\n",
+            "Text::\n\n.. quoted\n.. literalw\n",
+            ".. note::\n\n   See this::\n\n   .. literalw\n",
+            "- item::\n\n     .. literalw\n",
+            // A row of a simple table whose first cell is empty ~keep
+            "=====  =====\nA      B\n=====  =====\none    two\n\n..     literalw\n=====  =====\n",
+            ".. note::\n\n   =====  =====\n   A      B\n   =====  =====\n   one    two\n\n   ..     literalw\n   =====  =====\n",
+            // The blank line stands above the row with the empty first cell, and a data row follows it ~keep
+            ".. note::\n\n   ========  =====\n   Kolone    Ketto\n   ========  =====\n   alfa      bravo\n\n   \
+             ..        literalw delta\n   golf      hotel\n   ========  =====\n\nOutro.\n",
+        ] {
+            assert!(shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// The literal text of a block ends where docutils ends it, and the comment below stays hidden.
+    #[test]
+    fn should_hide_a_comment_below_literal_text() {
+        for rst in [
+            ".. code:: python\n\n   alpha\n\n.. literalw\n",
+            "Text::\n\n   quoted\n\n.. literalw\n",
+            "Text::\n\n.. quoted\n\n.. literalw\n",
+            ".. note:: See this::\n\n   .. quoted\n\n   .. literalw\n",
+            ".. note:: alpha\n\n   .. literalw\n",
+            ".. admonition:: See this::\n\n   .. literalw\n",
+            ".. a comment::\n\n.. literalw\n",
+            ".. a comment\n\n   Text::\n\n.. literalw\n",
+            "=====  =====\nA      B\n=====  =====\none    two\n=====  =====\n\n..     literalw\n",
+            "=====\nTitle\n=====\n\n.. literalw\n\nA\n\n=====\n",
+        ] {
+            assert!(!shows_marked_line(rst), "{rst:?}");
+        }
     }
 }
