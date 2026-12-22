@@ -339,7 +339,7 @@ fn is_multi_column(blocks: &[OrderBlock]) -> bool {
 fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> Vec<usize> {
     let n = blocks.len();
     let (raw_up, raw_dn) = build_updown_maps(blocks);
-    let (up, mut dn) = match page_width_pts.filter(|width| width.is_finite() && *width > 0.0) {
+    let (mut up, mut dn) = match page_width_pts.filter(|width| width.is_finite() && *width > 0.0) {
         Some(page_width_pts) => {
             let dilated = dilate_horizontally(blocks, &raw_up, &raw_dn, page_width_pts);
             build_updown_maps(&dilated)
@@ -347,8 +347,10 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
         None => (raw_up, raw_dn),
     };
 
-    for children in dn.iter_mut() {
-        insertion_sort_by(children, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
+    // The upward walk takes the first unvisited predecessor, so predecessors
+    // need reading order as much as successors do. ~keep
+    for neighbors in up.iter_mut().chain(dn.iter_mut()) {
+        insertion_sort_by(neighbors, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
     }
 
     let mut heads: Vec<usize> = (0..n).filter(|&k| up[k].is_empty()).collect();
@@ -1707,6 +1709,20 @@ mod tests {
         ];
 
         assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn predecessors_are_visited_left_to_right_whatever_the_block_order() {
+        // Three columns, listed right to left, over a full-width footer.
+        let blocks = vec![
+            order_block(410.0, 500.0, 550.0, 700.0),
+            order_block(230.0, 500.0, 370.0, 700.0),
+            order_block(50.0, 500.0, 190.0, 700.0),
+            order_block(50.0, 400.0, 550.0, 450.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [2, 1, 0, 3]);
     }
 
     #[cfg(feature = "layout-detection")]
