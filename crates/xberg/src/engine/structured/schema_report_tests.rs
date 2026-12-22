@@ -14,13 +14,15 @@ fn person_schema() -> Value {
 }
 
 #[test]
-fn report_retains_correct_fields_without_declaring_a_null_required_field_valid() {
+fn report_retains_correct_fields_and_keeps_a_blank_required_null_in_partial_output() {
     let response = json!({"name": "Alice", "relationship": null});
     let report = validate_and_report(vec![response.clone()], &person_schema(), MergeMode::ObjectMerge);
 
-    assert_eq!(report.validated.outcome, Outcome::SchemaInvalid);
-    assert_eq!(report.validated.merged, Value::Null);
-    assert!(report.validated.error_message.is_some());
+    assert_eq!(report.validated.outcome, Outcome::PartialSuccess);
+    assert_eq!(report.validated.merged, response);
+    assert_eq!(report.validated.error_message, None);
+    assert_eq!(report.validated.per_batch_errors.len(), 1);
+    assert!(report.validated.per_batch_errors[0].contains("/relationship"));
     assert_eq!(report.batches.len(), 1);
     assert_eq!(report.batches[0].batch_index, 0);
     assert_eq!(report.batches[0].unvalidated_response, response);
@@ -38,7 +40,8 @@ fn report_retains_correct_fields_without_declaring_a_null_required_field_valid()
 
     let wrapped = Value::String(response.to_string());
     let report = validate_and_report(vec![wrapped.clone()], &person_schema(), MergeMode::ObjectMerge);
-    assert_eq!(report.validated.outcome, Outcome::SchemaInvalid);
+    assert_eq!(report.validated.outcome, Outcome::PartialSuccess);
+    assert_eq!(report.validated.merged, response);
     assert_eq!(report.batches[0].unvalidated_response, wrapped);
     assert_eq!(
         report.batches[0].errors[0].instance_pointer.as_deref(),
@@ -100,8 +103,10 @@ fn report_preserves_table_rows_and_reports_the_original_array_position() {
     let response = json!([{"id": 1, "label": "first"}, {"id": 2, "label": null}]);
     let report = validate_and_report(vec![response.clone()], &schema, MergeMode::ArrayConcat);
 
-    assert_eq!(report.validated.outcome, Outcome::SchemaInvalid);
-    assert_eq!(report.validated.merged, Value::Null);
+    assert_eq!(report.validated.outcome, Outcome::PartialSuccess);
+    assert_eq!(report.validated.merged, response);
+    assert_eq!(report.validated.per_batch_errors.len(), 1);
+    assert!(report.validated.per_batch_errors[0].contains("/1/label"));
     assert_eq!(report.batches[0].unvalidated_response, response);
     assert_eq!(report.batches[0].errors.len(), 1);
     assert_eq!(
@@ -167,8 +172,10 @@ fn report_honors_local_references_without_relaxing_the_referenced_schema() {
     let response = json!({"name": null});
     let report = validate_and_report(vec![response.clone()], &schema, MergeMode::ObjectMerge);
 
-    assert_eq!(report.validated.outcome, Outcome::SchemaInvalid);
-    assert_eq!(report.validated.merged, Value::Null);
+    assert_eq!(report.validated.outcome, Outcome::PartialSuccess);
+    assert_eq!(report.validated.merged, response);
+    assert_eq!(report.validated.per_batch_errors.len(), 1);
+    assert!(report.validated.per_batch_errors[0].contains("/name"));
     assert_eq!(report.batches[0].unvalidated_response, response);
     assert_eq!(report.batches[0].errors.len(), 1);
     assert_eq!(report.batches[0].errors[0].instance_pointer.as_deref(), Some("/name"));

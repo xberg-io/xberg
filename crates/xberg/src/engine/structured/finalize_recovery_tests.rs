@@ -39,8 +39,9 @@ fn opt_in_finalization_recovers_usable_fields_when_a_required_string_cell_is_nul
         MergeMode::ObjectMerge,
         citation_inputs(false, &[]),
     );
-    assert_eq!(strict.outcome, Outcome::SchemaInvalid);
-    assert_eq!(strict.structured_output, Value::Null);
+    assert_eq!(strict.outcome, Outcome::PartialSuccess);
+    assert_eq!(strict.structured_output, response);
+    assert_eq!(strict.per_batch_errors.len(), 1);
 
     let recovery = finalize_with_recovery(
         vec![response.clone()],
@@ -75,10 +76,15 @@ fn recovery_candidate_is_never_citation_fused_even_when_strict_citations_are_ena
         citation_inputs(true, &ocr),
     );
 
-    assert_eq!(recovery.strict.outcome, Outcome::SchemaInvalid);
-    let cited: CitedField = serde_json::from_value(recovery.strict.structured_output).expect("legacy null envelope");
-    assert_eq!(cited.value, Value::Null);
-    assert_eq!(cited.source, CitationSource::None);
+    assert_eq!(recovery.strict.outcome, Outcome::PartialSuccess);
+    let cited_name: CitedField = serde_json::from_value(recovery.strict.structured_output["name"].clone())
+        .expect("citation envelope around the valid field");
+    assert_eq!(cited_name.value, json!("Alice"));
+    let cited_relationship: CitedField =
+        serde_json::from_value(recovery.strict.structured_output["relationship"].clone())
+            .expect("citation envelope around the blank field");
+    assert_eq!(cited_relationship.value, Value::Null);
+    assert_eq!(cited_relationship.source, CitationSource::None);
     assert_eq!(recovery.unvalidated_candidate, Some(response));
 }
 

@@ -20,9 +20,9 @@ use crate::core::config::MergeMode;
 pub enum Outcome {
     /// All batches validated and merged.
     Success,
-    /// At least one batch validated; at least one failed.
+    /// At least one batch produced output, but some batches or fields failed validation.
     PartialSuccess,
-    /// No batch validated against the schema.
+    /// No batch produced recoverable output against the schema.
     SchemaInvalid,
     /// No batches were supplied, or the schema itself was invalid.
     Error,
@@ -48,8 +48,10 @@ pub struct MergedOutput {
 ///
 /// Only `validated` has the guarantees of [`validate_and_merge`]. The original
 /// responses in `batches` are available for inspection or an explicit downstream
-/// recovery policy; they are never merged into the validated output or passed
-/// to citation fusion by this API.
+/// recovery policy; they are never passed to citation fusion by this API. A
+/// response whose only validation errors are explicit null object members may
+/// be retained in `validated` as partial output with its nulls, while `batches`
+/// still holds the unchanged original and every validation error.
 pub struct ValidationReport {
     /// The unchanged strict batch-validation and merging result.
     pub validated: MergedOutput,
@@ -105,6 +107,9 @@ impl ValidationError {
 /// fields are neither pruned nor represented as independently validated. JSON
 /// Schema drafts, references and combinators retain their original meaning.
 /// Schema construction uses the same offline reference policy as the strict API.
+/// A batch whose only errors are explicit null object members is recovered with
+/// its nulls retained when no batch validates strictly, and its errors remain in
+/// both `validated.per_batch_errors` and `batches`.
 pub fn validate_and_report(
     raw_responses: Vec<serde_json::Value>,
     schema: &serde_json::Value,
@@ -158,7 +163,11 @@ fn response_validation_errors(validator: &jsonschema::Validator, response: &serd
 ///
 /// # Behavior
 /// - Each response is validated against the schema using the `jsonschema` validator
-/// - Merge strategy applied to all validated batches
+/// - Merge strategy applied to all strictly validated batches, or to batches whose
+///   only errors are explicit null object members when no batch validates strictly
+///   (the nulls are retained as blanks and every error is reported)
+/// - Missing required fields, wrong non-null values and other schema violations
+///   still reject the batch
 /// - Per-batch validation failures collected in `per_batch_errors`
 /// - Outcome determined by validation/merge success rate
 pub fn validate_and_merge(
@@ -189,30 +198,13 @@ pub fn validate_and_merge(
         }
     };
 
-    let mut validated_batches = Vec::new();
-    let mut per_batch_errors = Vec::new();
+    let (strictly_valid_batches, blank_only_batches, per_batch_errors) = validate_responses(raw_responses, &validator);
 
-    for (idx, raw) in raw_responses.into_iter().enumerate() {
-        let value = match normalize_response(raw) {
-            Ok(v) => v,
-            Err(e) => {
-                per_batch_errors.push(format!("batch {}: {}", idx, e));
-                continue;
-            }
-        };
-
-        match validator.validate(&value).err() {
-            None => {
-                validated_batches.push(value);
-            }
-            Some(e) => {
-                let err_msg = format!("batch {}: schema validation failed: {}", idx, e);
-                per_batch_errors.push(err_msg);
-            }
-        }
-    }
-
-    if validated_batches.is_empty() {
+    let validated_batches = if !strictly_valid_batches.is_empty() {
+        strictly_valid_batches
+    } else if !blank_only_batches.is_empty() {
+        blank_only_batches
+    } else {
         return MergedOutput {
             merged: serde_json::Value::Null,
             outcome: Outcome::SchemaInvalid,
@@ -220,7 +212,7 @@ pub fn validate_and_merge(
             per_batch_errors,
             confidence: None,
         };
-    }
+    };
 
     let merged = merge_validated(validated_batches, merge_mode);
 
@@ -236,6 +228,65 @@ pub fn validate_and_merge(
         error_message: None,
         per_batch_errors,
         confidence: None,
+    }
+}
+
+fn validate_responses(
+    raw_responses: Vec<serde_json::Value>,
+    validator: &jsonschema::Validator,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, Vec<String>) {
+    let mut strictly_valid_batches = Vec::new();
+    let mut blank_only_batches = Vec::new();
+    let mut per_batch_errors = Vec::new();
+
+    for (idx, raw) in raw_responses.into_iter().enumerate() {
+        let value = match normalize_response(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                per_batch_errors.push(format!("batch {}: {}", idx, e));
+                continue;
+            }
+        };
+
+        let errors: Vec<_> = validator.iter_errors(&value).collect();
+        if errors.is_empty() {
+            strictly_valid_batches.push(value);
+            continue;
+        }
+        let blank_only = errors.iter().all(|error| is_blank_object_member(&value, error));
+        for error in &errors {
+            per_batch_errors.push(format_batch_validation_error(idx, error));
+        }
+        if blank_only {
+            blank_only_batches.push(value);
+        }
+    }
+
+    (strictly_valid_batches, blank_only_batches, per_batch_errors)
+}
+
+/// Whether an error is a null value in an object member, which can represent a blank field.
+fn is_blank_object_member(value: &serde_json::Value, error: &jsonschema::ValidationError<'_>) -> bool {
+    if !matches!(error.kind(), jsonschema::error::ValidationErrorKind::Type { .. }) {
+        return false;
+    }
+    if !error.instance().is_null() {
+        return false;
+    }
+    let pointer = error.instance_path().to_string();
+    let Some((parent, _)) = pointer.rsplit_once('/') else {
+        return false;
+    };
+    matches!(value.pointer(parent), Some(serde_json::Value::Object(_)))
+}
+
+fn format_batch_validation_error(idx: usize, error: &jsonschema::ValidationError<'_>) -> String {
+    let pointer = error.instance_path().to_string();
+    let message = error.to_string();
+    if pointer.is_empty() {
+        format!("batch {}: schema validation failed: {}", idx, message)
+    } else {
+        format!("batch {}: schema validation failed at {}: {}", idx, pointer, message)
     }
 }
 
@@ -442,6 +493,70 @@ mod tests {
 
         assert_eq!(result.outcome, Outcome::Success);
         assert_eq!(result.merged.get("value").map(|v| v.as_str()), Some(Some("first")));
+    }
+
+    #[test]
+    fn blank_required_table_cells_keep_valid_rows_and_report_each_field() {
+        let schema = serde_json::json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "label": { "type": "string" },
+                    "amount": { "type": "string" }
+                },
+                "required": ["id", "label", "amount"]
+            }
+        });
+        let rows = serde_json::json!([
+            {"id": 1, "label": "first", "amount": "10"},
+            {"id": 2, "label": null, "amount": null},
+            {"id": 3, "label": "third", "amount": "30"}
+        ]);
+
+        let result = validate_and_merge(vec![rows.clone()], &schema, MergeMode::ArrayConcat);
+
+        assert_eq!(result.outcome, Outcome::PartialSuccess);
+        assert_eq!(result.merged, rows);
+        assert_eq!(result.error_message, None);
+        assert_eq!(result.per_batch_errors.len(), 2);
+        let errors = result.per_batch_errors.join("\n");
+        assert!(errors.contains("/1/label"), "{errors}");
+        assert!(errors.contains("/1/amount"), "{errors}");
+    }
+
+    #[test]
+    fn blank_recovery_keeps_genuine_schema_violations_invalid() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "age": { "type": "integer" }
+            },
+            "required": ["name"]
+        });
+        for invalid in [
+            serde_json::json!({"name": 7}),
+            serde_json::json!({}),
+            serde_json::json!({"name": null, "age": "not a number"}),
+        ] {
+            let result = validate_and_merge(vec![invalid], &schema, MergeMode::ObjectMerge);
+            assert_eq!(result.outcome, Outcome::SchemaInvalid);
+            assert_eq!(result.merged, serde_json::Value::Null);
+        }
+
+        let array_schema = serde_json::json!({
+            "type": "array",
+            "items": { "type": "string" }
+        });
+        let result = validate_and_merge(
+            vec![serde_json::json!(["valid", null])],
+            &array_schema,
+            MergeMode::ArrayConcat,
+        );
+        assert_eq!(result.outcome, Outcome::SchemaInvalid);
+        assert_eq!(result.merged, serde_json::Value::Null);
     }
 
     #[test]
