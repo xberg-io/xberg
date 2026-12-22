@@ -8,8 +8,6 @@ use axum::response::IntoResponse;
 
 /// Deadline, in seconds, for one extraction request, including its wait for a slot.
 const REQUEST_TIMEOUT_ENV: &str = "XBERG_REQUEST_TIMEOUT_SECS";
-/// Most inputs one extraction request may carry.
-const MAX_INPUTS_ENV: &str = "XBERG_MAX_INPUTS_PER_REQUEST";
 /// Byte budget for the inputs of pending and running async jobs.
 const MAX_QUEUED_JOB_BYTES_ENV: &str = "XBERG_MAX_QUEUED_JOB_BYTES";
 const DEFAULT_MAX_QUEUED_JOB_BYTES: usize = 1024 * 1024 * 1024;
@@ -52,7 +50,7 @@ impl RequestBounds {
         let defaults = Self::default();
         Self {
             request_timeout: read(REQUEST_TIMEOUT_ENV, None).map(|secs| Duration::from_secs(secs as u64)),
-            max_inputs: read(MAX_INPUTS_ENV, defaults.max_inputs),
+            max_inputs: crate::core::config::request_limits::max_inputs_from_lookup(&lookup),
             max_queued_job_bytes: read(MAX_QUEUED_JOB_BYTES_ENV, defaults.max_queued_job_bytes),
         }
     }
@@ -112,9 +110,11 @@ where
 
 /// Wait for a slot and run the request, both within the deadline.
 ///
-/// A request still queued at the deadline is shed with 503 before its body is read. One still
-/// running is answered with 504 and its handler future is dropped, which cancels the extraction;
-/// the slot stays taken until that work stops (see [`run_holding_admission`]).
+/// A request still queued on request admission at the deadline is shed with 503 before its body is
+/// read. An admitted request that hits the deadline — running, or waiting for the process-wide
+/// document slot inside its handler — is answered with 504 and its handler future is dropped,
+/// which cancels the extraction; the admission slot stays taken until that work stops (see
+/// [`run_holding_admission`]).
 pub(super) async fn admit(
     axum::extract::State(admission): axum::extract::State<Admission>,
     mut request: axum::extract::Request,

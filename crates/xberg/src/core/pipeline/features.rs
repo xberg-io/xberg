@@ -66,7 +66,7 @@ const PAGE_ANCHORED_RETRY_SCANS: usize = 64;
 
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
-#[cfg(test)]
+#[cfg(all(test, feature = "chunking"))]
 fn normalize_page_content(raw: &str) -> Cow<'_, str> {
     if raw.split("\n\n").all(|s| !s.is_empty() && s.trim().len() == s.len()) {
         return Cow::Borrowed(raw);

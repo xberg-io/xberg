@@ -1,5 +1,7 @@
 use ort::session::{Session, builder::SessionBuilder};
 
+use crate::fork_safety::PidSession;
+
 use crate::core::config::acceleration::AccelerationConfig;
 use crate::layout::error::LayoutError;
 
@@ -26,7 +28,7 @@ pub(crate) fn build_session(
     path: &str,
     accel: Option<&AccelerationConfig>,
     thread_budget: usize,
-) -> Result<Session, LayoutError> {
+) -> Result<PidSession, LayoutError> {
     let configure = || session_builder(accel, thread_budget);
     #[cfg(unix)]
     let session = crate::inference::ort_optimized::commit_from_file(
@@ -43,7 +45,7 @@ pub(crate) fn build_session(
         Ok(builder.commit_from_file(path)?)
     });
 
-    session.map_err(LayoutError::from_ort_session)
+    session.map(PidSession::new).map_err(LayoutError::from_ort_session)
 }
 
 /// Everything but the optimisation level of a layout session: thread budget, a single inter-op

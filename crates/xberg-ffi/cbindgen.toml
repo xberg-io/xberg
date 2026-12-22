@@ -2866,6 +2866,14 @@ typedef struct XBERGTextDirection XBERGTextDirection;
  */
 typedef struct XBERGTextExtractionResult XBERGTextExtractionResult;
 /**
+ * Per-page embedded PDF image policy for pages with a usable native text layer.
+ *
+ * Applies only to embedded image extraction and output and the OCR of those extracted
+ * images. Page rasters, layout and vision inputs, and pages without a usable native text
+ * layer (scanned or image-only pages) keep their existing behavior.
+ */
+typedef struct XBERGTextLayerImagePolicy XBERGTextLayerImagePolicy;
+/**
  * Text/Markdown metadata.
  *
  * Extracted from plain text and Markdown files. Includes word counts and,

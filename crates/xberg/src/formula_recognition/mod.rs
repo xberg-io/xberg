@@ -12,10 +12,10 @@
 use image::RgbImage;
 use ndarray::{Array2, Array4};
 use ort::inputs;
-use ort::session::Session;
 use ort::value::{Tensor, TensorRef};
 
 use crate::core::config::AccelerationConfig;
+use crate::fork_safety::PidSession;
 use crate::layout::error::LayoutError;
 #[cfg(not(paddle_ocr))]
 use crate::layout::model_manager::ModelManifestEntry;
@@ -621,9 +621,9 @@ pub fn recognize_for_test(crop: &RgbImage) -> Result<Option<String>, String> {
 
 /// A loaded recognizer: three ONNX sessions plus the BPE tokenizer.
 pub(crate) struct FormulaRecognizer {
-    resizer: Session,
-    encoder: Session,
-    decoder: Session,
+    resizer: PidSession,
+    encoder: PidSession,
+    decoder: PidSession,
     tokenizer: tokenizers::Tokenizer,
 }
 

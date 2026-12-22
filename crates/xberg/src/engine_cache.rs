@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 
 use lru::LruCache;
 
+use crate::fork_safety;
+
 /// Resident engines each cache keeps by default. A model is hundreds of MB to several GB
 /// and its key comes from request settings, so an unbounded cache would grow with every
 /// distinct model, path, revision or dtype a caller sends.
@@ -16,15 +18,41 @@ pub(crate) const DEFAULT_RESIDENT_ENGINES: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
+/// One resident engine and the process that built it.
+///
+/// A forked child inherits the parent's entries, including ONNX Runtime sessions whose
+/// destructors wait on the parent's dead threads. Removing an inherited entry must leak it
+/// rather than drop it (GH#3849); the pid records which process may destroy the value.
+struct CachedEngine<V> {
+    owner_pid: u32,
+    engine: Arc<V>,
+}
+
+/// Build slots for one process. A child replaces the inherited map so it can never wait on a
+/// lock held by a parent thread that no longer exists.
+struct BuildSlots<K> {
+    owner_pid: u32,
+    slots: HashMap<K, Arc<Mutex<()>>>,
+}
+
+impl<K: Hash + Eq> BuildSlots<K> {
+    fn new(owner_pid: u32) -> Self {
+        Self {
+            owner_pid,
+            slots: HashMap::new(),
+        }
+    }
+}
+
 /// Engines keyed by the parameters they were loaded with.
 ///
 /// Every engine is shared through an [`Arc`], so removing it from the cache
 /// frees its memory once the last caller drops its handle.
 pub(crate) struct EngineCache<K, V> {
-    inner: RwLock<LruCache<K, Arc<V>>>,
+    inner: RwLock<LruCache<K, CachedEngine<V>>>,
     /// One build slot per key being loaded; callers of the same key queue on it
     /// while callers of other keys proceed.
-    building: Mutex<HashMap<K, Arc<Mutex<()>>>>,
+    building: Mutex<BuildSlots<K>>,
 }
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
@@ -33,7 +61,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
-            building: Mutex::new(HashMap::new()),
+            building: Mutex::new(BuildSlots::new(fork_safety::current_pid())),
         }
     }
 
@@ -41,23 +69,46 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     pub(crate) fn bounded(max_resident: NonZeroUsize) -> Self {
         Self {
             inner: RwLock::new(LruCache::new(max_resident)),
-            building: Mutex::new(HashMap::new()),
+            building: Mutex::new(BuildSlots::new(fork_safety::current_pid())),
         }
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, LruCache<K, Arc<V>>> {
+    fn write(&self) -> RwLockWriteGuard<'_, LruCache<K, CachedEngine<V>>> {
         self.inner.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn build_slot(&self, pid: u32, key: &K) -> Arc<Mutex<()>> {
+        let mut guard = self.building.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.owner_pid != pid {
+            *guard = BuildSlots::new(pid);
+        }
+        Arc::clone(guard.slots.entry(key.clone()).or_default())
+    }
+
+    fn finish_build_slot(&self, pid: u32, key: &K) {
+        let mut guard = self.building.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.owner_pid == pid {
+            guard.slots.remove(key);
+        }
     }
 
     /// The resident engine for `key`, marking it most recently used.
     pub(crate) fn get(&self, key: &K) -> Option<Arc<V>> {
-        self.write().get(key).map(Arc::clone)
+        self.write().get(key).map(|entry| Arc::clone(&entry.engine))
     }
 
     /// Keep `engine` under `key`, replacing any resident one.
     #[cfg(all(test, feature = "chunking-tokenizers"))]
     pub(crate) fn insert(&self, key: K, engine: Arc<V>) {
-        self.write().put(key, engine);
+        self.insert_for_pid(fork_safety::current_pid(), key, engine);
+    }
+
+    #[cfg(all(test, feature = "chunking-tokenizers"))]
+    fn insert_for_pid(&self, pid: u32, key: K, engine: Arc<V>) {
+        let replaced = self.write().push(key, CachedEngine { owner_pid: pid, engine });
+        if let Some((_, old)) = replaced {
+            Self::retire_for_pid(pid, old);
+        }
     }
 
     /// Return the resident engine for `key`, or build one with `init` and keep it.
@@ -68,28 +119,32 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// kept; the next caller retries. When the cache is at its bound, the least
     /// recently used engine is dropped to make room.
     pub(crate) fn get_or_try_init<E>(&self, key: K, init: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
+        self.get_or_try_init_for_pid(fork_safety::current_pid(), key, init)
+    }
+
+    fn get_or_try_init_for_pid<E>(&self, pid: u32, key: K, init: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
         if let Some(engine) = self.get(&key) {
             return Ok(engine);
         }
-        let slot = Arc::clone(
-            self.building
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(key.clone())
-                .or_default(),
-        );
+        let slot = self.build_slot(pid, &key);
         let _building = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(engine) = self.get(&key) {
             return Ok(engine);
         }
         let built = init().map(Arc::new);
         if let Ok(engine) = &built {
-            self.write().put(key.clone(), Arc::clone(engine));
+            let replaced = self.write().push(
+                key.clone(),
+                CachedEngine {
+                    owner_pid: pid,
+                    engine: Arc::clone(engine),
+                },
+            );
+            if let Some((_, old)) = replaced {
+                Self::retire_for_pid(pid, old);
+            }
         }
-        self.building
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key);
+        self.finish_build_slot(pid, &key);
         built
     }
 
@@ -106,7 +161,18 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         feature = "sparse-embeddings",
         feature = "late-interaction"
     ))]
-    pub(crate) fn evict_where(&self, mut matches: impl FnMut(&K) -> bool) -> usize {
+    pub(crate) fn evict_where(&self, matches: impl FnMut(&K) -> bool) -> usize {
+        self.evict_where_for_pid(fork_safety::current_pid(), matches)
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    fn evict_where_for_pid(&self, pid: u32, mut matches: impl FnMut(&K) -> bool) -> usize {
         let mut cache = self.write();
         let keys: Vec<K> = cache
             .iter()
@@ -114,7 +180,9 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
             .map(|(key, _)| key.clone())
             .collect();
         for key in &keys {
-            cache.pop(key);
+            if let Some(entry) = cache.pop(key) {
+                Self::retire_for_pid(pid, entry);
+            }
         }
         keys.len()
     }
@@ -125,12 +193,27 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
-        feature = "late-interaction"
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     pub(crate) fn clear(&self) -> usize {
+        self.clear_for_pid(fork_safety::current_pid())
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    fn clear_for_pid(&self, pid: u32) -> usize {
         let mut cache = self.write();
-        let removed = cache.len();
-        cache.clear();
+        let mut removed = 0;
+        while let Some((_, entry)) = cache.pop_lru() {
+            Self::retire_for_pid(pid, entry);
+            removed += 1;
+        }
         removed
     }
 
@@ -139,7 +222,25 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// Lowering the bound below the current count drops the least recently
     /// used engines at once. A caller still holding a dropped engine keeps it.
     pub(crate) fn set_limit(&self, max_resident: Option<NonZeroUsize>) {
-        self.write().resize(max_resident.unwrap_or(NonZeroUsize::MAX));
+        self.set_limit_for_pid(fork_safety::current_pid(), max_resident);
+    }
+
+    fn set_limit_for_pid(&self, pid: u32, max_resident: Option<NonZeroUsize>) {
+        let target = max_resident.unwrap_or(NonZeroUsize::MAX);
+        let mut cache = self.write();
+        while cache.len() > target.get() {
+            if let Some((_, entry)) = cache.pop_lru() {
+                Self::retire_for_pid(pid, entry);
+            }
+        }
+        cache.resize(target);
+    }
+
+    /// Retire an entry removed from the cache. An inherited engine is leaked instead of dropped:
+    /// destroying an ONNX Runtime session in a forked child can hang on the parent's dead threads,
+    /// and leaking the `Arc` keeps any clone a child caller still holds from becoming the last one.
+    fn retire_for_pid(pid: u32, entry: CachedEngine<V>) {
+        fork_safety::drop_or_leak_for_pid(pid, entry.owner_pid, entry.engine);
     }
 
     /// The bound on resident engines.
@@ -160,7 +261,6 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         self.inner.read().unwrap_or_else(PoisonError::into_inner).contains(key)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,7 +328,10 @@ mod tests {
             load(&cache, &format!("model-{i}"), i);
             assert!(cache.len() <= DEFAULT_RESIDENT_ENGINES.get());
         }
-        assert!(cache.building.lock().unwrap().is_empty(), "build slots are released");
+        assert!(
+            cache.building.lock().unwrap().slots.is_empty(),
+            "build slots are released"
+        );
     }
 
     /// Every engine cache starts bounded at the default and follows `set_engine_cache_limits`.
@@ -381,7 +484,7 @@ mod tests {
         assert_eq!(result.unwrap_err(), "download failed");
         assert_eq!(cache.len(), 0);
         assert!(
-            cache.building.lock().unwrap().is_empty(),
+            cache.building.lock().unwrap().slots.is_empty(),
             "a failed build left its slot behind"
         );
     }
@@ -460,7 +563,8 @@ mod tests {
         feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
-        feature = "late-interaction"
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     fn clear_reports_the_count_and_empties_the_cache() {
         let cache = cache();
@@ -469,5 +573,159 @@ mod tests {
         assert_eq!(cache.clear(), 2);
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.clear(), 0);
+    }
+
+    struct DropProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_forked_child_eviction_leaks_the_inherited_engine() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cache: EngineCache<String, DropProbe> = EngineCache::bounded(NonZeroUsize::MIN);
+        let parent_engine = cache
+            .get_or_try_init_for_pid(100, "parent".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("parent engine");
+        let parent_weak = std::sync::Arc::downgrade(&parent_engine);
+        drop(parent_engine);
+
+        let child_engine = cache
+            .get_or_try_init_for_pid(200, "child".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("child engine");
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "inherited engine was dropped"
+        );
+        assert!(
+            parent_weak.upgrade().is_some(),
+            "leaked inherited engine stays alive for inherited clones"
+        );
+        assert!(cache.get(&"child".to_string()).is_some());
+        drop(child_engine);
+        cache
+            .get_or_try_init_for_pid(200, "third".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("third engine evicts the child-owned one");
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "child-owned engine drops normally"
+        );
+    }
+
+    #[test]
+    fn a_forked_child_limit_change_leaks_inherited_engines_and_keeps_child_limit() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cache: EngineCache<String, DropProbe> = EngineCache::bounded(NonZeroUsize::new(3).unwrap());
+        for key in ["a", "b", "c"] {
+            cache
+                .get_or_try_init_for_pid(100, key.to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+                .expect("parent engine");
+        }
+        cache.set_limit_for_pid(200, NonZeroUsize::new(1));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "inherited engines were dropped by the limit change"
+        );
+        assert_eq!(cache.limit(), NonZeroUsize::new(1).unwrap());
+    }
+
+    #[test]
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    ))]
+    fn a_forked_child_clear_and_evict_leak_inherited_engines() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cache: EngineCache<String, DropProbe> = EngineCache::unbounded();
+        cache
+            .get_or_try_init_for_pid(100, "keep".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("parent keep");
+        cache
+            .get_or_try_init_for_pid(100, "evict".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("parent evict");
+
+        assert_eq!(cache.evict_where_for_pid(200, |key| key == "evict"), 1);
+        assert_eq!(cache.clear_for_pid(200), 1);
+        assert_eq!(cache.len(), 0);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "inherited engines were dropped"
+        );
+
+        cache
+            .get_or_try_init_for_pid(200, "child".to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+            .expect("child engine");
+        assert_eq!(cache.clear_for_pid(200), 1);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "child-owned engine drops normally"
+        );
+    }
+
+    #[cfg(all(
+        unix,
+        not(target_arch = "wasm32"),
+        any(
+            feature = "embeddings",
+            feature = "static-embeddings",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction"
+        )
+    ))]
+    #[test]
+    fn a_real_fork_child_clears_and_evicts_inherited_engines_without_hanging() {
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cache: EngineCache<String, DropProbe> = EngineCache::unbounded();
+        for key in ["parent", "other"] {
+            cache
+                .get_or_try_init(key.to_string(), || Ok::<_, ()>(DropProbe(drops.clone())))
+                .expect("parent engine");
+        }
+        let code = crate::fork_safety::run_forked(|| {
+            let evicted = cache.evict_where(|key| key == "parent");
+            let cleared = cache.clear();
+            let dropped = drops.load(std::sync::atomic::Ordering::SeqCst);
+            if evicted == 1 && cleared == 1 && dropped == 0 {
+                0
+            } else {
+                1
+            }
+        });
+        assert_eq!(
+            code, 0,
+            "child must leak inherited engines instead of hanging or dropping them"
+        );
+        assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(cache.clear(), 2);
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "parent-owned engines still drop normally"
+        );
+    }
+
+    #[test]
+    fn a_forked_child_replaces_inherited_build_slots() {
+        let cache = cache();
+        let inherited = cache.build_slot(100, &"held".to_string());
+        let _guard = inherited.lock().unwrap();
+        // The child must not queue on the parent's locked slot.
+        let child_slot = cache.build_slot(200, &"held".to_string());
+        assert!(!Arc::ptr_eq(&inherited, &child_slot));
+        assert!(child_slot.try_lock().is_ok());
+        assert_eq!(cache.building.lock().unwrap().owner_pid, 200);
     }
 }

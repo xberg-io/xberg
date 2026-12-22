@@ -3123,6 +3123,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextExtractionResult dco_decode_text_extraction_result(dynamic raw);
 
   @protected
+  TextLayerImagePolicy dco_decode_text_layer_image_policy(dynamic raw);
+
+  @protected
   TextMetadata dco_decode_text_metadata(dynamic raw);
 
   @protected
@@ -6815,6 +6818,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextExtractionResult sse_decode_text_extraction_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TextLayerImagePolicy sse_decode_text_layer_image_policy(
     SseDeserializer deserializer,
   );
 
@@ -11652,6 +11660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_text_extraction_result(
     TextExtractionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_layer_image_policy(
+    TextLayerImagePolicy self,
     SseSerializer serializer,
   );
 

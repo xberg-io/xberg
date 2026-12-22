@@ -32,6 +32,8 @@ pub mod base_net;
 pub(crate) mod constants;
 pub mod crnn_net;
 pub mod db_net;
+#[cfg(feature = "ort")]
+mod fork_safety;
 pub(crate) mod inference;
 pub mod ocr_error;
 pub mod ocr_lite;
