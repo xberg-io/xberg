@@ -1795,6 +1795,7 @@ mod tests {
                 .any(|text| text.contains("alpha") || text.contains("bravo")),
             "the rows the table carries are not on the page twice: {texts:?}"
         );
+        assert_eq!(page.content, "", "with a table, the text of the page stays as it was");
     }
 
     #[test]
@@ -1823,6 +1824,30 @@ mod tests {
         assert!(
             page.hocr_document.as_ref().expect("merged").ocr_text_claimed_by_tables,
             "the empty page says that its table claims its text"
+        );
+    }
+
+    #[test]
+    fn an_empty_rebuilt_page_whose_table_took_no_line_does_not_say_that_the_table_claims_its_text() {
+        let first_lines = [([300, 105, 320, 125], 20, "~")];
+        // The second read has two words far to the left and right of the first read's one mark, so no
+        // line of the first read takes them and the merged page is empty.
+        let second = hocr(&[([10, 100, 610, 130], 95, "alpha bravo charlie delta")])
+            .replace(&word(1, [160, 100, 308, 130], 95, "bravo"), "")
+            .replace(&word(2, [310, 100, 458, 130], 95, "charlie"), "");
+        assert!(!second.contains("bravo") && !second.contains("charlie"));
+        let cells = vec![vec!["zulu".to_owned()]];
+        let page = rebuilt_page(
+            &hocr(&first_lines),
+            &second,
+            &text_of(&first_lines),
+            cells,
+            (0, 0, 700, 200),
+        );
+        assert_eq!(element_texts(&page), Vec::<&str>::new(), "no line is on the page");
+        assert!(
+            !page.hocr_document.as_ref().expect("merged").ocr_text_claimed_by_tables,
+            "the table holds no word of the page, so it does not claim the text"
         );
     }
 

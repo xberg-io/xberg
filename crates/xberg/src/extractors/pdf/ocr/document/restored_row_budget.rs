@@ -1,10 +1,17 @@
 //! The restored native rows that the page's final OCR text does not already hold.
 //!
-//! A restored row is dropped when the kept OCR text holds a copy of every word in it, copies the
-//! rows before it did not use, and holds those words as one run in the order of the row. Any other
-//! row is written whole. Per page, a word is spent as often as the OCR text holds it, minus the
-//! copies that belong to native rows that are not restored. Words that the OCR text holds in
-//! other places do not make a copy of a row.
+//! A restored row is dropped when the kept OCR text holds a copy of it: one unused OCR word for each
+//! word of the row, with the case of the row, in the order of the row. Between two words of a copy
+//! the OCR text holds nothing, or whole OCR lines (at most two, none blank), or one other word on
+//! the same line. That one word is allowed only where the row itself holds a leader between those
+//! two words, and only when it is no word of the native layer. A leader is a dot or a bullet, or a
+//! run of at least two leader signs. One rule sign alone, such as a hyphen, is no leader. A sign
+//! between two words of the row, such as a multiplication sign, never allows it. A row with no such
+//! copy is written whole.
+//!
+//! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
+//! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
+//! restored. Words that the OCR text holds in other places do not make a copy of a row.
 //!
 //! The text layer is exact for case and OCR is not. A copy is a run with the case of the row. A run
 //! that differs from the row only in case misreads it: the row is written, the run is spent, and
@@ -16,7 +23,23 @@ use super::{LayerFirst, MisreadOcrRow, line_key};
 /// and `100` are two words. ~keep
 const CLAUSE_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '"', '\''];
 
+/// The characters of a leader or bullet token: dots, rules and bullets. A token with any other
+/// character and no letter or digit is a sign. ~keep
+const LEADER_CHARACTERS: &str = ".·…_-—–=~*|•▪●■□◦○\u{f0a7}";
+
+/// The dots and the bullets among the leader characters. One of them is a leader. One rule sign
+/// alone is not: a hyphen between two words is a hyphen. ~keep
+const LONE_LEADERS: &str = ".·…•▪●■□◦○\u{f0a7}";
+
+/// The fewest leader characters of a leader that holds no dot and no bullet. ~keep
+const LEADER_RUN: usize = 2;
+
+/// The most OCR lines from the line of one word of a copy to the line of the next word. Two whole
+/// lines may stand between them. ~keep
+const MAX_LINE_STEP: usize = 3;
+
 pub(crate) type Budget = ahash::AHashMap<String, usize>;
+type Places = ahash::AHashMap<String, Vec<usize>>;
 
 /// The restored rows of `first` that the OCR text does not hold.
 ///
@@ -35,11 +58,12 @@ pub(super) fn without_covered_words(
         .filter(|(at, _)| !removed.contains(at))
         .collect();
     let mut budget = word_counts(kept_ocr.iter().map(|(_, line)| *line));
-    let mut run = OcrWords::new(&kept_ocr);
+    let layer = word_counts(first.source_layer.lines());
+    let mut run = OcrWords::new(&kept_ocr, &layer);
     let restored = word_counts(first.lines.lines());
-    for (word, held) in word_counts(first.source_layer.lines()) {
-        let elsewhere = held.saturating_sub(restored.get(&word).copied().unwrap_or(0));
-        if let Some(left) = budget.get_mut(&word) {
+    for (word, held) in &layer {
+        let elsewhere = held.saturating_sub(restored.get(word).copied().unwrap_or(0));
+        if let Some(left) = budget.get_mut(word) {
             *left = left.saturating_sub(elsewhere);
         }
     }
@@ -63,27 +87,27 @@ pub(super) fn without_covered_words(
 }
 
 fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut changed = false;
-    for row in lines.split('\n') {
-        let need = word_counts(std::iter::once(row));
-        let held = !need.is_empty() && holds(budget, &need);
-        let copy = if held { run.take(row) } else { None };
-        let Some(copy) = copy else {
-            out.push(row);
+    let rows: Vec<&str> = lines.split('\n').collect();
+    let needs: Vec<Budget> = rows.iter().map(|row| word_counts(std::iter::once(*row))).collect();
+    let mut claim_order: Vec<usize> = (0..rows.len()).collect();
+    claim_order.sort_by_key(|&at| std::cmp::Reverse(needs[at].values().sum::<usize>()));
+    let mut copies: Vec<Option<Copy>> = vec![None; rows.len()];
+    for at in claim_order {
+        let need = &needs[at];
+        let Some(copy) = holds(budget, need).then(|| run.take(rows[at])).flatten() else {
             continue;
         };
-        spend(budget, &need);
-        match copy {
-            Copy::Exact => changed = true,
-            Copy::CaseOnly => out.push(row),
-        }
+        spend(budget, need);
+        copies[at] = Some(copy);
     }
-    if !changed {
+    if !copies.contains(&Some(Copy::Exact)) {
         return lines.to_string();
     }
     let mut collapsed: Vec<&str> = Vec::new();
-    for row in out {
+    for (row, copy) in rows.into_iter().zip(&copies) {
+        if *copy == Some(Copy::Exact) {
+            continue;
+        }
         if row.trim().is_empty() && collapsed.last().is_none_or(|last| last.trim().is_empty()) {
             continue;
         }
@@ -96,12 +120,14 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
 }
 
 /// How the OCR text holds a restored row: with its case, or only once case is ignored. ~keep
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Copy {
     Exact,
     CaseOnly,
 }
 
-/// One word of the kept OCR text: with its case, folded, and the line it stands on. ~keep
+/// One word of the kept OCR text: with its case, folded, and the place of its line among the kept
+/// lines. ~keep
 struct Token {
     exact: String,
     folded: String,
@@ -110,85 +136,248 @@ struct Token {
 
 /// The words of the kept OCR text in reading order, and which of them a dropped or misread row has
 /// used. `filled` holds the lines that case-only copies fill whole. ~keep
-struct OcrWords {
+struct OcrWords<'a> {
     words: Vec<Token>,
     used: Vec<bool>,
     filled: Vec<usize>,
+    /// The first word of each kept line, and the word count as the last entry.
+    line_start: Vec<usize>,
+    /// The line number of each kept line.
+    line_number: Vec<usize>,
+    /// For each position, how many blank-line barriers lie before it.
+    barriers_before: Vec<usize>,
+    exact_places: Places,
+    folded_places: Places,
+    /// The words of the native layer, folded.
+    layer: &'a Budget,
 }
 
-impl OcrWords {
-    fn new(lines: &[(usize, &str)]) -> Self {
-        // A blank line is a barrier: it holds an empty word, which no row has. ~keep
-        let words: Vec<Token> = lines
-            .iter()
-            .flat_map(|&(line, text)| {
-                let barrier = text.trim().is_empty().then(|| Token {
-                    exact: String::new(),
-                    folded: String::new(),
-                    line,
-                });
-                let tokens = text.split_whitespace().filter_map(exact_word).map(move |exact| Token {
+impl<'a> OcrWords<'a> {
+    fn new(lines: &[(usize, &str)], layer: &'a Budget) -> Self {
+        let mut words: Vec<Token> = Vec::new();
+        let mut line_start = Vec::with_capacity(lines.len() + 1);
+        let mut line_number = Vec::with_capacity(lines.len());
+        for (place, &(number, text)) in lines.iter().enumerate() {
+            line_start.push(words.len());
+            line_number.push(number);
+            for exact in text.split_whitespace().filter_map(exact_word) {
+                words.push(Token {
                     folded: exact.to_lowercase(),
                     exact,
-                    line,
+                    line: place,
                 });
-                tokens.chain(barrier)
-            })
-            .collect();
-        let used = vec![false; words.len()];
+            }
+            // A blank line is a barrier: it holds an empty word, which no row has.
+            if text.trim().is_empty() {
+                words.push(Token {
+                    exact: String::new(),
+                    folded: String::new(),
+                    line: place,
+                });
+            }
+        }
+        line_start.push(words.len());
+        let mut barriers_before = Vec::with_capacity(words.len() + 1);
+        let mut barriers = 0;
+        let (mut exact_places, mut folded_places) = (Places::new(), Places::new());
+        for (at, token) in words.iter().enumerate() {
+            barriers_before.push(barriers);
+            if token.exact.is_empty() {
+                barriers += 1;
+                continue;
+            }
+            exact_places.entry(token.exact.clone()).or_default().push(at);
+            folded_places.entry(token.folded.clone()).or_default().push(at);
+        }
+        barriers_before.push(barriers);
         Self {
+            used: vec![false; words.len()],
             words,
-            used,
             filled: Vec::new(),
+            line_start,
+            line_number,
+            barriers_before,
+            exact_places,
+            folded_places,
+            layer,
         }
     }
 
-    /// Marks the first unused run of the words of `row`, in its order, as used: a run with the case
-    /// of the row first, else a run that differs only in case. Returns `None` and marks nothing when
-    /// the OCR text holds neither. ~keep
+    /// Marks the best unused copy of the words of `row` as used: a copy with the case of the row
+    /// first, else a run that differs only in case. Returns `None` and marks nothing when the OCR
+    /// text holds neither. ~keep
     fn take(&mut self, row: &str) -> Option<Copy> {
         let need: Vec<String> = row.split_whitespace().filter_map(exact_word).collect();
-        if need.is_empty() || need.len() > self.words.len() {
+        if need.is_empty() {
             return None;
         }
+        let leaders = leader_gaps(row, need.len());
+        if let Some(places) = self.best_copy(&need, &leaders, Copy::Exact) {
+            for place in places {
+                self.used[place] = true;
+            }
+            return Some(Copy::Exact);
+        }
         let folded: Vec<String> = need.iter().map(|word| word.to_lowercase()).collect();
-        let find = |matches: &dyn Fn(&Token, usize) -> bool| {
-            (0..=self.words.len() - need.len()).find(|&at| {
-                !self.used[at..at + need.len()].contains(&true)
-                    && self.words[at..at + need.len()]
-                        .iter()
-                        .enumerate()
-                        .all(|(offset, token)| matches(token, offset))
-            })
-        };
-        let (start, copy) = match find(&|token, offset| token.exact == need[offset]) {
-            Some(start) => (start, Copy::Exact),
-            None => (find(&|token, offset| token.folded == folded[offset])?, Copy::CaseOnly),
-        };
-        let run = start..start + need.len();
+        let places = self.best_copy(&folded, &leaders, Copy::CaseOnly)?;
+        let run = places[0]..places[places.len() - 1] + 1;
         self.used[run.clone()].fill(true);
-        if matches!(copy, Copy::CaseOnly) {
-            self.fill_lines(run);
+        self.fill_lines(run);
+        Some(Copy::CaseOnly)
+    }
+
+    /// The places of the words of the best copy: anchored on the rarest word of the row, each other
+    /// word taken as the nearest unused word that the gap rule allows. An exact copy that leaves the
+    /// fewest other words in its lines wins, and the search stops at the first copy that leaves none.
+    /// A case-only copy is one unbroken run. ~keep
+    fn best_copy(&self, need: &[String], leaders: &[bool], kind: Copy) -> Option<Vec<usize>> {
+        let places = match kind {
+            Copy::Exact => &self.exact_places,
+            Copy::CaseOnly => &self.folded_places,
+        };
+        let mut anchor = 0;
+        let mut fewest = usize::MAX;
+        for (at, word) in need.iter().enumerate() {
+            let held = places.get(word)?.len();
+            if held < fewest {
+                (anchor, fewest) = (at, held);
+            }
+        }
+        let mut best: Option<(usize, Vec<usize>)> = None;
+        for &start in &places[&need[anchor]] {
+            if self.used[start] {
+                continue;
+            }
+            let Some(copy) = self.walk(places, need, leaders, anchor, start, kind) else {
+                continue;
+            };
+            if kind == Copy::CaseOnly {
+                return Some(copy);
+            }
+            let others = self.other_words_in_lines(&copy);
+            if others == 0 {
+                return Some(copy);
+            }
+            if best.as_ref().is_none_or(|(held, _)| others < *held) {
+                best = Some((others, copy));
+            }
+        }
+        best.map(|(_, copy)| copy)
+    }
+
+    /// How many words of the lines that `copy` spans are not in it.
+    fn other_words_in_lines(&self, copy: &[usize]) -> usize {
+        let first = self.line_start[self.words[copy[0]].line];
+        let last = self.line_start[self.words[copy[copy.len() - 1]].line + 1];
+        last - first - copy.len()
+    }
+
+    fn walk(
+        &self,
+        places: &Places,
+        need: &[String],
+        leaders: &[bool],
+        anchor: usize,
+        start: usize,
+        kind: Copy,
+    ) -> Option<Vec<usize>> {
+        let mut copy = vec![0; need.len()];
+        copy[anchor] = start;
+        for at in anchor + 1..need.len() {
+            copy[at] = self.neighbour(&places[&need[at]], copy[at - 1], true, leaders[at - 1], kind)?;
+        }
+        for at in (0..anchor).rev() {
+            copy[at] = self.neighbour(&places[&need[at]], copy[at + 1], false, leaders[at], kind)?;
         }
         Some(copy)
     }
 
-    /// Notes each line whose every word lies in `run`. ~keep
-    fn fill_lines(&mut self, run: std::ops::Range<usize>) {
-        let mut lines: Vec<usize> = self.words[run.clone()].iter().map(|token| token.line).collect();
-        lines.dedup();
-        for line in lines {
-            let whole = self
-                .words
+    /// The nearest unused place in `at` after (or before) `from` that the gap rule allows.
+    fn neighbour(&self, at: &[usize], from: usize, after: bool, leader: bool, kind: Copy) -> Option<usize> {
+        let near = |place: usize| self.words[place].line.abs_diff(self.words[from].line) <= MAX_LINE_STEP;
+        let fits = |place: usize| {
+            !self.used[place]
+                && if after {
+                    self.gap_fits(from, place, leader, kind)
+                } else {
+                    self.gap_fits(place, from, leader, kind)
+                }
+        };
+        if after {
+            let first = at.partition_point(|&place| place <= from);
+            at[first..]
                 .iter()
-                .enumerate()
-                .filter(|(_, token)| token.line == line)
-                .all(|(at, _)| run.contains(&at));
-            if whole {
-                self.filled.push(line);
+                .copied()
+                .take_while(|&place| near(place))
+                .find(|&place| fits(place))
+        } else {
+            let end = at.partition_point(|&place| place < from);
+            at[..end]
+                .iter()
+                .rev()
+                .copied()
+                .take_while(|&place| near(place))
+                .find(|&place| fits(place))
+        }
+    }
+
+    /// Whether the words at `early` and `late` may stand next to each other in a copy: nothing
+    /// between them, or whole lines between them, or one other word on their line at a leader.
+    fn gap_fits(&self, early: usize, late: usize, leader: bool, kind: Copy) -> bool {
+        if late == early + 1 {
+            return true;
+        }
+        if kind == Copy::CaseOnly {
+            return false;
+        }
+        let (a, b) = (&self.words[early], &self.words[late]);
+        if late == early + 2 && a.line == b.line {
+            return leader && !self.layer.contains_key(&self.words[early + 1].folded);
+        }
+        self.words[early + 1].line != a.line
+            && self.words[late - 1].line != b.line
+            && self.barriers_before[late] == self.barriers_before[early + 1]
+    }
+
+    /// Notes each line that holds a word of `run` and has every word in it. A line with no word,
+    /// such as a rule or a bullet, between two lines of the run stays. ~keep
+    fn fill_lines(&mut self, run: std::ops::Range<usize>) {
+        let first = self.words[run.start].line;
+        let last = self.words[run.end - 1].line;
+        for line in first..=last {
+            let (from, to) = (self.line_start[line], self.line_start[line + 1]);
+            if from < to && from >= run.start && to <= run.end {
+                self.filled.push(self.line_number[line]);
             }
         }
     }
+}
+
+/// For each word of `row`, whether the tokens after it and before the next word hold a leader and
+/// no sign. A token with no letter or digit is a leader token when every character of it is a leader
+/// character, and a sign otherwise. The leader tokens of a gap make a leader when one of them holds
+/// a dot or a bullet, or when they hold at least `LEADER_RUN` leader characters. ~keep
+fn leader_gaps(row: &str, words: usize) -> Vec<bool> {
+    let mut run = vec![0; words];
+    let mut dotted = vec![false; words];
+    let mut sign = vec![false; words];
+    let mut seen = 0;
+    for token in row.split_whitespace() {
+        if exact_word(token).is_some() {
+            seen += 1;
+        } else if seen > 0 {
+            let gap = seen - 1;
+            if token.chars().all(|c| LEADER_CHARACTERS.contains(c)) {
+                run[gap] += token.chars().count();
+                dotted[gap] |= token.chars().any(|c| LONE_LEADERS.contains(c));
+            } else {
+                sign[gap] = true;
+            }
+        }
+    }
+    (0..words)
+        .map(|gap| !sign[gap] && (dotted[gap] || run[gap] >= LEADER_RUN))
+        .collect()
 }
 
 /// Whether `budget` holds every word of `need`, as often as `need` holds it. ~keep
