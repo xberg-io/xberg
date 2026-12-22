@@ -83,6 +83,7 @@ const SPARSE_FONT_TIER_TOLERANCE: f32 = 0.5;
 const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
+mod column_join;
 mod hard_ends;
 mod loose_entries;
 mod numbered_listing;
@@ -1392,8 +1393,10 @@ fn prose_to_paragraphs(
     accepted_folio: &mut Option<FolioBounds>,
 ) -> Vec<PdfParagraph> {
     numbered_listing::demote_inline_monospace(&mut segments);
-    let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
-    let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
+    let (mut paragraphs, column_breaks) =
+        blocks_to_paragraphs_with_column_breaks(segments, heading_map, paragraph_gap_ys);
+    let mut row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
+    row_breaks.extend(column_breaks);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
     let folio =
@@ -1415,7 +1418,8 @@ fn merge_native_continuations(
     merge_native_continuations_keeping_apart(paragraphs, paragraph_gaps, isolated_folio_frame, &[])
 }
 
-/// Merges continuation paragraphs, never across a row break a moved stray script left.
+/// Merges continuation paragraphs, never across a row break a moved stray script left or a column
+/// join the line grouper declined.
 fn merge_native_continuations_keeping_apart(
     paragraphs: &mut Vec<PdfParagraph>,
     paragraph_gaps: &[f32],
@@ -3160,8 +3164,18 @@ fn blocks_to_paragraphs(
     heading_map: &[(f32, Option<u8>)],
     paragraph_gap_ys: &[f32],
 ) -> Vec<PdfParagraph> {
+    blocks_to_paragraphs_with_column_breaks(lines, heading_map, paragraph_gap_ys).0
+}
+
+/// [`blocks_to_paragraphs`], and the column joins it declined. The continuation merge reads them, so it
+/// does not join again what this grouper kept apart (#4499).
+fn blocks_to_paragraphs_with_column_breaks(
+    lines: Vec<SegmentData>,
+    heading_map: &[(f32, Option<u8>)],
+    paragraph_gap_ys: &[f32],
+) -> (Vec<PdfParagraph>, Vec<stray_scripts::RowBreak>) {
     if lines.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let lines = place_markers_before_their_row_bodies(lines);
 
@@ -3173,6 +3187,7 @@ fn blocks_to_paragraphs(
             line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
         })
     });
+    let mut column_breaks: Vec<stray_scripts::RowBreak> = Vec::new();
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
     let mut current_lines: Vec<&SegmentData> = Vec::new();
@@ -3417,12 +3432,32 @@ fn blocks_to_paragraphs(
                 });
             let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
             // Only the column to the right can carry on the sentence: a line read back into a column
-            // on the left follows from the order of the blocks, not from the text. A left column
-            // in which no line opens in a capital holds no sentence to carry on: it is a list of
-            // words, set beside another (#2323), and the two panels stay apart. ~keep
-            let runs_on_across_corridor = corridor_sides.is_some_and(|(onto_right, _)| onto_right)
-                && left_column_has_capitalised_line
-                && runs_on_in_next_column(prev, line);
+            // on the left follows from the order of the blocks, not from the text. A paragraph that
+            // stops at the foot of the left column carries on only when the right column starts
+            // higher than that foot and no wrapped line of the paragraph stopped short. A list
+            // of words, set beside another (#4499), a side note and a cell of a diagram do
+            // not, and the continuation merge keeps that break. A left column in which no line opens
+            // in a capital shows no sentence to carry on (#2323): the grouper does not join it, and
+            // records no break, so the merge decides. ~keep
+            let open_in_next_column =
+                corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
+            let may_run_on = open_in_next_column
+                && column_corridor.is_some_and(|(corridor_left, _)| {
+                    column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
+                });
+            let runs_on_across_corridor = may_run_on && left_column_has_capitalised_line;
+            // The merge also keeps apart a line of lowercase text read back into the left column while
+            // the right column runs on under `prev`: it would join that line onto an unfinished
+            // right-hand paragraph (#4499). A line that opens in no lowercase letter, such as an icon
+            // glyph set beside the paragraph, is no such opener. ~keep
+            let read_back_into_left = corridor_sides.is_some_and(|(_, onto_left)| onto_left)
+                && super::paragraphs::text_starts_lowercase(&line.text)
+                && column_corridor.is_some_and(|(_, corridor_right)| {
+                    column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
+                });
+            if (open_in_next_column && !may_run_on) || read_back_into_left {
+                column_breaks.push(stray_scripts::RowBreak::between(prev, line));
+            }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
             // An italic outline heading (`B. Motor Vehicle Emissions Budgets and Transportation
             // Conformity`) ends where the upright body beneath it begins. The heading and its
@@ -3501,7 +3536,7 @@ fn blocks_to_paragraphs(
         "blocks_to_paragraphs complete"
     );
 
-    paragraphs
+    (paragraphs, column_breaks)
 }
 
 /// Whether a style transition is an inline run on the same visual line.
