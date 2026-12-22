@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
-from xberg import ExtractInput, XbergError, extract, extract_batch
+from xberg import ExtractInput, XbergError, extract, extract_batch, table_to_markdown
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
@@ -185,7 +185,7 @@ class _DocumentAssembler:
         metadata["table_count"] = len(document.tables)
         if document.tables:
             metadata["tables"] = [
-                {"cells": table.cells, "markdown": table.markdown, "page_number": table.page_number}
+                {"cells": table.cells, "markdown": table_to_markdown(table), "page_number": table.page_number}
                 for table in document.tables
             ]
 
@@ -225,7 +225,7 @@ class _DocumentAssembler:
         """Combine text content with table markdown."""
         if not tables:
             return content
-        table_parts = [getattr(table, "markdown", "") for table in tables]
+        table_parts = [table_to_markdown(table).strip() for table in tables]
         parts = [part for part in table_parts if part]
         if not parts:
             return content

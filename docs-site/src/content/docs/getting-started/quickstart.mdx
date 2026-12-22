@@ -402,10 +402,6 @@ xberg extract document.pdf --format json
 # Save tables to JSON
 xberg extract spreadsheet.xlsx --format json > tables.json
 
-# Extract and parse table markdown
-xberg extract document.pdf --format json | \
-  jq '.tables[]? | .markdown'
-
 # Get table cells
 xberg extract document.pdf --format json | \
   jq '.tables[]? | .cells'
@@ -415,6 +411,8 @@ xberg batch documents/**/*.pdf --format json > all_tables.json
 ```
 
 **JSON Table Structure:**
+
+Render a table's Markdown with `table_to_markdown(table)` (or `tableToMarkdown(table)` in JavaScript) instead of reading a stored string:
 
 ```json title="JSON"
 {
@@ -428,7 +426,7 @@ xberg batch documents/**/*.pdf --format json > all_tables.json
             ["Alice", "30", "New York"],
             ["Bob", "25", "Los Angeles"]
           ],
-          "markdown": "| Name | Age | City |\\n|------|-----|--------|\\n| Alice | 30 | New York |\\n| Bob | 25 | Los Angeles |"
+          "page_number": 1
         }
       ]
     }

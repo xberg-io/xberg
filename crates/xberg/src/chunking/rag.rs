@@ -87,7 +87,7 @@
 //! # fn example() -> xberg::Result<()> {
 //! let markdown = "# Introduction\n\nWelcome.\n\n## Details\n\nMore text here.";
 //! let config = ChunkingConfig {
-//!     max_characters: 512,
+//!     max_size: 512,
 //!     overlap: 50,
 //!     chunker_type: ChunkerType::Markdown,
 //!     ..Default::default()
@@ -156,7 +156,7 @@ mod tests {
 
     fn default_rag_config() -> ChunkingConfig {
         ChunkingConfig {
-            max_characters: 512,
+            max_size: 512,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -173,7 +173,7 @@ mod tests {
 
         let text = format!("  {}", "abcdefghijklmnopqrstuvwxyz".repeat(100));
         let config = ChunkingConfig {
-            max_characters: MANUAL_MAX_CHARACTERS,
+            max_size: MANUAL_MAX_CHARACTERS,
             overlap: 0,
             trim: false,
             preset: Some("fast".to_string()),
@@ -220,7 +220,7 @@ mod tests {
     fn chunk_for_rag_populates_heading_path_from_context() {
         let text = "# Introduction\n\nWelcome to the guide.\n\n## Setup\n\nInstall the dependencies.\n\n### Prerequisites\n\nYou need Rust installed.";
         let config = ChunkingConfig {
-            max_characters: 100,
+            max_size: 100,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -247,7 +247,7 @@ mod tests {
     fn chunk_for_rag_heading_path_order_outermost_first() {
         let text = "# Root\n\nSome root content here.\n\n## Child\n\nChild section content here.";
         let config = ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -273,7 +273,7 @@ mod tests {
     fn chunk_for_rag_heading_path_matches_context_texts() {
         let text = "# Alpha\n\nAlpha content.\n\n## Beta\n\nBeta content.";
         let config = ChunkingConfig {
-            max_characters: 300,
+            max_size: 300,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -296,7 +296,7 @@ mod tests {
     fn chunk_for_rag_defaults_text_type_to_markdown_chunker() {
         let text = "# Title\n\nSome content here to chunk.\n\n## Section\n\nMore content here.";
         let config = ChunkingConfig {
-            max_characters: 200,
+            max_size: 200,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Text,
@@ -327,7 +327,7 @@ mod tests {
             "Its content is completely independent of chapter one.\n\n",
         );
         let config = ChunkingConfig {
-            max_characters: 150,
+            max_size: 150,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -349,7 +349,7 @@ mod tests {
     fn chunk_for_rag_does_not_overwrite_existing_heading_path() {
         let text = "# A\n\nContent under A.\n\n## B\n\nContent under B.";
         let config = ChunkingConfig {
-            max_characters: 300,
+            max_size: 300,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Markdown,
@@ -376,7 +376,7 @@ mod tests {
     fn chunk_for_rag_yaml_chunker_yields_empty_heading_path() {
         let yaml = "key1: value one\nkey2: value two\nkey3: value three\n";
         let config = ChunkingConfig {
-            max_characters: 512,
+            max_size: 512,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Yaml,
@@ -403,7 +403,7 @@ mod tests {
             "to form its own coherent semantic unit.\n\n",
         );
         let config = ChunkingConfig {
-            max_characters: 300,
+            max_size: 300,
             overlap: 0,
             trim: true,
             chunker_type: ChunkerType::Semantic,

@@ -59,13 +59,11 @@ def tmp_dir_with_files(tmp_path: Path) -> Path:
 
 def make_table(
     cells: list[list[str]] | None = None,
-    markdown: str = "| A | B |\n|---|---|\n| 1 | 2 |",
     page_number: int = 1,
 ) -> _rust.Table:
     """Build a real Xberg Table."""
     return _rust.Table(
         cells=cells if cells is not None else [["A", "B"], ["1", "2"]],
-        markdown=markdown,
         page_number=page_number,
     )
 

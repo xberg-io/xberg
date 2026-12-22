@@ -213,7 +213,12 @@ fn assert_public_tables(grids: &[Grid]) {
     );
     for grid in grids {
         let expected = expected_cells(*grid);
-        let matches: Vec<&Table> = result.tables.iter().filter(|table| table.cells == expected).collect();
+        let matches: Vec<&Table> = result
+            .tables
+            .iter()
+            .map(|table| table.as_ref())
+            .filter(|table| table.cells == expected)
+            .collect();
         assert_eq!(matches.len(), 1, "exact {} cell matrix must occur once", grid.prefix);
         let table = matches[0];
         assert_eq!(table.page_number, 1);
@@ -228,7 +233,7 @@ fn assert_public_tables(grids: &[Grid]) {
         assert!(bbox.x0 < bbox.x1 && bbox.y0 < bbox.y1);
         for text in expected.iter().flatten() {
             assert_eq!(
-                table.markdown.matches(text).count(),
+                xberg::table_to_markdown(table).matches(text).count(),
                 1,
                 "cell appears once in table markdown"
             );

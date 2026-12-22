@@ -4,7 +4,7 @@ title: "Open WebUI"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Open WebUI supports pluggable content extraction backends. Xberg implements two of those backend APIs — a **docling-serve** endpoint and the **external document loader** endpoint. Use the **External** engine with current Open WebUI: since v0.13.5 its Docling engine calls asynchronous endpoints that Xberg does not provide yet ([#4442](https://github.com/xberg-io/xberg/issues/4442)).
+Open WebUI supports pluggable content extraction backends. Xberg implements two of those backend APIs — the **docling-serve** API (synchronous and asynchronous) and the **external document loader** endpoint — so either the **External** or **Docling** engine works with current Open WebUI.
 
 ## How it works
 
@@ -13,7 +13,7 @@ Open WebUI supports pluggable content extraction backends. Xberg implements two 
 3. Xberg extracts the content — running OCR where needed and returns Markdown.
 4. Open WebUI stores the Markdown in its vector database for retrieval-augmented generation.
 
-Xberg supports [115 file formats](/reference/formats/) and requires no GPU.
+Xberg supports [116 file formats](/reference/formats/) and requires no GPU.
 
 ## Prerequisites
 
@@ -104,12 +104,12 @@ Then configure Open WebUI using one of the two engine modes below.
 
 Xberg exposes two Open WebUI–compatible APIs that return the same extracted content.
 
-|                    | **External** (recommended) | **Docling** (not working)          |
+|                    | **External** (recommended) | **Docling**                        |
 | ------------------ | -------------------------- | ---------------------------------- |
-| **Endpoint**       | `PUT /process`             | `POST /v1/convert/file`            |
+| **Endpoint**       | `PUT /process`             | `POST /v1/convert/file/async` (current) or `POST /v1/convert/file` (older) |
 | **Engine setting** | `external`                 | `docling`                          |
 | **URL variable**   | `EXTERNAL_DOCUMENT_LOADER_URL` | `DOCLING_SERVER_URL`           |
-| **Key variable**   | `EXTERNAL_DOCUMENT_LOADER_API_KEY` | none usable with a token   |
+| **Key variable**   | `EXTERNAL_DOCUMENT_LOADER_API_KEY` | `DOCLING_API_KEY`          |
 
 <Tabs syncKey="lang">
 <TabItem label="External (recommended)">
@@ -128,9 +128,16 @@ Or via the Admin UI: **Settings → Documents → Content Extraction Engine** �
 </TabItem>
 <TabItem label="Docling">
 
-:::caution
-Open WebUI v0.13.5 and later call `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}` and `GET /v1/result/{task_id}`, and send its key as `X-Api-Key`. Xberg implements none of these, so every upload fails. Use the External engine until [#4442](https://github.com/xberg-io/xberg/issues/4442) is resolved. Older versions call the synchronous endpoint but also send the key as `X-Api-Key`, which Xberg rejects with 401 when `XBERG_API_TOKEN` is set, so the Docling engine works only against a server without a token.
-:::
+Set the URL to `http://xberg:8000` and the API key to `XBERG_API_TOKEN` (or leave both unset when running without a token). Open WebUI sends the key as `X-Api-Key`, which Xberg accepts as an equivalent to `Authorization: Bearer` on every protected route:
+
+```yaml
+environment:
+  CONTENT_EXTRACTION_ENGINE: "docling"
+  DOCLING_SERVER_URL: "http://xberg:8000"
+  DOCLING_API_KEY: "<the value of XBERG_API_TOKEN>"
+```
+
+Open WebUI v0.13.5 and later call the asynchronous endpoints `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}` and `GET /v1/result/{task_id}`; older versions call `POST /v1/convert/file`. Xberg supports both.
 
 </TabItem>
 </Tabs>
@@ -146,7 +153,7 @@ Test the endpoints directly before debugging through Open WebUI.
 <Tabs syncKey="lang">
 <TabItem label="Docling endpoint">
 
-This checks only the synchronous endpoint. Passing does not mean current Open WebUI can use the Docling engine (see above).
+This checks the synchronous endpoint with a bearer token. Current Open WebUI uses the asynchronous endpoints with the same key sent as `X-Api-Key`.
 
 ```bash
 curl -s -H "Authorization: Bearer $XBERG_API_TOKEN" \

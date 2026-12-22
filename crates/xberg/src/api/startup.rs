@@ -112,8 +112,8 @@ async fn shutdown_signal() {
 /// export XBERG_HOST=0.0.0.0
 /// export XBERG_PORT=8000
 ///
-/// # Authentication: bearer token required on every route except GET /health and GET /ready.
-/// # Binding a non-loopback host without a token is refused unless
+/// # Authentication: bearer token or X-Api-Key header required on every route except
+/// # GET /health and GET /ready. Binding a non-loopback host without a token is refused unless
 /// # XBERG_ALLOW_UNAUTHENTICATED=true is set.
 /// export XBERG_API_TOKEN="<secret>"
 ///

@@ -459,6 +459,7 @@ pub(crate) fn extract_title_from_content(content: &str) -> Option<String> {
 /// let markdown = cells_to_markdown(&cells);
 /// assert!(markdown.contains("| Name | Age |"));
 /// ```
+#[cfg(test)]
 pub(crate) fn cells_to_markdown(cells: &[Vec<String>]) -> String {
     crate::rendering::common::render_table_markdown(cells)
 }

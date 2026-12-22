@@ -359,7 +359,6 @@ fn extract_slide_images<R: std::io::Read + std::io::Seek>(
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         });
     }
 

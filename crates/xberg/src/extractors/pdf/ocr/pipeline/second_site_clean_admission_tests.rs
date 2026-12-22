@@ -19,7 +19,6 @@ impl FinalPage {
         let mut document = super::super::document::flat_ocr_page_document("The orchard harvest includes");
         let table_index = document.push_table(crate::types::Table {
             cells: vec![vec!["Crates".into(), "42".into()]],
-            markdown: "| Crates | 42 |".into(),
             page_number: PAGE,
             ..Default::default()
         });

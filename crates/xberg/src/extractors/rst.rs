@@ -2079,7 +2079,7 @@ Second paragraph.
         let separator = vec!["="; columns].join(" ");
         let data = vec!["x"; columns].join(" ");
         let rst = format!("{separator}\n{data}\n{separator}\n");
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let doc = RstExtractor::build_internal_document(&rst, false);
         // A per-character scan of every column start took ~4.6s here; the cursor takes well under 0.1s.
         assert!(started.elapsed().as_secs() < 2, "took {:?}", started.elapsed());

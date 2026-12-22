@@ -130,6 +130,7 @@ pub(super) fn place_table_in_render(
     let sx = f64::from(render.0) / f64::from(processed.0);
     let sy = f64::from(render.1) / f64::from(processed.1);
     for (table, bbox) in read.tables.iter_mut().zip(boxes) {
+        let table = std::sync::Arc::make_mut(table);
         table.bounding_box = Some(BoundingBox {
             x0: bbox.x0 * sx,
             x1: bbox.x1 * sx,
@@ -290,6 +291,7 @@ mod tests {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(supports(&config, Some(1)));
@@ -306,6 +308,7 @@ mod tests {
     fn default_plain_detached_mixed_read_also_owns_its_frames() {
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(!config.include_document_structure);
@@ -327,6 +330,7 @@ mod tests {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         assert!(supports(&config, Some(1)));
@@ -351,6 +355,7 @@ mod tests {
         let config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
+            output_format: OutputFormat::Plain,
             images: Some(Default::default()),
             ..Default::default()
         };
@@ -385,7 +390,7 @@ mod tests {
         doc.push_element(InternalElement::text(block, "Ledger summary", 0));
         let mut read = ExtractedDocument {
             ocr_internal_document: Some(doc),
-            tables: vec![Table::default()],
+            tables: vec![std::sync::Arc::new(Table::default())],
             ..Default::default()
         };
         assert!(stock_mixed_read(&read));
@@ -423,7 +428,7 @@ mod tests {
             ..Default::default()
         };
         for top in [60., 220.] {
-            read.tables.push(Table {
+            read.tables.push(std::sync::Arc::new(Table {
                 bounding_box: Some(BoundingBox {
                     x0: 20.,
                     y0: top,
@@ -431,7 +436,7 @@ mod tests {
                     y1: top + 100.,
                 }),
                 ..Default::default()
-            });
+            }));
         }
         read.metadata.additional.insert(
             crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(),
@@ -506,7 +511,11 @@ mod tests {
     #[test]
     fn an_invalid_second_table_never_partially_rescales_the_first() {
         let mut read = two_table_frame();
-        read.tables[1].bounding_box.as_mut().unwrap().x1 = 201.;
+        std::sync::Arc::make_mut(&mut read.tables[1])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .x1 = 201.;
         let before = read.tables.iter().map(|table| table.bounding_box).collect::<Vec<_>>();
         assert!(place_table_in_render(&mut read, (400, 800), (200., 400.)).is_none());
         assert_eq!(

@@ -27,7 +27,7 @@ async fn redacted(source: &[u8], format: OutputFormat) -> ExtractedDocument {
         }),
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source, "text/html", None), &config)
+    let response = extract(ExtractInput::from_bytes(source.to_vec(), "text/html", None), &config)
         .await
         .expect("actual public extraction with redaction");
     assert_eq!(
@@ -314,9 +314,12 @@ async fn parsed_text(result: &ExtractedDocument) -> String {
                 use_cache: false,
                 ..Default::default()
             };
-            let response = extract(ExtractInput::from_bytes(result.content.as_bytes(), mime, None), &config)
-                .await
-                .unwrap();
+            let response = extract(
+                ExtractInput::from_bytes(result.content.as_bytes().to_vec(), mime, None),
+                &config,
+            )
+            .await
+            .unwrap();
             assert_eq!(response.results.len(), 1);
             normalized(&response.results[0].content)
         }

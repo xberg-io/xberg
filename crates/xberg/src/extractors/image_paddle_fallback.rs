@@ -411,17 +411,17 @@ fn model_state_of(set: crate::Result<crate::paddle_ocr::RequiredModelSet>) -> bl
 /// request is not [`eligible`]; then the primary read is returned unchanged.
 pub(super) async fn retry(
     paddle: Option<Arc<dyn OcrBackend>>,
-    bytes: Arc<Vec<u8>>,
+    bytes: impl Into<super::ocr_page::OcrPage>,
     configs: (&OcrConfig, &OcrConfig),
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<(ExtractedDocument, Option<Arc<dyn OcrBackend>>)> {
-    retry_with(paddle, bytes, configs, cancel, primary, models_ready).await
+    retry_with(paddle, bytes.into(), configs, cancel, primary, models_ready).await
 }
 
 async fn retry_with(
     paddle: Option<Arc<dyn OcrBackend>>,
-    bytes: Arc<Vec<u8>>,
+    page: super::ocr_page::OcrPage,
     (original, effective): (&OcrConfig, &OcrConfig),
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
@@ -449,11 +449,7 @@ async fn retry_with(
     let (selected, adopted) = tracing::Instrument::instrument(
         read_if_better(
             cancel,
-            async || {
-                paddle
-                    .process_image_owned(crate::plugins::shared_image_bytes(&bytes), &config)
-                    .await
-            },
+            async || page.read(paddle.as_ref(), &config).await,
             primary,
             &thresholds,
         ),

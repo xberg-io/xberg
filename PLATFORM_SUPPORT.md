@@ -72,7 +72,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    640², ~1650 ms / 981 MiB at 960², and ~4038 ms / 1652 MiB at 1280² (macOS arm64, single run,
    indicative), with the
    `mobile` tier 5-6x cheaper at every size. On tract targets, prefer the `mobile` detection tier with a
-   lower `det_limit_side_len` (~640); the ORT-path default of 1024 is unchanged. TATR, SLANeXT, and
+   lower `det_limit_side_len` (~640); the default is 4096 (builder clamp 64-4096). TATR, SLANeXT, and
    PP-DocLayout-V3 remain ONNX Runtime-only.
 9. **In-browser entity detection.** The WASM build exposes `NerModel`, which runs GLiNER2 named-entity
    recognition entirely inside the page — no server round-trip and no ONNX Runtime, through the

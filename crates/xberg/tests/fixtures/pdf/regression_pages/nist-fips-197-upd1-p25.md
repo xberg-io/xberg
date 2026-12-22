@@ -6,7 +6,7 @@ KEYEXPANSION() invokes 10 fxed words denoted by Rcon[j] for $1 ≤ j ≤ 10$. Th
 
 **Table 5. Round constants**
 
-| j Rcon [ j ] |  | j Rcon [ j ] |  |
+| j | Rcon [ j ] | j | Rcon [ j ] |
 | --- | --- | --- | --- |
 | 1 | [01,00,00,00] | 6 | [20,00,00,00] |
 | 2 | [02,00,00,00] | 7 | [40,00,00,00] |

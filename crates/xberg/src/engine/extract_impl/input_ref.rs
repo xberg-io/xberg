@@ -19,7 +19,7 @@ impl BatchInputRef for ExtractInput {
     }
 
     fn use_layout_for_markdown(&self) -> Option<bool> {
-        None
+        self.use_layout_for_markdown
     }
 }
 
@@ -37,6 +37,6 @@ impl BatchInputRef for ExtractInputWithOptions {
     }
 
     fn use_layout_for_markdown(&self) -> Option<bool> {
-        self.use_layout_for_markdown
+        self.use_layout_for_markdown.or(self.input.use_layout_for_markdown)
     }
 }

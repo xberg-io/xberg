@@ -884,6 +884,7 @@ fn test_deduplicate_content_based() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
         TextSpan {
             provenance: None,
@@ -917,6 +918,7 @@ fn test_deduplicate_content_based() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            inferred_space_offsets: Vec::new(),
         },
     ];
 

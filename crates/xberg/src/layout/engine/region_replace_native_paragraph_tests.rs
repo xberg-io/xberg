@@ -131,6 +131,7 @@ impl LayoutModel for TableRegionModel {
                 x2: region.right * sx,
                 y2: (PAGE_HEIGHT - region.bottom) * sy,
             },
+            quad: None,
         }])
     }
 

@@ -1,10 +1,20 @@
 Chapter 2 | Descriptive Statistics 67
 
-**CUMULATIVE AMOUNT OF SLEEP PER SCHOOL NIGHT (HOURS) FREQUENCY RELATIVE FREQUENCY RELATIVE FREQUENCY**
+**AMOUNT OF SLEEP PER SCHOOL NIGHT (HOURS)**
 
-4 2 0.04 0.04 5 5 0.10 0.14 6 7 0.14 0.28 7 12 0.24 0.52 8 14 0.28 0.80 9 7 0.14 0.94 10 3 0.06 1.00
+4 5 6 7 8 9 10
 
 **Table 2.22 Find the 28**<sup>**th**</sup>**percentile**
+
+| FREQUENCY | RELATIVE FREQUENCY | CUMULATIVE RELATIVE FREQUENCY |
+| --- | --- | --- |
+| 2 | 0.04 | 0.04 |
+| 5 | 0.10 | 0.14 |
+| 7 | 0.14 | 0.28 |
+| 12 | 0.24 | 0.52 |
+| 14 | 0.28 | 0.80 |
+| 7 | 0.14 | 0.94 |
+| 3 | 0.06 | 1.00 |
 
 . Notice the 0.28 in the "cumulative relative frequency" column. Twenty-eight percent of 50 data values is 14 values. There are 14 values less than the 28<sup>th</sup>percentile. They include the two 4s, the five 5s, and the seven 6s. The 28<sup>th</sup> percentile is between the last six and the first seven.
 
@@ -26,9 +36,8 @@ Chapter 2 | Descriptive Statistics 67
 
 percentile.
 
-| (hours) |  | Frequency | Frequency |
+| Amount of time spent on route (hours) |  | Frequency | Relative Frequency |
 | --- | --- | --- | --- |
-| Amount of time spent on route |  |  | Relative |
 |  | 2 | 12 | 0.30 |
 |  | 3 | 14 | 0.35 |
 |  | 4 | 10 | 0.25 |

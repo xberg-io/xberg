@@ -53,12 +53,8 @@ pub(crate) fn session_builder(
     thread_budget: usize,
 ) -> Result<SessionBuilder, crate::ort_discovery::OrtSessionError> {
     let builder = Session::builder(crate::ort_discovery::ort_environment()?)?
-        .with_intra_threads(thread_budget)
-        .map_err(|e| ort::Error::new(e.message()))?
-        .with_inter_threads(1)
-        .map_err(|e| ort::Error::new(e.message()))?
         .with_device_allocated_initializers()
         .map_err(|e| ort::Error::new(e.message()))?;
-    let builder = crate::ort_discovery::without_spinning(builder)?;
+    let builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
     Ok(crate::ort_discovery::apply_execution_providers(builder, accel)?)
 }

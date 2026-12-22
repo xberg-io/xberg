@@ -77,6 +77,22 @@ ENGINES: dict[str, Engine] = {
             "page",
             {"backend": "candle-trocr", "backend_options": {"variant": "large-handwritten"}},
         ),
+        Engine(
+            "candle-trocr-large-handwritten-full-page",
+            "page",
+            {
+                "backend": "candle-trocr",
+                "backend_options": {"variant": "large-handwritten", "full_page": True},
+            },
+        ),
+        Engine(
+            "candle-trocr-large-handwritten-german-full-page",
+            "page",
+            {
+                "backend": "candle-trocr",
+                "backend_options": {"variant": "large-handwritten-german", "full_page": True},
+            },
+        ),
         Engine("candle-paddleocr-vl", "page", {"backend": "candle-paddleocr-vl"}),
         Engine("candle-glm-ocr", "page", {"backend": "candle-glm-ocr"}),
         Engine("candle-deepseek-ocr", "page", {"backend": "candle-deepseek-ocr"}),
@@ -90,6 +106,11 @@ ENGINES: dict[str, Engine] = {
             "candle-trocr-large-handwritten-lines",
             "line",
             {"backend": "candle-trocr", "backend_options": {"variant": "large-handwritten"}},
+        ),
+        Engine(
+            "candle-trocr-large-handwritten-german-lines",
+            "line",
+            {"backend": "candle-trocr", "backend_options": {"variant": "large-handwritten-german"}},
         ),
     )
 }

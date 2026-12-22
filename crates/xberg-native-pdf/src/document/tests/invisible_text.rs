@@ -64,6 +64,27 @@ fn invisible_render_mode_text_is_kept() {
     assert!(shown(&span_texts(&content), "Layer"));
 }
 
+/// The text lines the OCR layer judgement reads hold the words of a render mode 3 layer, each with a box.
+#[test]
+fn text_lines_hold_the_words_of_an_invisible_layer() {
+    let content = format!("{VISIBLE_LINE}BT /F1 10 Tf 3 Tr 1 0 0 1 50 600 Tm (Layer) Tj ET\n");
+    let doc = PdfDocument::from_bytes(build_minimal_pdf_with_font(content.as_bytes())).expect("fixture PDF parses");
+
+    let lines = doc.extract_text_lines(0).expect("fixture page extracts");
+    let layer: Vec<_> = lines
+        .iter()
+        .flat_map(|line| &line.words)
+        .filter(|word| word.text.contains("Layer"))
+        .collect();
+
+    assert_eq!(layer.len(), 1, "{lines:?}");
+    assert!(
+        layer[0].bbox.width > 0.0 && layer[0].bbox.height > 0.0,
+        "{:?}",
+        layer[0].bbox
+    );
+}
+
 #[test]
 fn white_text_in_an_unresolved_colour_space_is_kept() {
     let content = format!("{VISIBLE_LINE}BT /F1 10 Tf /CS0 cs 1 sc 1 0 0 1 50 600 Tm (Spot) Tj ET\n");

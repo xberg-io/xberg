@@ -498,7 +498,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
 /// found there. A text without ASCII punctuation holds no markup and is not read. ~keep
 fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, depth: usize) -> Result<()> {
     let pages = doc.pages.as_deref().unwrap_or_default();
-    let tables = doc.tables.iter().chain(
+    let tables = doc.tables.iter().map(std::sync::Arc::as_ref).chain(
         pages
             .iter()
             .flat_map(|page| page.tables.iter().map(std::sync::Arc::as_ref)),
@@ -528,19 +528,6 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
         verify_table_text_readable(nested, limits, depth + 1)?;
     }
     Ok(())
-}
-
-/// `cell` as literal Markdown table cell text: every ASCII punctuation character escaped except
-/// `|`, which the table writer escapes itself. ~keep
-fn literal_cell_markdown(cell: &str) -> String {
-    let mut output = String::with_capacity(cell.len());
-    for character in cell.chars() {
-        if character.is_ascii_punctuation() && character != '|' {
-            output.push('\\');
-        }
-        output.push(character);
-    }
-    output
 }
 
 /// One document-wide redaction pass.
@@ -1212,24 +1199,18 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite the document-level table cells and their rendered markdown.
     fn redact_tables(&mut self, doc: &mut ExtractedDocument) {
         for table in doc.tables.iter_mut() {
-            self.redact_table(table);
+            self.redact_table(std::sync::Arc::make_mut(table));
         }
     }
 
-    /// Rewrite a table's cells, column labels and Markdown. A cell or the Markdown can hold inline
-    /// markup (`Jane <sup>Doe</sup>`) that splits a term in its source text, so each is matched as
-    /// it reads; one whose source matches cannot cover that reading is rewritten from it instead:
-    /// a cell as its redacted visible text, the Markdown from the redacted cells, where a rewritten
-    /// cell is written as literal text so its visible text cannot turn into markup again. ~keep
+    /// Rewrite a table's cells and column labels. A cell or column label can hold inline markup
+    /// (`Jane <sup>Doe</sup>`) that splits a term in its source text, so each is matched as it
+    /// reads; one whose source matches cannot cover that reading is rewritten as its redacted
+    /// visible text. ~keep
     fn redact_table(&mut self, table: &mut crate::types::tables::Table) {
-        let mut rewritten = ahash::AHashSet::new();
         let before = (!table.cell_annotations.is_empty()).then(|| table.cells.clone());
-        for (row_index, row) in table.cells.iter_mut().enumerate() {
-            for (col_index, cell) in row.iter_mut().enumerate() {
-                if self.redact_table_text(cell) {
-                    rewritten.insert((row_index, col_index));
-                }
-            }
+        for cell in table.cells.iter_mut().flatten() {
+            self.redact_table_text(cell);
         }
         if let Some(before) = before {
             table.drop_stale_cell_annotations(&before);
@@ -1239,39 +1220,18 @@ impl<'a> RedactionPass<'a> {
                 self.redact_table_text(column);
             }
         }
-        if !self.redact_covered_markdown(&mut table.markdown) {
-            let cells: Vec<Vec<String>> = table
-                .cells
-                .iter()
-                .enumerate()
-                .map(|(row_index, row)| {
-                    row.iter()
-                        .enumerate()
-                        .map(|(col_index, cell)| {
-                            if rewritten.contains(&(row_index, col_index)) {
-                                literal_cell_markdown(cell)
-                            } else {
-                                cell.clone()
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            table.markdown = crate::rendering::common::render_table_markdown(&cells);
-        }
     }
 
-    /// Redact a cell or column label as it reads, and report whether it was rewritten as its
-    /// redacted visible text. [`verify_table_text_readable`] proved every such text readable. ~keep
-    fn redact_table_text(&mut self, text: &mut String) -> bool {
+    /// Redact a cell or column label as it reads. [`verify_table_text_readable`] proved every
+    /// such text readable. ~keep
+    fn redact_table_text(&mut self, text: &mut String) {
         if self.redact_covered_markdown(text) {
-            return false;
+            return;
         }
         *text = match crate::rendering::VisibleMarkdown::parse(text, self.limits) {
             Some(view) => self.redact(&view.text),
             None => self.redact(text),
         };
-        true
     }
 
     /// Redact `text` from its source matches when they cover every match its visible Markdown
@@ -2631,20 +2591,18 @@ mod tests {
         let email = "alice@example.com";
         let mut doc = ExtractedDocument {
             content: format!("Contact {email} for details."),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells: vec![vec!["Name".into(), email.into()]],
-                markdown: format!("| Name | {email} |"),
                 columns: Some(vec!["Name".into(), email.into()]),
                 page_number: 1,
                 bounding_box: None,
                 ..Default::default()
-            }],
+            })],
             pages: Some(vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("Page mentions {email}."),
                 tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                     cells: vec![vec!["Name".into(), email.into()]],
-                    markdown: format!("| Name | {email} |"),
                     columns: Some(vec!["Name".into(), email.into()]),
                     ..Default::default()
                 })],
@@ -2693,7 +2651,7 @@ mod tests {
             leaks.push("content");
         }
         if doc.tables[0].cells.iter().flatten().any(|c| c.contains(email))
-            || doc.tables[0].markdown.contains(email)
+            || crate::table_to_markdown(&doc.tables[0]).contains(email)
             || doc.tables[0]
                 .columns
                 .as_ref()
@@ -2741,12 +2699,11 @@ mod tests {
                 vec!["Zarnak Quorlim".into()],
                 vec!["H<sub>2</sub>O".into()],
             ],
-            markdown: "| Name |\n| --- |\n| Zarnak <sup>Quorlim</sup> |\n| H<sub>2</sub>O |\n".into(),
             ..Default::default()
         };
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![table.clone()],
+            tables: vec![std::sync::Arc::new(table.clone())],
             pages: Some(vec![crate::types::PageContent {
                 page_number: 1,
                 content: "Zarnak Quorlim".to_string(),
@@ -2774,7 +2731,7 @@ mod tests {
         for table in [&doc.tables[0], page_table.as_ref()] {
             assert_eq!(table.cells[1], ["[REDACTED]"]);
             assert_eq!(
-                table.markdown,
+                crate::table_to_markdown(table),
                 "| Name |\n| --- |\n| [REDACTED] |\n| H<sub>2</sub>O |\n"
             );
         }
@@ -2784,13 +2741,13 @@ mod tests {
     fn should_redact_a_table_term_split_by_underline_and_strikethrough_tags_gh3541() {
         for markup in ["<u>Quorlim</u>", "~~Quorlim~~"] {
             let mut doc = table_doc(vec![vec!["Name".into()], vec!["Zarnak Quorlim".into()]], None);
-            doc.tables[0].markdown = format!("| Name |\n| --- |\n| Zarnak {markup} |\n");
 
             redact_person(&mut doc).expect("redaction must succeed");
 
             assert_eq!(doc.tables[0].cells[1], ["[REDACTED]"], "{markup}");
             assert_eq!(
-                doc.tables[0].markdown, "| Name |\n| --- |\n| [REDACTED] |\n",
+                crate::table_to_markdown(&doc.tables[0]),
+                "| Name |\n| --- |\n| [REDACTED] |\n",
                 "{markup}"
             );
         }
@@ -2801,11 +2758,10 @@ mod tests {
         let cell = "`Jane *Doe*` Zarnak <sup>Quorlim</sup>";
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells: vec![vec![cell.into()]],
-                markdown: format!("| {cell} |\n"),
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         };
         let entities = vec![
@@ -2817,15 +2773,15 @@ mod tests {
 
         assert_eq!(doc.tables[0].cells[0], ["Jane *Doe* [REDACTED]"]);
         assert_eq!(
-            doc.tables[0].markdown,
-            crate::rendering::common::render_table_markdown(&[vec!["Jane \\*Doe\\* \\[REDACTED\\]".to_string()]])
+            crate::table_to_markdown(&doc.tables[0]),
+            crate::rendering::common::render_table_markdown(&[vec!["Jane *Doe* [REDACTED]".to_string()]])
         );
     }
 
     #[test]
     fn should_drop_the_annotations_of_a_redacted_cell_only() {
         let mut doc = table_doc(vec![vec!["Zarnak Quorlim".into(), "x2".into()]], None);
-        doc.tables[0].cell_annotations = [0, 1]
+        std::sync::Arc::make_mut(&mut doc.tables[0]).cell_annotations = [0, 1]
             .map(|col| crate::types::TableCellAnnotation {
                 row: 0,
                 col,
@@ -2841,15 +2797,13 @@ mod tests {
     }
 
     fn table_doc(cells: Vec<Vec<String>>, columns: Option<Vec<String>>) -> ExtractedDocument {
-        let markdown = crate::rendering::common::render_table_markdown(&cells);
         ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
-            tables: vec![crate::types::tables::Table {
+            tables: vec![std::sync::Arc::new(crate::types::tables::Table {
                 cells,
-                markdown,
                 columns,
                 ..Default::default()
-            }],
+            })],
             ..Default::default()
         }
     }
@@ -2892,11 +2846,8 @@ mod tests {
         redact_person(&mut doc).expect("redaction must succeed");
 
         assert_eq!(doc.tables[0].cells[0], ["[REDACTED]"]);
-        assert!(
-            !doc.tables[0].markdown.contains("Quorlim"),
-            "{}",
-            doc.tables[0].markdown
-        );
+        let markdown = crate::table_to_markdown(&doc.tables[0]);
+        assert!(!markdown.contains("Quorlim"), "{markdown}");
     }
 
     #[test]
@@ -2923,8 +2874,8 @@ mod tests {
 
         assert_eq!(doc.tables[0].cells[0], ["a|b [REDACTED]"]);
         assert_eq!(
-            doc.tables[0].markdown,
-            crate::rendering::common::render_table_markdown(&[vec!["a|b \\[REDACTED\\]".to_string()]])
+            crate::table_to_markdown(&doc.tables[0]),
+            crate::rendering::common::render_table_markdown(&[vec!["a|b [REDACTED]".to_string()]])
         );
     }
 

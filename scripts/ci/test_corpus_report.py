@@ -96,14 +96,14 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         assert "a.txt" in data["ok"]
 
     def test_should_file_one_issue_for_the_group_under_one_epic_and_attach_it(self) -> None:
-        done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt"))
+        done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt", XBERG_PLANT_LOSS_WORDS="2"))
         assert done.returncode == 0, done.stderr
         writes = self.writes()
         filed = [w["input"] for w in writes if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         titles = [i["title"] for i in filed]
         night = "bug(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
         assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
-        assert "- `a.txt`: real: possible; noise: none" in filed[2]["body"]
+        assert "- `a.txt`: real: beta, possible; noise: none" in filed[2]["body"]
         attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]
         number = {  # the fake gives a new issue the position of its call in the log, counted from one
             c["input"]["title"]: str(at + 1)
@@ -113,13 +113,21 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         parents = [w["argv"][3].split("/")[-2] for w in attached]
         assert parents == [number[titles[0]], number[night]], "the night joins the root, the group joins the night"
 
+    def test_should_file_a_document_that_lost_one_word(self) -> None:
+        done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt"))
+        assert done.returncode == 0, done.stderr
+        filed = [
+            w["input"]["title"] for w in self.writes() if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")
+        ]
+        assert "bug(txt): 1 TXT document loses words" in filed
+
     def test_should_file_nothing_for_a_run_with_no_regression(self) -> None:
         done = self.report(self.checked())
         assert (done.returncode, self.writes()) == (0, []), done.stderr
         assert self.calls(), "the report reads the open issues first"
 
     def test_should_file_nothing_off_main_or_for_a_manual_run_that_rebaselines(self) -> None:
-        out = self.checked(XBERG_PLANT_LOSS="a.txt")
+        out = self.checked(XBERG_PLANT_LOSS="a.txt", XBERG_PLANT_LOSS_WORDS="2")
         manual = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
         for env in (
             {"GITHUB_REF": "refs/heads/topic"},

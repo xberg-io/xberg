@@ -8,7 +8,7 @@ from xberg import (
 
 config: ExtractionConfig = ExtractionConfig(
     chunking=ChunkingConfig(
-        max_characters=1024,
+        max_size=1024,
         overlap=100,
         embedding=EmbeddingConfig(
             model=EmbeddingModelType.preset("balanced"),

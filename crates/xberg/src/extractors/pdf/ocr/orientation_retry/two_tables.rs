@@ -164,7 +164,7 @@ fn remaining_work(
     bytes = bytes.saturating_add(structured_bytes(reads[0])?);
     let mut cells = 0usize;
     for table in tables {
-        bytes = bytes.saturating_add(table.markdown.len());
+        bytes = bytes.saturating_add(crate::table_to_markdown(table).len());
         if table.cells.len() > MAX_CELLS {
             return None;
         }
@@ -230,7 +230,7 @@ fn canonical_table_boxes(tables: [&Table; 2], dims: (u32, u32)) -> Option<[Bound
     if boxes[0].y1 >= boxes[1].y0
         || [first, second]
             .iter()
-            .any(|table| table_to_markdown(&table.cells).trim() != table.markdown.trim())
+            .any(|table| table_to_markdown(&table.cells).trim() != crate::table_to_markdown(table).trim())
     {
         return None;
     }
@@ -256,8 +256,10 @@ fn table_box(table: &Table, (width, height): (u32, u32)) -> Option<BoundingBox> 
 }
 
 fn exact_table_markdown(result: &ExtractedDocument, first: &Table, second: &Table) -> bool {
-    let a = first.markdown.trim();
-    let b = second.markdown.trim();
+    let first = crate::table_to_markdown(first);
+    let second = crate::table_to_markdown(second);
+    let a = first.trim();
+    let b = second.trim();
     !a.is_empty()
         && !b.is_empty()
         && result.content.trim().strip_prefix(a).is_some_and(|tail| {
@@ -375,8 +377,9 @@ fn prose_bands<'a>(result: &'a ExtractedDocument, tables: [&Table; 2]) -> Option
         if cell_words.clone().eq(content.split_whitespace()) || exact_table_markdown(result, tables[0], tables[1]) {
             ["", "", ""]
         } else {
-            let (above, rest) = content.split_once(tables[0].markdown.trim())?;
-            let (between, below) = rest.split_once(tables[1].markdown.trim())?;
+            let marks = [crate::table_to_markdown(tables[0]), crate::table_to_markdown(tables[1])];
+            let (above, rest) = content.split_once(marks[0].trim())?;
+            let (between, below) = rest.split_once(marks[1].trim())?;
             [above, between, below]
         };
     let count = cell_words.count() + bands.iter().map(|text| text.split_whitespace().count()).sum::<usize>();
@@ -406,10 +409,9 @@ mod tests {
 
     fn two_table_candidate() -> (ExtractedDocument, ExtractedDocument) {
         let mut candidate = super::super::tests::table_candidate();
-        candidate.tables[0].page_number = 1;
-        candidate.tables[0].markdown = table_to_markdown(&candidate.tables[0].cells);
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).page_number = 1;
         let mut second = candidate.tables[0].clone();
-        let bounds = second.bounding_box.as_mut().unwrap();
+        let bounds = std::sync::Arc::make_mut(&mut second).bounding_box.as_mut().unwrap();
         bounds.y0 += 180.;
         bounds.y1 += 180.;
         candidate.tables.push(second);
@@ -685,7 +687,11 @@ mod tests {
                 .map(|[first, second]| (first.y1, second.y0))
         };
         assert_eq!(boxes(&candidate), Some((160.0, 220.0)));
-        candidate.tables[1].bounding_box.as_mut().unwrap().y0 = 160.0;
+        std::sync::Arc::make_mut(&mut candidate.tables[1])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y0 = 160.0;
         assert_eq!(boxes(&candidate), None);
     }
 
@@ -698,7 +704,11 @@ mod tests {
         assert!(prove(&candidate, &Default::default()).is_some());
 
         let mut overlap = candidate.clone();
-        overlap.tables[1].bounding_box.as_mut().unwrap().y0 = 150.;
+        std::sync::Arc::make_mut(&mut overlap.tables[1])
+            .bounding_box
+            .as_mut()
+            .unwrap()
+            .y0 = 150.;
         assert_eq!(prove(&overlap, &Default::default()), None);
         let mut foreign_word = candidate.clone();
         foreign_word.ocr_elements.as_mut().unwrap()[0].page_number = 2;
@@ -711,10 +721,11 @@ mod tests {
         *top += 180;
         assert_eq!(prove(&displaced, &Default::default()), None);
         let mut forged_markdown = candidate.clone();
-        forged_markdown.tables[0].markdown = "Other text".into();
+        std::sync::Arc::make_mut(&mut forged_markdown.tables[0]).has_header = false;
         forged_markdown.content = format!(
             "{}\n\n{}",
-            forged_markdown.tables[0].markdown, forged_markdown.tables[1].markdown
+            crate::table_to_markdown(&forged_markdown.tables[0]),
+            crate::table_to_markdown(&forged_markdown.tables[1])
         );
         assert_eq!(prove(&forged_markdown, &Default::default()), None);
         let tight = SecurityLimits {
@@ -827,10 +838,14 @@ mod tests {
 
     fn mixed_two_table_candidate() -> (ExtractedDocument, ExtractedDocument) {
         let (mut candidate, mut primary) = two_table_candidate();
+        let markdowns = [
+            crate::table_to_markdown(&candidate.tables[0]),
+            crate::table_to_markdown(&candidate.tables[1]),
+        ];
         candidate.content = format!(
             "Overview 7\n\n{}\n\nSubtotal 8\n\n{}\n\nBalance 9",
-            candidate.tables[0].markdown.trim(),
-            candidate.tables[1].markdown.trim()
+            markdowns[0].trim(),
+            markdowns[1].trim()
         );
         candidate.metadata.additional.insert("word_count".into(), 24.into());
         let prototype = candidate.ocr_elements.as_ref().unwrap()[0].clone();

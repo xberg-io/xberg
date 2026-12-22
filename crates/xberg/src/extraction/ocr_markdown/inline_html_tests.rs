@@ -167,7 +167,7 @@ fn a_table_markdown_carries_the_cell_scripts_and_breaks_while_the_cells_stay_pla
     let table = &document.tables[0];
     assert_eq!(table.cells, [["A", "B"], ["10-3", "x\nH2O"]]);
     assert_eq!(
-        table.markdown,
+        crate::table_to_markdown(table),
         "| A | B |\n| --- | --- |\n| 10<sup>-3</sup> | x<br>H<sub>2</sub>O |\n"
     );
 }
@@ -222,8 +222,8 @@ fn nested_scripts_with_equal_bounds_keep_their_nesting_in_the_table_markdown() {
         .unwrap()
         .expect("structure");
     assert_eq!(
-        document.tables[0].markdown,
-        "| A |\n| --- |\n| <sup><sub>2</sub></sup> |\n"
+        crate::table_to_markdown(&document.tables[0]),
+        "| A |\n| --- |\n| <sub><sup>2</sup></sub> |\n"
     );
 }
 
@@ -234,7 +234,7 @@ fn literal_angle_brackets_in_a_decorated_cell_are_escaped_in_the_table_markdown(
         .expect("structure");
     assert_eq!(document.tables[0].cells[1][0], "K2 <b>x</b>");
     assert_eq!(
-        document.tables[0].markdown,
+        crate::table_to_markdown(&document.tables[0]),
         "| A |\n| --- |\n| K<sup>2</sup> \\<b\\>x\\</b\\> |\n"
     );
 }
@@ -245,7 +245,7 @@ fn a_script_nested_to_the_end_of_another_closes_first_in_the_table_markdown() {
         .unwrap()
         .expect("structure");
     assert_eq!(
-        document.tables[0].markdown,
+        crate::table_to_markdown(&document.tables[0]),
         "| A |\n| --- |\n| <sup>a<sub>b</sub></sup> |\n"
     );
 }
@@ -257,7 +257,7 @@ fn a_backslash_before_an_angle_bracket_cannot_unescape_it_in_the_table_markdown(
         .expect("structure");
     assert_eq!(document.tables[0].cells[1][0], "x2 \\<script>");
     assert_eq!(
-        document.tables[0].markdown,
+        crate::table_to_markdown(&document.tables[0]),
         "| A |\n| --- |\n| x<sup>2</sup> \\\\\\<script\\> |\n"
     );
 }

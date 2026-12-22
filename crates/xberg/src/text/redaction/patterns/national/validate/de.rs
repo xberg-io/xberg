@@ -117,8 +117,9 @@ pub(crate) fn icao_document_number(raw: &str) -> bool {
 /// by its 7-3-1 check digit; the date fields are matched by shape so that OCR noise in them does
 /// not hide the number.
 pub(crate) fn passport_mrz_line(raw: &str) -> bool {
-    const LEN: usize = 28;
-    raw.len() == LEN && raw.is_ascii() && icao_document_number(&raw[..10])
+    const LEN: usize = 44;
+    let line = raw.trim_end();
+    line.len() == LEN && line.is_ascii() && icao_document_number(&line[..10])
 }
 
 /// Personalausweis and Reisepass serial as printed on the document, without the check digit:
@@ -152,10 +153,10 @@ mod tests {
 
     #[test]
     fn passport_mrz_line_checks_length_and_the_document_number_check_digit() {
-        assert!(passport_mrz_line("CZ6311T472D<<6408125F2702283"));
-        assert!(!passport_mrz_line("CZ6311T473D<<6408125F2702283"));
-        assert!(!passport_mrz_line("CZ6311T472D<<6408125F270228"));
-        assert!(!passport_mrz_line("CZ6311T472D<<6408125F27022830"));
+        assert!(passport_mrz_line("CZ6311T472D<<6408125F2702283<<<<<<<<<<<<<<06"));
+        assert!(!passport_mrz_line("CZ6311T473D<<6408125F2702283<<<<<<<<<<<<<<06"));
+        assert!(!passport_mrz_line("CZ6311T472D<<6408125F2702283<<<<<<<<<<<<<<0"));
+        assert!(!passport_mrz_line("CZ6311T472D<<6408125F2702283<<<<<<<<<<<<<<066"));
     }
 
     #[test]

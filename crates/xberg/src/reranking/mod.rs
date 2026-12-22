@@ -488,7 +488,7 @@ fn build_engine(
     if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
         crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
     }
-    let session = crate::onnx::build_session(&files.model, accel, rerank_err)?;
+    let sessions = crate::onnx::build_session_pool(&files.model, accel, rerank_err)?;
 
     let (true_token_id, false_token_id) = match head {
         crate::core::config::reranker::RerankerHead::Qwen3Generative => {
@@ -498,9 +498,9 @@ fn build_engine(
         crate::core::config::reranker::RerankerHead::CrossEncoder => (None, None),
     };
 
-    Ok(RerankerEngine::new(
+    Ok(RerankerEngine::pooled(
         tokenizer,
-        session,
+        sessions,
         head,
         true_token_id,
         false_token_id,

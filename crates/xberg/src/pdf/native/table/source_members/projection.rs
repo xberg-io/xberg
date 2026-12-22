@@ -160,7 +160,7 @@ fn matches(source: &TableSources, table: &Table, work: &mut Work) -> Option<bool
         return Some(false);
     }
     work.charge(source.identity_work)?;
-    Some(source.cells == table.cells && source.markdown == table.markdown)
+    Some(source.cells == table.cells && source.markdown == crate::table_to_markdown(table))
 }
 
 fn collect_redistributed_claims(

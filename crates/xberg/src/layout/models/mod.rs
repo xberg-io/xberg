@@ -3,6 +3,10 @@
 /// tract 0.23.4 `LayerNormalization` op-translation bug leaves it unrunnable under tract
 /// (see `docs-site/src/content/docs/concepts/tract-inference.md`), so it is gated out of `layout-tract` builds.
 pub mod pp_doclayout_v3;
+#[cfg(feature = "layout-detection")]
+/// PP-DocLayout-V4 layout detection model. ORT-only (same tract limitation as V3).
+/// Predicts quadrilateral regions, reading order and page-level geometric deformation.
+pub mod pp_doclayout_v4;
 /// RT-DETR v2 layout detection model. Engine-neutral (runs on the `crate::inference`
 /// seam) — available under both `layout-detection` (ORT) and `layout-tract` (tract).
 pub mod rtdetr;
@@ -30,7 +34,28 @@ pub mod yolo;
 use image::RgbImage;
 
 use crate::layout::error::LayoutError;
-use crate::layout::types::LayoutDetection;
+use crate::layout::types::{LayoutDetection, PageDeformation};
+
+/// Detections plus the page-level deformation one layout forward produced.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone)]
+pub struct LayoutModelOutput {
+    /// Ordered layout detections for the page.
+    pub detections: Vec<LayoutDetection>,
+    /// Page-level geometric deformation, when the model predicts one.
+    pub deformation: Option<PageDeformation>,
+}
+
+impl LayoutModelOutput {
+    /// Wrap detections that carry no page deformation.
+    #[must_use]
+    pub fn new(detections: Vec<LayoutDetection>) -> Self {
+        Self {
+            detections,
+            deformation: None,
+        }
+    }
+}
 
 /// Common interface for all layout detection model backends.
 #[cfg_attr(alef, alef(skip))]
@@ -60,6 +85,31 @@ pub trait LayoutModel: Send {
                 None => self.detect(img),
             })
             .collect()
+    }
+
+    /// Run layout detection and return the page deformation alongside detections.
+    ///
+    /// Models that do not predict deformation inherit the plain detection path.
+    fn detect_page(&mut self, img: &RgbImage) -> Result<LayoutModelOutput, LayoutError> {
+        Ok(LayoutModelOutput::new(self.detect(img)?))
+    }
+
+    /// Run layout detection with a custom threshold and return page deformation.
+    fn detect_page_with_threshold(&mut self, img: &RgbImage, threshold: f32) -> Result<LayoutModelOutput, LayoutError> {
+        Ok(LayoutModelOutput::new(self.detect_with_threshold(img, threshold)?))
+    }
+
+    /// Run a batch of layout forwards and return each page's detections and deformation.
+    fn detect_pages_batch(
+        &mut self,
+        images: &[&RgbImage],
+        threshold: Option<f32>,
+    ) -> Result<Vec<LayoutModelOutput>, LayoutError> {
+        Ok(self
+            .detect_batch(images, threshold)?
+            .into_iter()
+            .map(LayoutModelOutput::new)
+            .collect())
     }
 
     /// Human-readable model name.

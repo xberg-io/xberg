@@ -106,7 +106,7 @@ fn table_text_size(table: &Table) -> Option<usize> {
     if table.cells.len() > MAX_TABLE_CELLS {
         return None;
     }
-    let mut bytes = table.markdown.len();
+    let mut bytes = crate::table_to_markdown(table).len();
     let mut cells = 0usize;
     for row in &table.cells {
         cells = cells.checked_add(row.len())?;
@@ -398,6 +398,7 @@ fn redistributed_key(span: &TextSpan) -> SegmentKey {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     })
 }
 
@@ -470,7 +471,7 @@ pub(super) fn capture_with_redistributed_spans(
             page: table.page_number,
             bbox,
             cells: table.cells.clone(),
-            markdown: table.markdown.clone(),
+            markdown: crate::table_to_markdown(table),
             identity_work,
             members,
             paint_overhangs,

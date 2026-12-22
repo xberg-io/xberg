@@ -22,6 +22,7 @@ const NO_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| false,
     tatr: |_, _| None,
     slanet: |_, _, _| None,
+    classifier: |_, _| None,
 };
 
 /// The preflight finds the model, but every later load fails.
@@ -29,6 +30,76 @@ const NO_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
 const LOADS_FAIL_AFTER_PREFLIGHT: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| true,
     ..NO_TABLE_MODELS
+};
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+static AUTO_CLASSIFIER_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+static AUTO_WIRELESS_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_wired_slanet(
+    variant: &str,
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::SlanetLease> {
+    (variant == "slanet_wired").then(crate::layout::test_slanet_lease)
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_loaded_slanet(
+    variant: &str,
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::SlanetLease> {
+    if variant == "slanet_wireless" {
+        AUTO_WIRELESS_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    (variant == "slanet_wired" || variant == "slanet_wireless").then(crate::layout::test_slanet_lease)
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_classifier(
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::TableClassifierLease> {
+    Some(crate::layout::test_table_classifier_lease())
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+fn load_counted_classifier(
+    _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    _thread_budget: usize,
+) -> Option<crate::layout::TableClassifierLease> {
+    AUTO_CLASSIFIER_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(crate::layout::test_table_classifier_lease())
+}
+
+/// The wired model loads, but the classifier does not.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_MISSING_CLASSIFIER: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_wired_slanet,
+    classifier: |_, _| None,
+};
+
+/// The wired model and classifier load, but the wireless model does not.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_MISSING_WIRELESS: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_wired_slanet,
+    classifier: load_classifier,
+};
+
+/// Both the classifier and the wireless model load.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+const AUTO_LOADED: TableModelLoaders = TableModelLoaders {
+    available: |_, _, _| true,
+    tatr: |_, _| None,
+    slanet: load_loaded_slanet,
+    classifier: load_counted_classifier,
 };
 
 #[cfg(feature = "layout-detection")]
@@ -45,6 +116,17 @@ fn table_hint_document_with(
     hint_class: LayoutHintClass,
     loaders: TableModelLoaders,
     with_layout_rasters: bool,
+) -> crate::types::internal::InternalDocument {
+    table_hint_document_with_budget(table_model, hint_class, loaders, with_layout_rasters, 0)
+}
+
+#[cfg(feature = "layout-detection")]
+fn table_hint_document_with_budget(
+    table_model: crate::core::config::layout::TableModel,
+    hint_class: LayoutHintClass,
+    loaders: TableModelLoaders,
+    with_layout_rasters: bool,
+    session_thread_budget: usize,
 ) -> crate::types::internal::InternalDocument {
     let pages = vec![
         table_hint_page(
@@ -114,7 +196,7 @@ fn table_hint_document_with(
             table_model,
             table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
             acceleration: None,
-            session_thread_budget: 0,
+            session_thread_budget,
             split_at_formula_regions: false,
         },
         loaders,
@@ -127,7 +209,7 @@ fn table_contents(document: &crate::types::internal::InternalDocument) -> Vec<(u
     document
         .tables
         .iter()
-        .map(|table| (table.page_number, table.cells.clone(), table.markdown.clone()))
+        .map(|table| (table.page_number, table.cells.clone(), crate::table_to_markdown(table)))
         .collect()
 }
 
@@ -167,6 +249,77 @@ async fn tables_read_without_their_model_are_not_cached() {
     assert!(!publishable(TableModel::SlanetWired, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
 }
 
+/// Runs the auto SLANeXT table pass and reports its `pdf_tables` warnings, table count and
+/// whether the outer result may be cached.
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+async fn auto_table_run(loaders: TableModelLoaders) -> (Vec<String>, usize, bool) {
+    use crate::core::config::layout::TableModel;
+    use crate::core::extractor::cacheability;
+
+    cacheability::scope(async {
+        let (warnings, table_count) = tokio::task::spawn_blocking(cacheability::blocking(move || {
+            let document = table_hint_document_with(TableModel::SlanetAuto, LayoutHintClass::Table, loaders, true);
+            let warnings = table_warnings(&document).into_iter().map(str::to_owned).collect();
+            (warnings, document.tables.len())
+        }))
+        .await
+        .expect("the structure pass does not panic");
+        (warnings, table_count, cacheability::can_publish_outer_result())
+    })
+    .await
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_missing_classifier_warns_once_and_is_not_cached() {
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_CLASSIFIER).await;
+
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("table classifier"), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(
+        !cacheable,
+        "a missing table classifier must keep the result out of the cache"
+    );
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_missing_wireless_model_warns_once_and_is_not_cached() {
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_WIRELESS).await;
+
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("SLANeXT wireless"), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(
+        !cacheable,
+        "a missing wireless model must keep the result out of the cache"
+    );
+}
+
+#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[tokio::test]
+async fn auto_table_with_both_models_loaded_warns_nothing_and_is_cached() {
+    use std::sync::atomic::Ordering;
+
+    AUTO_CLASSIFIER_LOADS.store(0, Ordering::SeqCst);
+    AUTO_WIRELESS_LOADS.store(0, Ordering::SeqCst);
+
+    let (warnings, tables, cacheable) = auto_table_run(AUTO_LOADED).await;
+
+    assert!(warnings.is_empty(), "got {warnings:?}");
+    assert!(tables > 0, "the table pages must still produce tables");
+    assert!(cacheable, "loaded auto models must allow caching");
+    assert!(
+        AUTO_CLASSIFIER_LOADS.load(Ordering::SeqCst) >= 1,
+        "the classifier must load through TableModelLoaders"
+    );
+    assert!(
+        AUTO_WIRELESS_LOADS.load(Ordering::SeqCst) >= 1,
+        "the wireless model must load through TableModelLoaders"
+    );
+}
+
 /// Counts availability probes made by [`COUNTING_TABLE_MODELS`]; only `table_model_is_not_probed_without_table_pages`
 /// uses it, so parallel tests cannot disturb the count.
 #[cfg(feature = "layout-detection")]
@@ -181,17 +334,31 @@ const COUNTING_TABLE_MODELS: TableModelLoaders = TableModelLoaders {
     ..NO_TABLE_MODELS
 };
 
-/// Helper: a table at `bbox` on `page` whose only content is `markdown`
-/// (so content weight == markdown length; empty cells).
-fn ov_table(page: u32, bbox: (f64, f64, f64, f64), markdown: &str) -> crate::types::Table {
+/// Helper: a one-cell table at `bbox` on `page` whose cell holds `label`, and whose cell
+/// lies empty when `label` is blank (so the table renders no Markdown).
+pub(super) fn ov_table(page: u32, bbox: (f64, f64, f64, f64), label: &str) -> crate::types::Table {
     let (x0, y0, x1, y1) = bbox;
+    let cells = if label.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![vec![label.to_string()]]
+    };
     crate::types::Table {
-        cells: Vec::new(),
-        markdown: markdown.to_string(),
+        cells,
         page_number: page,
         bounding_box: Some(crate::types::BoundingBox { x0, y0, x1, y1 }),
         ..Default::default()
     }
+}
+
+/// The label an [`ov_table`] carries in its single cell.
+pub(super) fn table_label(table: &crate::types::Table) -> &str {
+    table
+        .cells
+        .first()
+        .and_then(|row| row.first())
+        .map(String::as_str)
+        .unwrap_or("")
 }
 
 /// Helper: a table fragment with real cell content (needed to satisfy
@@ -202,10 +369,8 @@ fn cell_table(page: u32, bbox: (f64, f64, f64, f64), cells: &[&[&str]]) -> crate
         .iter()
         .map(|row| row.iter().map(|s| s.to_string()).collect())
         .collect();
-    let markdown = cells.iter().map(|row| row.join("|")).collect::<Vec<_>>().join("\n");
     crate::types::Table {
         cells,
-        markdown,
         page_number: page,
         bounding_box: Some(crate::types::BoundingBox { x0, y0, x1, y1 }),
         ..Default::default()
@@ -470,6 +635,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -491,6 +657,7 @@ fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -565,6 +732,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -589,6 +757,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -610,6 +779,7 @@ fn seg(text: &str, x: f32, width: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -1107,6 +1277,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -1127,6 +1298,7 @@ pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -1321,6 +1493,7 @@ fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -1433,6 +1606,7 @@ fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> S
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        inferred_space_offsets: Vec::new(),
     }
 }
 
@@ -1794,3 +1968,4 @@ mod paragraph_gaps;
 mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;
+mod table_model_parallelism;

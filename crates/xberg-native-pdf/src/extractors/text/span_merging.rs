@@ -482,7 +482,7 @@ impl<'doc> TextExtractor<'doc> {
                     gap
                 );
                 current.text.push('.');
-                current.text.push_str(&span.text);
+                append_span_text_with_provenance(&mut current, &span);
             } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
                 // initial): concatenate without any space or space-heuristic —
@@ -491,7 +491,7 @@ impl<'doc> TextExtractor<'doc> {
                 // space heuristic. Small capitals append only when the merge
                 // does (same marked-content sequence): runs in different
                 // sequences stay two spans, so the rest is not printed twice. ~keep
-                current.text.push_str(&span.text);
+                append_span_text_with_provenance(&mut current, &span);
             } else if should_merge {
                 // Check if next span is entirely whitespace-only OR marked as offset_semantic space
                 // If either is true, never insert an additional space - just concatenate directly
@@ -506,7 +506,7 @@ impl<'doc> TextExtractor<'doc> {
                         span.text.escape_default(),
                         span.offset_semantic
                     );
-                    current.text.push_str(&span.text);
+                    append_span_text_with_provenance(&mut current, &span);
                 } else {
                     let tj_offset_triggered_override = has_split_boundary;
                     let mut space_decision = should_insert_space(
@@ -633,7 +633,7 @@ impl<'doc> TextExtractor<'doc> {
                         // ~keep
                         if next_is_offset_semantic_space {
                             tracing::trace!(target: LOG_TARGET, "Suppressing space insertion: next span is already TJ-offset space");
-                            current.text.push_str(&span.text);
+                            append_span_text_with_provenance(&mut current, &span);
                         } else {
                             let would_create_double_space = current.text.ends_with(' ') && span.text.starts_with(' ');
 
@@ -641,16 +641,18 @@ impl<'doc> TextExtractor<'doc> {
                                 tracing::trace!(target: LOG_TARGET,
                                     "Preventing double-space: current ends with space, next starts with space"
                                 );
-                                current.text.push_str(&span.text);
+                                append_span_text_with_provenance(&mut current, &span);
                             } else {
                                 tracing::trace!(target: LOG_TARGET, "Space via {:?}", space_decision.source);
+                                let offset = current.text.len();
                                 current.text.push(' ');
-                                current.text.push_str(&span.text);
+                                current.mark_inferred_space(offset);
+                                append_span_text_with_provenance(&mut current, &span);
                             }
                         }
                     } else {
                         tracing::trace!(target: LOG_TARGET, "No space insertion: decision source={:?}", space_decision.source);
-                        current.text.push_str(&span.text);
+                        append_span_text_with_provenance(&mut current, &span);
                     }
                 }
             }
@@ -870,6 +872,16 @@ impl<'doc> TextExtractor<'doc> {
                 other => other,
             }
         });
+    }
+}
+
+/// Append `suffix.text` to `target.text`, carrying `suffix`'s inferred-space provenance to the
+/// merged string, and keep `target`'s existing offsets (all of which precede the appended text).
+fn append_span_text_with_provenance(target: &mut TextSpan, suffix: &TextSpan) {
+    let offset = target.text.len();
+    target.text.push_str(&suffix.text);
+    for &inferred in &suffix.inferred_space_offsets {
+        target.mark_inferred_space(offset + inferred);
     }
 }
 

@@ -40,6 +40,25 @@ pub fn adopt_environment(environment: &ort::environment::Environment) -> bool {
     ENVIRONMENT.set(environment.clone()).is_ok()
 }
 
+static SHARED_THREAD_POOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this crate adopted an environment backed by ONNX Runtime's shared global thread pool.
+pub fn shared_thread_pool_active() -> bool {
+    SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// [`adopt_environment`] for an environment built with ONNX Runtime's global thread pool.
+///
+/// Sessions then compute on that pool, so this crate stops setting per-session thread counts and
+/// spinning. Returns `false`, using nothing, when this crate already holds an environment.
+pub fn adopt_environment_with_shared_thread_pool(environment: &ort::environment::Environment) -> bool {
+    let adopted = adopt_environment(environment);
+    if adopted {
+        SHARED_THREAD_POOL.store(true, std::sync::atomic::Ordering::Release);
+    }
+    adopted
+}
+
 /// ONNX Runtime must keep one environment alive for the life of every session (ort rc.14 takes
 /// it as an argument). ~keep
 fn environment() -> Result<&'static ort::environment::Environment> {
@@ -57,19 +76,23 @@ fn environment() -> Result<&'static ort::environment::Environment> {
 }
 
 pub(crate) fn build_session<P: AsRef<Path>>(model_path: P, runtime: &RuntimeConfig) -> Result<Session> {
-    let session = Session::builder(environment()?)?
+    let mut builder = Session::builder(environment()?)?
         .with_optimization_level(GraphOptimizationLevel::All)
-        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
-        .with_intra_threads(runtime.intra_threads)
-        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
-        .with_inter_threads(1)
-        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
-        // Idle intra-op workers otherwise busy-wait between operators and take CPU from the
-        // host's own threads; results are unchanged. ~keep
-        .with_intra_op_spinning(false)
-        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
-        .commit_from_file(model_path)?;
-    Ok(session)
+        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?;
+    // Under a shared global pool the sessions take their threads from it and the pool is
+    // already configured not to spin. ~keep
+    if !SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire) {
+        builder = builder
+            .with_intra_threads(runtime.intra_threads)
+            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
+            .with_inter_threads(1)
+            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
+            // Idle intra-op workers otherwise busy-wait between operators and take CPU from the
+            // host's own threads; results are unchanged. ~keep
+            .with_intra_op_spinning(false)
+            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?;
+    }
+    Ok(builder.commit_from_file(model_path)?)
 }
 
 pub(crate) fn validate_session_schema(session: &Session) -> Result<()> {

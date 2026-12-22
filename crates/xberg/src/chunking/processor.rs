@@ -117,7 +117,7 @@ mod tests {
         let processor = ChunkingProcessor;
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 100,
+                max_size: 100,
                 overlap: 10,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -182,7 +182,7 @@ mod tests {
 
         let config_with_chunking = ExtractionConfig {
             chunking: Some(crate::core::config::ChunkingConfig {
-                max_characters: 100,
+                max_size: 100,
                 overlap: 10,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -231,7 +231,7 @@ mod tests {
         let processor = ChunkingProcessor;
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10000,
+                max_size: 10000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -258,7 +258,7 @@ mod tests {
         let processor = ChunkingProcessor;
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10000,
+                max_size: 10000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,
@@ -285,7 +285,7 @@ mod tests {
         let processor = ChunkingProcessor;
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10000,
+                max_size: 10000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Markdown,
@@ -312,7 +312,7 @@ mod tests {
         let processor = ChunkingProcessor;
         let config = ExtractionConfig {
             chunking: Some(ChunkingConfig {
-                max_characters: 10000,
+                max_size: 10000,
                 overlap: 0,
                 trim: true,
                 chunker_type: crate::chunking::ChunkerType::Text,

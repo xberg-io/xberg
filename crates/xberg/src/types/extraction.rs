@@ -4,6 +4,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::djot::DjotContent;
 use super::document_structure::DocumentStructure;
@@ -151,7 +152,11 @@ pub struct ExtractedDocument {
     #[cfg_attr(feature = "api", schema(nullable = false))]
     pub extraction_method: Option<ExtractionMethod>,
     /// Tables extracted from the document, each with structured cell data.
-    pub tables: Vec<Table>,
+    // Held as `Arc<Table>` so the same allocation is shared with `PageContent::tables`;
+    // serializes as a plain array of tables. ~keep
+    #[serde(with = "super::serde_helpers::serde_vec_arc")]
+    #[cfg_attr(feature = "api", schema(value_type = Vec<Table>))]
+    pub tables: Vec<Arc<Table>>,
 
     /// Cheap structural counts (pages, tables, images).
     ///
@@ -196,6 +201,28 @@ pub struct ExtractedDocument {
     /// with tables and images mapped to their respective pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<PageContent>>,
+
+    /// Typed per-page PDF coordinate frames in raw MediaBox user space.
+    ///
+    /// One record per page whose MediaBox yields a valid extent and whose `/Rotate` is absent
+    /// or malformed-free. Each record carries the MediaBox lower-left origin, unswapped extent
+    /// and clockwise rotation; the same records are dual-written to
+    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. `None` when the
+    /// document has no PDF pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub pdf_page_coordinate_frames: Option<Vec<super::PdfPageCoordinateFrame>>,
+
+    /// Typed per-page OCR processed-raster coordinate frames.
+    ///
+    /// One record per OCR page with public elements, sorted by page number. Each record names
+    /// the pixel dimensions a consumer joins to `ocr_elements` through each element's
+    /// `page_number`; the same records are dual-written to
+    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. `None` when no OCR
+    /// page exposes a frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub ocr_page_coordinate_frames: Option<Vec<super::OcrPageCoordinateFrame>>,
 
     /// Semantic elements when element-based result format is enabled.
     ///
@@ -850,7 +877,11 @@ pub enum ImageKind {
 pub struct ExtractedImage {
     /// Raw image data (PNG, JPEG, WebP, etc. bytes).
     /// Uses `bytes::Bytes` for cheap cloning of large buffers.
-    #[cfg_attr(feature = "api", schema(value_type = Vec<u8>, format = "binary", required = false))]
+    ///
+    /// In JSON this is a standard padded Base64 string. Deserialization also accepts
+    /// the 1.x integer-array shape.
+    #[serde(with = "super::serde_helpers::base64_bytes")]
+    #[cfg_attr(feature = "api", schema(value_type = String, format = "byte", required = false))]
     pub data: Bytes,
 
     /// Image format (e.g., "jpeg", "png", "webp")
@@ -941,11 +972,6 @@ pub struct ExtractedImage {
     /// `Some(vec![])` when detection ran but found nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qr_codes: Option<Vec<super::qr::QrCode>>,
-
-    /// Base64-encoded copy of `data`; populated when `ImageExtractionConfig::include_data_base64`
-    /// is `true`. Omitted from JSON by default; use instead of `data` in JSON-only clients.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data_base64: Option<String>,
 }
 
 /// Result-shape selection for extraction results.
@@ -1053,7 +1079,11 @@ impl ExtractedDocument {
             content: ocr.content,
             mime_type: Cow::Owned(ocr.mime_type),
             extraction_method: Some(ExtractionMethod::Ocr),
-            tables: ocr.tables.into_iter().map(super::tables::Table::from_ocr).collect(),
+            tables: ocr
+                .tables
+                .into_iter()
+                .map(|table| Arc::new(super::tables::Table::from_ocr(table)))
+                .collect(),
             ocr_elements: ocr.ocr_elements,
             ..Default::default()
         }
@@ -1065,7 +1095,6 @@ impl super::tables::Table {
     pub fn from_ocr(ocr: super::formats::OcrTable) -> Self {
         Self {
             cells: ocr.cells,
-            markdown: ocr.markdown,
             page_number: ocr.page_number,
             bounding_box: ocr.bounding_box.map(|b| super::extraction::BoundingBox {
                 x0: b.left as f64,

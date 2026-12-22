@@ -44,14 +44,17 @@ async fn extract_document(
     if downstream {
         config.result_format = ResultFormat::ElementBased;
         config.chunking = Some(ChunkingConfig {
-            max_characters: 2048,
+            max_size: 2048,
             overlap: 0,
             ..Default::default()
         });
     }
-    let mut output = extract(ExtractInput::from_bytes(source.as_bytes(), mime_type, None), &config)
-        .await
-        .expect("actual public extraction succeeds");
+    let mut output = extract(
+        ExtractInput::from_bytes(source.as_bytes().to_vec(), mime_type, None),
+        &config,
+    )
+    .await
+    .expect("actual public extraction succeeds");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     assert_eq!(output.results.len(), 1);
     let document = output.results.remove(0);

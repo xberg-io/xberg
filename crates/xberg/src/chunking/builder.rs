@@ -27,7 +27,7 @@ use std::sync::Arc;
 /// zero count, so this is also the failure mode of a backend that starts
 /// erroring mid-run. The sizer falls back to the character count — tokens
 /// don't exceed characters for practical tokenizers, so the budget degrades
-/// to the conservative `max_characters` semantics instead of an unbounded
+/// to the conservative `max_size` semantics instead of an unbounded
 /// chunk — logs the substitution and records it for [`tokenizer_failure_since`].
 #[cfg(feature = "chunking-tokenizers")]
 pub(crate) struct TokenizerBackendSizer(pub(crate) Arc<dyn TokenizerBackend>);
@@ -97,13 +97,6 @@ pub(crate) fn tokenizer_failure_since(mark: u64) -> Option<String> {
     }
 }
 
-const TOKENIZER_FAILURE_PREFIX: &str = "tokenizer backend '";
-
-/// Whether `warning` is the one [`report_tokenizer_failure`] adds.
-pub(crate) fn is_tokenizer_failure_warning(warning: &ProcessingWarning) -> bool {
-    warning.source == "chunking" && warning.message.starts_with(TOKENIZER_FAILURE_PREFIX)
-}
-
 /// Add a `chunking` warning if a tokenizer backend failed since `mark`.
 ///
 /// The warning is added once: the pipeline chunks twice when post-processors read the chunks.
@@ -111,10 +104,12 @@ pub(crate) fn report_tokenizer_failure(warnings: &mut Vec<ProcessingWarning>, ma
     let Some(backend) = tokenizer_failure_since(mark) else {
         return;
     };
+    // A degraded result must not be cached: a healed backend has to re-chunk it. ~keep
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     let warning = ProcessingWarning {
         source: Cow::Borrowed("chunking"),
         message: Cow::Owned(format!(
-            "{TOKENIZER_FAILURE_PREFIX}{backend}' reported zero tokens for non-empty text; \
+            "tokenizer backend '{backend}' reported zero tokens for non-empty text; \
              the document was sized by characters, and token_count is unset on its chunks"
         )),
     };
@@ -206,7 +201,7 @@ const DEFAULT_CHUNK_SIZE: usize = 1000;
 ///
 /// # Arguments
 ///
-/// * `max_characters` - Maximum characters per chunk. A value of `0` is clamped to
+/// * `max_size` - Maximum characters per chunk. A value of `0` is clamped to
 ///   [`DEFAULT_CHUNK_SIZE`] (1000) to prevent panics from downstream `text-splitter`
 ///   which requires a non-zero capacity.
 /// * `overlap` - Character overlap between consecutive chunks
@@ -219,15 +214,15 @@ const DEFAULT_CHUNK_SIZE: usize = 1000;
 /// # Errors
 ///
 /// Returns `XbergError::Validation` if configuration is invalid.
-pub(crate) fn build_chunk_config(max_characters: usize, overlap: usize, trim: bool) -> Result<ChunkConfig<Characters>> {
-    let effective_max = if max_characters == 0 {
+pub(crate) fn build_chunk_config(max_size: usize, overlap: usize, trim: bool) -> Result<ChunkConfig<Characters>> {
+    let effective_max = if max_size == 0 {
         tracing::warn!(
             clamped_to = DEFAULT_CHUNK_SIZE,
-            "chunk max_characters is 0; clamping to default to avoid panic"
+            "chunk max_size is 0; clamping to default to avoid panic"
         );
         DEFAULT_CHUNK_SIZE
     } else {
-        max_characters
+        max_size
     };
     ChunkConfig::new(ChunkCapacity::new(effective_max))
         .with_overlap(overlap)
@@ -375,7 +370,7 @@ mod tests {
     #[test]
     fn test_build_chunk_config_zero_clamps_to_default() {
         let result = build_chunk_config(0, 0, true);
-        assert!(result.is_ok(), "zero max_characters must be clamped, not panic");
+        assert!(result.is_ok(), "zero max_size must be clamped, not panic");
     }
 
     #[test]

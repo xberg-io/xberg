@@ -5,7 +5,7 @@
 //! - Token reduction
 //! - Language detection
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::types::ExtractedDocument;
 
@@ -236,6 +236,44 @@ pub enum ExtractInputKind {
     Uri,
 }
 
+/// Deserialize optional input bytes from the 1.x integer-array shape or a base64 string.
+fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<bytes::Bytes>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    use base64::Engine as _;
+    use serde::de::Error as _;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BytesWire {
+        Array(Vec<u8>),
+        Base64(String),
+    }
+
+    let value = Option::<BytesWire>::deserialize(deserializer)?;
+    value
+        .map(|wire| match wire {
+            BytesWire::Array(bytes) => Ok(bytes::Bytes::from(bytes)),
+            BytesWire::Base64(encoded) => base64::engine::general_purpose::STANDARD
+                .decode(encoded.as_bytes())
+                .map(bytes::Bytes::from)
+                .map_err(|error| D::Error::custom(format!("invalid base64 bytes: {error}"))),
+        })
+        .transpose()
+}
+
+/// Serialize input bytes as the 1.x integer array, whatever the data format.
+fn serialize_optional_bytes<S>(value: &Option<bytes::Bytes>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match value {
+        Some(bytes) => serializer.collect_seq(bytes.iter()),
+        None => serializer.serialize_none(),
+    }
+}
+
 /// Unified extraction input for all public extraction entry points.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -244,8 +282,17 @@ pub struct ExtractInput {
     /// Source kind. `bytes` requires `bytes`; `uri` requires `uri`.
     pub kind: ExtractInputKind,
     /// Raw bytes for `kind = "bytes"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bytes: Option<Vec<u8>>,
+    ///
+    /// JSON serialization keeps the 1.x integer-array shape; deserialization also
+    /// accepts a base64-encoded string.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_bytes",
+        serialize_with = "serialize_optional_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "api", schema(value_type = Option<Vec<u8>>))]
+    pub bytes: Option<bytes::Bytes>,
     /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
@@ -259,6 +306,11 @@ pub struct ExtractInput {
     #[cfg_attr(feature = "api", schema(value_type = Option<serde_json::Value>))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<super::FileExtractionConfig>,
+    /// Override `ExtractionConfig::use_layout_for_markdown` for this input.
+    ///
+    /// `None` inherits the containing batch or base configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_layout_for_markdown: Option<bool>,
 }
 
 impl Default for ExtractInput {
@@ -270,13 +322,14 @@ impl Default for ExtractInput {
             mime_type: None,
             filename: None,
             config: None,
+            use_layout_for_markdown: None,
         }
     }
 }
 
 impl ExtractInput {
     /// Build a bytes input with a MIME type and optional filename hint.
-    pub fn from_bytes(bytes: impl Into<Vec<u8>>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
+    pub fn from_bytes(bytes: impl Into<bytes::Bytes>, mime_type: impl Into<String>, filename: Option<String>) -> Self {
         Self {
             kind: ExtractInputKind::Bytes,
             bytes: Some(bytes.into()),
@@ -291,7 +344,7 @@ impl ExtractInput {
     /// # Errors
     ///
     /// Returns an error if the metadata is invalid or includes an inline byte payload.
-    pub fn from_json_with_bytes(bytes: impl Into<Vec<u8>>, metadata_json: String) -> crate::Result<Self> {
+    pub fn from_json_with_bytes(bytes: impl Into<bytes::Bytes>, metadata_json: String) -> crate::Result<Self> {
         #[derive(Deserialize)]
         struct Metadata {
             #[serde(default = "bytes_kind")]
@@ -301,6 +354,8 @@ impl ExtractInput {
             mime_type: Option<String>,
             filename: Option<String>,
             config: Option<super::FileExtractionConfig>,
+            #[serde(default)]
+            use_layout_for_markdown: Option<bool>,
         }
 
         fn bytes_kind() -> ExtractInputKind {
@@ -326,6 +381,7 @@ impl ExtractInput {
             mime_type: metadata.mime_type,
             filename: metadata.filename,
             config: metadata.config,
+            use_layout_for_markdown: metadata.use_layout_for_markdown,
         })
     }
 
@@ -341,8 +397,10 @@ impl ExtractInput {
 
 /// An extraction input with additional per-input options.
 ///
-/// The contained input retains its existing file overrides. An omitted layout
-/// option inherits the batch setting; an explicit boolean selects it for this input.
+/// The contained input retains its existing file overrides and its own
+/// [`ExtractInput::use_layout_for_markdown`]. An omitted wrapper layout option
+/// inherits the nested input's option (or the batch setting when both are omitted);
+/// an explicit wrapper boolean overrides it for this input.
 /// Construct with [`Self::new`] or [`Default`] to allow future options to be added.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -532,7 +590,7 @@ impl UrlExtractionConfig {
 
 /// Image extraction configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "super::wire::ImageExtractionConfigWire")]
 pub struct ImageExtractionConfig {
     /// Extract images from documents
     #[serde(default = "default_true")]
@@ -637,15 +695,6 @@ pub struct ImageExtractionConfig {
     #[cfg(feature = "svg")]
     #[serde(default)]
     pub svg: SvgOptions,
-
-    /// When `true`, populate `ExtractedImage::data_base64` with a Base64-encoded
-    /// copy of the raw image bytes.
-    ///
-    /// Useful for JSON-only clients that cannot efficiently parse the default
-    /// integer-array serialization of `data`. Defaults to `false`; enabling it
-    /// doubles the in-memory image representation for the duration of the response.
-    #[serde(default)]
-    pub include_data_base64: bool,
 }
 
 /// Token reduction configuration.
@@ -697,7 +746,6 @@ impl Default for ImageExtractionConfig {
             output_format: ImageOutputFormat::Native,
             #[cfg(feature = "svg")]
             svg: SvgOptions::default(),
-            include_data_base64: false,
         }
     }
 }
@@ -736,6 +784,7 @@ fn default_confidence() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
 
     #[test]
     fn test_image_extraction_config_default_booleans() {
@@ -883,6 +932,17 @@ mod tests {
     }
 
     #[test]
+    fn test_image_extraction_config_ignores_removed_include_data_base64_key() {
+        let cfg: ImageExtractionConfig =
+            serde_json::from_str(r#"{"extract_images":true,"include_data_base64":true,"run_ocr_on_images":false}"#)
+                .unwrap();
+        assert!(cfg.extract_images);
+        assert!(!cfg.run_ocr_on_images);
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("include_data_base64").is_none(), "{json}");
+    }
+
+    #[test]
     fn test_output_format_native_roundtrips_via_json() {
         let fmt = ImageOutputFormat::Native;
         let json = serde_json::to_string(&fmt).unwrap();
@@ -976,5 +1036,94 @@ mod tests {
                 "unknown field must be rejected: {json}"
             );
         }
+    }
+    #[test]
+    fn extract_input_from_bytes_accepts_vec_slice_and_bytes() {
+        let vec_input = ExtractInput::from_bytes(b"vec".to_vec(), "text/plain", Some("v.txt".into()));
+        let slice_input = ExtractInput::from_bytes(b"slice".as_slice(), "text/plain", None);
+        let shared = Bytes::from_static(b"shared");
+        let bytes_input = ExtractInput::from_bytes(shared.clone(), "text/plain", None);
+
+        assert_eq!(vec_input.bytes.as_deref(), Some(b"vec".as_slice()));
+        assert_eq!(slice_input.bytes.as_deref(), Some(b"slice".as_slice()));
+        assert_eq!(bytes_input.bytes.as_deref(), Some(b"shared".as_slice()));
+    }
+
+    #[test]
+    fn extract_input_bytes_round_trip_and_reads_1x_int_array_and_base64() {
+        let input = ExtractInput {
+            config: Some(super::super::FileExtractionConfig {
+                ocr_mode: Some(crate::core::config::OcrMode::Force),
+                ..Default::default()
+            }),
+            use_layout_for_markdown: Some(true),
+            ..ExtractInput::from_bytes(vec![0, 1, 255], "application/octet-stream", Some("f.bin".into()))
+        };
+
+        let encoded = serde_json::to_value(&input).expect("ExtractInput serializes");
+        assert_eq!(encoded.get("bytes"), Some(&serde_json::json!([0, 1, 255])));
+        assert_eq!(encoded.get("use_layout_for_markdown"), Some(&serde_json::json!(true)));
+
+        let decoded: ExtractInput = serde_json::from_value(encoded).expect("ExtractInput round-trips");
+        assert_eq!(decoded.bytes.as_deref(), Some([0, 1, 255].as_slice()));
+        assert_eq!(decoded.use_layout_for_markdown, Some(true));
+        assert!(decoded.config.and_then(|config| config.ocr_mode).is_some());
+
+        let legacy: ExtractInput = serde_json::from_value(serde_json::json!({
+            "kind": "bytes",
+            "bytes": [1, 2, 3],
+            "mime_type": "text/plain",
+            "config": {"ocr_mode": {"mode": "force"}},
+            "use_layout_for_markdown": false
+        }))
+        .expect("1.x integer-array bytes input parses");
+        assert_eq!(legacy.bytes.as_deref(), Some([1, 2, 3].as_slice()));
+        assert_eq!(legacy.use_layout_for_markdown, Some(false));
+        assert!(legacy.config.and_then(|config| config.ocr_mode).is_some());
+
+        let base64: ExtractInput = serde_json::from_value(serde_json::json!({
+            "kind": "bytes",
+            "bytes": "AQID",
+            "mime_type": "text/plain"
+        }))
+        .expect("base64 bytes input parses");
+        assert_eq!(base64.bytes.as_deref(), Some([1, 2, 3].as_slice()));
+
+        assert!(
+            serde_json::from_value::<ExtractInput>(serde_json::json!({
+                "kind": "bytes",
+                "bytes": "***not-base64***"
+            }))
+            .is_err(),
+            "invalid base64 must be rejected"
+        );
+    }
+
+    #[test]
+    fn extract_input_omitted_layout_option_stays_omitted_on_serialize() {
+        let input = ExtractInput::from_bytes(b"fixture".to_vec(), "text/plain", None);
+        assert_eq!(input.use_layout_for_markdown, None);
+        let encoded = serde_json::to_value(&input).expect("ExtractInput serializes");
+        assert!(encoded.get("use_layout_for_markdown").is_none());
+        let decoded: ExtractInput = serde_json::from_value(encoded).expect("ExtractInput round-trips");
+        assert_eq!(decoded.use_layout_for_markdown, None);
+    }
+
+    #[test]
+    fn extract_input_from_json_with_bytes_reads_layout_and_config() {
+        let input = ExtractInput::from_json_with_bytes(
+            b"payload".to_vec(),
+            r#"{"kind":"bytes","filename":"p.txt","mime_type":"text/plain","use_layout_for_markdown":true,"config":{"ocr_mode":{"mode":"force"}}}"#.to_string(),
+        )
+        .expect("metadata with layout and config parses");
+        assert_eq!(input.bytes.as_deref(), Some(b"payload".as_slice()));
+        assert_eq!(input.filename.as_deref(), Some("p.txt"));
+        assert_eq!(input.use_layout_for_markdown, Some(true));
+        assert!(input.config.and_then(|config| config.ocr_mode).is_some());
+
+        let from_vec = ExtractInput::from_json_with_bytes(b"payload".to_vec(), r#"{"kind":"bytes"}"#.to_string())
+            .expect("Vec<u8> metadata parses");
+        assert_eq!(from_vec.bytes.as_deref(), Some(b"payload".as_slice()));
+        assert_eq!(from_vec.use_layout_for_markdown, None);
     }
 }

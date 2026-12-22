@@ -98,7 +98,7 @@ impl ApiExtractInput {
 impl ResolvedApiExtractInput {
     fn into_core_input(self) -> ExtractInputWithOptions {
         let Self { input, config } = self;
-        let (input, use_layout_for_markdown, pdf_page_limit) = match input {
+        let (input, pdf_page_limit) = match input {
             ApiExtractInput::Bytes {
                 data,
                 mime_type,
@@ -109,9 +109,9 @@ impl ResolvedApiExtractInput {
             } => (
                 ExtractInput {
                     config,
-                    ..ExtractInput::from_bytes(data.to_vec(), mime_type, file_name)
+                    use_layout_for_markdown,
+                    ..ExtractInput::from_bytes(data, mime_type, file_name)
                 },
-                use_layout_for_markdown,
                 pdf_page_limit,
             ),
             ApiExtractInput::Uri {
@@ -126,14 +126,13 @@ impl ResolvedApiExtractInput {
                     uri: Some(uri),
                     mime_type,
                     config,
+                    use_layout_for_markdown,
                     ..Default::default()
                 },
-                use_layout_for_markdown,
                 pdf_page_limit,
             ),
         };
         let mut options = ExtractInputWithOptions::new(input);
-        options.use_layout_for_markdown = use_layout_for_markdown;
         options.pdf_page_limit = pdf_page_limit;
         options
     }
@@ -814,8 +813,8 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
 /// Multipart form data accepts:
 /// - `files`: One or more files to extract
 /// - `config` (optional): JSON extraction configuration (overrides server defaults)
-/// - `include_image_data` (optional): Include raw image bytes (default `true`). Set to `false`
-///   to omit `images[].data`; `config.images.include_data_base64` independently controls Base64.
+/// - `include_image_data` (optional): Include image bytes as Base64 in `images[].data` (default `true`).
+///   Set to `false` to omit `images[].data`.
 /// - `format` (optional): Wire format for the response (`json` or `toon`, default: `json`).
 ///   Alternatively, set the `Accept: application/toon` header.
 ///
@@ -1097,7 +1096,7 @@ pub(crate) async fn version_handler() -> Json<VersionResponse> {
 pub(crate) async fn detect_handler(
     MultipartApi(mut multipart): MultipartApi,
 ) -> Result<Json<DetectResponse>, ApiError> {
-    let mut file_data: Option<(Vec<u8>, Option<String>)> = None;
+    let mut file_data: Option<(Bytes, Option<String>)> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -1112,7 +1111,7 @@ pub(crate) async fn detect_handler(
                 .bytes()
                 .await
                 .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
-            file_data = Some((data.to_vec(), file_name));
+            file_data = Some((data, file_name));
             break;
         }
     }
@@ -1407,7 +1406,7 @@ fn resolve_cache_base() -> std::path::PathBuf {
 /// deliberately does NOT mean "run unbounded": an unbounded job on a shared server is a
 /// denial-of-service risk.
 #[cfg(feature = "api")]
-fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
+pub(super) fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
     request_timeout_secs.unwrap_or(server_default_secs)
 }
 
@@ -1443,8 +1442,8 @@ pub(crate) struct DisallowLocalUriInputs;
 /// Multipart form data accepts:
 /// - `files`: One or more files to extract
 /// - `config` (optional): JSON extraction configuration
-/// - `include_image_data` (optional): Include raw image bytes (default `true`); omission
-///   applies to the completed job result and retains metadata and optional `data_base64`.
+/// - `include_image_data` (optional): Include image bytes as Base64 in `images[].data` (default `true`);
+///   omission applies to the completed job result and retains metadata.
 ///
 /// Returns immediately with a job ID. Poll `GET /jobs/{job_id}` for status.
 ///
@@ -1529,7 +1528,7 @@ pub(crate) async fn extract_async_handler(
 }
 
 #[cfg(feature = "api")]
-fn too_many_jobs_error() -> ApiError {
+pub(super) fn too_many_jobs_error() -> ApiError {
     ApiError::new(
         axum::http::StatusCode::TOO_MANY_REQUESTS,
         crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
@@ -1537,7 +1536,7 @@ fn too_many_jobs_error() -> ApiError {
 }
 
 #[cfg(feature = "api")]
-fn queued_bytes_error() -> ApiError {
+pub(super) fn queued_bytes_error() -> ApiError {
     ApiError::new(
         axum::http::StatusCode::TOO_MANY_REQUESTS,
         crate::error::XbergError::Other("queued job inputs are at the byte limit; try again later".into()),
@@ -1616,7 +1615,7 @@ async fn run_extraction_job(
 /// caller's execution slot while the blocking work it started still runs, so a timed-out job
 /// would exceed the slot limit.
 #[cfg(feature = "api")]
-async fn settle_job<F>(
+pub(super) async fn settle_job<F>(
     store: &super::jobs::JobStore,
     job_id: &str,
     timeout: std::time::Duration,
@@ -1646,11 +1645,11 @@ async fn settle_job<F>(
 /// the job shows `Failed`, so blocking extraction that outlives the task stops. After a
 /// normal completion or failure `abort` is a no-op.
 #[cfg(feature = "api")]
-struct JobAbortGuard {
-    store: Arc<super::jobs::JobStore>,
-    job_id: String,
+pub(super) struct JobAbortGuard {
+    pub(super) store: Arc<super::jobs::JobStore>,
+    pub(super) job_id: String,
     /// Returned to the queue's byte budget once the job's task, and so its extraction, ends.
-    _input_bytes: super::jobs::ByteReservation,
+    pub(super) _input_bytes: super::jobs::ByteReservation,
 }
 
 #[cfg(feature = "api")]
@@ -3439,10 +3438,31 @@ mod tests {
         request
     }
 
+    const PROBE_CHILD_ROOT: &str = "XBERG_API_HANDLERS_PROBE_CHILD";
+
+    fn run_probe_child(child: &str) {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let qualified = format!("{module}::{child}");
+        crate::utils::test_support::run_child_test(&qualified, PROBE_CHILD_ROOT, child, |_| {});
+    }
+
+    fn in_probe_child() -> bool {
+        crate::utils::test_support::child_test_root(PROBE_CHILD_ROOT).is_some()
+    }
+
+    #[cfg(feature = "api")]
+    #[test]
+    fn dropping_a_sync_request_cancels_its_extraction() {
+        run_probe_child("dropping_a_sync_request_cancels_its_extraction_child");
+    }
+
     #[cfg(feature = "api")]
     #[tokio::test]
-    #[serial_test::serial]
-    async fn dropping_a_sync_request_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by dropping_a_sync_request_cancels_its_extraction"]
+    async fn dropping_a_sync_request_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("api-sync");
         let router = Router::new()
             .route("/extract", post(extract_handler))
@@ -3457,9 +3477,18 @@ mod tests {
     }
 
     #[cfg(feature = "api")]
+    #[test]
+    fn deleting_an_async_job_cancels_its_extraction() {
+        run_probe_child("deleting_an_async_job_cancels_its_extraction_child");
+    }
+
+    #[cfg(feature = "api")]
     #[tokio::test]
-    #[serial_test::serial]
-    async fn deleting_an_async_job_cancels_its_extraction() {
+    #[ignore = "run in an isolated subprocess by deleting_an_async_job_cancels_its_extraction"]
+    async fn deleting_an_async_job_cancels_its_extraction_child() {
+        if !in_probe_child() {
+            return;
+        }
         let mut probe = crate::cancellation::probe::Probe::register("api-job");
         let router = test_router();
         let response = router

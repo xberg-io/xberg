@@ -48,7 +48,7 @@ async fn redacted(source: &[u8], mime: &str, format: OutputFormat, term: &str) -
         }),
         ..Default::default()
     };
-    let response = extract(ExtractInput::from_bytes(source, mime, None), &config)
+    let response = extract(ExtractInput::from_bytes(source.to_vec(), mime, None), &config)
         .await
         .expect("actual redacted public extraction");
     assert_eq!(response.results.len(), 1);
@@ -133,7 +133,7 @@ async fn markdown_case(case: Case) {
     };
     let baseline = extract(
         ExtractInput::from_bytes(
-            source.as_slice(),
+            source.as_slice().to_vec(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             None,
         ),
@@ -249,7 +249,7 @@ async fn extracted_markdown_pages(source: &[u8], redaction: Option<RedactionConf
     };
     let response = extract(
         ExtractInput::from_bytes(
-            source,
+            source.to_vec(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             None,
         ),

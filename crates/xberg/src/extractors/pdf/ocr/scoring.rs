@@ -774,6 +774,91 @@ fn numeric_repair_match_period(chars: &[char], start: usize) -> Option<(usize, S
     }
     None
 }
+/// Attempt the locale-invariant decimal-comma repair at `chars[start]`: a grouped amount whose
+/// decimal comma was read as a dot (`"2.685.95"` -> `"2.685,95"`). The shape is invalid in every
+/// locale — a thousands group followed by a 2-digit group, with no locale using `.` twice in one
+/// number — so unlike the other numeric rules it is safe to apply without `numeric_repair`.
+/// A plain grouped integer (`"1.234.567"`), a version/IP/phone (`"1.2.3"`, `"192.168.1.1"`,
+/// `"555.123.4567"`) and a leading group of four or more digits are left alone.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn numeric_repair_match_decimal_comma(chars: &[char], start: usize) -> Option<(usize, String)> {
+    let mut lead_start = start;
+    if chars.get(lead_start) == Some(&'(') {
+        lead_start += 1;
+    }
+    if chars.get(lead_start) == Some(&'$') {
+        lead_start += 1;
+    }
+    let mut lead_digits = 0usize;
+    while lead_digits < NUMERIC_REPAIR_PERIOD_LEAD_DIGITS
+        && chars.get(lead_start + lead_digits).is_some_and(char::is_ascii_digit)
+    {
+        lead_digits += 1;
+    }
+    if lead_digits == 0 || chars.get(lead_start + lead_digits).is_some_and(char::is_ascii_digit) {
+        return None;
+    }
+
+    let mut cursor = lead_start + lead_digits;
+    let mut grouping_groups = 0usize;
+    loop {
+        if chars.get(cursor) != Some(&'.') {
+            return None;
+        }
+        let last_dot = cursor;
+        let group_start = cursor + 1;
+        let mut group_digits = 0usize;
+        while group_digits <= NUMERIC_REPAIR_GROUP_WIDTH
+            && chars.get(group_start + group_digits).is_some_and(char::is_ascii_digit)
+        {
+            group_digits += 1;
+        }
+        match group_digits {
+            NUMERIC_REPAIR_GROUP_WIDTH => {
+                cursor = group_start + NUMERIC_REPAIR_GROUP_WIDTH;
+                if chars.get(cursor) == Some(&'.') {
+                    grouping_groups += 1;
+                    continue;
+                }
+                return None;
+            }
+            2 if grouping_groups > 0 => {
+                let end = group_start + 2;
+                let blocked_after = chars.get(end).is_some_and(|&c| {
+                    c.is_alphanumeric()
+                        || c == '_'
+                        || c == '.'
+                        || c == '%'
+                        || (c == ',' && chars.get(end + 1).is_some_and(char::is_ascii_digit))
+                });
+                if blocked_after {
+                    return None;
+                }
+                let prefix: String = chars[start..last_dot].iter().collect();
+                let fraction: String = chars[group_start..end].iter().collect();
+                let mut replacement = String::with_capacity(prefix.len() + 1 + fraction.len());
+                replacement.push_str(&prefix);
+                replacement.push(',');
+                replacement.push_str(&fraction);
+                return Some((end - start, replacement));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The always-safe subset of [`repair_ocr_numeric_tokens`]: rewrite only a dotted thousands
+/// group whose final dot is a misplaced decimal comma (`"2.685.95"` -> `"2.685,95"`).
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn repair_ocr_decimal_comma_tokens(text: &str) -> std::borrow::Cow<'_, str> {
+    let (repaired, changed) = numeric_repair_apply_rule(text, |_| false, numeric_repair_match_decimal_comma);
+    if changed {
+        std::borrow::Cow::Owned(repaired)
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 /// Attempt the separator rule (`repair.py`'s `S`) at `chars[start]`: a bare `NUMERIC_REPAIR_MIN
 /// _SEPARATOR_DIGITS`-to-`NUMERIC_REPAIR_MAX_SEPARATOR_DIGITS`-digit integer, optionally
 /// parenthesized, gets thousands separators (`"1172"` -> `"1,172"`). Never applied directly
@@ -864,19 +949,21 @@ fn numeric_repair_apply_rule(
 /// them. Until this can consult table/column context to infer the locale in play, it stays
 /// opt-in.
 ///
-/// Applied in the same order as the reference implementation: join, then period, then
-/// separator, so a split grouped number is reassembled before either punctuation rule looks at
-/// it.
+/// Applied in the same order as the reference implementation, with the locale-invariant
+/// decimal-comma rule first: decimal comma, join, period, then separator, so a split grouped
+/// number is reassembled before either punctuation rule looks at it.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn repair_ocr_numeric_tokens(text: &str) -> std::borrow::Cow<'_, str> {
-    let (joined, join_changed) = numeric_repair_apply_rule(text, |_| false, numeric_repair_match_join);
+    let (decimal_fixed, decimal_changed) =
+        numeric_repair_apply_rule(text, |_| false, numeric_repair_match_decimal_comma);
+    let (joined, join_changed) = numeric_repair_apply_rule(&decimal_fixed, |_| false, numeric_repair_match_join);
     let (period_fixed, period_changed) = numeric_repair_apply_rule(&joined, |_| false, numeric_repair_match_period);
     let (separated, separator_changed) = numeric_repair_apply_rule(
         &period_fixed,
         |c: char| matches!(c, '-' | '/'),
         numeric_repair_match_separator,
     );
-    if join_changed || period_changed || separator_changed {
+    if decimal_changed || join_changed || period_changed || separator_changed {
         std::borrow::Cow::Owned(separated)
     } else {
         std::borrow::Cow::Borrowed(text)

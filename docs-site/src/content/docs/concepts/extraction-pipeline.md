@@ -198,7 +198,7 @@ because the characters happened to be well formed. The result is stored in `resu
 
 ```python title="chunking_config.py"
 config = ExtractionConfig(
-    chunking=ChunkingConfig(max_chars=1000, max_overlap=100)
+    chunking=ChunkingConfig(max_size=1000, overlap=100)
 )
 # result.chunks → list of Chunk objects with .text, .start_offset, .end_offset
 ```

@@ -47,6 +47,10 @@ pub(super) struct TaskErrorAdapter {
 pub(super) struct StatefulWarmAdapter {
     pub(super) calls: Arc<AtomicUsize>,
     pub(super) timeout_on_call: Option<usize>,
+    /// 1-based call that returns an `EmptyContent` failure instead of text.
+    pub(super) empty_on_call: Option<usize>,
+    /// Name the adapter registers under.
+    pub(super) name: &'static str,
     /// Cold start reported separately from the warmup extraction, if any.
     pub(super) recorded_cold_start: Option<Duration>,
 }
@@ -105,7 +109,7 @@ impl RecordingBatchAdapter {
 #[async_trait::async_trait]
 impl FrameworkAdapter for StatefulWarmAdapter {
     fn name(&self) -> &str {
-        "stateful-warm"
+        self.name
     }
 
     fn timing_regime(&self) -> crate::types::TimingRegime {
@@ -134,14 +138,26 @@ impl FrameworkAdapter for StatefulWarmAdapter {
     ) -> Result<BenchmarkResult> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let timed_out = self.timeout_on_call == Some(call);
+        let empty = self.empty_on_call == Some(call);
+        let failed = timed_out || empty;
         Ok(BenchmarkResult {
             framework: self.name().to_string(),
             output_format,
             file_path: file_path.to_path_buf(),
             file_size: 1,
-            success: !timed_out,
-            error_message: timed_out.then(|| "intentional timeout".to_string()),
-            error_kind: if timed_out { ErrorKind::Timeout } else { ErrorKind::None },
+            success: !failed,
+            error_message: if timed_out {
+                Some("intentional timeout".to_string())
+            } else {
+                empty.then(|| "Framework returned empty content".to_string())
+            },
+            error_kind: if timed_out {
+                ErrorKind::Timeout
+            } else if empty {
+                ErrorKind::EmptyContent
+            } else {
+                ErrorKind::None
+            },
             duration: Duration::from_millis(1),
             extraction_duration: Some(Duration::from_millis(1)),
             subprocess_overhead: Some(Duration::ZERO),
@@ -157,7 +173,7 @@ impl FrameworkAdapter for StatefulWarmAdapter {
             },
             pdf_metadata: None,
             ocr_status: OcrStatus::NotUsed,
-            extracted_text: (!timed_out).then(|| format!("call-{call}")),
+            extracted_text: (!failed).then(|| format!("call-{call}")),
             system_load: None,
             fixture_family: None,
         })

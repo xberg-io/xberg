@@ -72,6 +72,7 @@ async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other
 
     let (_guard, calls) = observer(Reply::TableThenList);
     let (mut config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+    config.output_format = OutputFormat::Plain;
     let default = extract_pages_with_per_page_pipeline(
         &bytes::Bytes::copy_from_slice(TWO_SCANS),
         &config,

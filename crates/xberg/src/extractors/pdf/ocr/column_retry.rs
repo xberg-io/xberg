@@ -30,16 +30,14 @@ const RETRY_STOP_POLL: Duration = Duration::from_millis(25);
 pub(super) async fn retry(
     baseline: ExtractedDocument,
     backend: &Arc<dyn crate::plugins::OcrBackend>,
-    raster: Arc<Vec<u8>>,
+    raster: crate::extractors::image::OcrPage,
     config: &OcrConfig,
     cancel: Option<&CancellationToken>,
 ) -> crate::Result<(ExtractedDocument, Option<LineOrder>)> {
     retry_order_read(baseline, backend.name(), cancel, || async {
         let mut config = config.clone();
         config.tesseract_config.get_or_insert_default().psm = Some(3);
-        backend
-            .process_image_owned(crate::plugins::shared_image_bytes(&raster), &config)
-            .await
+        raster.read(backend.as_ref(), &config).await
     })
     .await
 }

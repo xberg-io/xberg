@@ -10,7 +10,8 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrEleme
 /// a row of independently read words wholly above or below it, in geometric reading order.
 pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> Option<String> {
     let (table, bbox, (width, height)) = single_table(result)?;
-    let markdown = table.markdown.trim();
+    let markdown = crate::table_to_markdown(table);
+    let markdown = markdown.trim();
     let content = result.content.trim();
     let start = content.find(markdown).filter(|_| !markdown.is_empty())?;
     if content[start + markdown.len()..].contains(markdown) {
@@ -149,7 +150,6 @@ mod tests {
     fn candidate() -> ExtractedDocument {
         let mut candidate = super::super::tests::table_candidate();
         let markdown = table_to_markdown(&candidate.tables[0].cells);
-        candidate.tables[0].markdown = markdown.clone();
         candidate.content = format!("Ledger Summary\n\n{markdown}\n\nTotal 9");
         candidate.metadata.additional.insert("word_count".into(), 13.into());
         let words = candidate.ocr_elements.as_mut().unwrap();
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn a_table_repeated_in_the_markdown_is_not_a_unique_table() {
         let mut read = tall_candidate();
-        let markdown = read.tables[0].markdown.clone();
+        let markdown = crate::table_to_markdown(&read.tables[0]);
         read.content = format!("{markdown}\n\n{markdown}");
         let echoed: Vec<_> = markdown.lines().map(str::to_owned).collect();
         let mut count = 9;
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn a_read_with_no_text_outside_the_table_is_left_to_the_table_route() {
         let mut read = candidate();
-        read.content = read.tables[0].markdown.clone();
+        read.content = crate::table_to_markdown(&read.tables[0]);
         read.ocr_elements
             .as_mut()
             .unwrap()

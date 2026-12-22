@@ -12,12 +12,13 @@ use crate::Result;
 use crate::candle_ocr::config::{
     CandleTrocrVariant, TrocrBackendOptions, parse_backend_options, validate_optional_non_empty,
 };
+use crate::candle_ocr::trocr_segmentation::{LineRegion, crop_line, segment_lines};
 use crate::core::config::OcrConfig;
 use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
-use crate::types::ExtractedDocument;
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::image_processor::ImageProcessor;
 use xberg_candle_ocr::models::{TrocrEngine, TrocrVariant};
@@ -41,6 +42,7 @@ fn variant_discriminant(v: TrocrVariant) -> u8 {
         TrocrVariant::LargePrinted => 1,
         TrocrVariant::BaseHandwritten => 2,
         TrocrVariant::LargeHandwritten => 3,
+        TrocrVariant::LargeHandwrittenGerman => 4,
     }
 }
 
@@ -76,9 +78,10 @@ fn reject_whole_page_input((width, height): (u32, u32)) -> Result<()> {
                  hallucinate text on whole-page input instead of failing (the pipeline force-resizes \
                  any input to a 384x384 square, destroying page layout). Either: (1) crop the page \
                  into individual text lines/regions before calling this backend (e.g. via a text \
-                 detector or layout model), or (2) use a full-page backend instead, such as \
-                 `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`, `tesseract`, \
-                 `paddle-ocr`, or `sceptre`."
+                 detector or layout model), (2) set `backend_options.full_page` to `true` so this \
+                 backend segments the page into lines and recognizes each crop, or (3) use a \
+                 full-page backend instead, such as `candle-paddleocr-vl`, `candle-glm-ocr`, \
+                 `candle-deepseek-ocr`, `tesseract`, `paddle-ocr`, or `sceptre`."
             ),
             source: None,
         });
@@ -87,12 +90,132 @@ fn reject_whole_page_input((width, height): (u32, u32)) -> Result<()> {
     Ok(())
 }
 
-fn admit_trocr_preprocessing(decode: &PreparedCandleImageDecode<'_>, limits: &SecurityLimits) -> Result<()> {
-    reject_whole_page_input(decode.dimensions())?;
+fn admit_trocr_preprocessing(
+    decode: &PreparedCandleImageDecode<'_>,
+    limits: &SecurityLimits,
+    full_page: bool,
+) -> Result<()> {
+    if !full_page {
+        reject_whole_page_input(decode.dimensions())?;
+    }
     let processor = ImageProcessor::default();
     decode.validate_preprocessing_peak(limits, |width, height, bpp| {
         processor.resize_working_bytes(width, height, bpp)
     })
+}
+
+/// One recognized line of a segmented full page, with its source-page geometry.
+struct RecognizedLine {
+    region: LineRegion,
+    text: String,
+}
+
+/// Outcome of segmenting and recognizing a full-page raster.
+struct SegmentedPage {
+    detected_lines: usize,
+    lines: Vec<RecognizedLine>,
+}
+
+/// Recognition result returned from the blocking worker for one page.
+enum PageRecognition {
+    SingleLine(String),
+    FullPage(SegmentedPage),
+}
+
+/// Segment `image` into text lines and recognize each crop with `recognize_line`.
+///
+/// Lines are processed top-to-bottom and their recognized text is trimmed; lines whose
+/// recognition is empty are dropped from the content and geometry. `detected_lines`
+/// keeps the count of segmented regions so a blank page can be reported explicitly.
+fn recognize_segmented_page(
+    image: &image::DynamicImage,
+    mut recognize_line: impl FnMut(&image::DynamicImage) -> Result<String>,
+) -> Result<SegmentedPage> {
+    let regions = segment_lines(image);
+    let detected_lines = regions.len();
+    let mut lines = Vec::with_capacity(detected_lines);
+    for region in regions {
+        if super::ocr_stop_requested() {
+            return Err(crate::XbergError::Cancelled);
+        }
+        let crop = crop_line(image, region);
+        let text = recognize_line(&crop)?.trim().to_string();
+        if !text.is_empty() {
+            lines.push(RecognizedLine { region, text });
+        }
+    }
+    Ok(SegmentedPage { detected_lines, lines })
+}
+
+fn line_to_element(line: &RecognizedLine) -> OcrElement {
+    let mut element = OcrElement {
+        text: line.text.clone(),
+        geometry: OcrBoundingGeometry::Rectangle {
+            left: line.region.left,
+            top: line.region.top,
+            width: line.region.width,
+            height: line.region.height,
+        },
+        confidence: OcrConfidence {
+            detection: None,
+            recognition: 0.0,
+        },
+        level: OcrElementLevel::Line,
+        rotation: None,
+        page_number: 1,
+        parent_id: None,
+        backend_metadata: std::collections::HashMap::new(),
+    };
+    // TrOCR reports no per-line confidence. ~keep
+    element.mark_recognition_confidence_unavailable();
+    element
+}
+
+/// Build the document for a segmented full page, combining line text and geometry.
+fn build_full_page_document(
+    segmented: SegmentedPage,
+    image_bytes: &[u8],
+    config: &OcrConfig,
+) -> Result<ExtractedDocument> {
+    let content = segmented
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut document = super::ocr_result::build_ocr_document(
+        content,
+        Vec::new(),
+        image_bytes,
+        config,
+        super::ocr_result::OcrDocumentContext {
+            mime_type: Cow::Borrowed("text/plain"),
+            backend_name: "candle-trocr",
+            // TrOCR has no task selection; every call is plain-text OCR. ~keep
+            plain_text_task: true,
+        },
+    )?;
+    if !segmented.lines.is_empty() {
+        document.ocr_elements = Some(segmented.lines.iter().map(line_to_element).collect());
+    }
+    if segmented.detected_lines == 0 {
+        document.processing_warnings.push(crate::core::diagnostics::warning(
+            "candle-trocr",
+            "full-page segmentation found no text lines; the page may be blank or the input may not be \
+             dark ink on a light background",
+        ));
+    }
+    Ok(document)
+}
+
+fn variant_languages(variant: TrocrVariant) -> &'static [&'static str] {
+    match variant {
+        TrocrVariant::LargeHandwrittenGerman => &["deu", "de"],
+        TrocrVariant::BasePrinted
+        | TrocrVariant::LargePrinted
+        | TrocrVariant::BaseHandwritten
+        | TrocrVariant::LargeHandwritten => &["eng", "en"],
+    }
 }
 
 /// Process-wide engine cache keyed by `(variant_discriminant, device_preference, cache_dir, revision)`.
@@ -140,16 +263,19 @@ fn get_or_init_engine(
 /// TrOCR backend using candle transformers.
 ///
 /// Recognizes text in images via Microsoft's TrOCR model. Supports printed
-/// and handwritten text with four model variants (base/large × printed/handwritten).
+/// and handwritten text with five model variants (base/large × printed/handwritten,
+/// plus a German handwritten fine-tune).
 ///
-/// # Important: line-level only
+/// # Important: line-level input by default
 ///
 /// TrOCR is trained to recognise a single line of text per image. When given a
-/// full-page document the model will typically decode only the most prominent
-/// region and produce nearly-empty output. Use TrOCR for cropped text regions —
-/// upstream stages must detect text regions (e.g. PaddleOCR text detector or a
-/// layout model) and hand each crop to this backend individually. For full-page
-/// VLM OCR use [`PaddleOcrVlBackend`](super::PaddleOcrVlBackend) instead.
+/// full-page document by default the backend rejects tall inputs instead of letting
+/// the model decode only the most prominent region and invent text. Set
+/// `backend_options.full_page` to `true` to segment a page into horizontal text
+/// lines and run TrOCR on each line crop; output lines keep their page geometry.
+/// Full-page segmentation assumes dark ink on a light background in single-column
+/// reading order. For full-page VLM OCR use
+/// [`PaddleOcrVlBackend`](super::PaddleOcrVlBackend) instead.
 ///
 /// # Configuration
 ///
@@ -159,14 +285,18 @@ fn get_or_init_engine(
 ///   "variant": "base-printed",
 ///   "device": "auto",
 ///   "cache_dir": "/path/to/huggingface/cache",
-///   "hf_revision": "immutable-commit"
+///   "hf_revision": "immutable-commit",
+///   "full_page": false
 /// }
 /// ```
 ///
-/// - `variant` (string): `"base-printed"` (default), `"large-printed"`, `"base-handwritten"`, `"large-handwritten"`
+/// - `variant` (string): `"base-printed"` (default), `"large-printed"`, `"base-handwritten"`,
+///   `"large-handwritten"`, `"large-handwritten-german"` (German, AFL-3.0)
 /// - `device` (string): `"auto"`, `"cpu"`, `"cuda"`, `"metal"`
 /// - `cache_dir` (string, optional): explicit Hugging Face Hub cache root
 /// - `hf_revision` (string, optional): immutable model revision
+/// - `full_page` (boolean, optional): segment a full page into text lines and recognize
+///   each line crop; defaults to `false`
 #[cfg_attr(alef, alef(skip))]
 pub struct TrocrBackend {
     variant: TrocrVariant,
@@ -179,6 +309,7 @@ struct TrocrOptions {
     device: DevicePreference,
     cache_dir: Option<PathBuf>,
     hf_revision: Option<String>,
+    full_page: bool,
 }
 
 impl TrocrBackend {
@@ -211,12 +342,14 @@ impl TrocrBackend {
             CandleTrocrVariant::LargePrinted => TrocrVariant::LargePrinted,
             CandleTrocrVariant::BaseHandwritten => TrocrVariant::BaseHandwritten,
             CandleTrocrVariant::LargeHandwritten => TrocrVariant::LargeHandwritten,
+            CandleTrocrVariant::LargeHandwrittenGerman => TrocrVariant::LargeHandwrittenGerman,
         });
         Ok(TrocrOptions {
             variant,
             device: super::resolve_device_preference(config, options.device),
             cache_dir: options.cache_dir.map(PathBuf::from),
             hf_revision: options.hf_revision,
+            full_page: options.full_page.unwrap_or(false),
         })
     }
 }
@@ -264,6 +397,7 @@ impl OcrBackend for TrocrBackend {
         let limits = config.security_limits.clone().unwrap_or_default();
         let options = Self::parse_options(config)?;
         let variant = options.variant.unwrap_or(self.variant);
+        let full_page = options.full_page;
         let cache_dir = options.cache_dir.unwrap_or_else(hf_hub::resolve_cache_dir);
         let revision = options.hf_revision.unwrap_or_else(|| variant.revision().to_string());
 
@@ -283,9 +417,9 @@ impl OcrBackend for TrocrBackend {
         };
         #[cfg(test)]
         let stop_before_model = self.stop_before_model;
-        let (content, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
+        let (recognition, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, false).map_err(decode_error)?;
-            admit_trocr_preprocessing(&decode, &limits)?;
+            admit_trocr_preprocessing(&decode, &limits, full_page)?;
             let img = decode.decode().map_err(decode_error)?;
             #[cfg(test)]
             if stop_before_model {
@@ -295,16 +429,24 @@ impl OcrBackend for TrocrBackend {
                 });
             }
             let engine = get_or_init_engine(variant, options.device, cache_dir, revision)?;
+            let budget = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX);
 
-            let output = engine
-                .process_decoded_image_with_budget(
-                    &img,
-                    u64::try_from(limits.max_content_size).unwrap_or(u64::MAX),
-                    &super::ocr_stop_requested,
-                )
-                .map_err(|e| super::engine_error("TrOCR inference failed", e))?;
+            let recognition = if full_page {
+                let segmented = recognize_segmented_page(&img, |crop| {
+                    let output = engine
+                        .process_decoded_image_with_budget(crop, budget, &super::ocr_stop_requested)
+                        .map_err(|e| super::engine_error("TrOCR inference failed", e))?;
+                    Ok(output.content)
+                })?;
+                PageRecognition::FullPage(segmented)
+            } else {
+                let output = engine
+                    .process_decoded_image_with_budget(&img, budget, &super::ocr_stop_requested)
+                    .map_err(|e| super::engine_error("TrOCR inference failed", e))?;
+                PageRecognition::SingleLine(output.content)
+            };
 
-            Ok::<_, crate::XbergError>((output.content, image_bytes))
+            Ok::<_, crate::XbergError>((recognition, image_bytes))
         }))
         .await
         .map_err(|e| crate::XbergError::Ocr {
@@ -312,18 +454,21 @@ impl OcrBackend for TrocrBackend {
             source: None,
         })??;
 
-        super::ocr_result::build_ocr_document(
-            content,
-            Vec::new(),
-            &image_bytes,
-            config,
-            super::ocr_result::OcrDocumentContext {
-                mime_type: Cow::Borrowed("text/plain"),
-                backend_name: "candle-trocr",
-                // TrOCR has no task selection; every call is plain-text OCR. ~keep
-                plain_text_task: true,
-            },
-        )
+        match recognition {
+            PageRecognition::SingleLine(content) => super::ocr_result::build_ocr_document(
+                content,
+                Vec::new(),
+                &image_bytes,
+                config,
+                super::ocr_result::OcrDocumentContext {
+                    mime_type: Cow::Borrowed("text/plain"),
+                    backend_name: "candle-trocr",
+                    // TrOCR has no task selection; every call is plain-text OCR. ~keep
+                    plain_text_task: true,
+                },
+            ),
+            PageRecognition::FullPage(segmented) => build_full_page_document(segmented, &image_bytes, config),
+        }
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
@@ -333,11 +478,33 @@ impl OcrBackend for TrocrBackend {
     }
 
     fn supports_language(&self, lang: &str) -> bool {
-        matches!(lang, "eng" | "en")
+        variant_languages(self.variant).contains(&lang)
     }
 
     fn supported_languages(&self) -> Vec<String> {
-        vec!["eng".to_string(), "en".to_string()]
+        variant_languages(self.variant)
+            .iter()
+            .map(|language| (*language).to_string())
+            .collect()
+    }
+
+    fn supports_language_for(&self, config: &OcrConfig, language: &str) -> bool {
+        let variant = Self::parse_options(config)
+            .ok()
+            .and_then(|options| options.variant)
+            .unwrap_or(self.variant);
+        variant_languages(variant).contains(&language)
+    }
+
+    fn supported_languages_for(&self, config: &OcrConfig) -> Vec<String> {
+        let variant = Self::parse_options(config)
+            .ok()
+            .and_then(|options| options.variant)
+            .unwrap_or(self.variant);
+        variant_languages(variant)
+            .iter()
+            .map(|language| (*language).to_string())
+            .collect()
     }
 
     fn backend_type(&self) -> OcrBackendType {
@@ -395,11 +562,43 @@ mod tests {
     }
 
     #[test]
+    fn test_trocr_german_variant_language_support() {
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({"variant": "large-handwritten-german"})),
+            ..Default::default()
+        };
+        let backend = TrocrBackend::default_variant();
+        assert!(backend.supports_language_for(&config, "deu"));
+        assert!(backend.supports_language_for(&config, "de"));
+        assert!(!backend.supports_language_for(&config, "eng"));
+        assert_eq!(backend.supported_languages_for(&config), vec!["deu", "de"]);
+
+        let german_backend = TrocrBackend::new(TrocrVariant::LargeHandwrittenGerman);
+        assert!(german_backend.supports_language("deu"));
+        assert!(!german_backend.supports_language("eng"));
+    }
+
+    #[test]
     fn test_parse_options_defaults() {
         let config = OcrConfig::default();
         let options = TrocrBackend::parse_options(&config).unwrap();
         assert_eq!(options.variant, None);
         assert_eq!(options.device, DevicePreference::Auto);
+        assert!(!options.full_page);
+    }
+
+    #[test]
+    fn test_parse_options_full_page_and_german_variant() {
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({
+                "variant": "large-handwritten-german",
+                "full_page": true
+            })),
+            ..Default::default()
+        };
+        let options = TrocrBackend::parse_options(&config).unwrap();
+        assert_eq!(options.variant, Some(TrocrVariant::LargeHandwrittenGerman));
+        assert!(options.full_page);
     }
 
     #[test]
@@ -453,13 +652,21 @@ mod tests {
         let large_printed = variant_discriminant(TrocrVariant::LargePrinted);
         let base_handwritten = variant_discriminant(TrocrVariant::BaseHandwritten);
         let large_handwritten = variant_discriminant(TrocrVariant::LargeHandwritten);
+        let german_handwritten = variant_discriminant(TrocrVariant::LargeHandwrittenGerman);
 
         assert_eq!(base_printed, 0);
         assert_eq!(large_printed, 1);
         assert_eq!(base_handwritten, 2);
         assert_eq!(large_handwritten, 3);
+        assert_eq!(german_handwritten, 4);
 
-        let discriminants = [base_printed, large_printed, base_handwritten, large_handwritten];
+        let discriminants = [
+            base_printed,
+            large_printed,
+            base_handwritten,
+            large_handwritten,
+            german_handwritten,
+        ];
         for (i, &d1) in discriminants.iter().enumerate() {
             for (j, &d2) in discriminants.iter().enumerate() {
                 if i != j {
@@ -599,6 +806,175 @@ mod tests {
             result.is_ok(),
             "an 800x200 single-line crop must be accepted, got {:?}",
             result.err().map(|e| e.to_string())
+        );
+    }
+
+    fn synthetic_page_png(width: u32, height: u32, lines: &[(u32, u32, u32, u32)]) -> Vec<u8> {
+        let mut image = image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]));
+        for &(left, top, line_width, line_height) in lines {
+            for y in top..top + line_height {
+                for x in left..left + line_width {
+                    image.put_pixel(x, y, image::Rgb([0, 0, 0]));
+                }
+            }
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        png.into_inner()
+    }
+
+    #[test]
+    fn full_page_recognizes_each_segmented_line_in_reading_order_without_model() {
+        let gold = [(10, 20, 120, 18), (30, 60, 80, 22), (5, 120, 150, 25)];
+        let bytes = synthetic_page_png(200, 180, &gold);
+        let image = image::load_from_memory(&bytes).unwrap();
+        let mut crop_dims = Vec::new();
+        let mut call = 0usize;
+
+        let segmented = recognize_segmented_page(&image, |crop| {
+            crop_dims.push((crop.width(), crop.height()));
+            let text = format!("  line {}  ", call + 1);
+            call += 1;
+            Ok(text)
+        })
+        .unwrap();
+
+        assert_eq!(segmented.detected_lines, 3, "all three lines must be detected");
+        assert_eq!(
+            crop_dims,
+            vec![(120, 18), (80, 22), (150, 25)],
+            "each line crop must reach the recognizer in top-to-bottom order with exact geometry"
+        );
+        assert_eq!(
+            segmented
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["line 1", "line 2", "line 3"]
+        );
+        let regions = segmented
+            .lines
+            .iter()
+            .map(|line| (line.region.left, line.region.top, line.region.width, line.region.height))
+            .collect::<Vec<_>>();
+        assert_eq!(regions, gold.to_vec());
+        assert_eq!(call, 3, "every detected line must be passed to the recognizer");
+    }
+
+    #[test]
+    fn full_page_blank_page_is_handled_without_calling_recognizer() {
+        let bytes = synthetic_page_png(120, 400, &[]);
+        let image = image::load_from_memory(&bytes).unwrap();
+        let mut calls = 0usize;
+        let segmented = recognize_segmented_page(&image, |_| {
+            calls += 1;
+            Ok("unexpected".to_string())
+        })
+        .unwrap();
+        assert_eq!(segmented.detected_lines, 0);
+        assert!(segmented.lines.is_empty());
+        assert_eq!(calls, 0, "a no-line page must not invoke TrOCR");
+
+        let document = build_full_page_document(segmented, &bytes, &OcrConfig::default()).unwrap();
+        assert!(document.content.is_empty());
+        assert!(document.ocr_elements.is_none());
+        assert_eq!(document.processing_warnings.len(), 1);
+        assert_eq!(document.processing_warnings[0].source, "candle-trocr");
+        assert!(
+            document.processing_warnings[0].message.contains("no text lines"),
+            "blank page warning must name the cause: {}",
+            document.processing_warnings[0].message
+        );
+    }
+
+    #[test]
+    fn full_page_document_combines_lines_and_geometry() {
+        let gold = [(10, 20, 120, 18), (30, 60, 80, 22)];
+        let bytes = synthetic_page_png(200, 120, &gold);
+        let segmented = SegmentedPage {
+            detected_lines: 2,
+            lines: vec![
+                RecognizedLine {
+                    region: LineRegion {
+                        left: 10,
+                        top: 20,
+                        width: 120,
+                        height: 18,
+                    },
+                    text: "first line".to_string(),
+                },
+                RecognizedLine {
+                    region: LineRegion {
+                        left: 30,
+                        top: 60,
+                        width: 80,
+                        height: 22,
+                    },
+                    text: "second line".to_string(),
+                },
+            ],
+        };
+
+        let document = build_full_page_document(segmented, &bytes, &OcrConfig::default()).unwrap();
+        assert_eq!(document.content, "first line\nsecond line");
+        assert_eq!(document.mime_type, "text/plain");
+        assert!(document.metadata.ocr_used);
+        let elements = document.ocr_elements.as_ref().expect("line geometry must be emitted");
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0].text, "first line");
+        assert_eq!(
+            elements[0].geometry,
+            OcrBoundingGeometry::Rectangle {
+                left: 10,
+                top: 20,
+                width: 120,
+                height: 18,
+            }
+        );
+        assert_eq!(elements[0].level, OcrElementLevel::Line);
+        assert_eq!(elements[0].confidence.recognition, 0.0);
+        assert_eq!(
+            elements[0].backend_metadata.get("recognition_confidence_unavailable"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(
+            elements[1].geometry,
+            OcrBoundingGeometry::Rectangle {
+                left: 30,
+                top: 60,
+                width: 80,
+                height: 22,
+            }
+        );
+        assert!(document.processing_warnings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn full_page_option_admits_tall_page_while_default_rejects_it() {
+        let bytes = synthetic_page_png(64, 400, &[(10, 20, 40, 10)]);
+        let backend = TrocrBackend {
+            stop_before_model: true,
+            ..TrocrBackend::default_variant()
+        };
+
+        let error = backend.process_image(&bytes, &OcrConfig::default()).await.unwrap_err();
+        assert!(
+            matches!(&error, crate::XbergError::Validation { message, .. } if message.contains("full page")),
+            "default line-only mode must still reject a tall page: {error}"
+        );
+
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({"full_page": true})),
+            ..Default::default()
+        };
+        let error = backend.process_image(&bytes, &config).await.unwrap_err();
+        assert!(
+            matches!(&error, crate::XbergError::Ocr { message, source: None }
+                if message == "TrOCR reached model initialization"),
+            "full_page must admit a tall page through to model initialization: {error}"
         );
     }
 }

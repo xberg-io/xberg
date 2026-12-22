@@ -37,7 +37,7 @@ public class BytesTransportTests {
         Filename = "probe.txt",
       };
       var result = await XbergConverter.ExtractAsync(
-          input, new ExtractionConfig { UseCache = false, DisableOcr = true });
+          input, new ExtractionConfig { UseCache = false, OcrMode = new OcrMode.Disabled() });
       Assert.Empty(result.Errors);
       Assert.Equal("URI transport probe",
                    Assert.Single(result.Results).Content.Trim());
@@ -59,7 +59,7 @@ public class BytesTransportTests {
         Filename = "probe.txt",
       };
       var result = await XbergConverter.ExtractAsync(
-          input, new ExtractionConfig { UseCache = false, DisableOcr = true });
+          input, new ExtractionConfig { UseCache = false, OcrMode = new OcrMode.Disabled() });
       Assert.Empty(result.Errors);
       Assert.Equal("Bytes transport probe",
                    Assert.Single(result.Results).Content.Trim());
@@ -147,7 +147,7 @@ public class BytesTransportTests {
     };
     var result = await XbergConverter.ExtractWithLayoutPagesAsync(
         input,
-        new ExtractionConfig { UseCache = false, DisableOcr = true,
+        new ExtractionConfig { UseCache = false, OcrMode = new OcrMode.Disabled(),
                                OutputFormat = new OutputFormat.Markdown() },
         []);
     Assert.Empty(result.Errors);

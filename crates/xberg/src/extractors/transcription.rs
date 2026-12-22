@@ -170,6 +170,8 @@ where
 /// Where the audio to decode comes from.
 enum AudioSource<'a> {
     Bytes(&'a [u8]),
+    /// The caller's shared buffer, moved into the decode task by handle.
+    Shared(bytes::Bytes),
     #[cfg(not(target_arch = "wasm32"))]
     Path(&'a std::path::Path),
 }
@@ -177,7 +179,7 @@ enum AudioSource<'a> {
 /// [`AudioSource`] moved into the blocking decode task. A path is opened (and memory-mapped
 /// when large) inside the task instead of being copied into a `Vec` first.
 enum OwnedAudioSource {
-    Bytes(Vec<u8>),
+    Bytes(bytes::Bytes),
     #[cfg(not(target_arch = "wasm32"))]
     Path(std::path::PathBuf),
 }
@@ -185,7 +187,8 @@ enum OwnedAudioSource {
 impl AudioSource<'_> {
     fn into_owned(self) -> OwnedAudioSource {
         match self {
-            Self::Bytes(bytes) => OwnedAudioSource::Bytes(bytes.to_vec()),
+            Self::Bytes(bytes) => OwnedAudioSource::Bytes(bytes::Bytes::copy_from_slice(bytes)),
+            Self::Shared(bytes) => OwnedAudioSource::Bytes(bytes),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Path(path) => OwnedAudioSource::Path(path.to_path_buf()),
         }
@@ -330,6 +333,16 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         extract_audio(AudioSource::Bytes(content), content.len() as u64, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let len = content.len() as u64;
+        extract_audio(AudioSource::Shared(content), len, mime_type, config).await
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -44,7 +44,7 @@ fn full_pdf_recognition_pairs_table_and_cell_page_coordinates() {
     let (tables, grids) = recognized(
         RecognizedTableFrame::PdfPage {
             raster: (140, 100),
-            points: (280.0, 300.0),
+            page_box: crate::extractors::pdf::ocr::rendering::PageBoxPt::from_size((280.0, 300.0)),
         },
         2,
         None,
@@ -58,6 +58,25 @@ fn full_pdf_recognition_pairs_table_and_cell_page_coordinates() {
     attach_recognized_table_grids(&mut document, &grids).unwrap();
     let retained = retained_grid(&document.tables[0], document.elements[0].attributes.as_ref()).unwrap();
     assert_eq!(retained, grids[0].grid);
+}
+
+#[test]
+fn pdf_recognition_uses_the_media_box_origin_in_table_and_cell_boxes() {
+    let (tables, grids) = recognized(
+        RecognizedTableFrame::PdfPage {
+            raster: (140, 100),
+            page_box: crate::extractors::pdf::ocr::rendering::PageBoxPt {
+                llx: 10.0,
+                lly: -100.0,
+                urx: 290.0,
+                ury: 200.0,
+            },
+        },
+        2,
+        None,
+    );
+    assert_eq!(tables[0].bounding_box, Some(bbox(30.0, -40.0, 230.0, 140.0)));
+    assert_eq!(grids[0].grid.cells[0].bbox, Some(bbox(30.0, 80.0, 130.0, 140.0)));
 }
 
 #[test]

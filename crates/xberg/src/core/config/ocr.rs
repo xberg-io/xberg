@@ -553,6 +553,9 @@ pub struct OcrPipelineStage {
     pub paddle_ocr_settings: Option<crate::paddle_ocr::PaddleOcrConfig>,
 
     /// VLM config override for this pipeline stage.
+    ///
+    /// When `None` and the stage backend is `vlm`, the stage inherits the parent
+    /// [`OcrConfig::vlm_config`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_config: Option<super::llm::LlmConfig>,
 
@@ -1089,6 +1092,91 @@ impl<'de> Deserialize<'de> for OcrStrategy {
     }
 }
 
+/// Caller-supplied Tesseract `traineddata` per language: a shared, immutable map that remembers
+/// its content digest.
+///
+/// Cloning shares the map and the memoised digest. It dereferences to the underlying
+/// `HashMap<String, bytes::Bytes>`; build one with `TessdataBytes::from(map)` or `map.into()`.
+#[derive(Clone, Default)]
+#[cfg_attr(alef, alef(skip))]
+pub struct TessdataBytes(std::sync::Arc<TessdataBytesInner>);
+
+#[derive(Default)]
+struct TessdataBytesInner {
+    models: std::collections::HashMap<String, bytes::Bytes>,
+    digest: std::sync::OnceLock<[u8; 32]>,
+    #[cfg(test)]
+    digests_computed: std::sync::atomic::AtomicUsize,
+}
+
+impl TessdataBytes {
+    /// Content digest over the keys, lengths and bytes of every model, computed on first use and
+    /// then reused by every clone of this value.
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        *self.0.digest.get_or_init(|| {
+            #[cfg(test)]
+            self.0
+                .digests_computed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut hasher = blake3::Hasher::new();
+            let mut keys: Vec<&String> = self.0.models.keys().collect();
+            keys.sort();
+            for key in keys {
+                hasher.update(key.as_bytes());
+                hasher.update(&(self.0.models[key].len() as u64).to_le_bytes());
+                hasher.update(&self.0.models[key]);
+            }
+            *hasher.finalize().as_bytes()
+        })
+    }
+
+    /// How many times this map's digest has been computed (tests only).
+    #[cfg(test)]
+    pub(crate) fn digests_computed(&self) -> usize {
+        self.0.digests_computed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl std::ops::Deref for TessdataBytes {
+    type Target = std::collections::HashMap<String, bytes::Bytes>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0.models
+    }
+}
+
+impl From<std::collections::HashMap<String, bytes::Bytes>> for TessdataBytes {
+    fn from(models: std::collections::HashMap<String, bytes::Bytes>) -> Self {
+        Self(std::sync::Arc::new(TessdataBytesInner {
+            models,
+            ..Default::default()
+        }))
+    }
+}
+
+#[cfg_attr(alef, alef(skip))]
+impl<const N: usize> From<[(String, bytes::Bytes); N]> for TessdataBytes {
+    fn from(models: [(String, bytes::Bytes); N]) -> Self {
+        std::collections::HashMap::from(models).into()
+    }
+}
+
+impl std::fmt::Debug for TessdataBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut lengths: Vec<(&String, usize)> = self.0.models.iter().map(|(k, v)| (k, v.len())).collect();
+        lengths.sort();
+        f.debug_struct("TessdataBytes")
+            .field("model_lengths", &lengths)
+            .finish()
+    }
+}
+
+impl PartialEq for TessdataBytes {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.models == other.0.models
+    }
+}
+
 /// Which upstream Tesseract model set (`tessdata_fast` or `tessdata_best`) xberg resolves and
 /// downloads language data from.
 ///
@@ -1365,10 +1453,16 @@ pub struct OcrConfig {
     /// Tesseract backend prefers these bytes over its compile-time-bundled
     /// English data.
     ///
+    /// The map is behind an `Arc` and the values are `bytes::Bytes`, so cloning a
+    /// config (which happens several times per request) neither copies the model
+    /// data nor the map. [`TessdataBytes`] also remembers the map's content digest,
+    /// so the extraction cache key hashes the models once per map, not per request.
+    ///
     /// Skipped by serde to keep config files small — supply via the typed API
     /// at runtime.
     #[serde(skip)]
-    pub tessdata_bytes: Option<std::collections::HashMap<String, Vec<u8>>>,
+    #[cfg_attr(alef, alef(skip))]
+    pub tessdata_bytes: Option<TessdataBytes>,
 
     /// Runtime override for tessdata directory path.
     ///
@@ -1566,7 +1660,13 @@ impl OcrConfig {
         if let Some(ref pipeline) = self.pipeline {
             for stage in &pipeline.stages {
                 validate_ocr_backend(&stage.backend)?;
-                crate::core::config_validation::validate_vlm_backend_config(&stage.backend, stage.vlm_config.as_ref())?;
+                // A VLM pipeline stage falls back to the parent `ocr.vlm_config` when it carries no
+                // override of its own, matching `OcrPipelineStage::vlm_config`'s documented override
+                // semantics.
+                crate::core::config_validation::validate_vlm_backend_config(
+                    &stage.backend,
+                    stage.vlm_config.as_ref().or(self.vlm_config.as_ref()),
+                )?;
                 if let Some(ref languages) = stage.language {
                     validate_languages(languages)?;
                 }
@@ -2632,6 +2732,27 @@ paddle_ocr_config = { enable_table_detection = true }
     }
 
     #[test]
+    fn tessdata_bytes_is_serde_skipped_and_clones_share_the_model_buffer() {
+        let model = bytes::Bytes::from_static(&[1, 2, 3]);
+        let config = OcrConfig {
+            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), model.clone())]).into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.tessdata_bytes.as_ref().unwrap()["eng"].as_ptr(),
+            model.as_ptr(),
+            "cloning a Bytes entry must not copy the model"
+        );
+        let written = serde_json::to_value(&config).expect("serialize OCR config");
+        assert!(
+            written.get("tessdata_bytes").is_none(),
+            "serde must skip tessdata_bytes"
+        );
+        let parsed: OcrConfig = serde_json::from_value(written).expect("read OCR config");
+        assert!(parsed.tessdata_bytes.is_none());
+    }
+
+    #[test]
     fn an_unknown_ocr_key_is_still_rejected_on_the_config_and_on_a_stage() {
         let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_unknown": {}});
         let config = serde_json::from_value::<OcrConfig>(engine.clone()).expect_err("config");
@@ -3003,6 +3124,45 @@ model_tier = "server"
             ..Default::default()
         };
         assert!(config.validate().is_ok());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_for_validation() {
+        let stage = OcrPipelineStage {
+            backend: "vlm".to_string(),
+            priority: 100,
+            language: None,
+            tesseract_config: None,
+            paddle_ocr_settings: None,
+            vlm_config: None,
+            backend_options: None,
+        };
+        let pipeline = OcrPipelineConfig {
+            stages: vec![OcrPipelineStage {
+                backend: stage.backend.clone(),
+                ..stage.clone()
+            }],
+            quality_thresholds: OcrQualityThresholds::default(),
+        };
+        let inherited = OcrConfig {
+            pipeline: Some(pipeline.clone()),
+            vlm_config: Some(super::super::llm::LlmConfig {
+                model: "openai/gpt-4o".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(
+            inherited.validate().is_ok(),
+            "a vlm pipeline stage without its own override reads the parent ocr.vlm_config"
+        );
+        let missing = OcrConfig {
+            pipeline: Some(pipeline),
+            ..Default::default()
+        };
+        let error = missing.validate().expect_err("no vlm_config anywhere must still fail");
+        assert!(error.to_string().contains("vlm_config"), "{error}");
     }
 
     #[test]

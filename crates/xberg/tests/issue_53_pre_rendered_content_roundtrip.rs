@@ -40,6 +40,17 @@ fn should_preserve_content_across_an_extracted_document_round_trip() {
     assert_eq!(round_tripped.mime_type, "text/plain");
 }
 
+#[test]
+fn should_return_untagged_pre_rendered_content_for_markdown_default() {
+    let mut doc = InternalDocument::new("text/plain");
+    doc.pre_rendered_content = Some(PLUGIN_TEXT.to_string());
+
+    let result = derive_extraction_result(doc, false, OutputFormat::Markdown);
+
+    assert_eq!(result.content, PLUGIN_TEXT);
+    assert_eq!(result.formatted_content.as_deref(), Some(PLUGIN_TEXT));
+}
+
 /// `formatted_content` honoured `pre_rendered_content` for Markdown and Djot but not for
 /// Html or Json, so a plugin that had already produced HTML or JSON had it replaced by a
 /// re-render of an empty element tree — an empty document shell.

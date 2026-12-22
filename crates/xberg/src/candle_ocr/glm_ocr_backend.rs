@@ -343,8 +343,13 @@ fn merge_document_table_bounding_boxes(
     detection_bboxes: &[crate::types::extraction::BoundingBox],
 ) {
     match document.ocr_internal_document.as_mut() {
-        Some(page) if document.tables.is_empty() => merge_table_bounding_boxes(&mut page.tables, detection_bboxes),
-        _ => merge_table_bounding_boxes(&mut document.tables, detection_bboxes),
+        Some(page) if document.tables.is_empty() => {
+            merge_table_bounding_boxes(page.tables.iter_mut(), detection_bboxes)
+        }
+        _ => merge_table_bounding_boxes(
+            document.tables.iter_mut().map(std::sync::Arc::make_mut),
+            detection_bboxes,
+        ),
     }
 }
 
@@ -356,11 +361,11 @@ fn merge_document_table_bounding_boxes(
 /// entries on either side (a table detection whose output failed to parse as GFM,
 /// or vice versa) are left without a match rather than mis-attributed.
 #[cfg(feature = "layout-detection")]
-fn merge_table_bounding_boxes(
-    tables: &mut [crate::types::Table],
+fn merge_table_bounding_boxes<'a>(
+    tables: impl Iterator<Item = &'a mut crate::types::Table>,
     detection_bboxes: &[crate::types::extraction::BoundingBox],
 ) {
-    for (table, bbox) in tables.iter_mut().zip(detection_bboxes.iter()) {
+    for (table, bbox) in tables.zip(detection_bboxes.iter()) {
         table.bounding_box = Some(*bbox);
     }
 }

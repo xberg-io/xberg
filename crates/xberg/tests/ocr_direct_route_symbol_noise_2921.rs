@@ -50,7 +50,7 @@ impl OcrBackend for ScriptedBackend {
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         let mut document = ExtractedDocument::from(InternalDocument::new("image"));
         document.content = self.content.clone();
-        document.tables = self.tables.clone();
+        document.tables = self.tables.iter().cloned().map(std::sync::Arc::new).collect();
         Ok(document)
     }
     fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
@@ -91,7 +91,6 @@ fn real_page() -> String {
 fn table() -> Table {
     Table {
         cells: vec![vec!["a".into(), "b".into()], vec!["1".into(), "2".into()]],
-        markdown: "| a | b |\n|---|---|\n| 1 | 2 |".into(),
         page_number: 1,
         ..Default::default()
     }

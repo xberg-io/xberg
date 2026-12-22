@@ -77,7 +77,7 @@ class Target:
 
 
 # libc names follow the napi convention: glibc packages end in `-gnu`, musl in `-musl`, so the two
-# Linux variants of one cpu have distinct names and the `libc` field makes npm install only one.
+# Linux variants of one cpu have distinct names. Only the glibc one is restricted by a `libc` field.
 TARGETS = (
     Target("x86_64-unknown-linux-gnu", "linux", "x64", "gnu"),
     Target("aarch64-unknown-linux-gnu", "linux", "arm64", "gnu"),
@@ -236,7 +236,9 @@ def package_one(target: Target, archive: Path, version: str, base: dict, out: Pa
         "files": files,
         "publishConfig": {"access": "public"},
     }
-    if target.libc:
+    # The glibc package carries a `libc` constraint; the musl one does not, so a glibc host older than
+    # the GNU binary needs (Debian 12) still installs it and the launcher can fall back offline.
+    if target.libc == "gnu":
         manifest["libc"] = [LIBC_FIELD[target.libc]]
     write_json(pkg_dir / "package.json", manifest)
     return target.package

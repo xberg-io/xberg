@@ -88,6 +88,7 @@ pub(crate) fn cells_to_text(cells: &[Vec<String>]) -> String {
 /// This wrapper previously sized the grid from the *header* row and dropped any
 /// cell past that width, silently losing data from rows wider than their header
 /// (xberg-io/xberg#221). The shared renderer sizes from the widest row.
+#[cfg_attr(not(feature = "xml"), allow(dead_code))]
 pub(crate) fn cells_to_markdown(cells: &[Vec<String>]) -> String {
     let num_cols = cells.iter().map(Vec::len).max().unwrap_or(0);
     let estimated_capacity = capacity::estimate_table_markdown_capacity(cells.len(), num_cols);

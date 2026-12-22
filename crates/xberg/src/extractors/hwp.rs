@@ -176,7 +176,6 @@ fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
             cluster_id: None,
             caption: None,
             qr_codes: None,
-            data_base64: None,
         };
         builder.push_image(None, extracted, None, None);
     }
@@ -293,6 +292,15 @@ impl InternalDocumentExtractor for HwpExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_hwp_sync).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_hwp_sync).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

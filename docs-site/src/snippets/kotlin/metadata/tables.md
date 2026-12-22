@@ -21,7 +21,7 @@ fun main() {
     val tables = result.tables
     for (table in tables) {
         println("Table on page ${table.pageNumber} with ${table.cells.size} rows")
-        println(table.markdown)
+        println(Xberg.tableToMarkdown(table))
 
         for (row in table.cells) {
             println(row)
