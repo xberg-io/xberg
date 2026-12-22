@@ -3,10 +3,11 @@
 //! A restored row is dropped when the kept OCR text holds a copy of it: one unused OCR word for each
 //! word of the row, with the case of the row, in the order of the row. Between two words of a copy
 //! the OCR text holds nothing, or whole OCR lines (at most two, none blank), or one other word on
-//! the same line. That one word is allowed only where the row itself holds a leader or bullet token
-//! between those two words, and only when it is no word of the native layer. A sign between two words
-//! of the row, such as a multiplication sign, never allows it. A row with no such copy is written
-//! whole.
+//! the same line. That one word is allowed only where the row itself holds a leader between those
+//! two words, and only when it is no word of the native layer. A leader is a dot or a bullet, or a
+//! run of at least two leader signs. One rule sign alone, such as a hyphen, is no leader. A sign
+//! between two words of the row, such as a multiplication sign, never allows it. A row with no such
+//! copy is written whole.
 //!
 //! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
 //! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
@@ -25,6 +26,13 @@ const CLAUSE_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', '(', ')', '[
 /// The characters of a leader or bullet token: dots, rules and bullets. A token with any other
 /// character and no letter or digit is a sign. ~keep
 const LEADER_CHARACTERS: &str = ".·…_-—–=~*|•▪●■□◦○\u{f0a7}";
+
+/// The dots and the bullets among the leader characters. One of them is a leader. One rule sign
+/// alone is not: a hyphen between two words is a hyphen. ~keep
+const LONE_LEADERS: &str = ".·…•▪●■□◦○\u{f0a7}";
+
+/// The fewest leader characters of a leader that holds no dot and no bullet. ~keep
+const LEADER_RUN: usize = 2;
 
 /// The most OCR lines from the line of one word of a copy to the line of the next word. Two whole
 /// lines may stand between them. ~keep
@@ -227,7 +235,8 @@ impl<'a> OcrWords<'a> {
 
     /// The places of the words of the best copy: anchored on the rarest word of the row, each other
     /// word taken as the nearest unused word that the gap rule allows. An exact copy that leaves the
-    /// fewest other words in its lines wins. A case-only copy is one unbroken run. ~keep
+    /// fewest other words in its lines wins, and the search stops at the first copy that leaves none.
+    /// A case-only copy is one unbroken run. ~keep
     fn best_copy(&self, need: &[String], leaders: &[bool], kind: Copy) -> Option<Vec<usize>> {
         let places = match kind {
             Copy::Exact => &self.exact_places,
@@ -253,6 +262,9 @@ impl<'a> OcrWords<'a> {
                 return Some(copy);
             }
             let others = self.other_words_in_lines(&copy);
+            if others == 0 {
+                return Some(copy);
+            }
             if best.as_ref().is_none_or(|(held, _)| others < *held) {
                 best = Some((others, copy));
             }
@@ -349,27 +361,29 @@ impl<'a> OcrWords<'a> {
 }
 
 /// For each word of `row`, whether the tokens after it and before the next word hold a leader and
-/// no sign. A token with no letter or digit is a leader when every character of it is one. ~keep
+/// no sign. A token with no letter or digit is a leader token when every character of it is a leader
+/// character, and a sign otherwise. The leader tokens of a gap make a leader when one of them holds
+/// a dot or a bullet, or when they hold at least `LEADER_RUN` leader characters. ~keep
 fn leader_gaps(row: &str, words: usize) -> Vec<bool> {
-    let mut leader = vec![false; words];
+    let mut run = vec![0; words];
+    let mut dotted = vec![false; words];
     let mut sign = vec![false; words];
     let mut seen = 0;
     for token in row.split_whitespace() {
         if exact_word(token).is_some() {
             seen += 1;
         } else if seen > 0 {
-            let gap = if token.chars().all(|c| LEADER_CHARACTERS.contains(c)) {
-                &mut leader
+            let gap = seen - 1;
+            if token.chars().all(|c| LEADER_CHARACTERS.contains(c)) {
+                run[gap] += token.chars().count();
+                dotted[gap] |= token.chars().any(|c| LONE_LEADERS.contains(c));
             } else {
-                &mut sign
-            };
-            gap[seen - 1] = true;
+                sign[gap] = true;
+            }
         }
     }
-    leader
-        .iter()
-        .zip(&sign)
-        .map(|(leader, sign)| *leader && !*sign)
+    (0..words)
+        .map(|gap| !sign[gap] && (dotted[gap] || run[gap] >= LEADER_RUN))
         .collect()
 }
 
