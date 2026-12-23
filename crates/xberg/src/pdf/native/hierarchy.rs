@@ -1268,13 +1268,18 @@ fn extract_final_spans_from_page_with_primes(
     math: Option<super::math_latex::Delimiters>,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
     let reading_order = xberg_native_pdf::document::ReadingOrder::TopToBottom;
+    // Issue #4940: the structured path must honor the same default-off optional-content
+    // layers as the plain text pass, or Markdown/Djot/HTML render hidden layers.
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_ocgs(&doc.doc);
+    let preserve_script_geometry = script_geometry == ScriptGeometry::Preserve;
     // Only the spans and the page size are read below, so the per-character list is not built. ~keep
-    let extracted = if script_geometry == ScriptGeometry::Preserve {
-        doc.doc
-            .extract_page_spans_with_cmsy_capture(page_index, reading_order, cmsy_witnesses)
-    } else {
-        doc.doc.extract_page_spans_with_options(page_index, reading_order)
-    };
+    let extracted = doc.doc.extract_page_spans_filtered_with_options(
+        page_index,
+        reading_order,
+        excluded_layers,
+        preserve_script_geometry,
+        if preserve_script_geometry { cmsy_witnesses } else { None },
+    );
     let mut page_text_data = match extracted {
         Ok(data) => data,
         Err(e) => {

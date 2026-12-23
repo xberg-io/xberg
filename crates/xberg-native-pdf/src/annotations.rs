@@ -244,7 +244,7 @@ impl PdfDocument {
     /// Parse one cached annotation dictionary into the public shape.
     fn parse_annotation_dict(&self, entry: &CachedAnnotation) -> Annotation {
         let dict = entry.dict();
-        let f = Self::parse_flat_annotation_fields(dict);
+        let f = self.parse_flat_annotation_fields(dict);
         let quad_points = if f.subtype_enum.is_text_markup() {
             Self::parse_quad_points(dict.get("QuadPoints"))
         } else {

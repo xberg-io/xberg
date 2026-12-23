@@ -377,3 +377,20 @@ fn annotation_dictionaries_written_inline_in_annots_are_read() {
         [Some("Inline note".to_string()), Some("Referenced note".to_string())]
     );
 }
+
+#[test]
+fn hidden_inline_widget_with_indirect_flags_is_not_printed() {
+    // `0` is the control: the same widget, not hidden, prints its value.
+    for (flags, printed) in [("0", true), ("2", false)] {
+        let pdf = super::common::pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /Widget /FT /Tx /F 4 0 R \
+             /Rect [10 10 150 40] /V (Secret value) >>] >>",
+            flags,
+        ]);
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let text = doc.extract_text(0).unwrap();
+        assert_eq!(text.contains("Secret value"), printed, "/F {flags}: {text:?}");
+    }
+}
