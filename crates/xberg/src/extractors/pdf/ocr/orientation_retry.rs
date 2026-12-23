@@ -2050,6 +2050,89 @@ mod tests {
         assert_eq!(result.content, primary.content);
     }
 
+    /// Runs the retry of an extraction with an `ocr` block and a cached OSD model; reports the result and how many
+    /// reads ran.
+    #[cfg(auto_rotate)]
+    async fn run_block_retry(primary: ExtractedDocument, recovery: RecognitionRecovery) -> (ExtractedDocument, usize) {
+        let models = tempfile::tempdir().unwrap();
+        for language in ["eng", "osd"] {
+            std::fs::write(models.path().join(format!("{language}.traineddata")), b"fixture").unwrap();
+        }
+        let ocr = OcrConfig {
+            tessdata_path: Some(models.path().into()),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            ..Default::default()
+        };
+        let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+        retry.cached_model_ready.set(true).unwrap();
+        let scripted = Arc::new(ScriptedBackend {
+            kind: crate::plugins::OcrBackendType::Tesseract,
+            replies: parking_lot::Mutex::new(vec![table_candidate()].into()),
+            rasters: Default::default(),
+            configs: Default::default(),
+        });
+        let backend: Arc<dyn OcrBackend> = scripted.clone();
+        let result = retry
+            .after_ocr(
+                &backend,
+                Arc::new(png_with_one_red_corner()).into(),
+                (&ocr, &ocr),
+                Ok(primary),
+                None,
+                recovery,
+            )
+            .await
+            .unwrap();
+        let reads = scripted.rasters.lock().len();
+        (result, reads)
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_poor_read_with_more_words_than_a_certificate_holds_takes_the_classifier_route() {
+        let mut primary = inverted_primary();
+        primary.content = "zzq ".repeat(1025);
+        let (result, reads) = run_block_retry(primary, RecognitionRecovery::TableOrProse).await;
+        assert_eq!(reads, 1, "the classifier read is the only read that can replace it");
+        assert_eq!(
+            result.tables.first().map(|table| table.cells.clone()),
+            Some(table_candidate().tables[0].cells.clone())
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_confident_read_with_more_words_than_a_certificate_holds_is_not_read_again() {
+        let mut primary = inverted_primary();
+        primary.content = "total ".repeat(1025);
+        primary.metadata.additional.insert("mean_text_conf".into(), 95.into());
+        let content = primary.content.clone();
+        let (result, reads) = run_block_retry(primary, RecognitionRecovery::TableOrProse).await;
+        assert_eq!(reads, 0);
+        assert_eq!(result.content, content);
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_long_poor_read_that_holds_a_link_is_not_read_again() {
+        let mut primary = inverted_primary();
+        primary.content = "zzq ".repeat(1025);
+        primary.uris = Some(vec![crate::types::ExtractedUri {
+            url: "https://example.com".into(),
+            label: None,
+            page: None,
+            kind: crate::types::uri::UriKind::Hyperlink,
+        }]);
+        let content = primary.content.clone();
+        let (result, reads) = run_block_retry(primary, RecognitionRecovery::TableOrProse).await;
+        assert_eq!(reads, 0, "a text-only read would drop the link");
+        assert_eq!(result.content, content);
+        assert!(result.uris.is_some());
+    }
+
     #[tokio::test]
     #[cfg(auto_rotate)]
     async fn an_unproved_osd_read_falls_back_to_the_classifier_route() {
