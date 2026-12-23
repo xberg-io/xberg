@@ -75,6 +75,29 @@ pub struct CancellationToken {
     stop: Arc<StopState>,
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
+    /// Shared with every scoped token, so that an outer timer and the reads under it see each other.
+    pacing: Arc<Pacing>,
+}
+
+/// What an outer timer and the paced page reads below it tell each other.
+#[derive(Debug, Default)]
+struct Pacing {
+    /// Set when page reads are paced.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    paced: AtomicBool,
+    /// The end of a server job, and when the job was given it.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    job: OnceLock<(Instant, Instant)>,
 }
 
 /// Per-call options for the extraction entry points that accept them.
@@ -260,6 +283,7 @@ impl CancellationToken {
             cancelled: Arc::clone(&self.cancelled),
             stop: Arc::default(),
             pdf_page_limit: self.pdf_page_limit,
+            pacing: Arc::clone(&self.pacing),
         }
     }
 
@@ -307,8 +331,10 @@ impl CancellationToken {
         not(target_arch = "wasm32")
     ))]
     pub(crate) fn pace_page_reads(&self) {
-        if let Some(armed) = self.stop.armed.get() {
+        let job_start = || self.pacing.job.get().map(|(_, start)| start);
+        if let Some(armed) = self.stop.armed.get().or_else(job_start) {
             let _ = self.stop.end_work.set(armed.elapsed());
+            self.pacing.paced.store(true, Ordering::Relaxed);
         }
     }
 
@@ -320,7 +346,40 @@ impl CancellationToken {
         not(target_arch = "wasm32")
     ))]
     pub(crate) fn page_read_pace(&self) -> Option<(Instant, std::time::Duration)> {
-        Some((*self.stop.deadline.get()?, *self.stop.end_work.get()?))
+        let job_end = self.pacing.job.get().map(|(end, _)| *end);
+        let deadline = self.stop.deadline.get().copied().into_iter().chain(job_end).min()?;
+        Some((deadline, *self.stop.end_work.get()?))
+    }
+
+    /// Whether page reads under this token are paced, so that an outer timer owes them the grace.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn has_paced_reads(&self) -> bool {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if self.pacing.paced.load(Ordering::Relaxed) {
+            return true;
+        }
+        false
+    }
+
+    /// Give the page reads of a server job its end, which one timer sets for all its documents.
+    #[cfg(any(test, feature = "api"))]
+    pub(crate) fn set_job_limit(&self, limit: std::time::Duration) {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        {
+            let now = Instant::now();
+            let _ = self.pacing.job.set((now + limit, now));
+        }
+        let _ = limit;
     }
 
     /// Record that a post-processing stage, or a paced page read, gave up output because of the time limit.

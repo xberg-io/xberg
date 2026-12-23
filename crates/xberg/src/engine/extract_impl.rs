@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use tracing::Instrument;
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use crate::core::extractor::time_limit;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::future::Future;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::sync::Arc;
@@ -1366,10 +1368,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let conversion_started = Instant::now();
-    let future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
+    let mut future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
 
     let mut result = match shared.config.extraction_timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut future,
+            std::time::Duration::from_secs(secs),
+            shared.config.cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = shared.config.cancel_token {
@@ -1429,10 +1437,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let start = Instant::now();
-    let extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
+    let mut extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
 
     let mut result = match timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), extraction_future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut extraction_future,
+            std::time::Duration::from_secs(secs),
+            cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = cancel_token {
