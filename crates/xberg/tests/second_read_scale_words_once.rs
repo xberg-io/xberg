@@ -7,6 +7,8 @@
     feature = "bundle-tessdata-eng"
 ))]
 
+mod helpers;
+
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrMode};
 
 /// The words `pdf_second_read_scale/make.py` paints.
@@ -15,7 +17,7 @@ const WORDS: [&str; 20] = [
     "festival", "schedule", "winter", "market", "teacher", "museum", "river", "station", "village",
 ];
 
-async fn painted_words(pdf: &[u8]) -> usize {
+async fn content_of(pdf: &[u8]) -> String {
     let tessdata = tempfile::tempdir().unwrap();
     let model = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
     std::fs::write(tessdata.path().join("eng.traineddata"), model).unwrap();
@@ -34,8 +36,12 @@ async fn painted_words(pdf: &[u8]) -> usize {
     let output = xberg::extract(input, &config).await.expect("OCR extraction");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     let [document] = <[_; 1]>::try_from(output.results).unwrap();
-    document
-        .content
+    document.content
+}
+
+async fn painted_words(pdf: &[u8]) -> usize {
+    content_of(pdf)
+        .await
         .split(|character: char| !character.is_alphabetic())
         .filter(|word| WORDS.contains(&word.to_lowercase().as_str()))
         .count()
@@ -50,6 +56,18 @@ async fn assert_each_page_prints_once(grey: &[u8], coloured: &[u8], painted: usi
         painted,
         "the page with the coloured picture"
     );
+}
+
+/// Page 1 of this German scan holds a line that the noise filter takes out of the text of the first read
+/// when it reads with the English model. The second read adds a word to that line.
+#[tokio::test]
+async fn a_line_of_a_public_scan_that_only_the_elements_hold_prints_once() {
+    let path = "pdf/image_only_german_pdf.pdf";
+    if helpers::skip_if_missing(path) {
+        return;
+    }
+    let content = content_of(&std::fs::read(helpers::get_test_file_path(path)).unwrap()).await;
+    assert_eq!(content.matches("hinter den Regelungen").count(), 1);
 }
 
 macro_rules! prints_once {

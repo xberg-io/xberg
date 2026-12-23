@@ -854,19 +854,20 @@ fn on_raster(mut document: ExtractedDocument, width: u32, height: u32) -> Extrac
 
 #[tokio::test]
 async fn a_second_read_on_a_smaller_raster_adds_only_its_new_words_at_their_place() {
+    // Half as wide and a fifth as tall: the two factors differ, so a swap of them moves every box. ~keep
     let smaller = document(&[(
         "alpha bravo charlie delta",
-        [5, 5, 150, 20],
+        [5, 2, 150, 8],
         &[
-            ("alpha", [5, 5, 35, 20]),
-            ("bravo", [40, 5, 70, 20]),
-            ("charlie", [75, 5, 110, 20]),
-            ("delta", [115, 5, 150, 20]),
+            ("alpha", [5, 2, 35, 8]),
+            ("bravo", [40, 2, 70, 8]),
+            ("charlie", [75, 2, 110, 8]),
+            ("delta", [115, 2, 150, 8]),
         ],
     )]);
     let primary = on_raster(primary_document(), 400, 100);
 
-    let (result, _) = run_retry(&scan_config(), primary, on_raster(smaller, 200, 50), None).await;
+    let (result, _) = run_retry(&scan_config(), primary, on_raster(smaller, 200, 20), None).await;
 
     let result = result.unwrap();
     assert_eq!(result.content, "alpha bravo charlie delta");
@@ -1245,4 +1246,91 @@ fn a_changed_read_with_no_word_boxes_stays_without() {
     let mut primary = with_word_lines(primary_document(), &[]);
     assert!(merge(&mut primary, &candidate_document()));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
+}
+
+const HELD_LINES: [LineSpec; 3] = [
+    (
+        "alpha bravo",
+        [10, 10, 200, 40],
+        &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+    ),
+    (
+        "charlie delta",
+        [10, 55, 200, 85],
+        &[("charlie", [10, 55, 80, 85]), ("delta", [90, 55, 150, 85])],
+    ),
+    (
+        "echo foxtrot",
+        [10, 100, 200, 130],
+        &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
+    ),
+];
+
+/// A second read of [`HELD_LINES`] with one more word on the middle line.
+fn read_with_one_more_word() -> ExtractedDocument {
+    document(&[
+        HELD_LINES[0],
+        (
+            "charlie delta golf",
+            [10, 55, 260, 85],
+            &[
+                ("charlie", [10, 55, 80, 85]),
+                ("delta", [90, 55, 150, 85]),
+                ("golf", [200, 55, 260, 85]),
+            ],
+        ),
+        HELD_LINES[2],
+    ])
+}
+
+/// [`HELD_LINES`] as a read whose elements hold the middle line and whose text does not.
+fn read_without_its_middle_line_in_the_text() -> ExtractedDocument {
+    let mut read = document(&HELD_LINES);
+    let internal = read.ocr_internal_document.as_mut().unwrap();
+    internal.elements.remove(1);
+    read.content = crate::rendering::render_plain(internal);
+    read
+}
+
+#[test]
+fn a_changed_line_the_text_does_not_hold_is_put_in_at_its_place() {
+    let mut primary = read_without_its_middle_line_in_the_text();
+    assert!(merge(&mut primary, &read_with_one_more_word()));
+    assert_eq!(primary.content, "alpha bravo\n\ncharlie delta golf\n\necho foxtrot");
+}
+
+#[test]
+fn a_changed_line_is_put_into_a_text_that_is_not_the_rendered_document() {
+    let mut primary = read_without_its_middle_line_in_the_text();
+    primary.content = "alpha bravo\necho foxtrot".to_owned();
+    assert!(merge(&mut primary, &read_with_one_more_word()));
+    assert_eq!(primary.content, "alpha bravo\ncharlie delta golf\necho foxtrot");
+}
+
+#[test]
+fn a_changed_line_the_text_holds_across_two_lines_is_not_printed_twice() {
+    let mut primary = document(&HELD_LINES);
+    let internal = primary.ocr_internal_document.as_mut().unwrap();
+    internal.elements[1].text = "charlie\ndelta".to_owned();
+    primary.content = crate::rendering::render_plain(internal);
+    let before = primary.content.clone();
+    assert!(merge(&mut primary, &read_with_one_more_word()));
+    assert_eq!(primary.content, before);
+}
+
+#[test]
+fn a_changed_row_the_text_holds_in_a_table_is_not_printed_twice() {
+    let mut primary = read_without_its_middle_line_in_the_text();
+    primary
+        .ocr_internal_document
+        .as_mut()
+        .unwrap()
+        .tables
+        .push(crate::types::Table {
+            cells: vec![vec!["charlie".to_owned(), "delta".to_owned()]],
+            ..Default::default()
+        });
+    primary.content = "alpha bravo\n| charlie | delta |\necho foxtrot".to_owned();
+    assert!(merge(&mut primary, &read_with_one_more_word()));
+    assert_eq!(primary.content, "alpha bravo\n| charlie | delta |\necho foxtrot");
 }
