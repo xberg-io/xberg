@@ -38,6 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
 
 ## [1.0.1] - 2026-08-20

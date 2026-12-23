@@ -2425,10 +2425,6 @@ impl TjBuffer {
 
     fn append(&mut self, bytes: &[u8]) -> Result<()> {
         self.note_cmsy_slot(bytes);
-        // PDF spec Section 7.3.4.2: implementation limit of 32,767 bytes per string.
-        // Malformed PDFs may exceed this, causing text blowup. ~keep
-        let bytes = if bytes.len() > 32_767 { &bytes[..32_767] } else { bytes };
-
         let font = self.cached_font.as_deref();
         let len_before = self.unicode.len();
 

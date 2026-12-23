@@ -144,8 +144,6 @@ impl<'doc> TextExtractor<'doc> {
     /// Merges TjBuffer::append and advance_position_for_string for simple fonts,
     /// eliminating one full per-byte iteration per Tj operator.
     pub(super) fn append_and_advance(&mut self, text: &[u8]) -> Result<()> {
-        let text = if text.len() > 32_767 { &text[..32_767] } else { text };
-
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let horizontal_scaling = state.horizontal_scaling;
@@ -345,8 +343,6 @@ impl<'doc> TextExtractor<'doc> {
         text: &[u8],
         repair_zero_widths: bool,
     ) -> Result<()> {
-        let text = if text.len() > 32_767 { &text[..32_767] } else { text };
-
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let horizontal_scaling = state.horizontal_scaling;
@@ -1121,17 +1117,6 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     pub(super) fn show_text(&mut self, text: &[u8], repair_zero_widths: bool) -> Result<()> {
-        // PDF spec Section 7.3.4.2: implementation limit of 32,767 bytes per string. ~keep
-        let text = if text.len() > 32_767 {
-            tracing::warn!(target: LOG_TARGET,
-                "String exceeds PDF spec limit: {} bytes (max 32,767), truncating",
-                text.len()
-            );
-            &text[..32_767]
-        } else {
-            text
-        };
-
         let drop_regions = if super::paints_invisible_text(self.state_stack.current()) {
             self.char_drop_regions()
         } else {
