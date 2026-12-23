@@ -166,6 +166,8 @@ pub(super) async fn read_within_limit<T>(
     pages: usize,
     run: impl std::future::Future<Output = T>,
 ) -> Option<T> {
+    // A build without the async runtime has no time limit to keep. ~keep
+    let _ = (&config, &routing, pages);
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     if let Some(token) = config.cancel_token.as_ref() {
         token.pace_page_reads();
@@ -680,4 +682,47 @@ pub(super) fn usable_native_layout_inputs(
         );
     }
     Some((images, detections, acceleration))
+}
+
+#[cfg(all(
+    test,
+    feature = "ocr",
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod limit_tests {
+    use super::*;
+    use crate::cancellation::CancellationToken;
+    use std::time::Duration;
+
+    fn limited(limit: Duration) -> (ExtractionConfig, CancellationToken) {
+        let token = CancellationToken::new();
+        token.set_deadline(web_time::Instant::now() + limit);
+        let config = ExtractionConfig {
+            cancel_token: Some(token.clone()),
+            ..Default::default()
+        };
+        (config, token)
+    }
+
+    #[tokio::test]
+    async fn a_read_that_does_not_come_back_is_a_cut_stage() {
+        let (config, token) = limited(Duration::from_millis(50));
+        let mut routing = OcrRoutingState::default();
+        let run = read_within_limit(&config, &mut routing, 1, std::future::pending::<()>()).await;
+        assert!(run.is_none());
+        assert!(token.result_is_partial(), "a result without the read is not cached");
+        assert_eq!(routing.fallback_warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_read_leaves_the_time_that_the_work_after_it_needs() {
+        let (config, _) = limited(Duration::from_millis(600));
+        // The work before the read took 400 ms, so the work after it needs more than the 200 ms left. ~keep
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let read = tokio::time::sleep(Duration::from_millis(50));
+        let run = read_within_limit(&config, &mut OcrRoutingState::default(), 1, read).await;
+        assert!(run.is_none());
+    }
 }

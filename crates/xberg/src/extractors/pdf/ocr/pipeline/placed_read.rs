@@ -1,6 +1,6 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
-use super::super::hidden_layer::{missing_native_lines, place_lines};
+use super::super::hidden_layer::{lines_not_read_in_place, missing_native_lines, place_lines};
 use super::MergeGeometrySession;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
@@ -13,20 +13,21 @@ pub(super) struct PlacedPage<'a> {
     pub(super) documents: &'a mut ahash::AHashMap<u32, InternalDocument>,
 }
 
-/// The read with the lines of `native` that it lacks placed by position. `None` when the read adds
-/// no word to the native text.
+/// The read with the lines of `native` that it does not hold in their place put there. `None` when
+/// the read adds no word to the native text.
 pub(super) fn join(
     page: PlacedPage<'_>,
     geometry: &mut MergeGeometrySession<'_>,
     native: &str,
     read: &str,
 ) -> Option<String> {
-    let missing = missing_native_lines(native, read)?;
+    missing_native_lines(native, read)?;
     // Geometry is optional evidence: without it the lines follow the read. ~keep
     let boxes = geometry
         .page_boxes(page.number, page.paragraphs.get(&page.number), page.scale)
         .ok()
         .flatten();
+    let missing = lines_not_read_in_place(native, boxes.as_ref());
     let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
     if let Some(document) = page.documents.get_mut(&page.number) {
         insert_lines(document, read, &placed);

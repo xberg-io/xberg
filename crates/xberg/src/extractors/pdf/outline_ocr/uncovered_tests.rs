@@ -754,3 +754,42 @@ fn a_cancelled_run_reads_no_page() {
     token.cancel();
     assert!(listed(&candidates_of_pages(&contents, &config)).is_empty());
 }
+
+/// Six rows of ten boxes: under the sixteen that the stroke check needs in a row, so only the measure
+/// takes the page. ~keep
+fn short_rows() -> String {
+    hollow_boxes(6, 10, 8, 8)
+}
+
+#[test]
+fn an_added_page_is_read_as_textless_only_when_it_paints_text() {
+    for (mode, textless) in [("", vec![1]), ("3 Tr ", vec![])] {
+        let header = format!("BT /F1 12 Tf {mode}72 750 Td (Running header) Tj ET\n0 Tr\n");
+        let page = page_with_content(&(header + &short_rows()));
+        let pages = pages_of(&page, "Running header");
+        assert_eq!(pages.uncovered, vec![1], "the measure adds the page, `{mode}`");
+        assert_eq!(pages.textless, textless, "`{mode}`");
+    }
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
+fn the_check_render_gives_way_to_a_close_time_limit() {
+    let content = format!("{}{}", text_at(750, "Running header"), short_rows());
+    let token = crate::cancellation::CancellationToken::new();
+    token.set_deadline(web_time::Instant::now());
+    let config = ExtractionConfig {
+        ocr: Some(Default::default()),
+        cancel_token: Some(token.clone()),
+        ..Default::default()
+    };
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: "Running header".len(),
+        page_number: 1,
+    }];
+    let pages = candidates(&page_with_content(&content), &config, "Running header", &boundaries);
+    assert!(pages.uncovered.is_empty());
+    assert_eq!(pages.unchecked, 1);
+    assert!(token.result_is_partial());
+}

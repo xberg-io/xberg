@@ -5126,13 +5126,17 @@ impl MixedOcrContext<'_> {
             }
         }
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if self.probing_hidden_layer || !self.pages.preserve_native.is_empty() {
+        if self.probing_hidden_layer || !self.pages.preserve_native.is_empty() || !self.pages.textless.is_empty() {
             let mut geometry = MergeGeometrySession::new(self.content, self.config);
             for boundary in self.boundaries {
                 let page = boundary.page_number;
-                if (self.probing_hidden_layer || self.pages.preserve_native.contains(&page))
+                // A read without native glyphs holds no painted line, whatever words it shares with one:
+                // such a page is always joined, sparse body or margin-only. ~keep
+                let textless = self.pages.textless.contains(&page) && !self.pages.native_script.contains(&page);
+                if (self.probing_hidden_layer || textless || self.pages.preserve_native.contains(&page))
                     && let Some(text) = accepted_replacements.get(&page)
-                    && (self.noise_verdict_pages.contains(&page)
+                    && (textless
+                        || self.noise_verdict_pages.contains(&page)
                         || !self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
@@ -5174,7 +5178,6 @@ impl MixedOcrContext<'_> {
                     // A read that adds words but lacks a native line keeps the page: the missing native
                     // lines follow it. The noise prune that runs next still removes noise lines. ~keep
                     // A read without native glyphs holds none of the lines, so each goes in by position. ~keep
-                    let textless = self.pages.textless.contains(&page);
                     let scale = self.ocr_scale(page);
                     let merged = accepted_replacements
                         .get(&page)
@@ -5196,10 +5199,11 @@ impl MixedOcrContext<'_> {
                         Some(merged) => {
                             // The page document renders instead of the merged text, so it takes the added
                             // lines itself and keeps its tables and images. Its paragraphs are dropped: the
-                            // rebuild from them would discard those lines. ~keep
+                            // rebuild from them would discard those lines. The join of a textless read
+                            // has done both. ~keep
                             let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
-                            let added = merged.strip_prefix(read).unwrap_or_default();
-                            if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
+                            let added = merged.strip_prefix(read).filter(|_| !textless).unwrap_or_default();
+                            if let Some(document) = self.structured_ocr_pages.get_mut(&page).filter(|_| !textless) {
                                 for line in added.lines().map(str::trim).filter(|line| !line.is_empty()) {
                                     document.push_element(crate::types::internal::InternalElement::text(
                                         crate::types::internal::ElementKind::OcrText {
@@ -5220,52 +5224,7 @@ impl MixedOcrContext<'_> {
                 }
             }
         }
-        #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-        self.place_unread_band_layers(&mut accepted_replacements);
         accepted_replacements
-    }
-
-    /// A margin-only page is read without its native glyphs. Where that read holds no row of the layer,
-    /// the native lines go in by position, so that a footer does not print above the page. ~keep
-    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-    fn place_unread_band_layers(&mut self, accepted_replacements: &mut ahash::AHashMap<u32, String>) {
-        let mut geometry = MergeGeometrySession::new(self.content, self.config);
-        let no_redrawn_rows = ahash::AHashSet::new();
-        for boundary in self.boundaries {
-            let page = boundary.page_number;
-            if !self.pages.textless.contains(&page)
-                || !self.pages.band_kept.contains(&page)
-                || self.pages.native_script.contains(&page)
-            {
-                continue;
-            }
-            let scale = self.ocr_scale(page);
-            let Some(native) = self.native_text.get(boundary.byte_start..boundary.byte_end) else {
-                continue;
-            };
-            let merged = accepted_replacements
-                .get(&page)
-                .filter(|read| {
-                    super::document::band_pairs_no_row(
-                        native,
-                        read,
-                        super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(&page), None),
-                        self.band_redrawn_rows.get(&page).unwrap_or(&no_redrawn_rows),
-                    )
-                })
-                .and_then(|read| {
-                    let page = placed_read::PlacedPage {
-                        number: page,
-                        scale,
-                        paragraphs: &mut self.ocr_page_paragraphs,
-                        documents: &mut self.structured_ocr_pages,
-                    };
-                    placed_read::join(page, &mut geometry, native, read)
-                });
-            if let Some(merged) = merged {
-                accepted_replacements.insert(page, merged);
-            }
-        }
     }
 
     /// The direct single-backend read has no per-page pipeline stage, so it prunes here, after the
@@ -5552,6 +5511,7 @@ impl MixedOcrContext<'_> {
     }
 
     /// The factors from the raster pixels of this page's paragraphs to page points.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     fn ocr_scale(&self, page_number: u32) -> Option<(f32, f32)> {
         let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(&page_number) else {
             return Some((1.0, 1.0));

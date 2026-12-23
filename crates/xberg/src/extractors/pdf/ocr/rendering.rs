@@ -1549,7 +1549,11 @@ pub(super) fn valid_page_indices(page_indices: &[usize], page_count: usize) -> V
 /// Render one page: the per-page body `render_selected_pages_from_document` runs, either in
 /// parallel across the thread pool or sequentially on `wasm32` (which has no OS threads for
 /// rayon's work-stealing pool to use).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    any(paddle_ocr, test)
+))]
 pub(super) fn render_one_selected_page(
     doc: &xberg_native_pdf::PdfDocument,
     rotation: u32,
@@ -1569,7 +1573,7 @@ pub(super) fn render_one_selected_page(
     )
 }
 
-/// [`render_one_selected_page`], which paints the page's native text only when `text_ink` is set.
+/// Renders one page, and paints its native text only when `text_ink` is set.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn render_one_page(
     doc: &xberg_native_pdf::PdfDocument,

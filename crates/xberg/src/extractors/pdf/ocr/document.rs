@@ -2076,23 +2076,6 @@ pub(crate) fn band_lines_to_put_first(
         ..first
     })
 }
-/// Whether the band rule pairs no row of `layer` with a row of `ocr_text`: the read holds none of the
-/// layer, as a read without native glyphs does, so position and not the rule places the layer. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn band_pairs_no_row(
-    layer: &str,
-    ocr_text: &str,
-    plain_rows: PlainOcrRows,
-    redrawn: &ahash::AHashSet<String>,
-) -> bool {
-    let band = BandPage {
-        structured: plain_rows.rows.is_some(),
-        redrawn,
-    };
-    let paired = pair_layer_rows(layer, ocr_text, Some(band));
-    !paired.rows.is_empty() && paired.pairs.iter().all(Option::is_none)
-}
-
 /// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn layer_first_of(layer: &str, restore: RowsToRestore<'_>, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {

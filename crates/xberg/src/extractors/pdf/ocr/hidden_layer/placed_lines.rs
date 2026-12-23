@@ -5,6 +5,38 @@
 
 use super::super::document::{LineAt, PageLineBoxes, line_key};
 
+/// The lines of `native` that the read does not hold where they stand. A read without native glyphs
+/// cannot see a painted line, so the same words elsewhere on the page are another text. A line
+/// whose place is not known is kept: without boxes, each one. ~keep
+pub(in crate::extractors::pdf::ocr) fn lines_not_read_in_place<'a>(
+    native: &'a str,
+    boxes: Option<&PageLineBoxes>,
+) -> Vec<&'a str> {
+    let mut earlier = ahash::AHashMap::<String, usize>::new();
+    native
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter(|line| {
+            let key = line_key(line);
+            // Equal lines take the layer boxes of their key in order. ~keep
+            let nth = earlier.entry(key.clone()).or_default();
+            let at = boxes.and_then(|boxes| boxes.layer.iter().filter(|line| line.key == key).nth(*nth));
+            *nth += 1;
+            let (Some(at), Some(boxes)) = (at, boxes) else {
+                return true;
+            };
+            let there: Vec<&str> = boxes
+                .ocr
+                .iter()
+                .filter(|read| at.bbox.owns(&read.bbox))
+                .flat_map(|read| read.key.split(' '))
+                .collect();
+            let words: Vec<&str> = key.split(' ').collect();
+            !there.windows(words.len()).any(|window| window == words)
+        })
+        .collect()
+}
+
 /// The read with the lines of `missing` inserted by position, and for each of them the index of the
 /// read line it now precedes (the number of read lines when it follows them all). A line without a
 /// box follows the read.
@@ -62,6 +94,29 @@ mod tests {
                 bottom: bottom + 10.0,
             },
         )
+    }
+
+    #[test]
+    fn a_line_split_by_the_read_is_held_in_its_place() {
+        let half = |line: &str, left: f32, right: f32| {
+            let mut half = at(line, 400.0);
+            (half.bbox.left, half.bbox.right) = (left, right);
+            half
+        };
+        let boxes = PageLineBoxes {
+            layer: vec![at("Admission at the door", 400.0)],
+            ocr: vec![half("admission at", 72.0, 300.0), half("the door", 310.0, 540.0)],
+        };
+        assert!(lines_not_read_in_place("Admission at the door", Some(&boxes)).is_empty());
+    }
+
+    #[test]
+    fn each_of_two_equal_lines_needs_its_own_place() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Total", 500.0), at("Total", 300.0)],
+            ocr: vec![at("Total", 500.0)],
+        };
+        assert_eq!(lines_not_read_in_place("Total\nTotal", Some(&boxes)), vec!["Total"]);
     }
 
     #[test]

@@ -60,6 +60,7 @@ pub(super) fn candidates(
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let max_bytes = super::ocr::preview_byte_limit(config);
     let mut pages = OutlinedPages::default();
+    let mut unchecked = 0;
     for (page, margin_only, hidden, added) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
@@ -91,9 +92,13 @@ pub(super) fn candidates(
             if outlined || stroked || scan {
                 return Some((page, margin_only || hidden, hidden, false));
             }
-            // The pages below are those the checks above leave: the measure of uncovered marks only adds. ~keep
-            let ink = uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS);
-            ink.is_some_and(|ink| sends(ink, allowance)).then(|| {
+            // The pages below are those the checks above leave: the measure of uncovered marks only adds, so it
+            // is the part that gives way to the time limit. ~keep
+            if limit_is_close(config) {
+                unchecked += 1;
+                return None;
+            }
+            added_page(doc, index, max_bytes, allowance).then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
                 (page, margin_only || hidden, hidden, true)
             })
@@ -101,6 +106,9 @@ pub(super) fn candidates(
     {
         if added {
             pages.uncovered.push(page);
+        }
+        if added && !hidden {
+            pages.textless.push(page);
         }
         if margin_only {
             pages.margin_only.push(page);
@@ -111,7 +119,34 @@ pub(super) fn candidates(
             pages.hidden_layer.push(page);
         }
     }
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if let Some(token) = config.cancel_token.as_ref().filter(|_| unchecked > 0) {
+        token.note_stage_cut();
+    }
+    pages.unchecked = unchecked;
     pages
+}
+
+/// Whether the measure of uncovered marks finds a text on the page that the native layer does not
+/// stand for.
+fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize) -> bool {
+    uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS).is_some_and(|ink| sends(ink, allowance))
+}
+
+/// Whether an optional check must stop, so that it does not take the time that the result needs.
+fn limit_is_close(config: &ExtractionConfig) -> bool {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    {
+        config
+            .cancel_token
+            .as_ref()
+            .is_some_and(crate::cancellation::CancellationToken::past_half_of_time_limit)
+    }
+    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    {
+        let _ = config;
+        false
+    }
 }
 
 /// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
@@ -1490,6 +1525,11 @@ mod tests {
         };
         let pages = candidates(&doc, &config, &text, &boundaries);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            pages.uncovered,
+            vec![5],
+            "the budget leaves the fifth picture to the measure"
+        );
         assert!(pages.sparse_body.is_empty());
     }
 

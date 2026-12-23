@@ -4,16 +4,29 @@
 use super::*;
 use crate::core::config::OcrConfig;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::ocr_elements::OcrElementLevel;
 use std::sync::Arc;
 
 const BACKEND: &str = "textless-read-backend";
 const NATIVE: &str = "Admission $4 at the door";
 const READ: &str = "Scanned notice about the library\nThe committee met on Tuesday to discuss the budget.";
+const PICTURE_LINE: &str = "Posters say Admission $4 at the door every Sunday.";
+/// The top of the native line, in points from the top of the page.
+const NATIVE_TOP: f64 = 42.0;
 
-/// Reads the page as `READ`. Ink where the native line stands adds that line, with its sign misread.
-struct InkRead;
+/// What the backend reads.
+#[derive(Clone, Copy)]
+enum Read {
+    /// `READ`. Ink where the native line stands adds that line, with its sign misread.
+    Ink,
+    /// These lines, with no position.
+    Plain(&'static [&'static str]),
+    /// These lines, each with its top in points from the top of the page.
+    Placed(&'static [(&'static str, f64)]),
+}
 
-impl Plugin for InkRead {
+impl Plugin for Read {
     fn name(&self) -> &str {
         BACKEND
     }
@@ -28,8 +41,26 @@ impl Plugin for InkRead {
     }
 }
 
+/// The document of a line-level backend for a `width` by `height` raster of the 200 by 100 page.
+fn placed_document(lines: &[(&str, f64)], width: f64, height: f64) -> InternalDocument {
+    let (sx, sy) = (width / 200.0, height / 100.0);
+    let mut document = InternalDocument::new("pdf");
+    for &(line, top) in lines {
+        let level = OcrElementLevel::Line;
+        let mut element = InternalElement::text(ElementKind::OcrText { level }, line, 0);
+        element.bbox = Some(crate::types::BoundingBox {
+            x0: 20.0 * sx,
+            y0: top * sy,
+            x1: 180.0 * sx,
+            y1: (top + 12.0) * sy,
+        });
+        document.push_element(element);
+    }
+    document
+}
+
 #[async_trait::async_trait]
-impl OcrBackend for InkRead {
+impl OcrBackend for Read {
     fn backend_type(&self) -> OcrBackendType {
         OcrBackendType::Custom
     }
@@ -39,16 +70,28 @@ impl OcrBackend for InkRead {
     async fn process_image(&self, bytes: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         let image = image::load_from_memory(bytes).expect("a page image").to_luma8();
         let (width, height) = image.dimensions();
-        // The native line stands in the middle band of the page; the picture stands below it. ~keep
-        let inked = (height * 3 / 10..height * 7 / 10).any(|y| (0..width).any(|x| image.get_pixel(x, y)[0] < 128));
-        let content = if inked {
-            format!("{READ}\nAdmission S4 at the door")
-        } else {
-            READ.to_owned()
-        };
-        Ok(crate::ExtractedDocument {
-            content,
+        let text = |lines: &[&str]| crate::ExtractedDocument {
+            content: lines.join("\n"),
             ..Default::default()
+        };
+        Ok(match *self {
+            Self::Plain(lines) => text(lines),
+            Self::Placed(lines) => {
+                let content: Vec<&str> = lines.iter().map(|&(line, _)| line).collect();
+                crate::ExtractedDocument {
+                    ocr_internal_document: Some(placed_document(lines, width.into(), height.into())),
+                    ..text(&content)
+                }
+            }
+            Self::Ink => {
+                // The native line stands in the middle band of the page; the picture stands below it. ~keep
+                let rows = height * 3 / 10..height * 7 / 10;
+                let inked = rows
+                    .into_iter()
+                    .any(|y| (0..width).any(|x| image.get_pixel(x, y)[0] < 128));
+                let misread = inked.then_some("Admission S4 at the door");
+                text(&std::iter::once(READ).chain(misread).collect::<Vec<_>>())
+            }
         })
     }
 }
@@ -91,9 +134,21 @@ fn pdf() -> bytes::Bytes {
     bytes::Bytes::from(bytes)
 }
 
-/// The selected-page route of the page, listed as a sparse body (`preserve`) or as margin-only (`band`).
-async fn read_page(preserve: &[u32], band: &[u32]) -> String {
-    register_ocr_backend(Arc::new(InkRead)).unwrap();
+/// The page listed as a sparse body, then as margin-only: `(preserve_native, band_kept)`.
+const LISTS: [(&[u32], &[u32]); 2] = [(&[1], &[]), (&[], &[1])];
+
+/// The selected-page route of the page: its text, and the lines of its page document.
+async fn read_page(read: Read, list: (&[u32], &[u32])) -> (String, Vec<String>) {
+    read_page_with_script(read, list, &[]).await
+}
+
+/// [`read_page`] with the pages whose native script the read keeps.
+async fn read_page_with_script(
+    read: Read,
+    (preserve, band): (&[u32], &[u32]),
+    native_script: &[u32],
+) -> (String, Vec<String>) {
+    register_ocr_backend(Arc::new(read)).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -117,7 +172,7 @@ async fn read_page(preserve: &[u32], band: &[u32]) -> String {
             ocr: &[1],
             single_block: &[],
             preserve_native: preserve,
-            native_script: &[],
+            native_script,
             band_kept: band,
             textless: &[1],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, NATIVE.to_owned())]))),
@@ -134,14 +189,17 @@ async fn read_page(preserve: &[u32], band: &[u32]) -> String {
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    run.output.0
+    let lines = run.output.2.get(&1).map_or_else(Vec::new, |document| {
+        document.elements.iter().map(|element| element.text.clone()).collect()
+    });
+    (run.output.0, lines)
 }
 
 #[tokio::test]
 #[serial_test::serial]
 async fn native_glyphs_are_not_in_the_ocr_raster_of_a_sent_page() {
-    for (preserve, band) in [(&[1u32][..], &[][..]), (&[][..], &[1u32][..])] {
-        let text = read_page(preserve, band).await;
+    for list in LISTS {
+        let (text, _) = read_page(Read::Ink, list).await;
         assert!(text.contains("committee met"), "{text:?}");
         assert!(!text.contains("S4"), "the read saw native ink: {text:?}");
         assert_eq!(text.matches(NATIVE).count(), 1, "the native line stays once: {text:?}");
@@ -151,8 +209,61 @@ async fn native_glyphs_are_not_in_the_ocr_raster_of_a_sent_page() {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_native_line_with_a_misread_sign_is_printed_once() {
-    for (preserve, band) in [(&[1u32][..], &[][..]), (&[][..], &[1u32][..])] {
-        let text = read_page(preserve, band).await;
+    for list in LISTS {
+        let (text, _) = read_page(Read::Ink, list).await;
         assert_eq!(text.matches("Admission").count(), 1, "{text:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_line_is_kept_when_a_read_without_positions_holds_its_words() {
+    for list in LISTS {
+        let (text, _) = read_page(Read::Plain(&[PICTURE_LINE]), list).await;
+        assert_eq!(text.matches(NATIVE).count(), 2, "{text:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_line_is_kept_when_the_read_holds_its_words_in_another_place() {
+    for list in LISTS {
+        let (text, _) = read_page(Read::Placed(&[(PICTURE_LINE, 75.0)]), list).await;
+        assert_eq!(text.matches(NATIVE).count(), 2, "{text:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_line_that_the_read_holds_in_its_place_is_printed_once() {
+    const LINES: &[(&str, f64)] = &[(NATIVE, NATIVE_TOP), ("The committee met on Tuesday.", 75.0)];
+    for list in LISTS {
+        let (text, document) = read_page(Read::Placed(LINES), list).await;
+        assert_eq!(text.matches(NATIVE).count(), 1, "{text:?}");
+        assert_eq!(document.join("\n").matches(NATIVE).count(), 1, "{document:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_line_that_follows_the_whole_read_enters_the_page_document_once() {
+    const LINES: &[(&str, f64)] = &[("Notice of the library", 2.0), ("The committee met on Tuesday.", 20.0)];
+    for list in LISTS {
+        let (text, document) = read_page(Read::Placed(LINES), list).await;
+        assert!(
+            text.trim_end().ends_with(NATIVE),
+            "the line stands below the read: {text:?}"
+        );
+        assert_eq!(text.matches(NATIVE).count(), 1, "{text:?}");
+        assert_eq!(document.join("\n").matches(NATIVE).count(), 1, "{document:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_page_whose_native_script_the_read_keeps_takes_no_native_line() {
+    for list in LISTS {
+        let (text, _) = read_page_with_script(Read::Plain(&[PICTURE_LINE]), list, &[1]).await;
+        assert_eq!(text.matches(NATIVE).count(), 1, "{text:?}");
     }
 }

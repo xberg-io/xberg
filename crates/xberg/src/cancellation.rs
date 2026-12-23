@@ -357,6 +357,18 @@ impl CancellationToken {
         self.stop_requested() || self.deadline_elapsed()
     }
 
+    /// Whether half of the time limit or more is used. An optional check stops there.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn past_half_of_time_limit(&self) -> bool {
+        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
+        limit.is_some_and(|(armed, deadline)| armed.elapsed() >= deadline.saturating_duration_since(Instant::now()))
+    }
+
     /// Whether the recorded deadline has passed, independently of the cooperative stop flag.
     pub(crate) fn deadline_elapsed(&self) -> bool {
         self.stop

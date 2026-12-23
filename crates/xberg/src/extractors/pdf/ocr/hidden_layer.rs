@@ -20,7 +20,7 @@ mod embedded_gap;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use embedded_gap::embedded_gap_placement;
 mod placed_lines;
-pub(in crate::extractors::pdf::ocr) use placed_lines::place_lines;
+pub(in crate::extractors::pdf::ocr) use placed_lines::{lines_not_read_in_place, place_lines};
 #[path = "hidden_layer/visible_raster.rs"]
 mod visible_raster;
 pub(in crate::extractors::pdf) use visible_raster::VisibleRasterProof;
