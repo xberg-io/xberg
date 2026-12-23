@@ -245,9 +245,10 @@
 /// Invalidate cached KML and KMZ results whose structured output lacks the names of the data fields (#4835). ~keep
 /// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
 /// Invalidate cached RST and Markdown results whose table cells kept raw markup or lost links and code spans, and RST results whose comments below a list-item or field directive showed (#4850, #4858). ~keep
+/// Invalidate cached PDFs whose turned CTM with a flipped Tm dropped a vertical pagination-tagged label in the page body (#4859). ~keep
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 144;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 145;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
