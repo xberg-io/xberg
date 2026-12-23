@@ -2082,7 +2082,11 @@ fn push_paragraph_element_by_kind(
             breaks,
             ..
         } = walk_paragraph(para, hyphen_witnesses, None);
-        cut_styles_at(&mut styles, &text, annotations.iter().flat_map(|run| [run.start, run.end]));
+        cut_styles_at(
+            &mut styles,
+            &text,
+            annotations.iter().flat_map(|run| [run.start, run.end]),
+        );
         annotations.extend(styles);
         if breaks.is_empty() {
             push_paragraph_text(builder, para, &text, annotations, page, bbox)
