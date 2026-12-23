@@ -271,8 +271,12 @@
 /// Invalidate cached PDFs whose scanned layout-model footer was hidden when include_footers was true (#4947), and cached PDFs whose embedded-picture output dropped a faint line under Markdown, HTML or Djot (#4948). ~keep
 /// Invalidate cached PDFs whose pages with a sideways stamp or gutter line ordered rotated spans by their painted lower edge or let a gutter line split a column (#4927, #4928). ~keep
 /// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V unmapped or damaged codes printed raw characters or a made-up character (#4978). ~keep
+/// Invalidate cached PDFs whose numbered math exercises in columns were reconstructed as a table instead of left to the math pass (#4969). ~keep
+/// Invalidate cached PDFs whose clipped form lost a word after a glyph with no text, whose small `TJ` offset split a touching word, or whose spacing accent changed order (#4977). ~keep
+/// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
+/// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 169;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 173;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -507,6 +511,7 @@ mod tests {
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
         (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
         (137, "0366676bd5b8dcd0f1aae7a49d07da0d6f203611d7851d3d3ff114db9b154386"),
+        (172, "e58154fc88f374dfa084b51882a096ba8bc6686123797b81bf3de67b1d573fcc"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

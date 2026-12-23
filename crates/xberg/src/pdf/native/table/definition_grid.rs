@@ -320,7 +320,7 @@ pub(super) fn tracks_align_across_rows(region: &[HocrWord], column_positions: &[
 /// holding a single definition grid is also returned directly: no ruling
 /// reconstruction accepted it, so the grid is the region's only table.
 pub(super) fn segment_region(region: &[HocrWord], frame: GridFrame<'_>) -> Option<Vec<Table>> {
-    if super::is_stacked_fraction_region(region) {
+    if super::is_stacked_fraction_region(region) || super::is_math_exercise_region(region) {
         return None;
     }
     let tracks = region_tracks(region);
