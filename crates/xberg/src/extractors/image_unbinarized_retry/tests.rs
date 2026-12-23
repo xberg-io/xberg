@@ -108,6 +108,15 @@ fn words_of(document: &ExtractedDocument) -> Vec<&str> {
         .collect()
 }
 
+fn with_recognition_confidence(mut document: ExtractedDocument, recognition: f64) -> ExtractedDocument {
+    for element in document.ocr_elements.as_mut().unwrap() {
+        if element.level == OcrElementLevel::Word {
+            element.confidence.recognition = recognition;
+        }
+    }
+    document
+}
+
 fn with_raster_frame(mut document: ExtractedDocument, width: u32, height: u32) -> ExtractedDocument {
     use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     let additional = &mut document.metadata.additional;
@@ -1169,6 +1178,71 @@ fn colliding_different_words_on_a_second_only_line_keep_one_reading_and_preserve
     let mut words = words_of(&primary);
     words.sort_unstable();
     assert_eq!(words, ["alpha", "delta", "foxtrot"]);
+}
+
+#[test]
+fn a_fragmented_default_word_does_not_hide_the_complete_retry_word() {
+    let mut primary = document(&[(
+        "fabr garden",
+        [10, 10, 300, 40],
+        &[("fabr", [10, 10, 70, 40]), ("garden", [200, 10, 290, 40])],
+    )]);
+    let candidate = document(&[(
+        "fabric garden",
+        [10, 10, 300, 40],
+        &[("fabric", [10, 10, 110, 40]), ("garden", [200, 10, 290, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "fabr fabric garden");
+    assert!(words_of(&primary).contains(&"fabric"), "{:?}", words_of(&primary));
+}
+
+#[test]
+fn an_equally_confident_unrelated_longer_retry_word_keeps_the_default_reading() {
+    let mut primary = document(&[(
+        "cat delta",
+        [10, 10, 300, 40],
+        &[("cat", [10, 10, 60, 40]), ("delta", [80, 10, 140, 40])],
+    )]);
+    let candidate = document(&[(
+        "doggy delta",
+        [10, 10, 300, 40],
+        &[("doggy", [10, 10, 90, 40]), ("delta", [80, 10, 140, 40])],
+    )]);
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "cat delta");
+    assert_eq!(words_of(&primary), ["cat", "delta"]);
+}
+
+#[test]
+fn a_more_confident_retry_word_is_kept_beside_a_colliding_default_word() {
+    let mut primary = with_recognition_confidence(
+        document(&[(
+            "ranber delta echo",
+            [10, 10, 300, 40],
+            &[
+                ("ranber", [10, 10, 70, 40]),
+                ("delta", [80, 10, 140, 40]),
+                ("echo", [150, 10, 210, 40]),
+            ],
+        )]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "number delta echo",
+            [10, 10, 300, 40],
+            &[
+                ("number", [10, 10, 72, 40]),
+                ("delta", [80, 10, 140, 40]),
+                ("echo", [150, 10, 210, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "ranber number delta echo");
+    assert_eq!(words_of(&primary), ["ranber", "number", "delta", "echo"]);
 }
 
 #[test]
