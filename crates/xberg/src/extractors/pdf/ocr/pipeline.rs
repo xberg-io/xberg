@@ -946,9 +946,13 @@ pub(crate) struct MixedOcrRun {
     pub(crate) output: MixedOcrOutput,
     /// The route's layout inputs for the native formula pass, keeping only the replaced pages that
     /// hold a formula region. `None` without a formula model, without layout data, on the early
-    /// returns and the `Prepared` path, and when no replaced page holds a formula region.
+    /// returns, and when no replaced page holds a formula region.
     #[cfg(feature = "formula-recognition")]
     pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
+    /// The layout inputs a hidden-layer probe resolved for its own read, so the selected-page
+    /// read that keeps its structured page reuses them instead of running layout again.
+    #[cfg(feature = "layout-detection")]
+    pub(crate) layout_inputs: Option<PreparedLayoutInputs>,
 }
 
 /// The layout inputs of a mixed run's replaced pages, with the provider that this run's own layout pass ended on.
@@ -991,7 +995,75 @@ enum MixedLayoutInputs<'a> {
     feature = "pdf",
     feature = "layout-detection"
 ))]
-type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>);
+pub(crate) type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>);
+
+/// Prepares layout inputs for the pages a selected-page read or hidden-layer probe will OCR.
+/// Other pages keep an empty placeholder raster and detection so page indices stay aligned
+/// without cloning the full document's rasters and detections.
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "layout-detection"
+))]
+pub(crate) fn prepare_layout_inputs_for_pages(
+    images: &[std::sync::Arc<image::RgbImage>],
+    detections: &[crate::layout::DetectionResult],
+    pages: &[u32],
+) -> Option<PreparedLayoutInputs> {
+    if images.is_empty() || pages.is_empty() {
+        return None;
+    }
+    let mut wanted = vec![false; images.len()];
+    for &page in pages {
+        if let Some(index) = page.checked_sub(1).map(|index| index as usize)
+            && index < images.len()
+        {
+            wanted[index] = true;
+        }
+    }
+    if !wanted.iter().any(|&wanted| wanted) {
+        return None;
+    }
+    let placeholder = std::sync::Arc::new(image::RgbImage::new(0, 0));
+    let sparse_images: Vec<_> = images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| {
+            if wanted[index] {
+                std::sync::Arc::clone(image)
+            } else {
+                std::sync::Arc::clone(&placeholder)
+            }
+        })
+        .collect();
+    let sparse_detections = if detections.len() == sparse_images.len() {
+        detections
+            .iter()
+            .enumerate()
+            .map(|(index, detection)| {
+                if wanted[index] {
+                    detection.clone()
+                } else {
+                    crate::layout::DetectionResult::new(0, 0, Vec::new())
+                }
+            })
+            .collect()
+    } else {
+        tracing::warn!(
+            images = sparse_images.len(),
+            detections = detections.len(),
+            "OCR layout input cardinality mismatch; discarding detections while reusing page rasters"
+        );
+        sparse_images
+            .iter()
+            .map(|image| crate::layout::DetectionResult::new(image.width(), image.height(), Vec::new()))
+            .collect()
+    };
+    Some(super::super::prepare_ocr_layout_inputs(
+        sparse_images,
+        sparse_detections,
+    ))
+}
 
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
@@ -1163,6 +1235,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&PreparedLayoutInputs>,
     (kept, probe_reads): (
         NativeKeptPages<'_>,
         Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
@@ -1175,6 +1248,11 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
+    #[cfg(feature = "layout-detection")]
+    let layout_inputs = match prepared_layout_inputs {
+        Some(inputs) => MixedLayoutInputs::Prepared(Some(inputs)),
+        None => MixedLayoutInputs::Resolve(layout_pages),
+    };
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
         boundaries,
@@ -1198,10 +1276,19 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             AllPagesFailedPolicy::PreserveNative
         },
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(layout_pages),
+        layout_inputs,
     )
     .await
     .map_err(crate::XbergError::from)
+}
+
+/// Layout inputs a hidden-layer probe may reuse from the native route, or the page selection
+/// its own layout pass should run for when the native route ran none.
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+pub(in crate::extractors::pdf) struct HiddenLayerProbeLayout<'a> {
+    pub(in crate::extractors::pdf) images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
+    pub(in crate::extractors::pdf) detections: Option<&'a [crate::layout::DetectionResult]>,
+    pub(in crate::extractors::pdf) pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1211,6 +1298,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     scanned_pages: &[u32],
     content: &bytes::Bytes,
     config: &ExtractionConfig,
+    #[cfg(feature = "layout-detection")] layout: HiddenLayerProbeLayout<'_>,
 ) -> crate::Result<Option<MixedOcrRun>> {
     if boundaries.is_empty()
         || scanned_pages.is_empty()
@@ -1220,6 +1308,16 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     }
     let Some(backend) = super::hidden_layer::stock_backend(config) else {
         return Ok(None);
+    };
+    #[cfg(feature = "layout-detection")]
+    let prepared = layout
+        .images
+        .zip(layout.detections)
+        .and_then(|(images, detections)| prepare_layout_inputs_for_pages(images, detections, scanned_pages));
+    #[cfg(feature = "layout-detection")]
+    let layout_inputs = match prepared.as_ref() {
+        Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared)),
+        None => MixedLayoutInputs::Resolve(layout.pages),
     };
     let result = Box::pin(extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1242,7 +1340,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
         config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(None),
+        layout_inputs,
     ))
     .await;
     super::super::ensure_pdf_not_cancelled(config)?;
@@ -1902,6 +2000,8 @@ impl<'a> MixedOcrContext<'a> {
             probe_reads: self.pages.probe_reads.clone(),
             known_full_page_scan: whole_page_raster,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            probing_hidden_layer: self.probing_hidden_layer,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             detached_recognition_recovery: Some(if self.whole_document_scan {
                 super::orientation_retry::RecognitionRecovery::TableOrProse
             } else if self.automatic_mixed_prose {
@@ -2198,11 +2298,17 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        ocr_config_resolved.tesseract_config = Some(crate::types::TesseractConfig {
-            output_format: "text".to_owned(),
+        // Without layout the probe publishes literal text and no tables. With layout detection
+        // the page route needs a recognized structured document to apply the layout hints to,
+        // so Tesseract keeps its hOCR-backed output format there. ~keep
+        let mut tesseract = crate::types::TesseractConfig {
             enable_table_detection: false,
             ..Default::default()
-        });
+        };
+        if !mixed_route_layout_active {
+            tesseract.output_format = "text".to_owned();
+        }
+        ocr_config_resolved.tesseract_config = Some(tesseract);
     }
     if ocr_config_resolved.acceleration.is_none() {
         ocr_config_resolved.acceleration = config.acceleration.clone();
@@ -2241,7 +2347,7 @@ fn resolve_mixed_ocr_routing(
     // already-tested code path instead of duplicating pixel-space layout assembly here. This
     // only fires when a real detection is available for this call, so `--layout` producing
     // nothing (gate skipped every page, or no `config.layout`) leaves the fast path untouched.
-    let effective_pipeline = if probing_hidden_layer {
+    let effective_pipeline = if probing_hidden_layer && !mixed_route_layout_active {
         None
     } else if let Some(pipeline) = ocr_config_owned.effective_pipeline() {
         Some(pipeline)
@@ -3277,6 +3383,8 @@ impl MixedOcrContext<'_> {
             let page_ocr_hints = PageOcrHints {
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 probe_reads: self.pages.probe_reads.clone(),
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                probing_hidden_layer: self.probing_hidden_layer,
                 source_dpi: rendered_page_source_dpi(&self.render_doc, *page_idx, image.width()),
                 known_full_page_scan: crate::pdf::scan_detect::full_page_raster_density(&self.render_doc, *page_idx)
                     .is_some(),
@@ -3386,13 +3494,26 @@ impl MixedOcrContext<'_> {
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = read_evidence;
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        if let Some(share) = read_evidence.hidden_layer_alignment {
+            self.hidden_layer_alignment.insert(page_number, share);
+        }
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(matched) = read_evidence.matched_layer_occurrences {
             self.matched_layer_occurrences.insert(page_number, matched);
         }
         self.band_redrawn_rows.extend(read_evidence.band_redrawn_rows);
-        if noise_verdicts.iter().any(|verdict| !verdict.discarded) {
-            self.noise_verdict_pages.insert(page_number);
+        let page_index = (page_number - 1) as usize;
+        if let Some(verdict) = noise_verdicts.iter().find(|verdict| verdict.page_index == page_index) {
+            if !verdict.discarded {
+                self.noise_verdict_pages.insert(page_number);
+            }
+            if verdict.low_confidence {
+                self.low_confidence_pages.insert(page_number);
+            }
+            if verdict.dictionary_noise {
+                self.dictionary_noise_pages.insert(page_number);
+            }
         }
         if let Some(metadata) = preprocessing.into_values().next() {
             self.preprocessing_by_page.insert(page_number, metadata);
@@ -4929,6 +5050,9 @@ impl MixedOcrContext<'_> {
     /// actual producing backend. Assess only the direct single-backend route here to avoid
     /// duplicate warnings and guessed pipeline confidence semantics. ~keep
     fn assess_direct_backend_reads(&mut self) {
+        if self.effective_pipeline.is_some() {
+            return;
+        }
         let Some(producing_backend) = self.backend.as_ref() else {
             return;
         };
@@ -5994,16 +6118,37 @@ impl MixedOcrContext<'_> {
         let result = apply_ocr_page_replacements(self.native_text, self.boundaries, &accepted_replacements);
         self.page_failures.sort_by_key(|failure| failure.page);
         #[cfg(feature = "formula-recognition")]
-        let formula_layout_inputs = formula_layout_inputs_for_replaced_pages(
-            self.resolved_layout_inputs.take(),
-            &accepted_replacements,
-            self.config,
-        )
-        .map(|(images, detections)| MixedFormulaLayout {
-            images,
-            detections,
-            acceleration_override: self.resolved_layout_acceleration.take(),
-        });
+        let formula_layout_inputs = if self.pages.hidden_layer_backend.is_some() {
+            None
+        } else if self.resolved_layout_inputs.is_some() {
+            formula_layout_inputs_for_replaced_pages(
+                self.resolved_layout_inputs.take(),
+                &accepted_replacements,
+                self.config,
+            )
+            .map(|(images, detections)| MixedFormulaLayout {
+                images,
+                detections,
+                acceleration_override: self.resolved_layout_acceleration.take(),
+            })
+        } else {
+            let prepared = formula_layout_inputs_for_prepared_replaced_pages(
+                self.layout_inputs_for_mixed(),
+                &accepted_replacements,
+                self.config,
+            );
+            prepared.map(|(images, detections)| MixedFormulaLayout {
+                images,
+                detections,
+                acceleration_override: self.resolved_layout_acceleration.take(),
+            })
+        };
+        #[cfg(feature = "layout-detection")]
+        let layout_inputs = if self.pages.hidden_layer_backend.is_some() {
+            self.resolved_layout_inputs.take()
+        } else {
+            None
+        };
         MixedOcrRun {
             output: (
                 result,
@@ -6023,6 +6168,8 @@ impl MixedOcrContext<'_> {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs,
+            #[cfg(feature = "layout-detection")]
+            layout_inputs,
         }
     }
 }
@@ -6045,8 +6192,49 @@ impl MixedOcrRun {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs: None,
+            #[cfg(feature = "layout-detection")]
+            layout_inputs: None,
         }
     }
+}
+
+/// Clones the layout inputs of the replaced pages that hold a formula region from borrowed
+/// `Prepared` layout inputs. Other pages keep an empty placeholder raster and detection.
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "formula-recognition"
+))]
+pub(super) fn formula_layout_inputs_for_prepared_replaced_pages(
+    inputs: Option<&PreparedLayoutInputs>,
+    replaced_pages: &ahash::AHashMap<u32, String>,
+    config: &ExtractionConfig,
+) -> Option<PreparedLayoutInputs> {
+    crate::extractors::pdf::formula_model_in_effect(config)?;
+    let (images, detections) = inputs?;
+    let mut any_formula_page = false;
+    let mut kept_images = Vec::with_capacity(images.len());
+    let mut kept_detections = Vec::with_capacity(detections.len());
+    for (page_idx, (image, detection)) in images.iter().zip(detections).enumerate() {
+        let has_formula = detection
+            .detections
+            .iter()
+            .any(|region| matches!(region.class_name, crate::layout::LayoutClass::Formula));
+        if has_formula && replaced_pages.contains_key(&(page_idx as u32 + 1)) {
+            any_formula_page = true;
+            kept_images.push(image.clone());
+            kept_detections.push(detection.clone());
+        } else {
+            kept_images.push(image::DynamicImage::new_rgb8(0, 0));
+            kept_detections.push(crate::layout::DetectionResult {
+                page_width: detection.page_width,
+                page_height: detection.page_height,
+                detections: Vec::new(),
+                deformation: detection.deformation.clone(),
+            });
+        }
+    }
+    any_formula_page.then_some((kept_images, kept_detections))
 }
 
 /// Keeps the layout inputs of the replaced pages that hold a formula region, so the formula pass
@@ -6644,7 +6832,7 @@ fn budget_retry_backend(
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
         || config.requests_scanned_pages()
-        || !super::document::native_preservation_is_automatic(config, 1)
+        || !super::document::budget_recovery_preserves_native(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
         // A language change is a different recognition request, not a render recovery. ~keep
@@ -6798,6 +6986,9 @@ pub(crate) struct PageOcrHints {
     pub(crate) standalone_image: bool,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) detached_recognition_recovery: Option<super::orientation_retry::RecognitionRecovery>,
+    /// The page is read by the hidden-layer probe, so its alignment with the native layer is evidence.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    pub(crate) probing_hidden_layer: bool,
     /// One-indexed document page numbers selected by automatic fabricated-map routing.
     pub(crate) single_block_pages: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     /// Readable text layers by one-indexed document page, for a whole-document run. After the run
@@ -6903,6 +7094,9 @@ pub(super) struct OcrReadEvidence {
     /// For each margin-only page, the keys of the OCR rows that read only glyph ink of the text layer over a
     /// flat ground (see `redrawn_row_keys`).
     band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
+    /// The share of a probed page's hidden layer words that lie on a word of the read.
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
 }
 
 #[cfg(all(
@@ -9549,6 +9743,8 @@ async fn run_ocr_pipeline_stages(
                         matched_layer_occurrences: read_evidence.matched_layer_occurrences,
                         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                         number_primary_text: read_evidence.number_primary_text,
+                        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                        hidden_layer_alignment: read_evidence.hidden_layer_alignment,
                         retained_hocr_read: read_evidence.retained_hocr_read,
                         #[cfg(all(
                             test,

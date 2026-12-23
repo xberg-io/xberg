@@ -73,10 +73,11 @@ SPECS = (
     ),
     Spec(
         "librevenge",
-        "MPL-2.0",
+        "MPL-2.0 AND BSD-3-Clause",
         "document import framework used by libwpd (vendored source archive)",
         (("COPYING.MPL", "COPYING.MPL"),),
-        repo_archive="crates/xberg-libwpd/vendor/librevenge-0.0.6.tar.gz",
+        repo_texts=(("scripts/ci/notices/vendored/librevenge/NOTICE-POLE", "NOTICE-POLE"),),
+        repo_archive="crates/xberg-libwpd/vendor/librevenge-0.0.7.tar.gz",
     ),
     Spec("boost", "BSL-1.0", "header-only subset compiled into the libwpd shim", spdx=("BSL-1.0",)),
     Spec(

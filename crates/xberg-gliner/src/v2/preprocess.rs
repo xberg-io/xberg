@@ -34,6 +34,21 @@ fn build_schema_tokens(labels: &[String]) -> Vec<String> {
     schema
 }
 
+/// Words as the model expects them: the reference appends "." to text that does
+/// not end in `.`, `!` or `?` (GLiNER2 `_normalize_text`). Offsets are clamped
+/// to the caller's trimmed text, so the synthetic period has an empty span.
+fn split_model_words(text: &str, splitter: &V2Splitter) -> Vec<Token> {
+    let caller_len = text.trim_end().len();
+    if caller_len == 0 || text.ends_with(['.', '!', '?']) {
+        return splitter.split(text);
+    }
+    splitter
+        .split(&format!("{text}."))
+        .into_iter()
+        .map(|word| Token::new(word.start().min(caller_len), word.end().min(caller_len), word.text()))
+        .collect()
+}
+
 pub fn encode_v2(
     text: &str,
     labels: &[String],
@@ -41,7 +56,7 @@ pub fn encode_v2(
     splitter: &V2Splitter,
 ) -> Result<V2Encoded> {
     let schema_tokens = build_schema_tokens(labels);
-    let words = splitter.split(text);
+    let words = split_model_words(text, splitter);
     let num_schema_words = schema_tokens.len() + 1; // +1 for [SEP_TEXT] ~keep
 
     let mut full_sequence: Vec<&str> = schema_tokens.iter().map(String::as_str).collect();
@@ -133,10 +148,10 @@ mod tests {
         let splitter = V2Splitter::new().expect("valid regex");
         let encoded = encode_v2("Ada lives", &labels, &FakeTokenizer, &splitter).expect("encoded");
 
-        assert_eq!(encoded.words.len(), 2);
-        assert_eq!(encoded.text_positions, vec![11, 12]);
+        assert_eq!(encoded.words.len(), 3); // "ada", "lives" and the appended "." ~keep
+        assert_eq!(encoded.text_positions, vec![11, 12, 13]);
         assert_eq!(encoded.schema_positions, vec![1, 4, 6]);
-        assert_eq!(encoded.input_ids.len(), 13); // 10 schema + 1 sep + 2 words ~keep
+        assert_eq!(encoded.input_ids.len(), 14); // 10 schema + 1 sep + 3 words ~keep
     }
 
     #[test]
@@ -155,5 +170,40 @@ mod tests {
         let labels = vec!["person".to_string()];
         let result = encode_v2("Ada lives here", &labels, &DroppingTokenizer, &splitter);
         assert!(result.is_err());
+    }
+
+    fn model_words(text: &str) -> Vec<Token> {
+        let splitter = V2Splitter::new().expect("valid regex");
+        let labels = vec!["person".to_string()];
+        encode_v2(text, &labels, &FakeTokenizer, &splitter)
+            .expect("encoded")
+            .words
+    }
+
+    fn parts(words: &[Token]) -> Vec<(&str, usize, usize)> {
+        words.iter().map(|w| (w.text(), w.start(), w.end())).collect()
+    }
+
+    #[test]
+    fn appends_an_empty_span_period_to_unterminated_text() {
+        assert_eq!(
+            parts(&model_words("Ada lives")),
+            [("ada", 0, 3), ("lives", 4, 9), (".", 9, 9)]
+        );
+        assert_eq!(parts(&model_words("Acme \t")), [("acme", 0, 4), (".", 4, 4)]);
+    }
+
+    #[test]
+    fn clamps_a_trailing_url_that_absorbs_the_period() {
+        assert_eq!(parts(&model_words("www.a.com")), [("www.a.com.", 0, 9)]);
+    }
+
+    #[test]
+    fn leaves_terminated_and_blank_text_alone() {
+        for text in ["Ada.", "Ada!", "Ada?"] {
+            assert_eq!(model_words(text).len(), 2, "{text}");
+        }
+        assert!(model_words("").is_empty());
+        assert!(model_words("  \n").is_empty());
     }
 }
