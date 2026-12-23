@@ -41,6 +41,9 @@ mod mixed_plain;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[path = "pipeline/table_line_claims.rs"]
+mod table_line_claims;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::document::heuristically_restructured_ocr_pages_with_furniture_strip;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

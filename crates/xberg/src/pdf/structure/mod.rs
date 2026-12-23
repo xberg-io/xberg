@@ -25,6 +25,8 @@ pub(crate) mod types;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use assembly::assemble_single_page_document;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) use assembly::{LineInTables, lines_held_by_tables, rect_is_covered_by_box};
 #[allow(unused_imports)]
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use assembly::{assemble_internal_document, assemble_internal_document_ref};
