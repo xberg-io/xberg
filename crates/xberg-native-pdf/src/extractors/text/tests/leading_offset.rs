@@ -354,6 +354,24 @@ fn a_tm_a_word_space_past_the_run_ends_it_at_its_glyphs() {
     assert_eq!(spans.first(), Some(&("abc".to_string(), 72.0, 15.0)));
 }
 
+/// A `TJ` offset before the first glyph moves the pen the run is drawn at, so a positive offset that sets
+/// the pen back places the whole word at the moved pen (#4904). ~keep
+#[test]
+fn leading_tj_offset_moves_the_run_to_the_moved_pen() {
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [8000 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 220.0, 25.0)]
+    );
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [8000 1000 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 210.0, 25.0)]
+    );
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [-50 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 300.5, 25.0)]
+    );
+}
+
 /// A lead that moves the pen on, back to the left, does not end the run at its glyphs: the run keeps the
 /// 8 points of the pen move. The end of the run at its glyphs is for a lead that reaches forward. ~keep
 #[test]
