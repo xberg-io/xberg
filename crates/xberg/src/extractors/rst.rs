@@ -3663,6 +3663,14 @@ Second paragraph.
     #[test]
     fn should_keep_literal_dots_under_a_directive_a_field_or_a_list_item() {
         for rst in [
+            ".. attention:: See::\n\n   .. literalw\n",
+            ".. caution:: See::\n\n   .. literalw\n",
+            ".. danger:: See::\n\n   .. literalw\n",
+            ".. error:: See::\n\n   .. literalw\n",
+            ".. hint:: See::\n\n   .. literalw\n",
+            ".. important:: See::\n\n   .. literalw\n",
+            ".. tip:: See::\n\n   .. literalw\n",
+            ".. todo:: See::\n\n   .. literalw\n",
             ".. epigraph:: See::\n\n   .. literalw\n",
             ".. highlights:: See::\n\n   .. literalw\n",
             ".. pull-quote:: See::\n\n   .. literalw\n",
