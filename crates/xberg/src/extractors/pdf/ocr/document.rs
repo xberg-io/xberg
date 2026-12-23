@@ -7,6 +7,8 @@ use super::scoring::{MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO, NativeTextStats, eval
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::ExtractionConfig;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use crate::core::config::OcrConfig;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::OcrQualityThresholds;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1262,11 +1264,42 @@ pub(super) fn ocr_page_has_only_plain_payload_with(
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(in crate::extractors::pdf) fn native_preservation_is_automatic(config: &ExtractionConfig, page: u32) -> bool {
-    automatic_tesseract_page(config, page) && config.ocr.as_ref().is_some_and(|ocr| ocr.element_config.is_none())
+    config
+        .ocr
+        .as_ref()
+        .is_some_and(|ocr| ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page))
+}
+
+/// Budget-recovery admission matches an explicit automatic Tesseract section and also the absent
+/// section, which runs the same default Tesseract settings on an automatic scan page. The absent
+/// section counts only while the automatic backend is registered, matching the automatic fallback
+/// gate that selected the page for OCR. ~keep
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &ExtractionConfig, page: u32) -> bool {
+    match config.ocr.as_ref() {
+        Some(ocr) => ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page),
+        None => {
+            crate::plugins::registry::automatic_ocr_backend_is_registered()
+                && automatic_tesseract_page_settings(config, &OcrConfig::default(), page)
+        }
+    }
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
+    config
+        .ocr
+        .as_ref()
+        .is_some_and(|ocr| automatic_tesseract_page_settings(config, ocr, page))
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig, page: u32) -> bool {
     #[cfg(feature = "layout-types")]
     if config.layout.is_some() {
         return false;
@@ -1275,9 +1308,10 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
         && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
-        && config.ocr.as_ref().is_some_and(|ocr| {
-            ocr.enabled && ocr.backend == "tesseract" && ocr.pipeline.is_none() && ocr.auto_rotate != Some(true)
-        })
+        && ocr.enabled
+        && ocr.backend == "tesseract"
+        && ocr.pipeline.is_none()
+        && ocr.auto_rotate != Some(true)
 }
 
 /// Whether a page with lost-glyph markers is judged on its readable text when OCR may replace it.

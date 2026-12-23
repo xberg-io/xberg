@@ -7,10 +7,22 @@ use crate::extraction::xml::{parse_xml, parse_xml_svg};
 use crate::extractors::SyncExtractor;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE};
 use crate::types::metadata::Metadata;
 use ahash::AHashMap;
 use async_trait::async_trait;
+use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+
+/// The namespaces of KML: OGC KML 2.2 and 2.3 share the first, Google's KML 2.0 to 2.2 used the others.
+const KML_NAMESPACES: [&str; 4] = [
+    "http://www.opengis.net/kml/2.2",
+    "http://earth.google.com/kml/2.0",
+    "http://earth.google.com/kml/2.1",
+    "http://earth.google.com/kml/2.2",
+];
+
+/// The KML elements whose `name` attribute is the name of a data field (OGC 12-007r2, 9.4, 9.6 and 9.11).
+const KML_FIELD_ELEMENTS: [&str; 3] = ["Data", "SimpleData", "SimpleField"];
 
 /// `ProcessingWarning::source` used for every degradation reported by this extractor.
 const XML_WARNING_SOURCE: &str = "xml";
@@ -41,6 +53,7 @@ struct XmlTreeBuilder {
     depth: u16,
     index: u32,
     is_svg: bool,
+    namespaces: NamespaceResolver,
 }
 
 impl XmlTreeBuilder {
@@ -51,6 +64,26 @@ impl XmlTreeBuilder {
             depth: 0,
             index: 0,
             is_svg,
+            namespaces: NamespaceResolver::default(),
+        }
+    }
+
+    /// Open the namespace scope of `element` and mark the attributes of a KML data field.
+    fn open_namespace_scope(
+        &mut self,
+        element: &quick_xml::events::BytesStart<'_>,
+        attrs: &mut AHashMap<String, String>,
+    ) {
+        // A declaration the resolver refuses leaves the prefix unresolved. The scope still opens,
+        // and the document is extracted as before.
+        if let Err(error) = self.namespaces.push(element) {
+            tracing::debug!(%error, "ignoring an XML namespace declaration");
+        }
+        let (namespace, local_name) = self.namespaces.resolve_element(element.name());
+        if matches!(namespace, ResolveResult::Bound(Namespace(uri)) if KML_NAMESPACES.contains(&uri))
+            && KML_FIELD_ELEMENTS.contains(&local_name.as_ref())
+        {
+            attrs.insert(KML_FIELD_NAME_ATTRIBUTE.to_string(), String::new());
         }
     }
 
@@ -76,7 +109,8 @@ impl XmlTreeBuilder {
     fn on_start(&mut self, e: &quick_xml::events::BytesStart<'_>, budget: &mut SecurityBudget) -> Result<()> {
         budget.enter()?;
         let name_owned = e.name().as_ref().to_string();
-        let attrs = Self::collect_attributes(budget, e)?;
+        let mut attrs = Self::collect_attributes(budget, e)?;
+        self.open_namespace_scope(e, &mut attrs);
 
         let level = heading_level(self.depth);
         let mut elem =
@@ -94,6 +128,7 @@ impl XmlTreeBuilder {
 
     fn on_end(&mut self, budget: &mut SecurityBudget) {
         budget.leave();
+        self.namespaces.pop();
         self.element_stack.pop();
         self.depth = self.depth.saturating_sub(1);
     }
@@ -123,7 +158,9 @@ impl XmlTreeBuilder {
 
     fn on_empty(&mut self, e: &quick_xml::events::BytesStart<'_>, budget: &mut SecurityBudget) -> Result<()> {
         let name = e.name().as_ref().to_string();
-        let attrs = Self::collect_attributes(budget, e)?;
+        let mut attrs = Self::collect_attributes(budget, e)?;
+        self.open_namespace_scope(e, &mut attrs);
+        self.namespaces.pop();
 
         let level = heading_level(self.depth);
         let mut elem = InternalElement::text(ElementKind::Heading { level }, &name, self.depth).with_index(self.index);

@@ -6644,7 +6644,7 @@ fn budget_retry_backend(
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
         || config.requests_scanned_pages()
-        || !super::document::native_preservation_is_automatic(config, 1)
+        || !super::document::budget_recovery_preserves_native(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
         // A language change is a different recognition request, not a render recovery. ~keep
