@@ -579,7 +579,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Insert a space character as a separate span. `closes_ltr_run` says the run the space follows
     /// ends in a left-to-right character.
-    pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool) -> Result<()> {
+    pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool, gap: f32) -> Result<()> {
         let mcid_scope = self.current_mcid_scope();
         let state = self.state_stack.current();
         let font_size = state.font_size;
@@ -709,7 +709,16 @@ impl<'doc> TextExtractor<'doc> {
         tracing::trace!(target: LOG_TARGET, "PUSH space span with offset_semantic={}", span.offset_semantic);
 
         let invisible = super::paints_invisible_text(state);
-        self.push_span(span, state.render_mode, invisible, &text_matrix.multiply(&ctm));
+        // A form's /BBox clip judges the space in the middle of the `TJ` gap, as it does in the character
+        // layer. The box of the span is not that gap: it is narrower, and in text units. ~keep
+        let rendering = text_matrix.multiply(&ctm);
+        self.push_span(
+            span,
+            state.render_mode,
+            invisible,
+            &rendering,
+            gap * rendering.advance_scale(),
+        );
 
         // Do NOT advance the text matrix here. The caller drives the
         // matrix forward by the *actual* TJ offset via
@@ -769,7 +778,9 @@ impl<'doc> TextExtractor<'doc> {
             -offset / 1000.0 * state.font_size
         };
         *last += adv;
+        let trailing_offset = buffer.trailing_offset + adv;
         buffer.add_width(adv);
+        buffer.trailing_offset = trailing_offset;
         buffer.pullback = (buffer.pullback - adv).max(0.0);
     }
 
@@ -1121,7 +1132,8 @@ impl<'doc> TextExtractor<'doc> {
                 span.offset_semantic
             );
 
-            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering);
+            let glyph_run = span.bbox.width - buffer.trailing_offset * buffer.user_h_scale;
+            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, glyph_run);
         }
         Ok(())
     }

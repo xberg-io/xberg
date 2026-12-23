@@ -1915,6 +1915,9 @@ struct TjBuffer {
     /// How far, in text-space units, the pen sits left of the right edge of the last glyph
     /// because a `TJ` offset pulled it back. A glyph that starts here has no room of its own.
     pullback: f32,
+    /// The part of `accumulated_width` that the `TJ` offsets after the last glyph add. The clip of a form
+    /// judges the run without it (`glyph_run`); the box of the span keeps it. ~keep
+    trailing_offset: f32,
     /// Whether the last glyph stood for more than one letter (a ligature). Only such a glyph has a
     /// box that a space can start inside of.
     ligature_tail: bool,
@@ -2154,6 +2157,7 @@ impl TjBuffer {
             render_mode: state.render_mode,
             invisible: paints_invisible_text(state),
             pullback: 0.0,
+            trailing_offset: 0.0,
             ligature_tail: false,
             pen_continuation: false,
             ligature_len: 0,
@@ -2328,6 +2332,7 @@ impl TjBuffer {
         self.accumulated_width += width;
         if width != 0.0 {
             self.tm_extension = None;
+            self.trailing_offset = 0.0;
         }
     }
 
@@ -2342,6 +2347,7 @@ impl TjBuffer {
     /// same ratio as the glyph widths, so the run still ends at its last glyph in the new unit.
     fn restate_width_under_stretched_tm(&mut self, ratio: f32, pen: f32) {
         self.accumulated_width = pen;
+        self.trailing_offset *= ratio;
         if let PenInk::Spans(start, end) = &mut self.ink {
             *start *= ratio;
             *end *= ratio;

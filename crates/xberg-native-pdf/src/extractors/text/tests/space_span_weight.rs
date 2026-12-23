@@ -37,7 +37,7 @@ fn space_weight(base_font: &str, closes_ltr_run: bool) -> FontWeight {
     extractor.state_stack.current_mut().font_size = 12.0;
     extractor.state_stack.current_mut().horizontal_scaling = 100.0;
     extractor.state_stack.current_mut().font_name = Some("F1".to_string());
-    extractor.insert_space_as_span(closes_ltr_run).unwrap();
+    extractor.insert_space_as_span(closes_ltr_run, 2.5).unwrap();
     extractor.spans.last().unwrap().font_weight
 }
 

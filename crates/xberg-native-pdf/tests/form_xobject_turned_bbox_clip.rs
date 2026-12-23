@@ -324,32 +324,170 @@ fn with_spaces(document: &PdfDocument) -> (String, String) {
     (in_spans.into_iter().collect(), in_characters.into_iter().collect())
 }
 
-/// The word gap of a `TJ` array is a space in both layers, and the clip judges it where it stands. The
-/// space starts at 118: the span layer gives it a width of 2.5, the character layer the 6 of the gap.
-/// The first word is bold and ends in a digit: the span layer then holds a space only where the clip kept
-/// the space, and adds none of its own when it joins the two. The text matrix flips the line, so it hangs
-/// below y 50: in a turned form, the two matrices give another place when they are taken in the wrong order.
+/// The characters of both layers for two words with a `TJ` gap between them, shown by `text`, in a form
+/// whose box ends at `right_edge`. The first word is bold and ends in a digit: the span layer then holds a
+/// space only where the clip kept the space, and adds none of its own when it joins the two.
+fn two_words(text: &str, right_edge: f32, placement: &str) -> (String, String) {
+    let content = format!("BT {text} [(KE1) -600 (KE1)] TJ ET");
+    let form = form([90.0, 40.0, right_edge, 52.0], "", &content);
+    let page = (format!("q {placement} cm /Fm0 Do Q"), 4);
+    with_spaces(&document_in_font("/BaseFont /Courier-Bold ", &[form], &[page]))
+}
+
+/// The word gap of a `TJ` array is a space in both layers, and the clip judges it in the middle of the gap,
+/// here at 121. An edge at 118.5 lies
+/// between the pen and that middle: both layers drop the space. The text matrix flips the line, so it hangs below y 50: in a turned form, the two matrices
+/// give another place when they are taken in the wrong order.
 #[test]
 fn a_space_between_two_words_is_judged_where_it_stands() {
-    let content = "BT /F1 10 Tf 1 0 0 -1 100 50 Tm [(KE1) -600 (KE1)] TJ ET";
-    let read = |right_edge: f32, placement: &str| {
-        let form = form([90.0, 40.0, right_edge, 52.0], "", content);
-        let page = (format!("q {placement} cm /Fm0 Do Q"), 4);
-        with_spaces(&document_in_font("/BaseFont /Courier-Bold ", &[form], &[page]))
-    };
+    let text = "/F1 10 Tf 1 0 0 -1 100 50 Tm";
     for placement in ["1 0 0 1 100 300", "0 1 -1 0 400 100", "-1 0 0 -1 500 500"] {
-        assert_eq!(read(121.0, placement), (" 1EK".into(), " 1EK".into()), "{placement}");
-        assert_eq!(read(118.5, placement), (" 1EK".into(), "1EK".into()), "{placement}");
+        assert_eq!(
+            two_words(text, 121.0, placement),
+            (" 1EK".into(), " 1EK".into()),
+            "{placement}"
+        );
+        assert_eq!(
+            two_words(text, 118.5, placement),
+            ("1EK".into(), "1EK".into()),
+            "{placement}"
+        );
+    }
+}
+
+/// A text matrix that scales the line scales the gap and its middle with it.
+#[test]
+fn a_space_under_a_scaled_text_matrix_is_judged_where_it_stands() {
+    for text in ["/F1 100 Tf 0.1 0 0 -0.1 100 50 Tm", "/F1 1 Tf 10 0 0 -10 100 50 Tm"] {
+        for placement in ["1 0 0 1 100 300", "0 1 -1 0 400 100"] {
+            assert_eq!(
+                two_words(text, 121.0, placement),
+                (" 1EK".into(), " 1EK".into()),
+                "{text}, {placement}"
+            );
+            assert_eq!(
+                two_words(text, 118.5, placement),
+                ("1EK".into(), "1EK".into()),
+                "{text}, {placement}"
+            );
+        }
+    }
+}
+
+/// A page matrix that scales the form scales the gap and its middle with it.
+#[test]
+fn a_space_under_a_scaled_page_matrix_is_judged_where_it_stands() {
+    let text = "/F1 10 Tf 1 0 0 -1 100 50 Tm";
+    for placement in ["3 0 0 3 10 100", "0 3 -3 0 400 100"] {
+        assert_eq!(
+            two_words(text, 121.0, placement),
+            (" 1EK".into(), " 1EK".into()),
+            "{placement}"
+        );
+        assert_eq!(
+            two_words(text, 118.5, placement),
+            ("1EK".into(), "1EK".into()),
+            "{placement}"
+        );
+    }
+}
+
+/// A `TJ` lead at a pen set back into the drawn run: the space stands between the end of that run, at
+/// 136, and the pen after the gap, at 144. The clip judges it there, at 140.
+#[test]
+fn a_space_after_a_set_back_pen_is_judged_past_the_drawn_run() {
+    let content = "BT /F1 10 Tf 100 50 Td (KE1KE1) Tj 1 0 0 1 124 50 Tm [-2000 (KE1)] TJ ET";
+    for placement in ["1 0 0 1 100 300", "0 1 -1 0 400 100", "-1 0 0 -1 500 500"] {
+        let form = form([90.0, 40.0, 141.0, 62.0], "", content);
+        let page = (format!("q {placement} cm /Fm0 Do Q"), 4);
+        let (spans, _) = with_spaces(&document_in_font("/BaseFont /Courier-Bold ", &[form], &[page]));
+        assert_eq!(spans, " 11EEKK", "{placement}");
+    }
+}
+
+/// The characters of both layers for `content`, in a form with the box `bbox`.
+fn shown(content: &str, bbox: [f32; 4], placement: &str) -> (String, String) {
+    let form = form(bbox, "", content);
+    let page = (format!("q {placement} cm /Fm0 Do Q"), 4);
+    with_spaces(&document_in_font("/BaseFont /Courier ", &[form], &[page]))
+}
+
+/// A backward offset that ends a `TJ` array leaves the width of the word negative. The clip judges the word
+/// by its glyphs: this one runs up from (100, 50) to (100, 68) in a turned text matrix.
+#[test]
+fn a_turned_word_before_a_backward_offset_is_judged_by_its_glyphs() {
+    let content = "BT /F1 10 Tf 0 1 -1 0 100 50 Tm [(KE1) 6000] TJ ET";
+    let word = |bbox| shown(content, bbox, "1 0 0 1 100 300");
+    assert_eq!(word([85.0, 46.0, 105.0, 72.0]), ("1EK".into(), "1EK".into()));
+    assert_eq!(word([85.0, 20.0, 105.0, 45.0]), (String::new(), String::new()));
+}
+
+/// The same for a level word that a page matrix turns. The reported box keeps the width with the offset.
+#[test]
+fn a_word_on_a_turned_page_before_a_backward_offset_is_judged_by_its_glyphs() {
+    let content = "BT /F1 10 Tf 100 50 Td [(KE1) 6000] TJ ET";
+    for placement in ["0 1 -1 0 400 100", "-1 0 0 -1 500 500"] {
+        let word = |bbox| shown(content, bbox, placement);
+        assert_eq!(
+            word([96.0, 45.0, 122.0, 62.0]),
+            ("1EK".into(), "1EK".into()),
+            "{placement}"
+        );
+        assert_eq!(
+            word([70.0, 45.0, 95.0, 62.0]),
+            (String::new(), String::new()),
+            "{placement}"
+        );
+    }
+    let form = form([90.0, 40.0, 130.0, 62.0], "", content);
+    let page = ("q 0 1 -1 0 400 100 cm /Fm0 Do Q".to_string(), 4);
+    let spans = document_in_font("/BaseFont /Courier ", &[form], &[page])
+        .extract_spans(0)
+        .expect("spans");
+    let widths: Vec<f32> = spans.iter().map(|span| span.bbox.width).collect();
+    assert_eq!(widths, [-42.0]);
+}
+
+/// Only the offsets after the last glyph are left out: here the offset between the two words stays in the
+/// run of 16 points, whose middle lies before the box.
+#[test]
+fn an_offset_between_glyphs_stays_in_the_run() {
+    let content = "BT /F1 10 Tf 100 50 Td [(KE1) 2000 (KE1)] TJ ET";
+    let (spans, _) = shown(content, [115.0, 45.0, 140.0, 62.0], "1 0 0 1 100 300");
+    assert_eq!(spans, "");
+}
+
+/// In vertical writing the gap of a `TJ` array is along the line: here the offset moves the pen from
+/// (100, 80) up to (100, 86), and the space stands in that gap, centred at y 83.
+#[test]
+fn a_space_in_a_vertical_line_is_judged_where_it_stands() {
+    for placement in [
+        "1 0 0 1 100 300",
+        "0 1 -1 0 400 100",
+        "-1 0 0 -1 500 500",
+        "1 0 0 -1 100 500",
+    ] {
+        let content = "BT /F2 10 Tf 100 100 Td [<00410042> -600 <00430044>] TJ ET";
+        assert_eq!(
+            vertical_text([90.0, 40.0, 110.0, 83.0], placement, content),
+            (" CD".into(), " CD".into()),
+            "{placement}"
+        );
     }
 }
 
 /// The characters of both layers for six glyphs of a vertical-writing font, drawn down from the pen at
 /// (100, 100) in a form with the box `bbox`, on a page that places the form with `placement`.
 fn vertical_line(bbox: [f32; 4], placement: &str) -> (String, String) {
+    let content = "BT /F2 10 Tf 100 100 Td <004100420043004400450046> Tj ET";
+    vertical_text(bbox, placement, content)
+}
+
+/// The characters of both layers for `content` in a vertical-writing font, in a form with the box `bbox`.
+fn vertical_text(bbox: [f32; 4], placement: &str, content: &str) -> (String, String) {
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange \
                 <0000> <FFFF> endcodespacerange 1 beginbfrange <0041> <0046> <0041> endbfrange \
                 endcmap end end";
-    let content = "BT /F2 10 Tf 100 100 Td <004100420043004400450046> Tj ET";
     let [x0, y0, x1, y1] = bbox;
     let objects = [
         format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
@@ -366,7 +504,7 @@ fn vertical_line(bbox: [f32; 4], placement: &str) -> (String, String) {
         ),
     ];
     let page = (format!("q {placement} cm /Fm0 Do Q"), 7);
-    layers(&document(&objects, &[page]), 0)
+    with_spaces(&document(&objects, &[page]))
 }
 
 /// A vertical line runs down from the pen, centred on it: here from (100, 100) to (100, 40).

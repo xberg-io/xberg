@@ -20,7 +20,7 @@ fn space_span_after_a_turned_run_is_as_high_as_the_run() {
     extractor
         .run_content_stream(format!("BT /F1 1 Tf {TURNED_270}").as_bytes())
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.25).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.text, " ");
     assert!(

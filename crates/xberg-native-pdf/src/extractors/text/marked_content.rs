@@ -137,9 +137,17 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
-    /// lies under it. `rendering` is the `Tm × CTM` that placed the glyphs; a span drawn in a form records
-    /// the centre of its glyph box for the form clip.
-    pub(super) fn push_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool, rendering: &Matrix) {
+    /// lies under it. `rendering` is the `Tm × CTM` that placed the glyphs, and `advance` their signed run
+    /// along the writing axis in page units; a span drawn in a form records the centre of its glyph box for
+    /// the form clip.
+    pub(super) fn push_span(
+        &mut self,
+        span: TextSpan,
+        render_mode: u8,
+        invisible: bool,
+        rendering: &Matrix,
+        advance: f32,
+    ) {
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {
@@ -156,8 +164,7 @@ impl<'doc> TextExtractor<'doc> {
                     x: span.bbox.x,
                     y: span.bbox.y,
                 };
-                let centre =
-                    xobjects::glyph_box_centre(origin, rendering, span.bbox.width, span.bbox.height, span.wmode);
+                let centre = xobjects::glyph_box_centre(origin, rendering, advance, span.bbox.height, span.wmode);
                 self.span_centres.push((span.sequence, centre));
             }
             push_held(&mut self.spans, &mut self.span_holds, span, hold);
