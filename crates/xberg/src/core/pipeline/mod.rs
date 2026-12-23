@@ -737,6 +737,13 @@ async fn run_pipeline_impl(
         not(target_arch = "wasm32")
     ))]
     let mut image_gap_text = None;
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let mut structured_gap = None;
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
         let image_positions = image_ocr_positions(&doc);
@@ -746,27 +753,55 @@ async fn run_pipeline_impl(
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        let image_positions = if let Some(placement) = placement.placement
-            && image_positions == [0]
-            && let Some(native) = crate::extraction::image_ocr::pdf_gap::native_anchor_text(&doc, &placement)
-            && let Some(backend) = crate::extraction::image_ocr::pdf_gap::stock_backend(config)
-        {
-            let page = placement.page();
-            let (image, addition) = Box::pin(crate::extraction::image_ocr::pdf_gap::process(
-                doc.images[0].clone(),
-                placement,
-                backend,
-                config,
-                &native,
-                &mut doc.processing_warnings,
-            ))
-            .await?;
-            doc.images[0] = image;
-            image_gap_text = addition.map(|text| (page, text));
-            Vec::new()
+        let image_positions = if let Some(placement) = placement.placement {
+            if config.output_format == crate::core::config::OutputFormat::Plain
+                && image_positions == [0]
+                && let Some(native) = crate::extraction::image_ocr::pdf_gap::native_anchor_text(&doc, &placement)
+                && let Some(backend) = crate::extraction::image_ocr::pdf_gap::stock_backend(config)
+            {
+                let page = placement.page();
+                let (image, addition) = Box::pin(crate::extraction::image_ocr::pdf_gap::process(
+                    doc.images[0].clone(),
+                    placement,
+                    backend,
+                    config,
+                    &native,
+                    &mut doc.processing_warnings,
+                ))
+                .await?;
+                doc.images[0] = image;
+                image_gap_text = addition.map(|text| (page, text));
+                Vec::new()
+            } else {
+                if config.output_format != crate::core::config::OutputFormat::Plain
+                    && image_positions == [0]
+                    && let Some(native) = crate::extraction::image_ocr::pdf_gap::native_anchor_text(&doc, &placement)
+                    && let Some(backend) = crate::extraction::image_ocr::pdf_gap::stock_backend(config)
+                {
+                    structured_gap = Some((placement, native, backend));
+                }
+                image_positions
+            }
         } else {
             image_positions
         };
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        let structured_gap_config = structured_gap.as_ref().map(|_| {
+            let mut config = config.clone();
+            if let Some(ocr) = config.ocr.as_mut() {
+                ocr.element_config = Some(crate::types::OcrElementConfig {
+                    include_elements: true,
+                    min_level: crate::types::OcrElementLevel::Word,
+                    ..Default::default()
+                });
+            }
+            config
+        });
         let image_positions = image_ocr_positions_with_a_reader(&doc, config, image_positions);
         // Clone only selected images so skipped entries keep their positions and a
         // batch-level OCR failure cannot discard the original extracted images.
@@ -784,9 +819,29 @@ async fn run_pipeline_impl(
                         | crate::core::config::OutputFormat::Plain
                         | crate::core::config::OutputFormat::Html
                 );
+            let image_config = {
+                #[cfg(all(
+                    feature = "pdf",
+                    feature = "ocr",
+                    feature = "tokio-runtime",
+                    not(target_arch = "wasm32")
+                ))]
+                {
+                    structured_gap_config.as_ref().unwrap_or(config)
+                }
+                #[cfg(not(all(
+                    feature = "pdf",
+                    feature = "ocr",
+                    feature = "tokio-runtime",
+                    not(target_arch = "wasm32")
+                )))]
+                {
+                    config
+                }
+            };
             match crate::extraction::image_ocr::process_images_with_ocr(
                 images_to_process,
-                config,
+                image_config,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
@@ -822,6 +877,32 @@ async fn run_pipeline_impl(
                     });
                 }
             }
+        }
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if let Some((placement, native, backend)) = structured_gap
+            && let Some(primary) = doc.images.first().and_then(|image| image.ocr_result.as_deref())
+        {
+            let addition = Box::pin(crate::extraction::image_ocr::pdf_gap::recover_addition(
+                primary, &placement, &backend, config, &native,
+            ))
+            .await?;
+            image_gap_text = addition.map(|text| (placement.page(), text));
+        }
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if structured_gap_config.is_some()
+            && let Some(result) = doc.images.first_mut().and_then(|image| image.ocr_result.as_deref_mut())
+        {
+            config.ocr_or_default().apply_public_element_policy(result);
         }
     }
 
