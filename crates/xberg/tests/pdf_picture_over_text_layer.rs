@@ -714,3 +714,159 @@ fn a_page_whose_pictures_are_not_read_prints_only_its_layer() {
         assert_printed(&document, "Gate code 4711", 0);
     }
 }
+
+/// Every public request that chooses pages prints a line of the layer once, as the plain request does.
+#[cfg(all(feature = "layout-detection", feature = "tokio-runtime"))]
+#[tokio::test]
+async fn a_request_that_chooses_pages_prints_each_line_once() {
+    use xberg::{ExtractInput, OcrMode, SplitConfig, SplitStrategy};
+
+    let backend = "over-layer-chosen-pages";
+    let pages = [
+        Page {
+            lines: UPPER.to_vec(),
+            pictures: vec![upper_part(600, UPPER.to_vec())],
+            ..Default::default()
+        },
+        Page {
+            lines: LOWER.to_vec(),
+            pictures: vec![lower_part(300, LOWER.to_vec())],
+            ..Default::default()
+        },
+        Page {
+            lines: vec![MIDDLE],
+            ..Default::default()
+        },
+    ];
+    let bytes = pdf(&pages);
+    let _ = unregister_ocr_backend(backend);
+    register_ocr_backend(Arc::new(ReadBySize {
+        name: backend,
+        pictures: pages.iter().flat_map(|page| page.pictures.clone()).collect(),
+    }))
+    .expect("the stub backend registers");
+    let input = || ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
+
+    let mut faults = Vec::new();
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: backend.to_string(),
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..printed_as(format.clone())
+        };
+        let mut printed = Vec::new();
+
+        let whole = xberg::extract(input(), &config).await.expect("the document extracts");
+        printed.push((
+            "whole document",
+            whole.results[0].content.clone(),
+            [&UPPER[..], &LOWER[..]].concat(),
+        ));
+
+        let split = SplitConfig {
+            strategy: SplitStrategy::PageRanges(vec![2..=2, 1..=2]),
+            extraction: config.clone(),
+        };
+        let segments = xberg::split_and_extract(&bytes, &split).await.expect("the pages split");
+        printed.push(("page 2 alone", segments[0].document.content.clone(), LOWER.to_vec()));
+        printed.push((
+            "pages 1 to 2",
+            segments[1].document.content.clone(),
+            [&UPPER[..], &LOWER[..]].concat(),
+        ));
+
+        let mut limited = xberg::core::config::ExtractInputWithOptions::new(input());
+        limited.pdf_page_limit = Some(1);
+        let first = xberg::core::extract::extract_with_input_options(limited, &config)
+            .await
+            .expect("the first page extracts");
+        printed.push(("a limit of 1 page", first.results[0].content.clone(), UPPER.to_vec()));
+
+        let forced = ExtractionConfig {
+            ocr_mode: OcrMode::ForcePages { pages: vec![3] },
+            ..config.clone()
+        };
+        let forced = xberg::extract(input(), &forced).await.expect("the document extracts");
+        printed.push((
+            "OCR forced on page 3",
+            forced.results[0].content.clone(),
+            [&UPPER[..], &LOWER[..]].concat(),
+        ));
+
+        // An empty choice runs no layout model, and the request still takes the route of chosen pages. ~keep
+        let layout = xberg::extract_with_layout_pages(input(), &config, Vec::new())
+            .await
+            .expect("the document extracts");
+        printed.push((
+            "layout on chosen pages",
+            layout.results[0].content.clone(),
+            [&UPPER[..], &LOWER[..]].concat(),
+        ));
+
+        for (request, content, lines) in printed {
+            for (_, line) in lines {
+                let count = content.matches(line).count();
+                if count != 1 {
+                    faults.push(format!("{format:?}, {request}: {line:?} prints {count} times"));
+                }
+            }
+        }
+    }
+    let _ = unregister_ocr_backend(backend);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Markdown leaves a running header of the layer out, so the picture keeps the whole header, also
+/// the word that the text below it prints. Plain text prints the header from the layer.
+#[test]
+fn a_running_header_prints_whole_on_each_page() {
+    const HEADER: &str = "Quarterly Harbor Bulletin";
+    let bodies: [[Line; 4]; 3] = [
+        [
+            (660, "The night boat reaches Harbor Island at seven."),
+            (600, "Crews load the mail before the passengers board."),
+            (300, "Tickets for the return trip cost nine crowns."),
+            (240, "Dogs travel free on the lower deck."),
+        ],
+        [
+            (660, "A new crane arrives at Harbor Point in April."),
+            (600, "The old one moves to the museum yard."),
+            (300, "Visitors see it from the public gallery."),
+            (240, "School groups book a guide by telephone."),
+        ],
+        [
+            (660, "Winter storms closed Harbor Road for two days."),
+            (600, "Volunteers cleared the sand with shovels."),
+            (300, "The town thanks every one of them."),
+            (240, "Repairs of the sea wall begin in spring."),
+        ],
+    ];
+    let pages: Vec<Page> = (0..)
+        .zip(&bodies)
+        .map(|(index, body)| {
+            let read = [&[(800, HEADER)], &body[..2]].concat();
+            Page {
+                lines: [&[(800, HEADER)], &body[..]].concat(),
+                pictures: vec![Picture {
+                    pixels: (410 + index, 210),
+                    ..upper_part(421, read)
+                }],
+                ..Default::default()
+            }
+        })
+        .collect();
+    for (backend, format) in [
+        ("over-layer-header-plain", OutputFormat::Plain),
+        ("over-layer-header-markdown", OutputFormat::Markdown),
+    ] {
+        let document = extract_as(backend, &pages, format);
+        let content = &document.content;
+        assert_eq!(content.matches(HEADER).count(), 3, "{backend}: {content:?}");
+        for (_, line) in bodies.iter().flatten() {
+            assert_eq!(content.matches(line).count(), 1, "{backend}, {line:?}: {content:?}");
+        }
+    }
+}

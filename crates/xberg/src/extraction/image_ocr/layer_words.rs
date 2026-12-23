@@ -32,7 +32,14 @@ type WordCounts = HashMap<String, usize>;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LayerWords {
     under_picture: Vec<LayerWord>,
-    on_page: Arc<WordCounts>,
+    on_page: Arc<Vec<PageWord>>,
+}
+
+/// A word of the text layer and its box on the page.
+#[derive(Debug, Clone)]
+struct PageWord {
+    key: String,
+    place: Rect,
 }
 
 /// A word of the text layer under a picture.
@@ -43,6 +50,8 @@ struct LayerWord {
     place: Extent,
     /// The line of the page that holds the word.
     line: usize,
+    /// The position of the word in the words of the page.
+    on_page: usize,
 }
 
 /// The words of the text layer under each picture, by `image_index`. A picture with none has no
@@ -61,7 +70,14 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
             continue;
         }
         let handles = doc.page_image_handles(page_index).unwrap_or_default();
-        let all = Arc::new(word_counts(words.iter().map(|word| word.text.as_str())));
+        let (sources, on_page_words): (Vec<&PlacedWord>, Vec<PageWord>) = words
+            .iter()
+            .flat_map(|word| {
+                let keys = word.text.split_whitespace().filter_map(key_of);
+                keys.map(move |key| (word, PageWord { key, place: word.place }))
+            })
+            .unzip();
+        let on_page_words = Arc::new(on_page_words);
         for image in on_page {
             let Some(place) = &image.bounding_box else { continue };
             let matrix = handles
@@ -71,21 +87,27 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
             let Some((in_user_space, as_displayed)) = raster_frames(doc, page_index, matrix) else {
                 continue;
             };
-            let under_picture: Vec<LayerWord> = words
+            let under_picture: Vec<LayerWord> = sources
                 .iter()
-                .flat_map(|word| {
-                    let frame = if word.displayed { &as_displayed } else { &in_user_space };
+                .zip(on_page_words.iter())
+                .enumerate()
+                .filter_map(|(on_page, (source, word))| {
+                    let frame = if source.displayed {
+                        &as_displayed
+                    } else {
+                        &in_user_space
+                    };
                     let place = frame.place_of(&word.place);
-                    let keys = word.text.split_whitespace().filter_map(key_of);
-                    keys.filter(move |_| lies_in_raster(&place)).map(move |key| LayerWord {
-                        key,
+                    lies_in_raster(&place).then(|| LayerWord {
+                        key: word.key.clone(),
                         place,
-                        line: word.line,
+                        line: source.line,
+                        on_page,
                     })
                 })
                 .collect();
             if !under_picture.is_empty() {
-                let on_page = Arc::clone(&all);
+                let on_page = Arc::clone(&on_page_words);
                 under.insert(image.image_index, LayerWords { under_picture, on_page });
             }
         }
@@ -247,21 +269,103 @@ fn word_box_in_span(word: &Word, span: &TextSpan) -> Rect {
     Rect::new(filled.x + along, filled.y, word.bbox.width, filled.height)
 }
 
-/// The words that `doc` prints on a page: its elements and tables, without the text of pictures and
-/// without the headers and footers that the output leaves out. An element without a page counts for
-/// every page.
-fn printed_words(doc: &InternalDocument, page_number: u32) -> WordCounts {
-    let texts = doc
-        .elements
+/// Whether the output prints a word of the layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Printed {
+    No,
+    Yes,
+    /// The output prints some copies of the word, and which of them is not known.
+    Unknown,
+}
+
+/// A part of the output: its box on the page, if it has one, and its words.
+type Block = (Option<BoundingBox>, WordCounts);
+
+/// For each word of the layer of each page, whether `doc` prints it in its elements and tables. The
+/// text of pictures and the headers, footers and other parts that the output leaves out print
+/// nothing. An element without a page counts for every page. ~keep
+fn printed_words(doc: &InternalDocument, layers: &HashMap<u32, LayerWords>) -> HashMap<u32, Vec<Printed>> {
+    let mut pages: HashMap<u32, (&[PageWord], Vec<Block>)> = HashMap::new();
+    for image in &doc.images {
+        if let (Some(page), Some(layer)) = (image.page_number, layers.get(&image.image_index)) {
+            pages.entry(page).or_insert_with(|| (&layer.on_page, Vec::new()));
+        }
+    }
+    for element in doc.elements.iter().filter(|element| is_body_element(element)) {
+        let words = || word_counts(std::iter::once(element.text.as_str()));
+        match element.page {
+            Some(page) => {
+                if let Some((_, blocks)) = pages.get_mut(&page) {
+                    blocks.push((element.bbox, words()));
+                }
+            }
+            None => pages.values_mut().for_each(|(_, blocks)| blocks.push((None, words()))),
+        }
+    }
+    for table in &doc.tables {
+        if let Some((_, blocks)) = pages.get_mut(&table.page_number) {
+            let cells = table.cells.iter().flatten().map(String::as_str);
+            blocks.push((table.bounding_box, word_counts(cells)));
+        }
+    }
+    let printed_on_page = |(page, (words, blocks))| (page, printed_in_blocks(words, blocks));
+    pages.into_iter().map(printed_on_page).collect()
+}
+
+/// For each of `words`, the layer of a page, whether `blocks` print it.
+///
+/// A block with a box prints the words that lie in it, so a word that stands both in a block and in
+/// a part that is left out is printed only in the block. The words that no block took by its place
+/// are printed when the blocks hold enough copies for all of them, and unknown when they hold copies
+/// for some. ~keep
+fn printed_in_blocks(words: &[PageWord], blocks: Vec<Block>) -> Vec<Printed> {
+    let middle = |word: &PageWord| {
+        let Rect { x, y, width, height } = word.place;
+        (f64::from(x + width / 2.0), f64::from(y + height / 2.0))
+    };
+    let mut by_height: Vec<(f64, usize)> = words.iter().map(|word| middle(word).1).zip(0..).collect();
+    by_height.sort_by(|left, right| left.0.total_cmp(&right.0));
+
+    let mut printed = vec![Printed::No; words.len()];
+    let mut others = WordCounts::new();
+    for (place, mut unplaced) in blocks {
+        if let Some(place) = place {
+            let start = by_height.partition_point(|(y, _)| *y < place.y0);
+            let in_height = by_height[start..].iter().take_while(|(y, _)| *y <= place.y1);
+            for &(_, index) in in_height {
+                let word = &words[index];
+                if printed[index] == Printed::No
+                    && (place.x0..=place.x1).contains(&middle(word).0)
+                    && let Some(copies) = unplaced.get_mut(&word.key).filter(|copies| **copies > 0)
+                {
+                    *copies -= 1;
+                    printed[index] = Printed::Yes;
+                }
+            }
+        }
+        for (word, copies) in unplaced {
+            *others.entry(word).or_insert(0) += copies;
+        }
+    }
+
+    let mut without_place: HashMap<&str, usize> = HashMap::new();
+    for (word, _) in words
         .iter()
-        .filter(|element| is_body_element(element) && element.page.is_none_or(|page| page == page_number))
-        .map(|element| element.text.as_str());
-    let cells = doc
-        .tables
-        .iter()
-        .filter(|table| table.page_number == page_number)
-        .flat_map(|table| table.cells.iter().flatten().map(String::as_str));
-    word_counts(texts.chain(cells))
+        .zip(&printed)
+        .filter(|(_, printed)| **printed == Printed::No)
+    {
+        *without_place.entry(&word.key).or_insert(0) += 1;
+    }
+    for (word, printed) in words.iter().zip(&mut printed) {
+        if *printed == Printed::No {
+            *printed = match others.get(&word.key).copied().unwrap_or(0) {
+                0 => Printed::No,
+                copies if copies >= without_place[word.key.as_str()] => Printed::Yes,
+                _ => Printed::Unknown,
+            };
+        }
+    }
+    printed
 }
 
 /// The whole reads of the pictures that show less than their read, by position in the images.
@@ -293,7 +397,7 @@ pub(crate) fn show_only_new_text(
     gap_text: Option<&mut String>,
 ) -> WholeReads {
     let mut whole = Vec::new();
-    let mut printed_by_page: HashMap<u32, WordCounts> = HashMap::new();
+    let printed_by_page = printed_words(doc, layers);
     let mut met: HashSet<(u32, [u64; 4], String)> = HashSet::new();
     let mut gap_text = gap_text;
     for position in 0..doc.images.len() {
@@ -308,7 +412,7 @@ pub(crate) fn show_only_new_text(
         };
         let place = [place.x0, place.y0, place.x1, place.y1].map(f64::to_bits);
         let shown = if met.insert((page, place, read.content.clone())) {
-            let printed = printed_by_page.entry(page).or_insert_with(|| printed_words(doc, page));
+            let printed = &printed_by_page[&page];
             let elements = boxes.of(image.image_index);
             if let Some(text) = gap_text.take() {
                 let is_added = |line: &str| !read.content.lines().any(|own| own == line);
@@ -330,12 +434,12 @@ pub(crate) fn show_only_new_text(
 
 /// The part of `text`, the text of a picture, that the page does not print from its layer.
 ///
-/// A word leaves when the layer holds the same word at its place. A read without boxes loses a line
-/// only when the layer holds the same whole line. The copies of a word that the layer holds and the
-/// page does not print (`printed`) are taken off first: they can lie under any picture, so no
-/// picture may count on them. A line that loses no word, and a line that `stays`, stay as they are,
-/// and a line that loses all its words leaves. Rows of a Markdown table leave together when the
-/// layer holds most of their words, and stay together when it does not. ~keep
+/// A word leaves when the page prints the same word of the layer at its place. A read without boxes
+/// loses a line only when the layer holds the same whole line. A line with a word of the layer of
+/// which the output is not known (`printed`) stays whole: a repeated line reads better than a torn
+/// one. A line that loses no word, and a line that `stays`, stay as they are, and a line that loses
+/// all its words leaves. Rows of a Markdown table leave together when the layer holds most of their
+/// words, and stay together when it does not. ~keep
 fn text_new_to_layer<'a>(
     text: &'a str,
     stays: impl Fn(&str) -> bool,
@@ -343,20 +447,19 @@ fn text_new_to_layer<'a>(
     read: &ExtractedDocument,
     elements: &[OcrElement],
     layer: &LayerWords,
-    printed: &WordCounts,
+    printed: &[Printed],
 ) -> Cow<'a, str> {
     let lines: Vec<&str> = text.lines().collect();
     let mut held = if elements.is_empty() {
-        Held::by_line(layer)
+        Held::by_line(layer, printed)
     } else {
-        Held::by_place(elements, image, read, layer)
+        Held::by_place(elements, image, read, layer, printed)
     };
-    let mut left = printed_copies(layer, printed);
     let line_new_to_layer = |line: &&'a str| -> Cow<'a, str> {
         if stays(line) {
             return Cow::Borrowed(*line);
         }
-        without_held_words(line, &mut held, &mut left)
+        without_printed_words(line, &mut held)
     };
     let new: Vec<Cow<'a, str>> = lines.iter().map(line_new_to_layer).collect();
 
@@ -381,32 +484,30 @@ fn text_new_to_layer<'a>(
     Cow::Owned(without_repeated_blank_lines(&kept))
 }
 
-/// How many copies of each word under the picture the page prints for sure.
-fn printed_copies(layer: &LayerWords, printed: &WordCounts) -> WordCounts {
-    let count = |counts: &WordCounts, word: &str| counts.get(word).copied().unwrap_or(0);
-    let mut copies = WordCounts::new();
-    for word in &layer.under_picture {
-        *copies.entry(word.key.clone()).or_insert(0) += 1;
-    }
-    for (word, copies) in &mut copies {
-        let unprinted = count(&layer.on_page, word).saturating_sub(count(printed, word));
-        *copies = copies.saturating_sub(unprinted);
-    }
-    copies
-}
-
 /// Which words of a read the layer holds.
 enum Held {
-    /// For each occurrence of a word in reading order, whether the layer holds it at its place.
-    ByPlace(HashMap<String, VecDeque<bool>>),
+    /// For each occurrence of a word in reading order, whether the page prints it from the layer.
+    ByPlace(HashMap<String, VecDeque<Printed>>),
     /// The lines of the layer that no line of the read has taken.
-    ByLine(Vec<Vec<String>>),
+    ByLine(Vec<Vec<(String, Printed)>>),
 }
 
 impl Held {
-    fn by_place(elements: &[OcrElement], image: &ExtractedImage, read: &ExtractedDocument, layer: &LayerWords) -> Self {
-        let mut free: HashMap<&str, Vec<Extent>> = HashMap::new();
+    fn by_place(
+        elements: &[OcrElement],
+        image: &ExtractedImage,
+        read: &ExtractedDocument,
+        layer: &LayerWords,
+        printed: &[Printed],
+    ) -> Self {
+        let mut on_paper: HashMap<&str, Vec<Extent>> = HashMap::new();
+        let mut unknown: HashMap<&str, Vec<Extent>> = HashMap::new();
         for word in &layer.under_picture {
+            let free = match printed[word.on_page] {
+                Printed::No => continue,
+                Printed::Yes => &mut on_paper,
+                Printed::Unknown => &mut unknown,
+            };
             free.entry(&word.key).or_default().push(word.place);
         }
         let has_words = elements.iter().any(|element| element.level == OcrElementLevel::Word);
@@ -415,7 +516,7 @@ impl Held {
         } else {
             OcrElementLevel::Line
         };
-        let mut held: HashMap<String, VecDeque<bool>> = HashMap::new();
+        let mut held: HashMap<String, VecDeque<Printed>> = HashMap::new();
         let Some(raster) = raster_size(&read.metadata).or_else(|| {
             let (width, height) = (f64::from(image.width?), f64::from(image.height?));
             (width > 0.0 && height > 0.0).then_some((width, height))
@@ -427,36 +528,50 @@ impl Held {
         for element in elements.iter().filter(|element| element.level == level) {
             let place = turned_back(extent(element, scale), turn);
             for key in element.text.split_whitespace().filter_map(key_of) {
-                let is_held = takes_place(free.get_mut(key.as_str()), &place);
-                held.entry(key).or_default().push_back(is_held);
+                let is_printed = if takes_place(on_paper.get_mut(key.as_str()), &place) {
+                    Printed::Yes
+                } else if takes_place(unknown.get_mut(key.as_str()), &place) {
+                    Printed::Unknown
+                } else {
+                    Printed::No
+                };
+                held.entry(key).or_default().push_back(is_printed);
             }
         }
         Self::ByPlace(held)
     }
 
-    fn by_line(layer: &LayerWords) -> Self {
+    fn by_line(layer: &LayerWords, printed: &[Printed]) -> Self {
         let lines = layer.under_picture.chunk_by(|left, right| left.line == right.line);
         Self::ByLine(
             lines
-                .map(|words| words.iter().map(|word| word.key.clone()).collect())
+                .map(|words| {
+                    words
+                        .iter()
+                        .map(|word| (word.key.clone(), printed[word.on_page]))
+                        .collect()
+                })
                 .collect(),
         )
     }
 
-    /// Whether the layer holds each of `keys`, the words of the next line of the read.
-    fn take_line(&mut self, keys: &[Option<String>]) -> Vec<bool> {
+    /// Whether the page prints each of `keys`, the words of the next line of the read.
+    fn take_line(&mut self, keys: &[Option<String>]) -> Vec<Printed> {
         match self {
             Self::ByPlace(occurrences) => keys
                 .iter()
                 .map(|key| {
                     let of_word = key.as_ref().and_then(|key| occurrences.get_mut(key));
-                    of_word.and_then(VecDeque::pop_front).unwrap_or(false)
+                    of_word.and_then(VecDeque::pop_front).unwrap_or(Printed::No)
                 })
                 .collect(),
             Self::ByLine(lines) => {
-                let same = lines.iter().position(|line| line.iter().eq(keys.iter().flatten()));
-                let found = same.map(|index| lines.remove(index)).is_some();
-                keys.iter().map(|key| found && key.is_some()).collect()
+                let is_same = |line: &Vec<(String, Printed)>| line.iter().map(|(key, _)| key).eq(keys.iter().flatten());
+                let same = lines.iter().position(is_same);
+                let mut line = same.map(|index| lines.remove(index)).unwrap_or_default().into_iter();
+                let mut next = || line.next().map_or(Printed::No, |(_, printed)| printed);
+                let is_printed = |key: &Option<String>| key.as_ref().map_or(Printed::No, |_| next());
+                keys.iter().map(is_printed).collect()
             }
         }
     }
@@ -474,21 +589,18 @@ fn turned_back([left, top, right, bottom]: Extent, turn: Option<i64>) -> Extent 
     }
 }
 
-/// `line` without the words that the layer holds, each of which spends one of the copies `left` on
-/// the page. What is left of a table row is no row any more, so its cell marks leave with the words.
-/// ~keep
-fn without_held_words<'a>(line: &'a str, held: &mut Held, left: &mut WordCounts) -> Cow<'a, str> {
+/// `line` without the words that the page prints from the layer, or whole when that is not known of
+/// one of its words. What is left of a table row is no row any more, so its cell marks leave with the
+/// words. ~keep
+fn without_printed_words<'a>(line: &'a str, held: &mut Held) -> Cow<'a, str> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     let keys: Vec<Option<String>> = tokens.iter().map(|token| key_of(token)).collect();
-    let is_held = held.take_line(&keys);
-    let mut new = Vec::with_capacity(tokens.len());
-    for ((token, key), is_held) in tokens.iter().zip(&keys).zip(is_held) {
-        let copies = key.as_ref().and_then(|key| left.get_mut(key));
-        match copies.filter(|copies| is_held && **copies > 0) {
-            Some(copies) => *copies -= 1,
-            None => new.push(*token),
-        }
+    let printed = held.take_line(&keys);
+    if printed.contains(&Printed::Unknown) {
+        return Cow::Borrowed(line);
     }
+    let is_new = |(token, printed): (&&'a str, Printed)| (printed == Printed::No).then_some(*token);
+    let mut new: Vec<&str> = tokens.iter().zip(printed).filter_map(is_new).collect();
     if new.len() == tokens.len() {
         return Cow::Borrowed(line);
     }
@@ -560,25 +672,34 @@ mod tests {
     const LINE_HEIGHT: f64 = 0.1;
 
     /// The words of `lines` as a layer that lies under the picture, and the page with those words.
-    /// Every line has its own height in the raster, and every word its own place in the line.
-    fn layer(lines: &[&str]) -> (LayerWords, WordCounts) {
+    /// Every line has its own height in the raster, and every word its own place in the line. The
+    /// output prints all words, without boxes.
+    fn layer(lines: &[&str]) -> (LayerWords, Vec<Printed>) {
         let mut under_picture = Vec::new();
+        let mut on_page = Vec::new();
         for (line, text) in lines.iter().enumerate() {
             for (column, token) in text.split_whitespace().enumerate() {
                 let (left, top) = (column as f64 * 0.1, line as f64 * LINE_HEIGHT);
+                let key = key_of(token).expect("a word");
                 under_picture.push(LayerWord {
-                    key: key_of(token).expect("a word"),
+                    key: key.clone(),
                     place: [left + 0.01, top + 0.01, left + 0.09, top + 0.09],
                     line,
+                    on_page: on_page.len(),
                 });
+                let (x, y) = (column as f32 * 10.0 + 1.0, 91.0 - line as f32 * 10.0);
+                let place = Rect::new(x, y, 8.0, 8.0);
+                on_page.push(PageWord { key, place });
             }
         }
-        let on_page = word_counts(lines.iter().copied());
-        let layer = LayerWords {
-            under_picture,
-            on_page: Arc::new(on_page.clone()),
-        };
-        (layer, on_page)
+        let printed = without_boxes(&on_page, &lines.join(" "));
+        let on_page = Arc::new(on_page);
+        (LayerWords { under_picture, on_page }, printed)
+    }
+
+    /// Which of `words` the output prints, as a block `text` without a box.
+    fn without_boxes(words: &[PageWord], text: &str) -> Vec<Printed> {
+        printed_in_blocks(words, vec![(None, word_counts(std::iter::once(text)))])
     }
 
     /// The word boxes of `text` in a raster of 1000 x 1000 pixels, laid out as [`layer`] does.
@@ -600,7 +721,7 @@ mod tests {
             .collect()
     }
 
-    fn new_text(text: &str, elements: &[OcrElement], layer: &LayerWords, printed: &WordCounts) -> String {
+    fn new_text(text: &str, elements: &[OcrElement], layer: &LayerWords, printed: &[Printed]) -> String {
         let image = ExtractedImage {
             width: Some(1000),
             height: Some(1000),
@@ -648,32 +769,63 @@ mod tests {
     #[test]
     fn a_layer_word_that_the_page_does_not_print_stays_in_the_read() {
         let (layer, _) = layer(&["Gate open"]);
-        let printed = word_counts(["open"].into_iter());
+        let printed = without_boxes(&layer.on_page, "open");
         assert_eq!(new_text("Gate open", &boxes("Gate open"), &layer, &printed), "Gate");
     }
 
+    /// The output prints one of the two copies of "Gate", and nothing says which.
     #[test]
-    fn a_word_printed_elsewhere_does_not_stand_for_an_unprinted_copy() {
-        let (mut layer, _) = layer(&["Gate open"]);
-        layer.on_page = Arc::new(word_counts(["Gate open Gate"].into_iter()));
-        let printed = word_counts(["open Gate"].into_iter());
-        assert_eq!(new_text("Gate open", &boxes("Gate open"), &layer, &printed), "Gate");
+    fn a_line_with_a_word_of_unknown_output_stays_whole() {
+        let (layer, _) = layer(&["Gate open", "Gate shut", "Late shift"]);
+        let printed = without_boxes(&layer.on_page, "open Gate shut Late shift");
+        let read = "Gate open\nGate shut\nLate shift";
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), "Gate open\nGate shut");
+        assert_eq!(new_text(read, &[], &layer, &printed), "Gate open\nGate shut");
     }
 
-    #[test]
-    fn a_header_that_the_output_leaves_out_is_not_printed() {
+    /// The header "Harbor notes" and the body "Gate Harbor", each with its box where `with_boxes`.
+    fn page_with_a_dropped_header(with_boxes: bool) -> (LayerWords, Vec<Printed>) {
         use crate::types::ContentLayer;
         use crate::types::internal::{ElementKind, InternalElement};
 
+        let (layer, _) = layer(&["Harbor notes", "Gate Harbor"]);
         let mut doc = InternalDocument::new("pdf");
-        for (text, layer) in [
-            ("Harbor notes", ContentLayer::Header),
-            ("Gate open", ContentLayer::Body),
+        for (text, content_layer, y0) in [
+            ("Harbor notes", ContentLayer::Header, 90.0),
+            ("Gate Harbor", ContentLayer::Body, 80.0),
         ] {
-            let element = InternalElement::text(ElementKind::Paragraph, text, 0).with_page(1);
-            doc.push_element(element.with_layer(layer));
+            let mut element = InternalElement::text(ElementKind::Paragraph, text, 0).with_page(1);
+            element.bbox = with_boxes.then_some(BoundingBox {
+                x0: 0.0,
+                y0,
+                x1: 100.0,
+                y1: y0 + 10.0,
+            });
+            doc.push_element(element.with_layer(content_layer));
         }
-        assert_eq!(printed_words(&doc, 1), word_counts(["Gate open"].into_iter()));
+        doc.images.push(ExtractedImage {
+            page_number: Some(1),
+            ..Default::default()
+        });
+        let layers = HashMap::from([(0, layer.clone())]);
+        let printed = printed_words(&doc, &layers).remove(&1).expect("the page");
+        (layer, printed)
+    }
+
+    #[test]
+    fn a_word_of_a_dropped_header_is_not_printed_by_its_copy_in_the_body() {
+        let (layer, printed) = page_with_a_dropped_header(true);
+        let read = "Harbor notes\nGate Harbor";
+        assert_eq!(printed, [Printed::No, Printed::No, Printed::Yes, Printed::Yes]);
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), "Harbor notes");
+        assert_eq!(new_text(read, &[], &layer, &printed), "Harbor notes");
+    }
+
+    #[test]
+    fn a_dropped_header_beside_text_without_boxes_stays_whole() {
+        let (layer, printed) = page_with_a_dropped_header(false);
+        let read = "Harbor notes\nGate Harbor";
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), read);
     }
 
     #[test]
