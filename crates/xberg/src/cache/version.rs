@@ -254,8 +254,13 @@
 /// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
 /// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
 /// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
+/// Invalidate cached OCR results of scanned tables whose unbinarized retry duplicated dot-leader rows (#4851). ~keep
+/// Invalidate cached RST results that dropped a literal `..` line below a note in a list item or field (#4888). ~keep
+/// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V text was decoded as Big5 (#4890). ~keep
+/// Invalidate cached PDFs whose Form XObject `/BBox` clip judged a word after a leading `TJ` offset at the array origin instead of the moved pen (#4904). ~keep
+/// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
 /// Invalidate cached PDFs whose inline images were truncated or whose LZW streams decoded short. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 152;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 157;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
