@@ -1405,8 +1405,22 @@ pub(crate) fn extract_all_from_native_document(
                         source: None,
                     })?;
             let bounds = (lower_y.min(upper_y), lower_y.max(upper_y));
-            page.captions =
-                crate::pdf::native::captions::page_captions(&doc.doc, page_index, bounds, margins, &Default::default());
+            page.captions = crate::pdf::native::captions::page_captions(
+                &doc.doc,
+                page_index,
+                bounds,
+                margins,
+                &Default::default(),
+                // The read the page's segments came from, served by the page-pass cache. ~keep
+                || {
+                    doc.doc
+                        .extract_spans_with_reading_order(
+                            page_index,
+                            xberg_native_pdf::document::ReadingOrder::TopToBottom,
+                        )
+                        .unwrap_or_default()
+                },
+            );
             page.retain_segments(|segment| {
                 crate::pdf::native::text::baseline_is_inside_page_margins(
                     segment.baseline_y,
@@ -1707,8 +1721,8 @@ fn apply_reading_order_reordering(
         } else {
             assemble_upright_layout_text(&doc.doc, page_idx, &native_spans, &span_order)
         };
-        let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins)?;
         let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
+        let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins, &read)?;
         crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read);
         reordered_pages.push(text);
     }
@@ -2620,6 +2634,75 @@ mod tests {
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).expect("layout spacing PDF must serialize");
         bytes
+    }
+
+    /// One page of two lines with a push button between them.
+    #[cfg(feature = "layout-detection")]
+    fn button_between_lines_pdf() -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.6");
+        let pages_id = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let resources = dictionary! { "Font" => dictionary! { "F1" => font } };
+        let lines = "BT /F1 10 Tf 60 720 Td (The line above the button.) Tj ET\n\
+                     BT /F1 10 Tf 60 600 Td (The line below the button.) Tj ET";
+        let content = document.add_object(Stream::new(dictionary! {}, lines.into()));
+        let appearance = document.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form", "Resources" => resources.clone(),
+                "BBox" => vec![0.into(), 0.into(), 160.into(), 24.into()],
+            },
+            "BT /F1 10 Tf 8 8 Td (Show details) Tj ET".into(),
+        ));
+        let button = document.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn", "Ff" => 65536, "F" => 4,
+            "T" => Object::string_literal("b"),
+            "Rect" => vec![60.into(), 650.into(), 220.into(), 674.into()],
+            "AP" => dictionary! { "N" => appearance },
+        });
+        let page = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content, "Resources" => resources,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Annots" => vec![Object::Reference(button)],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("button PDF must serialize");
+        bytes
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn should_keep_a_button_caption_in_selected_layout_order() {
+        use crate::pdf::native::{NativeDocument, text::PageMarginFractions};
+        use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+        let mut doc = NativeDocument::open_bytes(&button_between_lines_pdf()).expect("button PDF must open");
+        let margins = PageMarginFractions { top: 0.0, bottom: 0.0 };
+        let hints = [vec![LayoutHint {
+            class_name: LayoutHintClass::Text,
+            confidence: 0.9,
+            left: 50.0,
+            bottom: 590.0,
+            right: 560.0,
+            top: 740.0,
+        }]];
+        let (content, _, _) = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None).unwrap();
+
+        let at = |needle: &str| content.find(needle).unwrap_or_else(|| panic!("{needle}: {content}"));
+        assert_eq!(content.matches("Show details").count(), 1, "{content}");
+        assert!(
+            at("above") < at("Show details") && at("Show details") < at("below"),
+            "{content}"
+        );
     }
 
     #[cfg(feature = "layout-detection")]

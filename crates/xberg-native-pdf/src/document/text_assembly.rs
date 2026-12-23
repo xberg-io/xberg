@@ -141,7 +141,7 @@ impl PdfDocument {
         if let Some(vertical) = Self::try_assemble_vertical_cjk(&base_spans) {
             return Ok(vertical);
         }
-        let text = self.assemble_text_from_spans(page_index, base_spans, options)?;
+        let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -183,8 +183,14 @@ impl PdfDocument {
     /// Widget spans in the same frame as the caller's page spans. A widget's
     /// `/Rect` is page space (ISO 32000-1:2008 §12.5.2); appending it unmapped
     /// to mapped page spans puts two frames in one vector.
-    fn widget_spans_in_frame(&self, page_index: usize, frame: Option<ReadingFrame>) -> Vec<TextSpan> {
+    fn widget_spans_in_frame(
+        &self,
+        page_index: usize,
+        captions: Vec<TextSpan>,
+        frame: Option<ReadingFrame>,
+    ) -> Vec<TextSpan> {
         let mut spans = self.extract_widget_spans(page_index);
+        spans.extend(captions);
         if let Some(f) = frame {
             for s in &mut spans {
                 f.map_widget_span(s);
@@ -270,7 +276,7 @@ impl PdfDocument {
     ) -> Result<String> {
         let mut base_spans = self.extract_spans(page_index)?;
         base_spans.extend(extra);
-        let text = self.assemble_text_from_spans(page_index, base_spans, options)?;
+        let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -405,12 +411,16 @@ impl PdfDocument {
         page_index: usize,
         base_spans: Vec<crate::layout::TextSpan>,
         options: &crate::converters::ConversionOptions,
+        excluded_layers: &std::collections::HashSet<String>,
     ) -> Result<String> {
         if self.is_encrypted_unreadable() {
             tracing::warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning empty text");
             return Ok(String::new());
         }
 
+        // Before the region filters and the frame map: the captions are compared with the
+        // page text as it was read. ~keep
+        let captions = self.push_button_captions(page_index, excluded_layers, || base_spans.as_slice());
         let base_spans = Self::apply_region_filters(base_spans, options);
         // Table detection reads page-space words and paths, and a tagged table
         // derives its box from the spans it is given, so it runs on the
@@ -442,7 +452,7 @@ impl PdfDocument {
         // AND /MarkInfo /Suspects is not true. Suspect documents fall through to
         // the geometric `else` arm below, the spec-correct behaviour. ~keep
         let cached_tree = self.struct_tree_trustworthy();
-        let widget_spans = self.widget_spans_in_frame(page_index, reading_frame);
+        let widget_spans = self.widget_spans_in_frame(page_index, captions, reading_frame);
 
         let tables = page_tables.map_or_else(Vec::new, |t| Self::tables_in_frame(t, reading_frame));
 

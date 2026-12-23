@@ -1077,7 +1077,7 @@ impl PdfDocument {
     }
 
     fn assemble_painting_text(&self, page_index: usize, spans: Vec<crate::layout::TextSpan>) -> Result<String> {
-        let text = self.assemble_text_from_spans(page_index, spans, &Default::default())?;
+        let text = self.assemble_text_from_spans(page_index, spans, &Default::default(), &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -1135,12 +1135,12 @@ impl PdfDocument {
             return self.extract_text(page_index);
         }
 
-        let spans = self.extract_spans_filtered(page_index, excluded_layers, excluded_inks)?;
+        let spans = self.extract_spans_filtered(page_index, excluded_layers.clone(), excluded_inks)?;
         let options = crate::converters::ConversionOptions {
             extract_tables: true,
             ..Default::default()
         };
-        self.assemble_text_from_spans(page_index, spans, &options)
+        self.assemble_text_from_spans(page_index, spans, &options, &excluded_layers)
     }
 
     /// Extract text from a region of a page with layer/ink filtering applied.
@@ -1160,14 +1160,14 @@ impl PdfDocument {
         let spans = if excluded_layers.is_empty() && excluded_inks.is_empty() {
             self.extract_spans(page_index)?
         } else {
-            self.extract_spans_filtered(page_index, excluded_layers, excluded_inks)?
+            self.extract_spans_filtered(page_index, excluded_layers.clone(), excluded_inks)?
         };
         let options = crate::converters::ConversionOptions {
             extract_tables: true,
             include_region: Some((region, mode)),
             ..Default::default()
         };
-        self.assemble_text_from_spans(page_index, spans, &options)
+        self.assemble_text_from_spans(page_index, spans, &options, &excluded_layers)
     }
 
     /// Geometric `ColumnAware` (XY-cut) span ordering. Shared by the

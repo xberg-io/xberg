@@ -204,11 +204,15 @@ impl PdfDocument {
     /// is off by default, and one outside the page have no caption here. A caption
     /// whose words the page already prints at the button, or that an earlier button
     /// printed there, is left out. Only the first 512 push buttons of a page are
-    /// read. ~keep
-    pub fn push_button_captions(
+    /// read.
+    ///
+    /// `printed` returns the page text the caller has already read. It is called only for
+    /// a page with a caption, so that this function reads no page content itself. ~keep
+    pub fn push_button_captions<P: AsRef<[TextSpan]>>(
         &self,
         page_index: usize,
         excluded_layers: &std::collections::HashSet<String>,
+        printed: impl FnOnce() -> P,
     ) -> Vec<TextSpan> {
         let mut captions = Vec::new();
         let Ok(summary) = self.page_annotation_summary(page_index) else {
@@ -227,7 +231,6 @@ impl PdfDocument {
         hidden.extend(excluded_layers.iter().cloned());
         // Buttons often share one appearance, which is then read once. ~keep
         let mut appearances = std::collections::HashMap::new();
-        let mut printed = None;
         for entry in buttons {
             let dict = entry.dict();
             if let Some(layer) = dict.get("OC")
@@ -256,20 +259,36 @@ impl PdfDocument {
             if !on_page {
                 continue;
             }
-            let printed = printed.get_or_insert_with(|| {
-                self.extract_spans_filtered_with_reading_order(
-                    page_index,
-                    ReadingOrder::TopToBottom,
-                    hidden.clone(),
-                    Default::default(),
-                )
-                .unwrap_or_default()
-            });
-            if !prints_inside(printed, &caption) {
-                printed.push(caption.clone());
+            // An earlier button that printed the same words here counts as printed. ~keep
+            if !prints_inside(&captions, &caption, &caption) {
                 captions.push(caption);
             }
         }
+        self.drop_printed_captions(page_index, captions, printed)
+    }
+
+    /// `captions` less those whose words `printed` already reads at the button.
+    fn drop_printed_captions<P: AsRef<[TextSpan]>>(
+        &self,
+        page_index: usize,
+        mut captions: Vec<TextSpan>,
+        printed: impl FnOnce() -> P,
+    ) -> Vec<TextSpan> {
+        if captions.is_empty() {
+            return captions;
+        }
+        let printed = printed();
+        let spans = printed.as_ref();
+        // The spans of a turned page can be boxed in the displayed frame. ~keep
+        let turn = self.get_page_rotation(page_index).unwrap_or(0).rem_euclid(360);
+        let media = self.get_page_media_box(page_index).ok();
+        captions.retain(|caption| {
+            let mut displayed = caption.clone();
+            if let Some((llx, lly, urx, ury)) = media {
+                Self::map_span_into_rotated_frame(&mut displayed, turn, llx, lly, urx - llx, ury - lly);
+            }
+            !prints_inside(spans, caption, &displayed)
+        });
         captions
     }
 
@@ -475,7 +494,6 @@ impl PdfDocument {
 
             spans.push(Self::widget_span(text, rect, font_size, base_sequence + idx));
         }
-        spans.extend(self.push_button_captions(page_index, &Default::default()));
 
         spans
     }
@@ -1074,11 +1092,17 @@ const MAX_PUSH_BUTTONS_PER_PAGE: usize = 512;
 
 /// Whether the spans at the caption's box already read its words, whole and in order.
 /// A span is at the box when it shares a column with it and its middle is level with it,
-/// so that a button that only touches the one above or below keeps its caption. ~keep
-fn prints_inside(spans: &[TextSpan], caption: &TextSpan) -> bool {
-    let area = &caption.bbox;
+/// so that a button that only touches the one above or below keeps its caption. A span
+/// that was mapped into the displayed frame is compared with `displayed`, the caption
+/// mapped the same way. ~keep
+fn prints_inside(spans: &[TextSpan], caption: &TextSpan, displayed: &TextSpan) -> bool {
     let at_the_box = |span: &&TextSpan| {
-        let b = &span.bbox;
+        let area = if span.page_rotation_applied == 0 {
+            &caption.bbox
+        } else {
+            &displayed.bbox
+        };
+        let b = span.page_bbox();
         let middle = b.y + b.height / 2.0;
         b.x < area.x + area.width && b.x + b.width > area.x && middle >= area.y && middle <= area.y + area.height
     };

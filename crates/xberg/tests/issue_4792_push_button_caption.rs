@@ -112,6 +112,11 @@ fn pdf(pages: usize, page_text: &str, buttons: &[Button]) -> Vec<u8> {
     objects[2] = "<< >>".to_string();
     objects[3] = "<< >>".to_string();
 
+    write_pdf(&objects)
+}
+
+/// The file of `objects`, numbered from 1, with object 1 as the catalog.
+fn write_pdf(objects: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.6\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
@@ -319,9 +324,9 @@ fn a_layer_the_caller_excludes_hides_the_caption() {
         ..Default::default()
     };
     let document = native_document("", &[button]);
-    assert_eq!(document.push_button_captions(0, &Default::default()).len(), 1);
+    assert_eq!(document.push_button_captions(0, &Default::default(), Vec::new).len(), 1);
     let excluded = std::collections::HashSet::from(["Notes".to_string()]);
-    assert!(document.push_button_captions(0, &excluded).is_empty());
+    assert!(document.push_button_captions(0, &excluded, Vec::new).is_empty());
 }
 
 #[test]
@@ -375,6 +380,134 @@ fn one_page_reads_at_most_512_push_buttons() {
             ..Default::default()
         })
         .collect();
-    let captions = native_document("", &buttons).push_button_captions(0, &Default::default());
+    let captions = native_document("", &buttons).push_button_captions(0, &Default::default(), Vec::new);
     assert_eq!(captions.len(), 512);
+}
+
+/// One page, turned by `rotate`, with `content` as its text and one button at `rect`.
+fn one_button_page(rotate: i32, content: &str, rect: &str) -> Vec<u8> {
+    let font = "<< /Font << /F1 5 0 R >> >>";
+    write_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 4 0 R \
+             /Resources {font} /Annots [6 0 R] >>"
+        ),
+        stream("", content),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff {PUSH_BUTTON} /T (b) /F 4 /Rect [{rect}] \
+             /AP << /N 7 0 R >> >>"
+        ),
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 160 24] /Resources {font}"),
+            &format!("BT /F1 10 Tf 8 8 Td ({CAPTION}) Tj ET"),
+        ),
+    ])
+}
+
+#[test]
+fn a_filtered_read_leaves_out_the_caption_of_an_excluded_layer() {
+    let button = Button {
+        extra: "/F 4 /OC 8 0 R".to_string(),
+        ..Default::default()
+    };
+    let document = native_document("", &[button]);
+    let region = xberg_native_pdf::geometry::Rect::new(0.0, 0.0, 612.0, 792.0);
+    for (layer, expected) in [("Notes", 0), ("Another layer", 1)] {
+        let excluded = std::collections::HashSet::from([layer.to_string()]);
+        let page = document
+            .extract_text_filtered(0, excluded.clone(), Default::default())
+            .expect("the page text reads");
+        assert_eq!(count(&page, CAPTION), expected, "{layer}: {page}");
+        let mode = xberg_native_pdf::layout::RectFilterMode::Intersects;
+        let in_region = document
+            .extract_text_filtered_in_rect(0, excluded, Default::default(), region, mode)
+            .expect("the region reads");
+        assert_eq!(count(&in_region, CAPTION), expected, "{layer}: {in_region}");
+    }
+}
+
+/// A page of columns of `lines` level rows at `xs`, with a button in a two-row gap in the
+/// middle of column `side`, and the caption read between the rows around the gap.
+fn assert_caption_reads_in_its_column(xs: &[u32], lines: usize, side: usize, words: &str) {
+    let gap = lines / 2;
+    let rows: String = xs
+        .iter()
+        .enumerate()
+        .flat_map(|(column, x)| (0..lines).map(move |row| (column, *x, row)))
+        .filter(|&(column, _, row)| column != side || !(row == gap || row == gap + 1))
+        .map(|(column, x, row)| {
+            let y = 700 - 16 * row;
+            format!("BT /F1 10 Tf {x} {y} Td (C{column}{row:02} {words}) Tj ET\n")
+        })
+        .collect();
+    let (x, y) = (xs[side], 700 - 16 * gap - 16);
+    let rect = format!("{x} {y} {} {}", x + 130, y + 24);
+    let text = text_of(&one_button_page(0, &rows, &rect), OutputFormat::Plain);
+    let at = |row: usize| {
+        let name = format!("C{side}{row:02}");
+        text.find(&name).unwrap_or_else(|| panic!("{name} is read: {text}"))
+    };
+    let caption = text
+        .find(CAPTION)
+        .unwrap_or_else(|| panic!("the caption is read: {text}"));
+    assert_eq!(count(&text, CAPTION), 1, "{text}");
+    assert!(at(gap - 1) < caption && caption < at(gap + 2), "{text}");
+}
+
+#[test]
+fn a_caption_reads_in_its_own_column_of_two() {
+    assert_caption_reads_in_its_column(&[40, 320], 8, 1, "the ferry leaves the north quay");
+}
+
+#[test]
+fn a_caption_reads_in_its_own_column_of_three() {
+    assert_caption_reads_in_its_column(&[30, 220, 410], 30, 1, "the ferry leaves at noon");
+}
+
+#[test]
+fn a_caption_reads_in_its_own_column_of_short_lines() {
+    assert_caption_reads_in_its_column(&[60, 360], 8, 1, "boat");
+}
+
+#[test]
+fn a_button_adds_no_read_of_the_page() {
+    let reads = |buttons: &[Button]| {
+        let document = native_document("", buttons);
+        document.begin_page_passes();
+        document.extract_text(0).expect("the page text reads");
+        let stats = document.page_pass_stats();
+        (stats.interpretations, stats.hits, stats.uncached_reads)
+    };
+    assert_eq!(reads(&[Button::default()]), reads(&[]));
+}
+
+#[test]
+fn a_caption_the_turned_page_already_prints_reads_once() {
+    let upside_down = format!("BT /F1 10 Tf 68 648 Td ({CAPTION}) Tj ET\n");
+    let turned = format!("BT /F1 10 Tf 0 1 -1 0 150 70 Tm ({CAPTION}) Tj ET\n");
+    for page in [
+        one_button_page(180, &upside_down, "60 640 220 664"),
+        one_button_page(90, &turned, "130 60 154 220"),
+    ] {
+        let document = xberg_native_pdf::document::PdfDocument::from_bytes(page).expect("the PDF parses");
+        let text = document.extract_text(0).expect("the page text reads");
+        assert_eq!(count(&text, CAPTION), 1, "{text}");
+    }
+}
+
+#[test]
+fn the_native_reader_leaves_out_a_layer_that_is_off_by_default() {
+    let button = Button {
+        extra: "/F 4 /OC 6 0 R".to_string(),
+        ..Default::default()
+    };
+    let document = native_document("", &[button]);
+    assert!(
+        document
+            .push_button_captions(0, &Default::default(), Vec::new)
+            .is_empty()
+    );
 }

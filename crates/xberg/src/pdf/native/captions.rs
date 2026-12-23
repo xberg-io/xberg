@@ -10,14 +10,17 @@ use xberg_native_pdf::layout::TextSpan;
 use super::text::{PageMarginFractions, baseline_is_inside_page_margins, page_vertical_bounds};
 
 /// The captions of a page that lie inside its margins, from the top of the page down.
-pub(crate) fn page_captions(
+///
+/// `printed` returns the page text already read; a caption it prints at its button is left out.
+pub(crate) fn page_captions<P: AsRef<[TextSpan]>>(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     (page_bottom, page_top): (f32, f32),
     margins: PageMarginFractions,
     excluded_layers: &HashSet<String>,
+    printed: impl FnOnce() -> P,
 ) -> Vec<TextSpan> {
-    let mut captions = doc.push_button_captions(page_index, excluded_layers);
+    let mut captions = doc.push_button_captions(page_index, excluded_layers, printed);
     captions.retain(|caption| {
         let middle = caption.bbox.y + caption.bbox.height / 2.0;
         baseline_is_inside_page_margins(middle, page_bottom, page_top, margins)
@@ -31,9 +34,12 @@ pub(crate) fn page_captions_of(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     margins: PageMarginFractions,
+    printed: &[TextSpan],
 ) -> crate::pdf::error::Result<Vec<TextSpan>> {
     let bounds = page_vertical_bounds(doc, page_index)?;
-    Ok(page_captions(doc, page_index, bounds, margins, &HashSet::new()))
+    Ok(page_captions(doc, page_index, bounds, margins, &HashSet::new(), || {
+        printed
+    }))
 }
 
 /// Write each caption on a line of its own, after the line that reads the text above its box.

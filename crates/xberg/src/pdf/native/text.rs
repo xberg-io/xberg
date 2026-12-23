@@ -3906,19 +3906,29 @@ fn extract_page_text_column_aware(
         None
     };
 
+    let bounds = (page_bottom, page_top);
+    let printed = || page_text_data.spans.as_slice();
+    let captions = super::captions::page_captions(doc, page_index, bounds, options.margins, excluded_layers, printed);
+    // Each branch hands over the spans its text was built from, to place the captions among. ~keep
+    let captioned = |mut text: String, read: &[TextSpan]| {
+        super::captions::insert_into_text(&mut text, &captions, read);
+        text
+    };
+
     let panel_text = (options.preserve_panel_rows && complete_page && financial_rows.is_none())
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
     let mut text = if let Some(repaired) = panel_text {
-        repaired
+        captioned(repaired, &page_text_data.spans)
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
-        repaired
+        captioned(repaired, &page_text_data.spans)
     } else if is_fragmented_span_list(&page_text_data.spans) {
         tracing::debug!(
             span_count = page_text_data.spans.len(),
             "glyph fragmentation detected — rebuilding text from span positions (#962)"
         );
-        fragmented_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
+        let read = with_math_as_latex(doc, page_index, &page_text_data.spans);
+        captioned(fragmented_page_text(&read), &read)
     } else if financial_rows.is_none()
         && !producer_order_applied
         && !page_text_data.structure_ordered
@@ -3930,14 +3940,13 @@ fn extract_page_text_column_aware(
             page_text_data.raw.as_ref(),
         )
     {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &spans))
+        let read = with_math_as_latex(doc, page_index, &spans);
+        captioned(assemble_page_text(&read), &read)
     } else {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
+        let read = with_math_as_latex(doc, page_index, &page_text_data.spans);
+        captioned(assemble_page_text(&read), &read)
     };
 
-    let bounds = (page_bottom, page_top);
-    let captions = super::captions::page_captions(doc, page_index, bounds, options.margins, excluded_layers);
-    super::captions::insert_into_text(&mut text, &captions, &page_text_data.spans);
     append_missing_widget_values(&mut text, &widgets);
 
     Ok(NativePageText {
