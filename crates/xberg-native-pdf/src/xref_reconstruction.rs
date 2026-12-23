@@ -371,13 +371,48 @@ fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
         for key in ["Type", "W", "Index", "Length", "Filter", "DecodeParms"] {
             dict.remove(key);
         }
-        // A damaged /Root must not stop the Catalog search. ~keep
-        if dict.get("Root").is_some_and(|root| root.as_reference().is_none()) {
-            dict.remove("Root");
-        }
         found.push((start, Object::Dictionary(dict)));
     }
     found
+}
+
+/// Removes from each xref-stream trailer a `/Root` that leads to no object, so that it does not
+/// stop the Catalog search. Returns the objects read from object streams to find a `/Root` that no
+/// uncompressed object has the number of.
+fn drop_dangling_roots<R: Read + Seek>(
+    reader: &mut R,
+    xref: &CrossRefTable,
+    trailers: &mut [(usize, Object)],
+) -> Vec<(ObjectRef, Object)> {
+    let uncompressed = |id| xref.get(id).is_some_and(|entry| entry.in_use);
+    let mut packed: Option<Vec<(ObjectRef, Object)>> = None;
+    for (_, trailer) in trailers {
+        let Object::Dictionary(dict) = trailer else {
+            continue;
+        };
+        let target = match dict.get("Root") {
+            Some(root) => root.as_reference(),
+            None => continue,
+        };
+        let exists = match target {
+            None => false,
+            Some(root) if uncompressed(root.id) => true,
+            // Encrypted object streams cannot be read here, so the reference is taken as it is. ~keep
+            Some(_) if dict.contains_key("Encrypt") => true,
+            Some(root) => packed
+                .get_or_insert_with(|| {
+                    let mut objects = scan_objstms_for_catalog_and_pages(reader, xref).0;
+                    objects.retain(|(object, _)| !uncompressed(object.id));
+                    objects
+                })
+                .iter()
+                .any(|(object, _)| object.id == root.id),
+        };
+        if !exists {
+            dict.remove("Root");
+        }
+    }
+    packed.unwrap_or_default()
 }
 
 /// Merge `salvaged` /Encrypt, /ID, /Info entries into a /Root-bearing
@@ -430,7 +465,9 @@ fn find_trailer<R: Read + Seek>(
     // occurrence wins — including over a /Root-bearing trailer that appears
     // earlier in the file. ~keep
     let mut salvaged: HashMap<String, (Object, usize)> = HashMap::new();
-    let mut stream_trailers = xref_stream_trailers(contents).into_iter().peekable();
+    let mut stream_trailers = xref_stream_trailers(contents);
+    let mut packed = drop_dangling_roots(reader, xref, &mut stream_trailers);
+    let mut stream_trailers = stream_trailers.into_iter().peekable();
     for mat in RE_TRAILER.find_iter(contents) {
         while let Some((offset, obj)) = stream_trailers.next_if(|(offset, _)| *offset < mat.start()) {
             consider_trailer(obj, offset, &mut best_trailer, &mut salvaged);
@@ -444,7 +481,16 @@ fn find_trailer<R: Read + Seek>(
         merge_salvaged_into_trailer(&mut trailer, &salvaged, best_off);
         tracing::info!("successfully parsed trailer dictionary (last /Root-bearing occurrence)");
         // A parsed /Root-bearing trailer needs no synthesis. ~keep
-        return Ok((trailer, Vec::new()));
+        // A /Root packed in an object stream has no xref entry, so its objects are handed over. ~keep
+        let root_is_packed = trailer
+            .as_dict()
+            .and_then(|dict| dict.get("Root"))
+            .and_then(Object::as_reference)
+            .is_some_and(|root| packed.iter().any(|(object, _)| object.id == root.id));
+        if !root_is_packed {
+            packed.clear();
+        }
+        return Ok((trailer, packed));
     }
 
     // No /Root-bearing trailer found — synthesize one by scanning objects

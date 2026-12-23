@@ -191,3 +191,49 @@ fn a_stream_trailer_without_a_usable_root_leaves_catalog_discovery_on() {
     let root = trailer.as_dict().and_then(|t| t.get("Root"));
     assert!(root.is_some_and(|root| root.as_reference().is_some()), "{trailer:?}");
 }
+
+/// An xref-stream-only file with a Catalog at 1 0 and `objects`, whose stream dictionary names `root`.
+fn stream_only_pdf(objects: &[(u32, &str)], root: &str) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    push_object(&mut pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    push_object(&mut pdf, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    for (number, body) in objects {
+        push_object(&mut pdf, *number, body);
+    }
+    push_object(
+        &mut pdf,
+        20,
+        &format!("<< /Type /XRef /Size 21 /W [1 4 2] /Root {root} /Length 7 >>\nstream\n\0\0\0\0\0\0\0\nendstream"),
+    );
+    pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+    pdf
+}
+
+fn root_number(trailer: &xberg_native_pdf::object::Object) -> Option<u32> {
+    let root = trailer.as_dict()?.get("Root")?.as_reference()?;
+    Some(root.id)
+}
+
+#[test]
+fn a_stream_trailer_with_a_dangling_root_leaves_catalog_discovery_on() {
+    let pdf = stream_only_pdf(&[], "99 0 R");
+
+    let (_, trailer, _) = reconstruct_xref(&mut Cursor::new(&pdf)).unwrap();
+
+    assert_eq!(root_number(&trailer), Some(1), "{trailer:?}");
+}
+
+#[test]
+fn a_stream_trailer_root_packed_in_an_object_stream_is_kept() {
+    let member = "7 0 << /Type /Catalog /Pages 2 0 R >>";
+    let container = format!(
+        "<< /Type /ObjStm /N 1 /First 4 /Length {} >>\nstream\n{member}\nendstream",
+        member.len()
+    );
+    let pdf = stream_only_pdf(&[(3, &container)], "7 0 R");
+
+    let (_, trailer, injected) = reconstruct_xref(&mut Cursor::new(&pdf)).unwrap();
+
+    assert_eq!(root_number(&trailer), Some(7), "{trailer:?}");
+    assert!(injected.iter().any(|(object, _)| object.id == 7));
+}

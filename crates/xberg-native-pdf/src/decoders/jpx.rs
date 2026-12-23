@@ -923,9 +923,6 @@ mod tests {
         );
     }
 
-    /// The `SIZ` reader against every JPEG 2000 fixture in the tree, bare and JP2-boxed, with the
-    /// expected `Csiz` taken from each fixture's construction. This is the assertion that the
-    /// Annex A.5.1 offsets are right; the decode tests above only see the consequence. ~keep
     /// A SIZ header for a one-component 8-bit image of `side` x `side` pixels in `tile` x `tile` tiles.
     fn siz_only_codestream(side: u32, tile: u32) -> Vec<u8> {
         let mut bytes = vec![0xFF, 0x4F, 0xFF, 0x51, 0, 41, 0, 0];
@@ -943,6 +940,9 @@ mod tests {
         assert!(error.to_string().contains("1000000 tiles"), "{error}");
     }
 
+    /// The `SIZ` reader against every JPEG 2000 fixture in the tree, bare and JP2-boxed, with the
+    /// expected `Csiz` taken from each fixture's construction. This is the assertion that the
+    /// Annex A.5.1 offsets are right; the decode tests above only see the consequence. ~keep
     #[test]
     fn codestream_component_count_reads_csiz_from_bare_and_jp2_boxed_streams() {
         for (label, bytes, expected) in [
