@@ -174,7 +174,7 @@ fn has_any_structural_keyword(content: &str) -> bool {
 /// width (2 digits/byte, rounded up).
 fn parse_codespacerange_line(line: &str) -> impl Iterator<Item = CodespaceRange> {
     static RE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"<([^<>]*)>\s*<([^<>]*)>").unwrap());
     RE.captures_iter(line).filter_map(|caps| codespace_range(&caps))
 }
 
@@ -374,5 +374,26 @@ mod tests {
         assert_eq!(map.codespace_widths(), vec![1, 2]);
         assert_eq!(map.lookup(0x41), Some(7));
         assert_eq!(map.lookup(0x8141), Some(101));
+    }
+
+    #[test]
+    fn should_ignore_cid_entries_after_an_inline_comment() {
+        let data = b"1 begincodespacerange\n<0000> <FFFF> % <00> <7F>\nendcodespacerange\n\
+                      1 begincidrange\n<0041> <0041> 7 % <0042> <0042> 9\nendcidrange\n\
+                      1 begincidchar\n<0043> 11 % <0044> 12\rendcidchar\n";
+        let map = parse_cid_cmap(data).unwrap();
+        assert_eq!(map.codespace_widths(), vec![2]);
+        assert_eq!(map.lookup(0x41), Some(7));
+        assert_eq!(map.lookup(0x42), None);
+        assert_eq!(map.lookup(0x43), Some(11));
+        assert_eq!(map.lookup(0x44), None);
+    }
+
+    #[test]
+    fn should_not_let_a_malformed_codespacerange_entry_consume_the_next_one() {
+        let data = b"3 begincodespacerange\n<00> <7F> <GG> <80> <8140> <9FFC>\nendcodespacerange\n";
+        let map = parse_cid_cmap(data).unwrap();
+        let ranges: Vec<_> = map.codespace.iter().map(|r| (r.low, r.high)).collect();
+        assert_eq!(ranges, vec![(0x00, 0x7F), (0x8140, 0x9FFC)]);
     }
 }

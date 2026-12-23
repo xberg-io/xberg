@@ -736,3 +736,71 @@ fn should_read_every_bfrange_and_notdefrange_entry_on_one_line() {
     assert_eq!(notdef.get(&0x01).as_deref(), Some("A"));
     assert_eq!(notdef.get(&0x02).as_deref(), Some("B"));
 }
+
+#[test]
+fn should_ignore_entries_after_an_inline_comment() {
+    let notdef =
+        parse_tounicode_cmap(b"beginnotdefrange\n<01> <01> <0041> % <02> <02> <0042>\nendnotdefrange").unwrap();
+    assert_eq!(notdef.get(&0x01).as_deref(), Some("A"));
+    assert_eq!(notdef.get(&0x02), None);
+
+    let codespace = parse_tounicode_cmap(b"begincodespacerange\n<00> <FF> % <0000> <FFFF>\nendcodespacerange").unwrap();
+    assert_eq!(codespace.code_width, 1);
+}
+
+#[test]
+fn should_charge_every_notdefrange_record_to_one_budget() {
+    // Distinct codes, so no record is skipped as already mapped: 20 records name 1,310,720 codes. ~keep
+    let ranges: String = (0..20u32)
+        .map(|i| format!("<{:08X}> <{:08X}> <0041>\n", i << 16, (i << 16) + 0xFFFF))
+        .collect();
+
+    CMAP_INSERT_CALLS.set(0);
+    let cmap = parse_tounicode_cmap(format!("beginnotdefrange\n{ranges}endnotdefrange").as_bytes()).unwrap();
+
+    assert_eq!(CMAP_INSERT_CALLS.get(), MAX_CMAP_CHAR_MAPPINGS);
+    let last = u32::try_from(MAX_CMAP_CHAR_MAPPINGS - 1).unwrap();
+    assert_eq!(cmap.get(&last).as_deref(), Some("A"));
+    assert_eq!(cmap.get(&(last + 1)), None);
+}
+
+#[test]
+fn should_share_one_budget_across_bfrange_and_notdefrange_sections() {
+    // Each section alone stays under the cap; the ranges redefine the same codes, so the map never fills. ~keep
+    let ranges = "<0000> <FFFF> <0041>\n".repeat(10);
+    let data = format!(
+        "beginbfrange\n{ranges}endbfrange\nbeginbfrange\n{ranges}endbfrange\n\
+         beginnotdefrange\n<00010000> <00010000> <0041>\nendnotdefrange"
+    );
+
+    CMAP_INSERT_CALLS.set(0);
+    let cmap = parse_tounicode_cmap(data.as_bytes()).unwrap();
+
+    assert_eq!(CMAP_INSERT_CALLS.get(), MAX_CMAP_CHAR_MAPPINGS);
+    assert_eq!(cmap.get(&0x1_0000), None);
+}
+
+#[test]
+fn should_map_nothing_for_a_malformed_long_bfrange_destination() {
+    // A stray half code unit, and non-hex digits after two whole units. ~keep
+    for data in [
+        &b"beginbfrange\n<01> <01> <006600690>\nendbfrange"[..],
+        b"beginbfrange\n<01> <01> <00660069GGGG>\nendbfrange",
+    ] {
+        let cmap = parse_tounicode_cmap(data).unwrap();
+        assert!(cmap.is_empty(), "{}", String::from_utf8_lossy(data));
+    }
+}
+
+#[test]
+fn should_decode_an_eight_digit_surrogate_pair_destination() {
+    let cmap = parse_tounicode_cmap(
+        b"beginbfchar\n<01> <D835DF0C>\nendbfchar\n\
+          beginbfrange\n<02> <03> <D835DF0C>\n<04> <04> [<D835DF0C>]\nendbfrange",
+    )
+    .unwrap();
+    assert_eq!(cmap.get(&0x01).as_deref(), Some("\u{1D70C}"));
+    assert_eq!(cmap.get(&0x02).as_deref(), Some("\u{1D70C}"));
+    assert_eq!(cmap.get(&0x03).as_deref(), Some("\u{1D70D}"));
+    assert_eq!(cmap.get(&0x04).as_deref(), Some("\u{1D70C}"));
+}

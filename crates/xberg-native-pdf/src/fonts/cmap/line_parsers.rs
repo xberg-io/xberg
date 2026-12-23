@@ -172,7 +172,7 @@ fn bfrange_array_header_offset(header: &str) -> Option<usize> {
 
 /// Visit bfrange records, keeping explicit destination arrays together across physical lines.
 pub(super) fn for_each_bfrange_record(section: &str, mut visit: impl FnMut(&str)) {
-    let mut lines = super::cmap_code_lines(section).peekable();
+    let mut lines = super::significant_lines(section).peekable();
     let mut suffix = "";
     let mut record = String::new();
     while let Some(mut line) = if suffix.is_empty() {
@@ -403,7 +403,7 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures, budget: &mut usize) -> 
 /// A sequential `bfrange` whose destination is several characters (a ligature, or surrogate pairs): §9.10.3 counts
 /// up the end of the string, here its last character. Each code costs the budget one unit per character. ~keep
 fn parse_bfrange_multi_unit(start: u32, end: u32, dst: &str, budget: &mut usize) -> Option<Vec<(u32, String)>> {
-    if dst.len() > MAX_RANGE_DESTINATION_DIGITS || !is_ascii_hex_digits(dst) {
+    if dst.len() > MAX_RANGE_DESTINATION_DIGITS || !dst.len().is_multiple_of(4) || !is_ascii_hex_digits(dst) {
         return None;
     }
     let text = decode_utf16_hex(dst)?;

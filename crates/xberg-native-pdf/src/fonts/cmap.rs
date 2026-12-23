@@ -695,7 +695,7 @@ pub fn parse_tounicode_cmap(data: &[u8]) -> Result<CMap> {
 /// unchanged. ~keep
 fn apply_codespacerange_sections(cmap: &mut CMap, content: &str) {
     for section in extract_sections(content, "begincodespacerange", "endcodespacerange") {
-        for line in section.lines() {
+        for line in significant_lines(section) {
             let width = parse_codespacerange_line_width(line);
             if width > cmap.code_width {
                 cmap.code_width = width;
@@ -811,14 +811,13 @@ enum BfSectionKind {
     Range,
 }
 
-/// Lines of a `begin…end` section body worth attempting to parse: skips blank
-/// lines and lines that are entirely a PostScript comment (`%` to
-/// end-of-line), neither of which represent a malformation.
+/// Lines of a `begin…end` section body worth attempting to parse: split on CR or LF, with PostScript comments
+/// (`%` to end-of-line) removed, and blank results skipped. ~keep
 pub(crate) fn significant_lines(section: &str) -> impl Iterator<Item = &str> {
     section
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('%'))
+        .split(['\r', '\n'])
+        .map(|line| cmap_line_code(line).trim())
+        .filter(|line| !line.is_empty())
 }
 
 /// Emit one aggregated `tracing::warn!` for a `begin…end` block that had at
@@ -857,13 +856,6 @@ fn bfchar_line_code(line: &str) -> std::borrow::Cow<'_, str> {
         code.push_str(cmap_line_code(fragment));
     }
     Cow::Owned(code)
-}
-
-fn cmap_code_lines(section: &str) -> impl Iterator<Item = &str> {
-    section
-        .split(['\r', '\n'])
-        .map(|line| cmap_line_code(line).trim())
-        .filter(|line| !line.is_empty())
 }
 
 fn find_bf_delimiter(content: &str, delimiter: &str) -> Option<usize> {
