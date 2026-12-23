@@ -169,3 +169,29 @@ async fn should_not_warn_about_a_sheet_final_view_leaves_out() {
 
     assert_eq!(cells, ["Shown!R5C3"]);
 }
+
+/// The warnings for a hidden sheet are discarded, so they do not use up the limit for the
+/// visible sheet.
+#[tokio::test]
+async fn should_not_let_a_hidden_sheet_use_up_the_warning_limit() {
+    let hidden_rows: String = (1..=100)
+        .map(|row| format!(r#"<row r="{row}">{}</row>"#, text_cell(&format!("A{row}"), PAYLOAD)))
+        .collect();
+    let hidden = format!(r#"<worksheet {SHEET_NS}><sheetData>{hidden_rows}</sheetData></worksheet>"#);
+    let shown = format!(
+        r#"<worksheet {SHEET_NS}><sheetData>{}</sheetData></worksheet>"#,
+        rows_away_from_a1()
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Hidden" sheetId="1" state="hidden" r:id="rId1"/><sheet name="Shown" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>"#,
+        &[
+            ("xl/worksheets/sheet1.xml", hidden.into_bytes()),
+            ("xl/worksheets/sheet2.xml", shown.into_bytes()),
+        ],
+    );
+
+    let cells = warned_cells(&bytes, XLSX_MIME, &config(None, true)).await;
+
+    assert_eq!(cells, ["Shown!R5C3"]);
+}
