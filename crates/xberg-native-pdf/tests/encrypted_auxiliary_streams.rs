@@ -5,9 +5,13 @@
 //! The fixture is encrypted with AES-256 revision 5 through the RustCrypto
 //! primitives, not through this crate's own key handling.
 
+#[path = "common/rc4_encrypted_pdf.rs"]
+mod rc4_encrypted_pdf;
+
 use sha2::{Digest, Sha256};
 
 use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::object::ObjectRef;
 use xberg_native_pdf::rendering::{RenderOptions, render_page};
 
 const FILE_KEY: [u8; 32] = [
@@ -184,6 +188,10 @@ fn encrypted_pdf(password: &[u8], objects: &[Body]) -> Vec<u8> {
 
 /// One 100x100 page painting `content` with `resources`; the objects in `extra` start at `5 0 R`.
 fn document(catalog_entries: &str, resources: &str, content: &str, extra: Vec<Body>) -> PdfDocument {
+    open(page_pdf(catalog_entries, resources, content, extra))
+}
+
+fn page_pdf(catalog_entries: &str, resources: &str, content: &str, extra: Vec<Body>) -> Vec<u8> {
     let mut objects = vec![
         Body::Dictionary(format!("<< /Type /Catalog /Pages 2 0 R {catalog_entries} >>")),
         Body::Dictionary("<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
@@ -193,7 +201,11 @@ fn document(catalog_entries: &str, resources: &str, content: &str, extra: Vec<Bo
         Body::Stream(String::new(), content.as_bytes().to_vec()),
     ];
     objects.extend(extra);
-    let doc = PdfDocument::from_bytes(encrypted_pdf(b"", &objects)).expect("parse");
+    encrypted_pdf(b"", &objects)
+}
+
+fn open(pdf: Vec<u8>) -> PdfDocument {
+    let doc = PdfDocument::from_bytes(pdf).expect("parse");
     assert!(
         doc.authenticate(b"").expect("authenticate"),
         "empty password opens the file"
@@ -422,4 +434,58 @@ fn output_intent_looked_up_before_authentication_is_read_again() {
     assert!(doc.output_intent_cmyk_profile().is_none());
     assert!(doc.authenticate(b"secret").expect("authenticate"));
     assert!(doc.output_intent_cmyk_profile().is_some());
+}
+
+/// Adds an empty object stream and points `startxref` nowhere, so the table is rebuilt and the
+/// object-stream sweep parses the encrypted objects next to it.
+fn damaged(pdf: Vec<u8>) -> Vec<u8> {
+    let find = |needle: &[u8]| pdf.windows(needle.len()).rposition(|w| w == needle).expect("marker");
+    let (table, pointer) = (find(b"\nxref"), find(b"startxref"));
+    let mut out = pdf[..table].to_vec();
+    out.extend_from_slice(b"\n99 0 obj\n<</Type/ObjStm/N 0/First 0/Length 0>>stream\n\nendstream\nendobj");
+    out.extend_from_slice(&pdf[table..pointer]);
+    out.extend_from_slice(b"startxref\n999999999\n%%EOF\n");
+    out
+}
+
+#[test]
+fn damaged_file_is_not_left_with_encrypted_objects_in_the_cache() {
+    let form = Body::Stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 100 100]".to_string(),
+        b"0 1 0 rg 0 0 100 100 re f".to_vec(),
+    );
+    let pdf = page_pdf(
+        "",
+        "/Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /G 5 0 R >>",
+        "/G Do BT /F 20 Tf 10 50 Td (Hello) Tj ET",
+        vec![form],
+    );
+    let doc = open(damaged(pdf));
+    assert_eq!(doc.extract_text(0).expect("text extracts").trim(), "Hello");
+    let page = render_page(&doc, 0, &RenderOptions::default()).expect("page renders");
+    let pixels = image::load_from_memory(&page.data).expect("PNG decodes").to_rgb8();
+    assert_eq!(pixels.get_pixel(5, 5).0, [0, 255, 0]);
+}
+
+#[test]
+fn clear_metadata_stream_is_loaded_as_stored() {
+    const XMP: &[u8] = b"<x:xmpmeta>clear packet</x:xmpmeta>";
+    let pdf = rc4_encrypted_pdf::build(
+        "/V 4 /Length 128 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF \
+         /EncryptMetadata false",
+        4,
+        16,
+        false,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 3 0 R >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+        ],
+        &[rc4_encrypted_pdf::Stream {
+            dictionary: "/Type /Metadata /Subtype /XML",
+            data: XMP,
+            encrypted: false,
+        }],
+    );
+    let metadata = open(pdf).load_object(ObjectRef::new(3, 0)).expect("metadata loads");
+    assert_eq!(metadata.decode_stream_data().expect("decodes"), XMP);
 }

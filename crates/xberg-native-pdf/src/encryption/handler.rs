@@ -221,6 +221,12 @@ impl EncryptionHandler {
         self.algorithm
     }
 
+    /// Whether metadata streams are stored in the clear: `/EncryptMetadata false`, which ISO
+    /// 32000-1 Table 21 gives a meaning only for `/V` 4 and 5.
+    pub(crate) fn metadata_is_clear(&self) -> bool {
+        self.dict.version >= 4 && !self.dict.encrypt_metadata
+    }
+
     /// Decrypt a stream using the encryption key.
     ///
     /// PDF Spec: Section 7.6.2 - General Encryption Algorithm

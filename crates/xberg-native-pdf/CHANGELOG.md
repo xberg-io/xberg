@@ -38,7 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **pdf:** in an encrypted PDF, every stream is decrypted when its object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards.
+- **pdf:** in an encrypted PDF, every stream is decrypted when its object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards, and a metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
 - **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 

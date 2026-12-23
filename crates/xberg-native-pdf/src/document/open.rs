@@ -174,13 +174,15 @@ impl PdfDocument {
             }
         }
 
-        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
-
         if let Err(error) = document.ensure_encryption_initialized() {
             trace_recoverable_pdf_error("initialize_encryption", &error);
             // We continue anyway, as it might just be an unsupported security handler
             // and maybe we can still read parts of the file (or fail later) ~keep
         }
+
+        // After encryption init: the sweep caches every object it parses, and a cached object is
+        // never decrypted again. ~keep
+        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
 
         Ok(document)
     }
@@ -533,11 +535,13 @@ impl PdfDocument {
         if !matches!(object, Object::Stream { .. }) || is_never_encrypted_stream(object) {
             return;
         }
+        let is_metadata_stream = matches!(object, Object::Stream { dict, .. }
+            if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
         if !self
             .encryption_handler
             .lock_or_recover()
             .as_ref()
-            .is_some_and(EncryptionHandler::is_authenticated)
+            .is_some_and(|handler| handler.is_authenticated() && !(is_metadata_stream && handler.metadata_is_clear()))
         {
             return;
         }
