@@ -2934,7 +2934,8 @@ mod tests {
         assert!(token.is_cancelled(), "the timeout must cancel the extraction token");
     }
 
-    /// A one-page scan whose hidden layer holds only symbols.
+    /// A one-page scan whose hidden layer holds only symbols. The page is small: the test is about
+    /// the job timer, and a debug build takes seconds to render a full one.
     #[cfg(all(feature = "api", feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
     fn symbol_layer_scan() -> Vec<u8> {
         use lopdf::{Dictionary, Document, Object, Stream, dictionary};
@@ -2947,16 +2948,16 @@ mod tests {
         let raster = document.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
-                "Width" => 612, "Height" => 792,
+                "Width" => 200, "Height" => 100,
             },
-            vec![0xA0; 612 * 792],
+            vec![0xA0; 200 * 100],
         ));
-        let operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n\
-            BT /F1 11 Tf 3 Tr 1 0 0 1 36 740 Tm (#$% &*+ <=> ?@[ ]^_ {|} ~!# $%& *+< =>?) Tj ET\n";
+        let operators = "q 200 0 0 100 0 0 cm /Scan Do Q\n\
+            BT /F1 8 Tf 3 Tr 1 0 0 1 10 80 Tm (? ?? ??? ???? ????? ?????? ??????? ????????) Tj ET\n";
         let content = document.add_object(Stream::new(Dictionary::new(), operators.as_bytes().to_vec()));
         let page = document.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages,
-            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
             "Resources" => dictionary! {
                 "Font" => dictionary! { "F1" => font },
                 "XObject" => dictionary! { "Scan" => raster },
@@ -2998,7 +2999,7 @@ mod tests {
             }),
             render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
                 if slow.swap(false, Ordering::SeqCst) {
-                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    std::thread::sleep(std::time::Duration::from_secs(6));
                 }
                 RenderAdmissionDecision::Admit
             })),

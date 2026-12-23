@@ -1,6 +1,6 @@
 //! The automatic OCR route of the native PDF path: the per-page quality gate and the fallbacks it selects.
 
-use std::sync::LazyLock;
+use ahash::{AHashMap, AHashSet};
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::extraction_method_after_mixed_ocr;
@@ -254,32 +254,44 @@ pub(super) fn no_text_pages(
         .collect()
 }
 
-/// Whether letters and digits are under a tenth of the layer's non-whitespace characters, and the rest is
-/// not what a table of amounts is written with. A run of four or more equal leader characters is a ruled
+/// Whether the layer is text whose letters all turned into one symbol. Letters and digits are under a tenth
+/// of the non-whitespace characters, one symbol is at least nine tenths of the others, and the tokens that
+/// hold a symbol come in at least eight different lengths, as words do. Tally marks, rows of arrows, sums of
+/// operators and tables of dashes fail one of these. A run of four or more equal leader characters is a ruled
 /// line of a form and does not count. An empty layer is not judged here: the blank-text route covers it.
 fn layer_holds_no_text(layer: &str) -> bool {
     const LEADERS: &str = "._-·…–—=";
-    static AMOUNT_MARK: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^[\p{Sc}%()\-–—−.,*]$").expect("a constant pattern"));
+    const WORD_LENGTHS: usize = 8;
     let (mut counted, mut alphanumeric) = (0_usize, 0_usize);
-    let mut other_marks = false;
-    let mut rest = layer.chars().peekable();
-    while let Some(c) = rest.next() {
-        let mut run = 1;
-        while rest.next_if_eq(&c).is_some() {
-            run += 1;
+    let mut symbols: AHashMap<char, usize> = AHashMap::new();
+    let mut lengths: AHashSet<usize> = AHashSet::new();
+    for token in layer.split_whitespace() {
+        let (mut length, mut holds_symbol) = (0_usize, false);
+        let mut rest = token.chars().peekable();
+        while let Some(c) = rest.next() {
+            let mut run = 1;
+            while rest.next_if_eq(&c).is_some() {
+                run += 1;
+            }
+            if run >= 4 && LEADERS.contains(c) {
+                continue;
+            }
+            counted += run;
+            length += run;
+            if c.is_alphanumeric() {
+                alphanumeric += run;
+            } else {
+                *symbols.entry(c).or_default() += run;
+                holds_symbol = true;
+            }
         }
-        if c.is_whitespace() || (run >= 4 && LEADERS.contains(c)) {
-            continue;
-        }
-        counted += run;
-        if c.is_alphanumeric() {
-            alphanumeric += run;
-        } else {
-            other_marks = other_marks || !AMOUNT_MARK.is_match(c.encode_utf8(&mut [0; 4]));
+        if holds_symbol {
+            lengths.insert(length);
         }
     }
-    other_marks && alphanumeric * 10 < counted
+    let marks: usize = symbols.values().sum();
+    let main = symbols.values().copied().max().unwrap_or(0);
+    alphanumeric * 10 < counted && main * 10 >= marks * 9 && lengths.len() >= WORD_LENGTHS
 }
 
 struct ScriptProbe {
@@ -1485,7 +1497,7 @@ mod held_inputs_tests {
 mod no_text_pages_tests {
     use super::*;
 
-    const SYMBOLS: &str = "#$% &*+ <=> ?@[ ]^_ {|} ~!# $%&";
+    const SYMBOLS: &str = "? ?? ??? ???? ????? ?????? ??????? ???????? ????????? ??????????";
 
     fn pages_of(layers: &[&str]) -> (String, Vec<crate::types::PageBoundary>) {
         let mut text = String::new();
@@ -1504,27 +1516,22 @@ mod no_text_pages_tests {
         (text, boundaries)
     }
 
+    /// Words of the given lengths, every letter turned into `glyph`.
+    fn words_of(glyph: char, lengths: impl IntoIterator<Item = usize>) -> String {
+        let words: Vec<String> = lengths
+            .into_iter()
+            .map(|length| String::from(glyph).repeat(length))
+            .collect();
+        words.join(" ")
+    }
+
     #[test]
-    fn a_layer_of_symbols_holds_no_text() {
+    fn a_layer_of_one_symbol_in_words_holds_no_text() {
         assert!(layer_holds_no_text(SYMBOLS));
-        assert!(layer_holds_no_text(&format!("A{SYMBOLS}{SYMBOLS}")), "one stray letter");
+        assert!(layer_holds_no_text(&format!("A {SYMBOLS}")), "one stray letter");
         assert!(
-            !layer_holds_no_text(&format!("Page 12 {SYMBOLS}")),
+            !layer_holds_no_text(&format!("Page 12 and 345678 {SYMBOLS}")),
             "a label among symbols"
-        );
-        assert!(
-            layer_holds_no_text(&"#".repeat(40)),
-            "a run of a symbol that is no leader"
-        );
-        assert!(layer_holds_no_text("$%...&*"), "a run of three leaders counts");
-        assert!(
-            !layer_holds_no_text("a # .... .... .... ...."),
-            "a run of four leaders does not count"
-        );
-        let few_letters = format!("abcdefg{}", "#".repeat(93));
-        assert!(
-            layer_holds_no_text(&few_letters),
-            "seven letters in a hundred characters"
         );
         assert!(!layer_holds_no_text(""), "an empty layer");
         assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
@@ -1532,37 +1539,69 @@ mod no_text_pages_tests {
     }
 
     #[test]
-    fn a_layer_of_the_marks_of_amounts_holds_text() {
-        for rows in [
-            "$ -    $ -    ( $ - )    % -    ** $ -\n",
-            "₪ -   ₪ -   (₪ -)\n₹ -   ₹ -\n",
-            "₺ — € – £ − ¥ . ¢ ,\n",
-        ] {
-            let table = rows.repeat(12);
-            assert!(!layer_holds_no_text(&table), "{rows:?}");
-            assert!(
-                !layer_holds_no_text(&format!("Balance Sheet\n{table}")),
-                "under a heading: {rows:?}"
-            );
-        }
-        assert!(
-            layer_holds_no_text(&"$ % # ? @ ^ { } ~ !\n".repeat(4)),
-            "junk that holds a currency sign and a percent sign"
-        );
+    fn one_symbol_must_be_nine_tenths_of_the_symbols() {
+        let words = words_of('?', 1..=12);
+        assert!(layer_holds_no_text(&format!("{words} !@%^&*")), "78 of 84");
+        assert!(!layer_holds_no_text(&format!("{words} !@%^&*+~#")), "78 of 87");
     }
 
     #[test]
-    fn a_layer_of_leaders_and_field_names_holds_text() {
+    fn the_symbol_tokens_must_have_eight_lengths() {
+        let seven = words_of('?', 1..=7);
+        assert!(!layer_holds_no_text(&format!("{seven} {seven} {seven}")));
+        assert!(layer_holds_no_text(&format!("{seven} ????????")));
+    }
+
+    #[test]
+    fn marks_that_are_not_words_hold_text() {
+        for (name, rows) in [
+            ("tally marks", "| || ||| |||| ||||| |||| |||\n"),
+            ("arrows", "→ → ← ↑ ↓ →→ ← → ↑\n"),
+            ("operators", "+ - = / < > += -= <= >= <>\n"),
+            ("rows of number signs with a word", "################ total ################\n"),
+            ("zero amounts", "$ -    $ -    ( $ - )    % -    ** $ -\n"),
+            ("number sign and colon", "# : # : # :\n"),
+            ("ditto marks and bullets", "\" \" \" • • • □ □ □ ? ?\n"),
+        ] {
+            assert!(!layer_holds_no_text(&rows.repeat(12)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_ruled_line_does_not_count() {
         for leader in "._-·…–—=".chars() {
-            let rule = String::from(leader).repeat(110);
-            let form = format!("Surname {rule}\nBirthplace {rule}\n");
-            assert!(!layer_holds_no_text(&form), "a form ruled with {leader:?}");
             assert!(
-                !layer_holds_no_text(&format!("{rule}\n{rule}")),
-                "only rules of {leader:?}"
+                !layer_holds_no_text(&words_of(leader, 4..=20)),
+                "rules of {leader:?} in many lengths"
+            );
+            assert!(
+                layer_holds_no_text(&format!("{} {}", words_of('?', 1..=8), String::from(leader).repeat(200))),
+                "a rule of {leader:?} under words"
             );
         }
         assert!(!layer_holds_no_text("S u r n a m e"), "letter-spaced text");
+        let labelled: Vec<String> = (4..=15).map(|width| format!("{}:", "_".repeat(width))).collect();
+        assert!(
+            !layer_holds_no_text(&labelled.join("\n")),
+            "rules of many widths that end in a colon have one length without the rule"
+        );
+    }
+
+    /// The stated limit of the rule: a document that draws words or bars of many widths from one symbol is
+    /// read by OCR although its layer is correct.
+    #[test]
+    fn a_bar_chart_of_one_symbol_counts_as_a_layer_without_text() {
+        let chart: Vec<String> = [12, 25, 18, 31, 22, 40, 15, 28]
+            .iter()
+            .enumerate()
+            .map(|(row, &width)| format!("Q{row} {}", "*".repeat(width)))
+            .collect();
+        assert!(layer_holds_no_text(&chart.join("\n")));
+    }
+
+    #[test]
+    fn a_masked_document_counts_as_a_layer_without_text() {
+        assert!(layer_holds_no_text(&words_of('#', [4, 2, 7, 3, 9, 5, 1, 11, 6, 8])));
     }
 
     #[test]

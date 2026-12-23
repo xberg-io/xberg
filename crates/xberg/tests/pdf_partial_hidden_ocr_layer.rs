@@ -850,20 +850,13 @@ async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_p
     }
 }
 
-/// A hidden layer whose letters and digits are all replaced by symbols, so that it holds no text.
+/// A hidden layer whose every character is replaced by one symbol, so that it holds no text.
 fn symbol_layer(rows: &[usize]) -> String {
-    const SYMBOLS: &[u8] = b"!#$%+=?@^{|}~";
     let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
     add_text(&mut operators, rows, 1.0, 0.0, 3, None);
     for &index in rows {
         let text = LINES[index].1;
-        let junk: String = text
-            .chars()
-            .map(|c| match c {
-                ' ' => ' ',
-                other => char::from(SYMBOLS[(u32::from(other) as usize) % SYMBOLS.len()]),
-            })
-            .collect();
+        let junk: String = text.chars().map(|c| if c == ' ' { ' ' } else { '?' }).collect();
         operators = operators.replace(&format!("({text})"), &format!("({junk})"));
     }
     operators
@@ -945,6 +938,47 @@ async fn a_hidden_layer_of_zero_amounts_is_not_read() {
         assert!(!automatic.metadata.ocr_used, "{}", automatic.content);
         assert_eq!(automatic.content.matches('$').count(), dollars, "{}", automatic.content);
     }
+}
+
+const BAR_WIDTHS: [usize; 12] = [12, 25, 18, 31, 22, 40, 15, 28, 35, 20, 33, 26];
+
+/// A text bar chart is a correct layer that the rule still selects. The read of this scan keeps every
+/// mark. `fixtures/pdf_symbol_layer_bar_chart/make.py` makes the page.
+#[tokio::test]
+async fn the_read_of_a_bar_chart_of_one_symbol_keeps_its_marks() {
+    let pdf = include_bytes!("fixtures/pdf_symbol_layer_bar_chart/bar-chart.pdf");
+
+    let automatic = extract(pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used, "{}", automatic.content);
+    assert_eq!(
+        automatic.content.matches('*').count(),
+        BAR_WIDTHS.iter().sum::<usize>(),
+        "{}",
+        automatic.content
+    );
+}
+
+/// Known limit: OCR reads the same chart, rasterized by this library's renderer, as letters. The
+/// layer was correct, and the read replaces it.
+#[tokio::test]
+async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
+    let rows: Vec<String> = BAR_WIDTHS
+        .iter()
+        .enumerate()
+        .map(|(row, &width)| format!("Q{row} {}", "*".repeat(width)))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let (pdf, _) = amounts_scan(&rows);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used, "{}", automatic.content);
+    assert!(
+        automatic.content.matches('*').count() < BAR_WIDTHS.iter().sum::<usize>() / 2,
+        "the marks are read now, so change this test and the stated limit: {}",
+        automatic.content
+    );
 }
 
 /// A render that runs on past the time limit and its grace leaves both time limits due when it

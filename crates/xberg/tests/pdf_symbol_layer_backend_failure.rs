@@ -70,7 +70,7 @@ fn symbol_layer_scan() -> Vec<u8> {
     for line in 0..8 {
         let y = 740 - 16 * line;
         operators.push_str(&format!(
-            "1 0 0 1 36 {y} Tm (#$% &*+ <=> ?@[ ]^_ {{|}} ~!# $%& *+< =>?) Tj\n"
+            "1 0 0 1 36 {y} Tm (? ?? ??? ???? ????? ?????? ??????? ???????? ?????????) Tj\n"
         ));
     }
     operators.push_str("ET\n");
@@ -158,7 +158,7 @@ fn a_read_that_does_not_come_back_returns_the_symbol_layer_at_the_time_limit() {
     let document = result.expect("the time limit must not fail a read the caller did not ask for");
     assert_eq!(HANGING_CALLS.load(Ordering::SeqCst), 1, "the backend was not reached");
 
-    assert!(document.content.contains("?@["), "{:?}", document.content);
+    assert!(document.content.contains("??? ????"), "{:?}", document.content);
     assert!(
         document
             .processing_warnings
@@ -176,7 +176,7 @@ fn without_an_ocr_backend_the_symbol_layer_is_not_read() {
     let document = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &default_config())
         .expect("a symbol layer without a backend is native text");
 
-    assert!(document.content.contains("?@["), "{:?}", document.content);
+    assert!(document.content.contains("??? ????"), "{:?}", document.content);
     assert!(
         document.ocr_page_failures.iter().flatten().next().is_none(),
         "a read was tried: {:?}",
@@ -203,7 +203,7 @@ fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
     let document = result.expect("a failed read of a symbol layer must not fail the extraction");
 
     assert!(
-        document.content.contains("?@["),
+        document.content.contains("??? ????"),
         "the native text was lost: {:?}",
         document.content
     );
