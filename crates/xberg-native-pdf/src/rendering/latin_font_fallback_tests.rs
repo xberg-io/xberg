@@ -1,5 +1,4 @@
 use super::*;
-use crate::vendor::fontdb;
 use std::sync::Arc;
 
 fn latin_pdf(embedded: bool, explicit_winansi: bool, glyph: u8) -> PdfDocument {

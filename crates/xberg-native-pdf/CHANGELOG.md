@@ -30,6 +30,9 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
+  `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target.
+
 - **(pdf): JPEG full-frame decoding, image extraction and image-budget headers use `zune-jpeg`; lossless JPEG and reduced-IDCT scaling stay on `jpeg-decoder`, keeping CMYK/YCCK and ICC handling unchanged (#4760).**
 
 - **(pdf): Native font metrics retain their 16-bit glyph-count API with the updated font parser.**
