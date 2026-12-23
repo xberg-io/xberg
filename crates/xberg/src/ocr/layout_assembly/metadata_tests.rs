@@ -67,6 +67,7 @@ pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> 
             }],
             grids: vec![grid],
             unrecognized_table_text: vec![],
+            unrecognized_table_regions: vec![],
         },
         elements,
     }

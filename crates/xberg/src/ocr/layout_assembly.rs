@@ -30,6 +30,9 @@ const MIN_CELL_ELEMENT_IOW: f32 = 0.2;
 pub(crate) struct RecognizedTablesOutcome {
     pub(crate) tables: Vec<RecognizedTable>,
     pub(crate) unrecognized_table_text: Vec<String>,
+    /// Index-aligned with `unrecognized_table_text`: where each of those regions stands and the lines
+    /// of its text, so that a caller can ask which of them the page already prints there.
+    pub(crate) unrecognized_table_regions: Vec<UnrecognizedRegion>,
     /// Index-aligned with tables; cell boxes use the same top-left page-image pixels. ~keep
     pub(crate) grids: Vec<Option<TableGrid>>,
 }
@@ -69,6 +72,13 @@ impl RecognizedTablesOutcome {
     }
 }
 
+/// One `Table` region that did not become a table: its box in page-image pixels and its text, line by line.
+#[derive(Debug, Clone)]
+pub(crate) struct UnrecognizedRegion {
+    pub(crate) bbox: BBox,
+    pub(crate) lines: Vec<String>,
+}
+
 pub(crate) fn can_recognize_table_region(detection: &LayoutDetection) -> bool {
     !(detection.class_name != LayoutClass::Table || detection.confidence < MIN_CONFIDENCE)
 }
@@ -96,7 +106,13 @@ pub(crate) fn recognize_page_tables_with_fallback(
                 });
                 outcome.grids.push(grid);
             }
-            TableRegionOutcome::FallbackText(text) => outcome.unrecognized_table_text.push(text),
+            TableRegionOutcome::FallbackText(text) => {
+                outcome.unrecognized_table_regions.push(UnrecognizedRegion {
+                    bbox: det.bbox,
+                    lines: region_lines(&select_table_elements(elements, &det.bbox)),
+                });
+                outcome.unrecognized_table_text.push(text);
+            }
             TableRegionOutcome::Empty => {}
         }
     }
@@ -143,6 +159,31 @@ fn reading_order_text(elements: &[&OcrElement]) -> String {
         .iter()
         .map(|element| element.text.trim())
         .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The printed lines of `elements`: elements whose centres are level, left to right.
+fn region_lines(elements: &[&OcrElement]) -> Vec<String> {
+    let mut ordered = elements.to_vec();
+    ordered.retain(|element| !element.text.trim().is_empty());
+    ordered.sort_by(|left, right| element_center_f32(left).1.total_cmp(&element_center_f32(right).1));
+    let mut lines: Vec<(f32, Vec<&OcrElement>)> = Vec::new();
+    for element in ordered {
+        let center = element_center_f32(element).1;
+        let half_height = element.geometry.to_aabb().3 as f32 / 2.0;
+        match lines.last_mut() {
+            Some((level, line)) if center - *level <= half_height => line.push(element),
+            _ => lines.push((center, vec![element])),
+        }
+    }
+    lines.into_iter().map(|(_, line)| reading_order_in_line(line)).collect()
+}
+
+fn reading_order_in_line(mut line: Vec<&OcrElement>) -> String {
+    line.sort_by(|left, right| element_center_f32(left).0.total_cmp(&element_center_f32(right).0));
+    line.iter()
+        .map(|element| element.text.trim())
         .collect::<Vec<_>>()
         .join(" ")
 }

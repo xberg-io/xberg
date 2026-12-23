@@ -1287,6 +1287,7 @@ impl PageOcrContext<'_> {
             }
 
             if let Some(ocr_doc) = restored_doc.as_ref().or(ocr_result.ocr_internal_document.as_ref()) {
+                let read_doc = ocr_doc;
                 // ~keep A table already prints these lines. Only a page with layout is filtered: without
                 // it the backend itself removes the lines that its tables hold.
                 let filtered_doc = detection.map(|_| {
@@ -1434,7 +1435,12 @@ impl PageOcrContext<'_> {
                 }
                 append_unrecognized_table_fallback_paragraphs(
                     &mut paragraphs,
-                    &recognized_tables.unrecognized_table_text,
+                    &super::super::table_line_claims::unprinted_region_text(
+                        &recognized_tables,
+                        read_doc,
+                        (ocr_render_width, ocr_render_height),
+                        (ocr_layout_width, ocr_layout_height),
+                    ),
                 );
                 apply_ocr_layout_content_filter(&mut paragraphs, config);
                 #[cfg(feature = "pdf")]

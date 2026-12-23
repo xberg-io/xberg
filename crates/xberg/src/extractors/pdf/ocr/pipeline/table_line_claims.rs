@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
+use crate::ocr::layout_assembly::RecognizedTablesOutcome;
 use crate::pdf::structure::{LineInTables, lines_held_by_tables, rect_is_covered_by_box};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{BoundingBox, OcrBoundingGeometry, Table, TextAnnotation};
@@ -23,6 +24,65 @@ pub(super) fn in_fractions_of<'a>(tables: impl IntoIterator<Item = &'a Table>, i
                 (bbox.y0, bbox.y1) = (bbox.y0 / height, bbox.y1 / height);
             }
             table
+        })
+        .collect()
+}
+
+/// The text of each region that did not become a table, without the lines that the page text of `doc`
+/// already prints in the area of the region. A line with one new word stays whole; each printed word
+/// stands for one line. The region boxes are pixels of `region_image`. ~keep
+pub(super) fn unprinted_region_text(
+    recognized: &RecognizedTablesOutcome,
+    doc: &InternalDocument,
+    region_image: (u32, u32),
+    image: (u32, u32),
+) -> Vec<String> {
+    let (width, height) = (f64::from(region_image.0.max(1)), f64::from(region_image.1.max(1)));
+    let printed = printed_lines(doc, image);
+    recognized
+        .unrecognized_table_text
+        .iter()
+        .zip(&recognized.unrecognized_table_regions)
+        .filter_map(|(text, region)| {
+            let area = BoundingBox {
+                x0: f64::from(region.bbox.x1) / width,
+                y0: f64::from(region.bbox.y1) / height,
+                x1: f64::from(region.bbox.x2) / width,
+                y1: f64::from(region.bbox.y2) / height,
+            };
+            let printed_there = printed
+                .iter()
+                .filter(|line| line.place.is_some_and(|place| rect_is_covered_by_box(place, area)))
+                .map(|line| line.text)
+                .collect::<Vec<_>>()
+                .join(" ");
+            // The printed words of the area are one row: the order of the words is not asked for.
+            let row = Table {
+                cells: vec![vec![printed_there]],
+                ..Default::default()
+            };
+            let lines: Vec<&str> = region.lines.iter().map(String::as_str).collect();
+            let in_row: Vec<LineInTables<'_>> = lines
+                .iter()
+                .map(|&text| LineInTables {
+                    text,
+                    within: vec![0],
+                    across: Vec::new(),
+                })
+                .collect();
+            let held = lines_held_by_tables(&in_row, &[&row]);
+            if !held.contains(&true) {
+                return Some(text.clone());
+            }
+            let new: Vec<&str> = lines
+                .iter()
+                .zip(held)
+                .filter(|&(_, held)| !held)
+                .map(|(&line, _)| line)
+                .collect();
+            new.iter()
+                .any(|line| line.chars().any(char::is_alphanumeric))
+                .then(|| new.join(" "))
         })
         .collect()
 }

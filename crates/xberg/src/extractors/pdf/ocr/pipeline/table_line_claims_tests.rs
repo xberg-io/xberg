@@ -203,6 +203,60 @@ fn the_box_of_the_paragraph_shrinks_to_the_lines_that_stay() {
     );
 }
 
+/// A region over the top `height` pixels of the image, whose text reads as `lines`.
+fn region(height: f32, lines: &[&str]) -> RecognizedTablesOutcome {
+    RecognizedTablesOutcome {
+        unrecognized_table_text: vec![lines.join(" ")],
+        unrecognized_table_regions: vec![crate::ocr::layout_assembly::UnrecognizedRegion {
+            bbox: crate::layout::BBox {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 1000.0,
+                y2: height,
+            },
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_region_keeps_only_the_lines_that_the_page_does_not_print_there() {
+    let doc = page(&["Year Total", "1967 377"]);
+
+    let text = unprinted_region_text(&region(1000.0, &["Total Year", "1967 revised"]), &doc, IMAGE, IMAGE);
+
+    assert_eq!(text, ["1967 revised"]);
+}
+
+#[test]
+fn a_region_whose_words_the_page_prints_adds_nothing() {
+    let doc = page(&["Year Total", "1967 377"]);
+
+    let text = unprinted_region_text(&region(1000.0, &["377 1967", "Total Year"]), &doc, IMAGE, IMAGE);
+
+    assert!(text.is_empty(), "{text:?}");
+}
+
+#[test]
+fn a_region_whose_words_the_page_does_not_print_there_stays_whole() {
+    let doc = page(&["Intro", "Year Total"]);
+
+    // The same words stand on the page, below the region.
+    let text = unprinted_region_text(&region(90.0, &["Year Total"]), &doc, IMAGE, IMAGE);
+
+    assert_eq!(text, ["Year Total"]);
+}
+
+#[test]
+fn a_printed_word_stands_for_one_line_of_the_region() {
+    let doc = page(&["Total 377"]);
+
+    let text = unprinted_region_text(&region(1000.0, &["Total 377", "Total 377"]), &doc, IMAGE, IMAGE);
+
+    assert_eq!(text, ["Total 377"]);
+}
+
 #[test]
 fn a_line_without_word_boxes_uses_the_box_of_its_own_element() {
     let mut doc = page(&["1967 377"]);
