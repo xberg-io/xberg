@@ -242,8 +242,9 @@
 /// Invalidate cached PDFs whose two-column pages were cut at different lines and whose equation number was a heading (#4549). ~keep
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
+/// Invalidate cached OCR results of turned scans whose long first read was kept as noise (#4849). ~keep
 /// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 140;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 141;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
