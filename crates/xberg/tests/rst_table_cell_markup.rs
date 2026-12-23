@@ -88,6 +88,25 @@ async fn should_hide_a_comment_below_a_directive_on_a_list_item_or_field() {
         assert!(result.content.contains("Start.") && result.content.contains("Outro."));
     }
 }
+/// A note in a list item whose line text ends in `::` keeps a `..` line below it as literal text (#4888).
+#[tokio::test]
+async fn should_show_a_literal_dot_line_under_a_note_in_a_list_item() {
+    let rst = "Start alpha.\n\n- .. note:: See::\n\n     .. secretone hidden\n\nOutro bravo.\n";
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(rst.as_bytes(), "text/x-rst", &config)
+        .await
+        .expect("RST with a literal line under a note should extract");
+    assert!(
+        result.content.contains(".. secretone hidden"),
+        "literal line under a note was lost: {}",
+        result.content
+    );
+    assert!(result.content.contains("Start alpha.") && result.content.contains("Outro bravo."));
+}
+
 /// Grid, list-table and CSV table cells read inline markup like simple table cells.
 #[tokio::test]
 async fn should_render_inline_markup_in_rst_grid_list_and_csv_table_cells() {
