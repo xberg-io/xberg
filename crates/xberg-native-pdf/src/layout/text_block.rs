@@ -824,7 +824,21 @@ impl TextChar {
     /// builds it: [`Self::bbox`] holds the advance as its width, whatever the rotation. ~keep
     pub(crate) fn page_bbox(&self) -> Rect {
         let mirrored = self.matrix.is_some_and(|[a, b, c, d, ..]| matrix_mirrors(a, b, c, d));
-        turned_box(self.bbox, snap_run_angle(self.rotation_degrees, mirrored), mirrored, 0)
+        let angle = snap_run_angle(self.rotation_degrees, mirrored);
+        if angle == 0.0 && !mirrored {
+            return self.bbox;
+        }
+        // `Rect::new` made the stored extents positive, so after a negative advance or font size the
+        // box ends at the origin and does not start there. The turn is about the origin, so give the
+        // extents their signs back, as a span holds them. ~keep
+        let Rect { x, y, width, height } = self.bbox;
+        let run_box = Rect {
+            x: self.origin_x,
+            y: self.origin_y,
+            width: if x < self.origin_x { -width } else { width },
+            height: if y < self.origin_y { -height } else { height },
+        };
+        turned_box(run_box, angle, mirrored, 0)
     }
 
     /// Get the rotation angle in radians.

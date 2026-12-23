@@ -192,5 +192,55 @@ fn both_layers_hang_a_level_mirrored_glyph_below_its_baseline() {
 #[test]
 fn both_layers_hang_a_nearly_level_mirrored_glyph_below_its_baseline() {
     assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 12", true);
+    // Read as level, this glyph is a tenth of a point inside the box. Turned by its 3 degrees it is out.
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 15.9", true);
     assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 17", false);
+}
+
+/// A turn of 6 degrees stays a turn.
+#[test]
+fn both_layers_read_a_turn_of_6_degrees_as_a_turn() {
+    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.6", true);
+    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.9", false);
+}
+
+/// Both layers hold [`INSIDE`], shown by `show` in a form placed through `placement`.
+///
+/// A negative font size draws the glyphs back from their start and below their baseline, and negative
+/// horizontal scaling turns the advance around. Each line below still lies inside the box.
+fn assert_the_line_is_kept(placement: &str, show: &str) {
+    assert_only_the_inside_line(document(placement, &format!("BT /F1 {show} ({INSIDE}) Tj ET\n")));
+}
+
+#[test]
+fn a_negative_size_under_a_flipped_text_matrix_is_kept() {
+    assert_the_line_is_kept("1 0 0 1 300 300", "-10 Tf -100 Tz 1 0 0 -1 0 0 Tm");
+}
+
+#[test]
+fn a_negative_size_under_a_flipped_form_is_kept() {
+    assert_the_line_is_kept("1 0 0 -1 300 300", "-10 Tf -100 Tz 0 5 Td");
+}
+
+#[test]
+fn a_negative_size_at_90_degrees_is_kept() {
+    assert_the_line_is_kept("0 1 -1 0 300 300", "-10 Tf 150 5 Td");
+}
+
+#[test]
+fn a_negative_size_at_180_degrees_is_kept() {
+    assert_the_line_is_kept("-1 0 0 -1 400 400", "-10 Tf 150 5 Td");
+}
+
+/// The line runs from the right edge of the box back to x 56, a point above the bottom of the box.
+#[test]
+fn a_negative_horizontal_scaling_at_90_degrees_is_kept() {
+    assert_the_line_is_kept("0 1 -1 0 300 300", "10 Tf -100 Tz 200 1 Td");
+}
+
+/// The line stands 30 pt above the box.
+#[test]
+fn a_turned_line_with_a_negative_size_outside_the_box_is_dropped() {
+    let form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\nBT /F1 -10 Tf 150 40 Td (DRAFT COPY) Tj ET\n");
+    assert_only_the_inside_line(document("0 1 -1 0 300 300", &form));
 }
