@@ -5,7 +5,11 @@ use super::span_geometry::{
     has_same_rotation, is_horizontal_ltr, is_ltr_writing_mode, is_unrotated, upright_advance_extent,
     upright_cross_extent,
 };
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use crate::core::config::OcrQualityThresholds;
 use crate::core::config::{ExtractionConfig, PageConfig};
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use crate::extractors::pdf::ocr::page_text_is_rejected;
 use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::PdfExtractionMetadata;
 use crate::pdf::scan_detect::INVISIBLE_TEXT_MIN;
@@ -225,9 +229,14 @@ pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct NativePageTextOptions {
+struct NativePageTextOptions<'c> {
     margins: PageMarginFractions,
     preserve_panel_rows: bool,
+    /// The thresholds of the OCR gate, when the caller set any.
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    ocr_thresholds: Option<&'c OcrQualityThresholds>,
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    no_thresholds: std::marker::PhantomData<&'c ()>,
 }
 
 /// Extract text from a xberg_native_pdf document with optional page boundary tracking.
@@ -258,6 +267,12 @@ fn extract_text_from_native_document(
                 && !config.ocr_mode.forces_all()
                 && !config.pdf_options.as_ref().is_some_and(|pdf| pdf.reading_order)
         }),
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        ocr_thresholds: extraction_config
+            .and_then(|config| config.ocr.as_ref())
+            .and_then(|ocr| ocr.quality_thresholds.as_ref()),
+        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        no_thresholds: std::marker::PhantomData,
     };
 
     if let Some(config) = page_config {
@@ -661,8 +676,8 @@ fn fragmented_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String 
 /// The page is one of two kinds. Its strings are pieces of words, drawn or in a text layer, and each
 /// seam is judged by its gap. Or its strings are words at boxes that an OCR engine measured, so the
 /// strings of one printed line stand on slightly different baselines; each seam of such a layer is a
-/// word gap. Drawn words do not take this path: the chained grouping below joins the words of
-/// different lines (#4803).
+/// word gap. Drawn words do not take this path, since the chained grouping below joins the words of
+/// different lines (#4803), unless the OCR route depends on it (`read_with_the_same_ocr_route`).
 ///
 /// Algorithm:
 /// 1. Sort spans by y-descending (top-of-page first in PDF coordinates).
@@ -671,12 +686,17 @@ fn fragmented_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String 
 /// 3. Within each group sort by x-ascending (left-to-right reading order).
 /// 4. Concatenate. See `push_rebuild_seam` for the separator of each seam.
 fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
+    rebuild_lines(spans, strings_are_words(spans))
+}
+
+/// The rebuild with the kind of the page given: `between_words` puts a space at each seam that no
+/// exception holds; without it every seam is judged by its gap.
+fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bool) -> String {
     if spans.is_empty() {
         return String::new();
     }
 
     let notes = numeric_notes(spans);
-    let words = strings_are_words(spans);
     let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
     sorted.sort_by(|a, b| b.bbox.y.total_cmp(&a.bbox.y));
 
@@ -711,7 +731,7 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
                     gap,
                     line_space_threshold,
                     script_boundary,
-                    between_words: words,
+                    between_words,
                 };
                 push_rebuild_seam(&mut result, prev, span, &seam);
             }
@@ -3975,33 +3995,44 @@ fn extract_page_text_column_aware(
     let panel_text = (options.preserve_panel_rows && complete_page && financial_rows.is_none())
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
-    let mut text = if let Some(repaired) = panel_text {
-        repaired
-    } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
-        repaired
-    } else if is_fragmented_span_list(&page_text_data.spans)
-        && (!strings_are_words(&page_text_data.spans)
-            || doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN)
-    {
+    let ordered_text = || {
+        let spans = (financial_rows.is_none() && !producer_order_applied && !page_text_data.structure_ordered)
+            .then(|| {
+                structured_path_page_spans(
+                    doc,
+                    page_index,
+                    excluded_layers,
+                    options.margins,
+                    page_text_data.raw.as_ref(),
+                )
+            })
+            .flatten();
+        let spans = spans.as_deref().unwrap_or(&page_text_data.spans);
+        assemble_page_text(&with_math_as_latex(doc, page_index, spans))
+    };
+    let rebuilt_text = || {
         tracing::debug!(
             span_count = page_text_data.spans.len(),
             "out-of-order short strings — rebuilding text from span positions"
         );
         fragmented_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
-    } else if financial_rows.is_none()
-        && !producer_order_applied
-        && !page_text_data.structure_ordered
-        && let Some(spans) = structured_path_page_spans(
-            doc,
-            page_index,
-            excluded_layers,
-            options.margins,
-            page_text_data.raw.as_ref(),
-        )
+    };
+    let mut text = if let Some(repaired) = panel_text {
+        repaired
+    } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
+        repaired
+    } else if !is_fragmented_span_list(&page_text_data.spans) {
+        ordered_text()
+    } else if !strings_are_words(&page_text_data.spans)
+        || doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN
     {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &spans))
+        rebuilt_text()
     } else {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
+        let as_the_base = || {
+            let spans = with_math_as_latex(doc, page_index, &page_text_data.spans);
+            line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_lines(&spans, false))
+        };
+        read_with_the_same_ocr_route(ordered_text(), as_the_base, options)
     };
 
     append_missing_widget_values(&mut text, &widgets);
@@ -4011,6 +4042,33 @@ fn extract_page_text_column_aware(
         provenance_counts,
         financial_rows,
     })
+}
+
+/// The text of a drawn page of words whose strings are out of order. It is the ordered read, unless
+/// the OCR gate, its language check included, answers differently for that read and for the gap-only
+/// rebuild, which judges every space by its gap. Then it is that rebuild, so which pages go to OCR
+/// stays the same. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn read_with_the_same_ocr_route(
+    ordered: String,
+    gap_only: impl FnOnce() -> String,
+    options: NativePageTextOptions,
+) -> String {
+    let defaults = OcrQualityThresholds::default();
+    let thresholds = options.ocr_thresholds.unwrap_or(&defaults);
+    let rejects = |text: &str| page_text_is_rejected(&apply_text_cleanup(text), thresholds);
+    let gap_only = gap_only();
+    if rejects(&ordered) == rejects(&gap_only) {
+        ordered
+    } else {
+        gap_only
+    }
+}
+
+/// Without OCR there is no route to keep.
+#[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+fn read_with_the_same_ocr_route(ordered: String, _: impl FnOnce() -> String, _: NativePageTextOptions) -> String {
+    ordered
 }
 
 /// The page's spans with each formula rewritten as LaTeX; the spans themselves when the page
@@ -4496,6 +4554,45 @@ mod tests {
             show(300.0, y + 2.0, &format!("{}A", mark + 1));
             show(100.0, y, &format!("{}B", mark + 1));
         }
+        text_of_content(&content, NativePageTextOptions::default())
+    }
+
+    /// The page text of one Helvetica page that holds `content`.
+    /// How many Tesseract reads the whole extraction of the page makes: none for a page that the OCR
+    /// gate reads natively. `key` sets the counter of this test apart.
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+    fn ocr_reads_of(content: &str, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_archive_size: key,
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ocr: Some(crate::core::config::OcrConfig {
+                security_limits: Some(limits.clone()),
+                quality_thresholds: thresholds,
+                ..Default::default()
+            }),
+            security_limits: Some(limits),
+            ..Default::default()
+        };
+        let input = crate::ExtractInput::from_bytes(pdf_of_content(content), "application/pdf", None);
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime
+            .block_on(crate::extract(input, &config))
+            .expect("extract the page");
+        crate::ocr::tesseract_backend::read_counter::reads(key)
+    }
+
+    fn text_of_content(content: &str, options: NativePageTextOptions) -> String {
+        let document =
+            xberg_native_pdf::PdfDocument::from_bytes(pdf_of_content(content)).expect("PDF fixture must parse");
+        extract_page_text_column_aware(&document, 0, &std::collections::HashSet::new(), options)
+            .expect("page text")
+            .text
+    }
+
+    fn pdf_of_content(content: &str) -> Vec<u8> {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -4517,15 +4614,148 @@ mod tests {
             pdf.push_str(&format!("{offset:010} 00000 n \n"));
         }
         pdf.push_str(&format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"));
-        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.into_bytes()).expect("PDF fixture must parse");
-        extract_page_text_column_aware(
-            &document,
+        pdf.into_bytes()
+    }
+
+    /// The OCR gate reads the page text. Half of the letters here stand in words that one string
+    /// holds, so the page is one of words; the other half is drawn one glyph at a time, on uneven
+    /// baselines. Only the rebuild joins those, and without it the page goes to OCR.
+    #[test]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    fn a_page_that_only_the_rebuild_keeps_out_of_ocr_is_rebuilt() {
+        // Helvetica advance widths of the letters a to z, in thousandths of the size.
+        const WIDTHS: [u16; 26] = [
+            556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556,
+            500, 722, 500, 500, 500,
+        ];
+        const PAIRS: [(&str, &str); 4] = [
+            ("boiler", "handle"),
+            ("chamber", "gasket"),
+            ("filter", "nozzle"),
+            ("piston", "washer"),
+        ];
+        let advance = |letter: u8| f32::from(WIDTHS[usize::from(letter - b'a')]) / 100.0;
+        let mut content = String::new();
+        let mut show = |x: f32, y: f32, text: &str| {
+            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x:.2} {y:.2} Tm ({text}) Tj ET\n"));
+        };
+        for row in 0..16 {
+            let (mut whole, mut spelled) = PAIRS[row % PAIRS.len()];
+            let (y, mut x) = (720.0 - row as f32 * 18.0, 72.0_f32);
+            for _ in 0..2 {
+                show(x, y, whole);
+                x += whole.bytes().map(advance).sum::<f32>() + 2.8;
+                let places: Vec<(f32, char)> = spelled
+                    .bytes()
+                    .map(|letter| {
+                        let at = x;
+                        x += advance(letter);
+                        (at, char::from(letter))
+                    })
+                    .collect();
+                // The second half of the word is drawn before the first half.
+                let half = places.len() / 2;
+                for index in (half..places.len()).chain(0..half) {
+                    let (at, letter) = places[index];
+                    show(at, y + [0.0, 4.0, 8.0][index % 3], &letter.to_string());
+                }
+                x += 2.8;
+                (whole, spelled) = (spelled, whole);
+            }
+        }
+        for mark in 0..5 {
+            let y = 380.0 - mark as f32 * 30.0;
+            show(260.0 + mark as f32 * 47.0, y + 3.5, &format!("{}A", mark + 1));
+            show(80.0 + mark as f32 * 33.0, y, &format!("{}B", mark + 1));
+        }
+        let text = text_of_content(&content, NativePageTextOptions::default());
+        // Each word stands in four rows, twice in each: once as one string and once glyph by glyph.
+        for word in ["handle", "gasket", "nozzle", "washer"] {
+            assert_eq!(text.matches(word).count(), 8, "{word}: {text:?}");
+        }
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        assert_eq!(
+            ocr_reads_of(&content, 640 << 20 | 1, None),
             0,
-            &std::collections::HashSet::new(),
-            NativePageTextOptions::default(),
-        )
-        .expect("page text")
-        .text
+            "the gate sent the page to OCR"
+        );
+    }
+
+    /// The other direction. Two lines 4 pt apart hold the same words, so the rebuild writes each
+    /// word twice in a row and the OCR gate rejects its text, which the ordered read would pass.
+    #[test]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    fn a_page_that_the_rebuild_sends_to_ocr_keeps_that_route() {
+        let mut content = String::new();
+        let mut show = |x: f32, y: f32, text: &str| {
+            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
+        };
+        for row in 0..3 {
+            let y = 700.0 - row as f32 * 40.0;
+            for (column, word) in ["main", "valve", "pump", "gauge"].into_iter().enumerate() {
+                show(72.0 + column as f32 * 100.0, y, word);
+                show(122.0 + column as f32 * 100.0, y - 4.0, word);
+            }
+        }
+        // Each pair is read right mark first: the three steps left that make the page fragmented.
+        for mark in 0..5 {
+            let y = 380.0 - mark as f32 * 30.0;
+            show(122.0, y + 3.5, &format!("{}A", mark + 1));
+            show(72.0, y, &format!("{}B", mark + 1));
+        }
+        let thresholds = crate::core::config::OcrQualityThresholds {
+            min_words_for_repeat_check: 10,
+            ..Default::default()
+        };
+        let options = NativePageTextOptions {
+            ocr_thresholds: Some(&thresholds),
+            ..Default::default()
+        };
+        let text = text_of_content(&content, options);
+        assert!(text.contains("main main"), "{text:?}");
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        assert!(
+            ocr_reads_of(&content, 640 << 20 | 2, Some(thresholds.clone())) > 0,
+            "the gate read the page natively"
+        );
+    }
+
+    /// The gate's second check reads the language. Two lines 4 pt apart are too short to judge; the
+    /// rebuild joins them into prose lines of letters that no language writes, so the gate rejects
+    /// its text and the ordered read would pass.
+    #[test]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    fn a_page_that_the_language_check_sends_to_ocr_keeps_that_route() {
+        // AE, Oslash, ae, oslash and germandbls of the standard encoding: all letters of Latin-1.
+        const LETTERS: [&str; 5] = ["\\341", "\\351", "\\361", "\\371", "\\373"];
+        let mut content = String::new();
+        let mut show = |x: f32, y: f32, text: &str| {
+            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
+        };
+        for row in 0..20 {
+            let y = 740.0 - row as f32 * 17.0;
+            for column in 0..6 {
+                let word: String = (0..6)
+                    .map(|at| LETTERS[(row + column * 2 + at) % LETTERS.len()])
+                    .collect();
+                show(72.0 + column as f32 * 80.0, y - 4.0 * (column % 2) as f32, &word);
+            }
+        }
+        for mark in 0..5 {
+            let y = 380.0 - mark as f32 * 30.0;
+            show(260.0 + mark as f32 * 47.0, y + 3.5, &format!("{}A", mark + 1));
+            show(80.0 + mark as f32 * 33.0, y, &format!("{}B", mark + 1));
+        }
+        let text = text_of_content(&content, NativePageTextOptions::default());
+        assert!(
+            text.lines().any(|line| line.split_whitespace().count() == 6),
+            "{text:?}"
+        );
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        assert!(
+            ocr_reads_of(&content, 640 << 20 | 3, None) > 0,
+            "the gate read the page natively"
+        );
     }
 
     #[test]

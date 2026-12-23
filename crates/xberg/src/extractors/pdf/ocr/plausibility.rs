@@ -271,6 +271,16 @@ pub(super) fn whole_document_verdict(
     Some(evaluate_text_plausibility(native_text, thresholds))
 }
 
+/// Whether the OCR gate rejects the text of one page: the character-shape checks first, then the
+/// language check on a page that passes them. A caller that chooses between two reads of a page asks
+/// this, so that its choice does not change which pages go to OCR. ~keep
+pub(crate) fn page_text_is_rejected(text: &str, thresholds: &OcrQualityThresholds) -> bool {
+    super::scoring::evaluate_native_text_for_ocr(text, Some(1), thresholds).fallback
+        || !scan_text_plausibility(text, None, Some(1), thresholds)
+            .implausible
+            .is_empty()
+}
+
 /// What the language-plausibility check made of a document (issues #1696 and #1709).
 ///
 /// `implausible` on its own cannot answer "was this document checked at all". It is empty both
