@@ -479,9 +479,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** the `layout-ocr` warning on an image whose layout stage failed now names an explicit execution provider that had no CPU retry, as the PDF layout stage does (#3726).
 - **runtime:** a forked child (gunicorn `--preload`, `multiprocessing` with the fork start method) builds its own Tokio runtime on first use instead of waiting forever on the parent's, which has no worker threads after `fork`.
 - **pdf:** layout-based reading order (`pdf_options.reading_order`) no longer risks a panic on a page whose regions make the block comparison cyclic.
-- **pdf:** layout-based reading order no longer widens a region over a neighbouring one, which could read a block of one column between two paragraphs of the other (ported from docling).
 - **pdf:** layout-based reading order reads the columns above a full-width block left to right, not in the order the layout model listed them (ported from docling).
-- **pdf:** layout-based reading order widens a region only toward its single neighbour above or below, not across a point where columns branch (ported from docling).
 - **pdf:** layout-based reading order no longer reads a short line before a centred title far above it when a full-width block lies between them (ported from docling).
 - **runtime:** a forked child runs xberg's parallel stages (PDF pages, OCR and render batches, PDF image and OCR JPEG decoding, embedding normalisation) on a Rayon pool of its own instead of waiting forever on the parent's global pool, which has no worker threads after `fork`; the concurrency guide lists what still needs xberg loaded after the fork (#3849).
 - **engine:** a batch that mixes http(s) URLs with files or bytes runs the shared-URL group and the per-item group concurrently instead of one after the other.
