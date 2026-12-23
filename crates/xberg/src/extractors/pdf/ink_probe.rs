@@ -335,6 +335,8 @@ async fn read_through_page_route(
         content,
         probe.config,
         layout_pages,
+        #[cfg(feature = "layout-detection")]
+        None,
         (super::ocr::NativeKeptPages::default(), outcome.reads.clone()),
     )
     .await;

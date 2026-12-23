@@ -87,6 +87,17 @@ pub const fn embedded_build_id() -> &'static str {
     env!("XBERG_BUILD_ID")
 }
 
+/// Whether this build includes any OCR support.
+///
+/// Integration tests that assert the behaviour of a build compiled without OCR use this instead
+/// of mirroring Cargo's feature lists.
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[must_use]
+pub const fn ocr_support_compiled() -> bool {
+    crate::core::extractor::OCR_SUPPORT_COMPILED
+}
+
 #[cfg(all(
     feature = "sceptre-ocr-ort",
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")

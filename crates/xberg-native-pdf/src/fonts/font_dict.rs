@@ -6962,6 +6962,10 @@ fn select_cjk_legacy_encoding(enc_name: &str, ordering: &str) -> Option<&'static
 fn decode_cjk_raw_charcode(char_code: u32, enc_name: &str, cid_system_info: &Option<CIDSystemInfo>) -> Option<String> {
     let ordering = cid_system_info.as_ref().map(|i| i.ordering.as_str()).unwrap_or("");
 
+    if enc_name.starts_with("CNS-EUC") {
+        return super::cns_euc::decode_cns_euc_char(char_code, enc_name.ends_with("-V")).map(String::from);
+    }
+
     // CORPUS-3: the bare Adobe predefined CMaps "H"/"V" are (overwhelmingly)
     // Adobe-Japan1-H/V and carry JIS X 0208 codes in GL form (both bytes
     // 0x21–0x7E). encoding_rs decodes EUC-JP (high bit set), so lift GL→EUC by

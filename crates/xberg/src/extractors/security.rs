@@ -683,6 +683,7 @@ impl TableValidator {
     }
 
     /// Temporarily lower or raise the ceiling while preserving the running total.
+    #[cfg(any(feature = "excel", feature = "excel-wasm"))]
     pub(crate) fn set_max_cells(&mut self, max_cells: usize) {
         self.max_cells = max_cells;
     }

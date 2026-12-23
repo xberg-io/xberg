@@ -108,6 +108,23 @@ fn words_of(document: &ExtractedDocument) -> Vec<&str> {
         .collect()
 }
 
+fn with_recognition_confidence(mut document: ExtractedDocument, recognition: f64) -> ExtractedDocument {
+    for element in document.ocr_elements.as_mut().unwrap() {
+        if element.level == OcrElementLevel::Word {
+            element.confidence.recognition = recognition;
+        }
+    }
+    document
+}
+
+fn with_raster_frame(mut document: ExtractedDocument, width: u32, height: u32) -> ExtractedDocument {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    let additional = &mut document.metadata.additional;
+    additional.insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), width.into());
+    additional.insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), height.into());
+    document
+}
+
 #[test]
 fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_words() {
     let mut primary = document(&[(
@@ -138,6 +155,148 @@ fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_word
     );
     let internal = primary.ocr_internal_document.as_ref().unwrap();
     assert_eq!(internal.elements[0].text, "alpha bravo charlie delta");
+}
+
+#[test]
+fn a_second_read_at_another_raster_scale_matches_its_lines_in_place() {
+    let mut primary = with_raster_frame(
+        document(&[(
+            "alpha bravo",
+            [100, 100, 400, 140],
+            &[("alpha", [100, 100, 200, 140]), ("bravo", [250, 100, 400, 140])],
+        )]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[(
+            "alpha bravo",
+            [20, 20, 80, 28],
+            &[("alpha", [20, 20, 40, 28]), ("bravo", [50, 20, 80, 28])],
+        )]),
+        200,
+        100,
+    );
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
+}
+
+#[test]
+fn a_distant_framed_line_only_the_second_read_has_is_added() {
+    let mut primary = with_raster_frame(
+        document(&[("alpha", [100, 100, 200, 140], &[("alpha", [100, 100, 200, 140])])]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[("alpha", [20, 80, 40, 90], &[("alpha", [20, 80, 40, 90])])]),
+        200,
+        100,
+    );
+    assert!(merge(&mut primary, &candidate));
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, ["alpha", "alpha"]);
+    assert_eq!(
+        primary.content.lines().filter(|line| !line.trim().is_empty()).count(),
+        2,
+        "{}",
+        primary.content
+    );
+}
+
+#[test]
+fn a_new_line_keeps_unique_words_that_overlap_an_existing_word_box() {
+    let mut primary = document(&[("merged", [10, 10, 100, 40], &[("merged", [10, 10, 100, 40])])]);
+    let candidate = document(&[(
+        "unique wide",
+        [10, 10, 400, 40],
+        &[("unique", [10, 10, 100, 40]), ("wide", [300, 10, 400, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, ["merged", "unique", "wide"]);
+}
+
+#[test]
+fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
+    let mut primary = with_raster_frame(
+        document(&[(
+            "alpha alpha",
+            [100, 100, 400, 140],
+            &[("alpha", [100, 100, 200, 140]), ("alpha", [220, 100, 360, 140])],
+        )]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[(
+            "alpha alpha bravo",
+            [20, 20, 80, 28],
+            &[
+                ("alpha", [20, 20, 40, 28]),
+                ("alpha", [46, 20, 72, 28]),
+                ("bravo", [74, 20, 80, 28]),
+            ],
+        )]),
+        200,
+        100,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha alpha bravo");
+    let bravo = primary
+        .ocr_elements
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|element| element.level == OcrElementLevel::Word && element.text == "bravo")
+        .expect("the missing word is emitted");
+    assert_eq!(
+        bravo.geometry,
+        OcrBoundingGeometry::Rectangle {
+            left: 370,
+            top: 100,
+            width: 30,
+            height: 40,
+        }
+    );
+}
+
+#[test]
+fn a_garbled_reread_of_existing_words_adds_no_new_line() {
+    let mut primary = with_raster_frame(
+        document(&[
+            ("alpha", [100, 100, 200, 140], &[("alpha", [100, 100, 200, 140])]),
+            (
+                "Field lights",
+                [400, 100, 600, 140],
+                &[("Field", [400, 100, 500, 140]), ("lights", [510, 100, 600, 140])],
+            ),
+        ]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[
+            ("alpha", [100, 100, 200, 140], &[("alpha", [100, 100, 200, 140])]),
+            (
+                "Fieldilightsrertrtrrrre",
+                [400, 100, 600, 140],
+                &[("Fieldilightsrertrtrrrre", [400, 100, 600, 140])],
+            ),
+        ]),
+        1000,
+        500,
+    );
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
 }
 
 #[test]
@@ -377,7 +536,7 @@ fn coordinate_fit_ignores_a_mismatched_anchor() {
         .map(|value| (f64::from(value) * 20.0, f64::from(value) * 20.0))
         .collect();
     anchors.push((180.0, 900.0));
-    let fit = fit_axis(&anchors);
+    let fit = fit_axis(&anchors, AxisFit::IDENTITY);
     assert!((fit.scale - 1.0).abs() < 1e-9, "{fit:?}");
     assert!(fit.offset.abs() < 1e-9, "{fit:?}");
 }
@@ -1022,6 +1181,71 @@ fn colliding_different_words_on_a_second_only_line_keep_one_reading_and_preserve
 }
 
 #[test]
+fn a_fragmented_default_word_does_not_hide_the_complete_retry_word() {
+    let mut primary = document(&[(
+        "fabr garden",
+        [10, 10, 300, 40],
+        &[("fabr", [10, 10, 70, 40]), ("garden", [200, 10, 290, 40])],
+    )]);
+    let candidate = document(&[(
+        "fabric garden",
+        [10, 10, 300, 40],
+        &[("fabric", [10, 10, 110, 40]), ("garden", [200, 10, 290, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "fabr fabric garden");
+    assert!(words_of(&primary).contains(&"fabric"), "{:?}", words_of(&primary));
+}
+
+#[test]
+fn an_equally_confident_unrelated_longer_retry_word_keeps_the_default_reading() {
+    let mut primary = document(&[(
+        "cat delta",
+        [10, 10, 300, 40],
+        &[("cat", [10, 10, 60, 40]), ("delta", [80, 10, 140, 40])],
+    )]);
+    let candidate = document(&[(
+        "doggy delta",
+        [10, 10, 300, 40],
+        &[("doggy", [10, 10, 90, 40]), ("delta", [80, 10, 140, 40])],
+    )]);
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "cat delta");
+    assert_eq!(words_of(&primary), ["cat", "delta"]);
+}
+
+#[test]
+fn a_more_confident_retry_word_is_kept_beside_a_colliding_default_word() {
+    let mut primary = with_recognition_confidence(
+        document(&[(
+            "ranber delta echo",
+            [10, 10, 300, 40],
+            &[
+                ("ranber", [10, 10, 70, 40]),
+                ("delta", [80, 10, 140, 40]),
+                ("echo", [150, 10, 210, 40]),
+            ],
+        )]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "number delta echo",
+            [10, 10, 300, 40],
+            &[
+                ("number", [10, 10, 72, 40]),
+                ("delta", [80, 10, 140, 40]),
+                ("echo", [150, 10, 210, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "ranber number delta echo");
+    assert_eq!(words_of(&primary), ["ranber", "number", "delta", "echo"]);
+}
+
+#[test]
 fn a_unique_candidate_word_that_only_clips_a_small_default_box_is_preserved() {
     let mut primary = document(&[(
         "hi header",
@@ -1035,6 +1259,24 @@ fn a_unique_candidate_word_that_only_clips_a_small_default_box_is_preserved() {
     )]);
     assert!(merge(&mut primary, &candidate));
     assert!(words_of(&primary).contains(&"headline"), "{:?}", words_of(&primary));
+}
+
+#[test]
+fn a_unique_word_on_a_token_disjoint_new_line_that_only_clips_a_small_default_box_is_preserved() {
+    let mut primary = document(&[(
+        "hi header",
+        [10, 10, 300, 40],
+        &[("hi", [10, 28, 30, 40]), ("header", [200, 10, 300, 40])],
+    )]);
+    let candidate = document(&[(
+        "headline page",
+        [10, 10, 300, 40],
+        &[("headline", [10, 10, 110, 40]), ("page", [120, 10, 180, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    let words = words_of(&primary);
+    assert!(words.contains(&"headline"), "{words:?}");
+    assert!(words.contains(&"page"), "{words:?}");
 }
 
 /// The word boxes that the hOCR parser keeps for `lines`, on a raster of 1000 by 500 pixels.

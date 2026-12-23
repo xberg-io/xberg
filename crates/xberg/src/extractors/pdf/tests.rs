@@ -10498,6 +10498,26 @@ async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
     .await;
 }
 
+/// A panicking blocking task fails the call with the same `Other` error the Tokio blocking task
+/// reported, instead of resuming the panic on the extracting task.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn a_stage_panic_on_the_blocking_pdf_thread_returns_an_error() {
+    let error = super::spawn_pdf_blocking_until_stopped(None, || -> Result<()> { panic!("worker exploded") })
+        .await
+        .expect_err("a panicking worker must fail the call");
+    let message = error.to_string();
+    assert!(matches!(&error, crate::XbergError::Other(_)), "got {error:?}");
+    assert!(
+        message.starts_with("native PDF extraction task failed:"),
+        "unexpected error message: {message}"
+    );
+    assert!(
+        message.contains("worker exploded"),
+        "unexpected error message: {message}"
+    );
+}
+
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
 /// model and without the table model. The native pass and the OCR pass each raise the
 /// `pdf_tables` warning, and the returned document must carry it once.
@@ -12278,6 +12298,310 @@ mod formula_provider_and_warnings {
     }
 }
 
+/// Hidden-layer recovery with layout detection uses the configured layout once and keeps the
+/// layout structure on the recovered page, whether the native Markdown pass ran layout or not.
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "layout-detection",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod hidden_layer_recovery_layout_tests {
+    use super::super::PdfExtractor;
+    use super::super::PdfSource;
+    use super::super::layout_runner;
+    use crate::core::config::layout::{LayoutDetectionConfig, TableModel};
+    use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+    use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    static LAYOUT_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    const CCITT_PARTIAL: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ocr/hidden_layer_ccitt_2425/ccitt-partial.pdf"
+    ));
+    const HEADING_TABLE: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf"
+    ));
+    const CELLS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ocr/detached_heading_frame_2497/cells.json"
+    ));
+    const HEADING: &str = "Cedar Company Ledger Summary For The March Quarter Report 2026";
+
+    fn rendered_page_of(pdf: &[u8]) -> image::RgbImage {
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf.to_vec()).expect("fixture opens");
+        let page = xberg_native_pdf::rendering::render_page(
+            &doc,
+            0,
+            &xberg_native_pdf::rendering::RenderOptions::with_dpi(150),
+        )
+        .expect("fixture renders");
+        image::load_from_memory(&page.data)
+            .expect("rendered PNG decodes")
+            .into_rgb8()
+    }
+
+    fn rendered_page() -> image::RgbImage {
+        rendered_page_of(CCITT_PARTIAL)
+    }
+
+    /// The pinned heading-and-table scan with a partial invisible text layer over it.
+    fn partial_heading_table_pdf() -> Vec<u8> {
+        use lopdf::{Document, dictionary};
+        let mut pdf = Document::load_mem(HEADING_TABLE).expect("heading-table fixture parses");
+        let font = pdf.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        let page_id = *pdf.get_pages().get(&1).expect("one page");
+        let resources = pdf
+            .get_object_mut(page_id)
+            .expect("page object")
+            .as_dict_mut()
+            .expect("page dictionary")
+            .get_mut(b"Resources")
+            .expect("page resources")
+            .as_dict_mut()
+            .expect("resources dictionary");
+        resources.set("Font", dictionary! { "F1" => font });
+        let [content_id] = <[_; 1]>::try_from(pdf.get_page_contents(page_id)).expect("one content stream");
+        let hidden = format!(
+            "BT /F1 10 Tf 3 Tr\n\
+             1 0 0 1 30 742 Tm ({HEADING}) Tj\n\
+             1 0 0 1 30 700 Tm (Supplies 100 41,190 87,678 81,333 Taxes 101 27,094 58,490 89,157) Tj\n\
+             ET\n"
+        );
+        let stream = pdf
+            .get_object_mut(content_id)
+            .expect("content object")
+            .as_stream_mut()
+            .expect("content stream");
+        let mut content = stream.content.clone();
+        content.extend_from_slice(hidden.as_bytes());
+        stream.set_content(content);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).expect("synthetic scan serializes");
+        bytes
+    }
+
+    fn heading_detection() -> DetectionResult {
+        DetectionResult::new(
+            1275,
+            1650,
+            vec![LayoutDetection::new(
+                LayoutClass::Title,
+                0.99,
+                BBox::new(110.0, 95.0, 900.0, 155.0),
+            )],
+        )
+    }
+
+    fn layout_model() -> layout_runner::StubLayoutRun {
+        Arc::new(move |_| {
+            LAYOUT_RUNS.fetch_add(1, Ordering::SeqCst);
+            Ok((
+                layout_runner::stub_layout_output(vec![(rendered_page(), heading_detection())]),
+                None,
+            ))
+        })
+    }
+
+    fn heading_table_layout_model() -> layout_runner::StubLayoutRun {
+        let rendered = rendered_page_of(&partial_heading_table_pdf());
+        Arc::new(move |_| {
+            LAYOUT_RUNS.fetch_add(1, Ordering::SeqCst);
+            Ok((
+                layout_runner::stub_layout_output(vec![(rendered.clone(), heading_detection())]),
+                None,
+            ))
+        })
+    }
+
+    fn config(use_layout_for_markdown: bool) -> ExtractionConfig {
+        ExtractionConfig {
+            use_cache: false,
+            ocr: Some(OcrConfig::default()),
+            output_format: OutputFormat::Markdown,
+            layout: Some(LayoutDetectionConfig {
+                table_model: TableModel::Disabled,
+                ..Default::default()
+            }),
+            use_layout_for_markdown,
+            ..Default::default()
+        }
+    }
+
+    async fn recover(use_layout_for_markdown: bool) -> (String, usize) {
+        LAYOUT_RUNS.store(0, Ordering::SeqCst);
+        let config = config(use_layout_for_markdown);
+        let model = layout_model();
+        let document = layout_runner::STUB_LAYOUT_RUN
+            .scope(
+                model,
+                PdfExtractor::new().extract_core_native(
+                    PdfSource::Borrowed(CCITT_PARTIAL),
+                    "application/pdf",
+                    &config,
+                    None,
+                ),
+            )
+            .await
+            .expect("the hidden layer recovers");
+        let content = crate::rendering::render_markdown(&document);
+        let runs = LAYOUT_RUNS.load(Ordering::SeqCst);
+        (content, runs)
+    }
+
+    fn on_test_stack(future: impl std::future::Future<Output = ()> + Send + 'static) {
+        const STACK_BYTES: usize = 32 * 1024 * 1024;
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("test runtime builds")
+                    .block_on(future);
+            })
+            .expect("test thread starts")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn layout_runs_once_and_its_heading_reaches_a_probe_recovered_page() {
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        on_test_stack(async {
+            let (content, runs) = recover(false).await;
+            assert_eq!(runs, 1, "the probe runs the configured layout once");
+            assert_eq!(
+                content.split_whitespace().filter(|word| *word != "#").count(),
+                81,
+                "{content:?}"
+            );
+            assert!(
+                content
+                    .lines()
+                    .any(|line| line.starts_with("# ") && line.contains("Heading")),
+                "the recovered page keeps its layout heading: {content:?}"
+            );
+        });
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn native_layout_inputs_are_reused_without_a_second_layout_run() {
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        on_test_stack(async {
+            let (content, runs) = recover(true).await;
+            assert_eq!(runs, 1, "native layout inputs are reused by the probe");
+            assert_eq!(
+                content.split_whitespace().filter(|word| *word != "#").count(),
+                81,
+                "{content:?}"
+            );
+            assert!(
+                content
+                    .lines()
+                    .any(|line| line.starts_with("# ") && line.contains("Heading")),
+                "the recovered page keeps its layout heading: {content:?}"
+            );
+        });
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn heading_table_structured_keep_page_runs_layout_once() {
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        on_test_stack(async {
+            LAYOUT_RUNS.store(0, Ordering::SeqCst);
+            let mut config = config(false);
+            config.pages = Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            });
+            let pdf = partial_heading_table_pdf();
+            let document = layout_runner::STUB_LAYOUT_RUN
+                .scope(
+                    heading_table_layout_model(),
+                    PdfExtractor::new().extract_core_native(
+                        PdfSource::Borrowed(&pdf),
+                        "application/pdf",
+                        &config,
+                        None,
+                    ),
+                )
+                .await
+                .expect("the hidden layer recovers");
+            let runs = LAYOUT_RUNS.load(Ordering::SeqCst);
+            let content = crate::rendering::render_markdown(&document);
+            assert_eq!(
+                runs, 1,
+                "the structured keep-page read reuses the probe's layout: {content:?}"
+            );
+            let expected: Vec<Vec<String>> = serde_json::from_str(CELLS).expect("cells oracle");
+            let expected_words = HEADING
+                .split_whitespace()
+                .chain(expected.iter().flatten().flat_map(|cell| cell.split_whitespace()))
+                .collect::<Vec<_>>();
+            assert_eq!(expected_words.len(), 470);
+            assert_eq!(
+                content
+                    .split_whitespace()
+                    .filter(|word| !matches!(*word, "#" | "|" | "---"))
+                    .collect::<Vec<_>>(),
+                expected_words
+            );
+            assert!(content.contains(HEADING), "{content:?}");
+            let [table] = document.tables.as_slice() else {
+                panic!("one OCR table survives: {content:?}");
+            };
+            assert_eq!(table.cells, expected);
+            assert!(
+                content.contains("| Supplies 100 | 41,190 | 87,678 | 81,333 | Taxes 101 | 27,094 | 58,490 | 89,157 |"),
+                "{content:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn layout_inputs_for_pages_keep_placeholders_outside_the_selected_pages() {
+        let images = vec![
+            Arc::new(image::RgbImage::new(4, 4)),
+            Arc::new(image::RgbImage::new(8, 8)),
+        ];
+        let detections = vec![
+            DetectionResult::new(4, 4, Vec::new()),
+            DetectionResult::new(8, 8, Vec::new()),
+        ];
+        let (prepared_images, prepared_detections) =
+            super::super::ocr::prepare_layout_inputs_for_pages(&images, &detections, &[2])
+                .expect("the selected page prepares");
+        assert_eq!(
+            prepared_images.iter().map(|image| image.width()).collect::<Vec<_>>(),
+            vec![0, 8]
+        );
+        assert_eq!(
+            prepared_detections
+                .iter()
+                .map(|detection| detection.page_width)
+                .collect::<Vec<_>>(),
+            vec![0, 8]
+        );
+        assert!(super::super::ocr::prepare_layout_inputs_for_pages(&images, &detections, &[]).is_none());
+    }
+}
+
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 mod inline_image_alpha {
     use super::*;
@@ -12312,6 +12636,41 @@ mod inline_image_alpha {
 
         let read = images[0].ocr_result.as_ref().expect("ocr result");
         assert_eq!(read.content, SHAPED_PIXELS_FLATTENED);
+    }
+
+    /// Issue #4868: a content-bearing transparent image with dark labels whose hidden pixels are
+    /// stored as black reaches OCR composited onto white, so the labels stay visible.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_content_bearing_transparent_image_reaches_ocr_on_white() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        crate::plugins::register_ocr_backend(backend).expect("register pixels OCR backend");
+        let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+        picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PIXELS_BACKEND_NAME.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage {
+            data: bytes::Bytes::from(png),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let outcome = apply_inline_image_ocr(&mut images, &config).await;
+        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
+        outcome.expect("inline image OCR");
+
+        let read = images[0].ocr_result.as_ref().expect("ocr result");
+        assert_eq!(read.content, "[10, 20, 30, 147, 152, 157, 255, 255, 255]");
     }
 }
 
