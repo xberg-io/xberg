@@ -9,6 +9,7 @@ mod helpers;
 use async_trait::async_trait;
 use helpers::extract_bytes_document_blocking;
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
@@ -111,6 +112,8 @@ fn default_config() -> ExtractionConfig {
 
 struct HangingBackend;
 
+static HANGING_CALLS: AtomicUsize = AtomicUsize::new(0);
+
 impl Plugin for HangingBackend {
     fn name(&self) -> &str {
         "tesseract"
@@ -129,6 +132,7 @@ impl Plugin for HangingBackend {
 #[async_trait]
 impl OcrBackend for HangingBackend {
     async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        HANGING_CALLS.fetch_add(1, Ordering::SeqCst);
         std::future::pending().await
     }
     fn supports_language(&self, _language: &str) -> bool {
@@ -144,13 +148,15 @@ fn a_read_that_does_not_come_back_returns_the_symbol_layer_at_the_time_limit() {
     let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = unregister_ocr_backend("tesseract");
     register_ocr_backend(Arc::new(HangingBackend)).expect("the stub backend registers");
+    // The limit leaves time for a debug build to render the page, so that the read starts.
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(5),
+        extraction_timeout_secs: Some(30),
         ..default_config()
     };
     let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     let document = result.expect("the time limit must not fail a read the caller did not ask for");
+    assert_eq!(HANGING_CALLS.load(Ordering::SeqCst), 1, "the backend was not reached");
 
     assert!(document.content.contains("?@["), "{:?}", document.content);
     assert!(

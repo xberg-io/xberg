@@ -353,6 +353,22 @@ impl CancellationToken {
         self.stop.active_page_loops.load(Ordering::Relaxed) > 0
     }
 
+    /// Whether an extraction at its limit can still return a partial result: a page loop is running,
+    /// or its page reads are paced, so a read may have given up and the rest of the work remains.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn keeps_partial_result(&self) -> bool {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if self.stop.end_work.get().is_some() {
+            return true;
+        }
+        self.page_loop_running()
+    }
+
     /// Record that a page loop stopped before reading `page` (1-based). The lowest page wins.
     #[cfg(any(test, feature = "pdf"))]
     pub(crate) fn note_unread_page(&self, page: u32) {

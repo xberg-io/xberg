@@ -50,7 +50,8 @@ pub(super) fn for_entry_point(
     })
 }
 
-/// The limit passed. Asks an extraction whose page loop is running on `token` to stop at the
+/// The limit passed. Asks an extraction whose page loop is running on `token`, or whose page reads
+/// are paced, to stop at the
 /// next page boundary and returns the token to await the extraction for [`PARTIAL_RESULT_GRACE`]
 /// more. Any other extraction is cancelled and gets the timeout error at once.
 pub(super) fn begin_grace(
@@ -61,7 +62,7 @@ pub(super) fn begin_grace(
     if token.is_some_and(CancellationToken::is_cancelled) {
         return Err(XbergError::Cancelled);
     }
-    match token.filter(|token| token.page_loop_running()) {
+    match token.filter(|token| token.keeps_partial_result()) {
         Some(token) => {
             token.request_stop();
             Ok(token)
