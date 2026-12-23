@@ -55,7 +55,7 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
         },
         budget,
     )?;
-    Ok(process_display_grid(sheet_name, grid))
+    Ok(process_display_grid(sheet_name, grid, warnings))
 }
 
 /// Visibility hints for one worksheet.
@@ -531,6 +531,15 @@ impl FinalViewBudget {
     }
 }
 
+/// The displayed cells of one sheet, with the sheet row of each grid row and the sheet
+/// column of each grid column.
+#[derive(Debug, Default)]
+pub(crate) struct FinalViewGrid {
+    cells: Vec<Vec<String>>,
+    rows: Vec<u32>,
+    cols: Vec<u32>,
+}
+
 /// Build the displayed grid: drop hidden rows/columns, blank covered merge
 /// cells, and render each value with its number format.
 ///
@@ -547,7 +556,7 @@ pub(crate) fn build_final_view_grid(
     merged: &[Dimensions],
     format_code: impl Fn(u32, u32) -> Option<String>,
     budget: &mut FinalViewBudget,
-) -> Result<Vec<Vec<String>>> {
+) -> Result<FinalViewGrid> {
     let max_content_size = budget.max_content_size();
     let cells: Vec<((u32, u32), Data)> = cells.into_iter().collect();
     let mut positions: Vec<(u32, u32)> = cells
@@ -558,7 +567,7 @@ pub(crate) fn build_final_view_grid(
         .map(|(position, _)| *position)
         .collect();
     if positions.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FinalViewGrid::default());
     }
     positions.sort_unstable();
     positions.dedup();
@@ -616,17 +625,21 @@ pub(crate) fn build_final_view_grid(
 
     // The preflight bounds a sheet's retained area by `max_table_cells`, so walking the
     // inclusive bounds here cannot expand past that budget.
-    let rows = (min_row..=max_row).filter(|row| !visibility.row_is_hidden(*row));
+    let rows: Vec<u32> = (min_row..=max_row)
+        .filter(|row| !visibility.row_is_hidden(*row))
+        .collect();
     let cols: Vec<u32> = (min_col..=max_col)
         .filter(|col| !visibility.hidden_cols.contains(*col))
         .collect();
-    Ok(rows
+    let cells = rows
+        .iter()
         .map(|row| {
             cols.iter()
-                .map(|col| displayed.get(&(row, *col)).cloned().unwrap_or_default())
+                .map(|col| displayed.get(&(*row, *col)).cloned().unwrap_or_default())
                 .collect()
         })
-        .collect())
+        .collect();
+    Ok(FinalViewGrid { cells, rows, cols })
 }
 
 /// Turn the collected cells of a dense calamine range into absolute positions.
@@ -641,10 +654,20 @@ pub(crate) fn range_cells(range: &Range<Data>) -> Vec<((u32, u32), Data)> {
 }
 
 /// Render a final-view grid with the same heading and table shape as the raw path.
-pub(crate) fn process_display_grid(sheet_name: &str, grid: Vec<Vec<String>>) -> ExcelSheet {
+pub(crate) fn process_display_grid(
+    sheet_name: &str,
+    grid: FinalViewGrid,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> ExcelSheet {
+    let FinalViewGrid {
+        cells: grid,
+        rows,
+        cols,
+    } = grid;
     if grid.is_empty() {
         return super::empty_excel_sheet(sheet_name);
     }
+    super::warn_external_formulas(warnings, sheet_name, &grid, |row, col| (rows[row], cols[col]));
     let row_count = grid.len();
     let col_count = grid.iter().map(Vec::len).max().unwrap_or(0);
     let cell_count = grid.iter().flatten().filter(|cell| !cell.is_empty()).count();
@@ -993,7 +1016,7 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid, vec![vec!["keep".to_string(), "keep too".to_string()]]);
+        assert_eq!(grid.cells, vec![vec!["keep".to_string(), "keep too".to_string()]]);
     }
 
     #[test]
@@ -1020,7 +1043,7 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid, vec![vec!["keep".to_string()], vec!["also".to_string()]]);
+        assert_eq!(grid.cells, vec![vec!["keep".to_string()], vec!["also".to_string()]]);
     }
 
     #[test]
@@ -1069,7 +1092,7 @@ mod tests {
             &mut budget,
         )
         .expect("the covered text must not be charged");
-        assert_eq!(grid, vec![vec!["anchor".to_string(), String::new()]]);
+        assert_eq!(grid.cells, vec![vec!["anchor".to_string(), String::new()]]);
     }
 
     #[test]
@@ -1100,7 +1123,7 @@ mod tests {
         )
         .expect("the grid builds");
         assert_eq!(
-            grid,
+            grid.cells,
             vec![
                 vec![
                     "label".to_string(),
@@ -1251,7 +1274,7 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid, vec![vec!["label".to_string(), String::new()]]);
+        assert_eq!(grid.cells, vec![vec!["label".to_string(), String::new()]]);
     }
 
     #[test]
@@ -1267,7 +1290,7 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid, vec![vec!["a".to_string(), String::new(), "c".to_string()]]);
+        assert_eq!(grid.cells, vec![vec!["a".to_string(), String::new(), "c".to_string()]]);
     }
 
     #[test]
@@ -1285,7 +1308,7 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid, vec![vec!["a".to_string(), "c".to_string()]]);
+        assert_eq!(grid.cells, vec![vec!["a".to_string(), "c".to_string()]]);
     }
 
     #[test]
@@ -1299,7 +1322,7 @@ mod tests {
             &mut FinalViewBudget::new(10),
         )
         .expect("the fallback fits");
-        assert_eq!(grid, vec![vec!["5".to_string()]]);
+        assert_eq!(grid.cells, vec![vec!["5".to_string()]]);
     }
 
     #[test]

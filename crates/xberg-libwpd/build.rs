@@ -45,9 +45,9 @@ mod build_libwpd {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    const LIBREVENGE_VERSION: &str = "0.0.6";
+    const LIBREVENGE_VERSION: &str = "0.0.7";
     const LIBWPD_VERSION: &str = "0.10.3";
-    const LIBREVENGE_SHA256: &str = "686cc36be3196a0a808761cfd3951a46ff809cb0e028b0902c787261a1389d0f";
+    const LIBREVENGE_SHA256: &str = "0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab";
     const LIBWPD_SHA256: &str = "ca3575282acff8c952c12160433ad7e73e803ff3f070b8442c7ffa1f3a19f9ae";
     // Our own `bcp` output, not a third-party download, but pinned anyway so an
     // accidental corruption of the committed archive fails the build loudly
@@ -258,7 +258,7 @@ mod build_libwpd {
     fn extract_sources(out_dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let rev = extract(
             out_dir,
-            "librevenge-0.0.6.tar.gz",
+            "librevenge-0.0.7.tar.gz",
             Some(LIBREVENGE_SHA256),
             &format!("librevenge-{LIBREVENGE_VERSION}"),
         );
@@ -335,7 +335,7 @@ mod build_libwpd {
 
         println!("cargo:rerun-if-changed=src/shim.cpp");
         println!("cargo:rerun-if-changed=src/msvc_compat.h");
-        println!("cargo:rerun-if-changed=vendor/librevenge-0.0.6.tar.gz");
+        println!("cargo:rerun-if-changed=vendor/librevenge-0.0.7.tar.gz");
         println!("cargo:rerun-if-changed=vendor/libwpd-0.10.3.tar.gz");
         println!("cargo:rerun-if-changed=vendor/boost-subset.tar.gz");
 
