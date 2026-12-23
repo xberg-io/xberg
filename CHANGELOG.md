@@ -337,6 +337,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a vertical-writing text column whose lower end runs past the page bottom or into the configured bottom margin is kept instead of dropped as footer furniture. The page margin filter measures an upright vertical span at the middle of its column rather than treating its lower edge as a horizontal baseline (#4908).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **pdf:** a `TJ` offset before the first glyph moves the following text to the pen it sets back or forward to, including when a Form XObject `/BBox` clips the form, so a word shifted into the box is kept and one shifted out is dropped (#4904).
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
