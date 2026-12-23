@@ -3600,24 +3600,56 @@ impl OcrRequest<'_> {
         detection: TableDetection<'_>,
         metadata: &mut HashMap<String, serde_json::Value>,
     ) -> Result<DetectedTables, OcrError> {
+        self.detect_tables_until(detection, metadata, &|| {
+            crate::core::extractor::cacheability::ocr_stop_requested()
+        })
+    }
+
+    /// [`Self::detect_tables`] with the stop decision injected, so a test can stop between table
+    /// regions without racing a deadline. A stopped table phase returns whatever it finished and
+    /// records that the page's remaining tables were omitted.
+    fn detect_tables_until(
+        &self,
+        detection: TableDetection<'_>,
+        metadata: &mut HashMap<String, serde_json::Value>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<DetectedTables, OcrError> {
         let config = self.config;
         let mut detected = DetectedTables::empty();
         let tsv_data = detection.tsv_data;
+        let mut skipped_for_stop = false;
 
-        let words = extract_table_words_from_tsv(tsv_data, config.table_min_confidence, detection.table_mark_symbols)?;
+        let words = if stopped() {
+            skipped_for_stop = true;
+            TableWords {
+                words: Vec::new(),
+                read_boxes: Vec::new(),
+            }
+        } else {
+            extract_table_words_from_tsv(tsv_data, config.table_min_confidence, detection.table_mark_symbols)?
+        };
 
         let recognition_orientation::Oriented {
             tables: oriented,
             page_down,
             turned,
-        } = recognition_orientation::tables(
-            detection.api,
-            tsv_data,
-            &words,
-            config,
-            detection.dimensions,
-            &self.security_limits,
-        );
+        } = if stopped() {
+            skipped_for_stop = true;
+            recognition_orientation::Oriented {
+                tables: None,
+                page_down: false,
+                turned: false,
+            }
+        } else {
+            recognition_orientation::tables(
+                detection.api,
+                tsv_data,
+                &words,
+                config,
+                detection.dimensions,
+                &self.security_limits,
+            )
+        };
         if page_down {
             metadata.insert(
                 crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY.to_string(),
@@ -3632,18 +3664,37 @@ impl OcrRequest<'_> {
         }
         let regions = if oriented.is_some() {
             Vec::new()
+        } else if stopped() {
+            skipped_for_stop = true;
+            Vec::new()
         } else {
             table_regions(&words)
         };
         let single_region = regions.len() == 1;
         detected.tables.extend(oriented.into_iter().flatten());
         for (region_index, region) in regions.into_iter().enumerate() {
+            if stopped() {
+                skipped_for_stop = true;
+                break;
+            }
             let outcome = self.build_region_table(region_index, region, &detection, single_region);
             detected.fully_claimed |= outcome.claims_page;
             if let Some(read_boxes) = outcome.rejected_boxes {
                 detected.rejected_regions.push(read_boxes);
             }
             detected.tables.extend(outcome.table);
+        }
+        if skipped_for_stop {
+            let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
+            if stop_token.as_ref().is_none_or(|token| token.time_limit_reached()) {
+                if let Some(token) = stop_token {
+                    token.note_stage_cut();
+                }
+                metadata.insert(
+                    crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY.to_string(),
+                    serde_json::Value::Number(config.page_number.into()),
+                );
+            }
         }
 
         // Real count, not hardcoded to at-most-one (#177): a page can contain
@@ -6205,6 +6256,163 @@ mod tests {
 
         assert_eq!(region.bounding_box().bottom, below.top + below.height);
         assert_eq!(region.words.len(), region.read_boxes.len());
+    }
+
+    /// TSV of two complete tables, one above the other, separated by a gap that keeps them in
+    /// distinct candidate regions.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn two_separated_table_tsv() -> String {
+        let mut tsv = TSV_HEADER.to_string();
+        let rows = [
+            ["Item", "Qty", "Amount"],
+            ["Apple", "1", "10"],
+            ["Banana", "2", "20"],
+            ["Cherry", "3", "30"],
+        ];
+        let mut line = 1usize;
+        for (table_index, top) in [100u32, 500].into_iter().enumerate() {
+            for (row_index, cells) in rows.iter().enumerate() {
+                for (column_index, text) in cells.iter().enumerate() {
+                    tsv.push_str(&format!(
+                        "5\t1\t{}\t1\t{line}\t{}\t{}\t{}\t60\t20\t90\t{text}\n",
+                        table_index + 1,
+                        column_index + 1,
+                        100 + u32::try_from(column_index).expect("small column") * 150,
+                        top + u32::try_from(row_index).expect("small row") * 30,
+                    ));
+                }
+                line += 1;
+            }
+        }
+        tsv
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn test_ocr_request<'a>(
+        api_pool: &'a Arc<TesseractApiPool>,
+        models: &'a ModelContext,
+        config: &'a TesseractConfig,
+    ) -> OcrRequest<'a> {
+        OcrRequest {
+            source: OcrSource::Encoded(&[]),
+            config,
+            api_pool,
+            extraction_config: None,
+            models,
+            policy: ImageOcrPolicy::Default,
+            ci_debug_enabled: false,
+            security_limits: SecurityLimits::default(),
+            source_raster: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn stopped_table_detection_skips_the_words_and_records_the_partial_page() {
+        use crate::core::extractor::cacheability;
+        use crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY;
+
+        let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
+        let config = TesseractConfig {
+            page_number: 7,
+            ..TesseractConfig::default()
+        };
+        let pool = Arc::new(TesseractApiPool::new());
+        let models = ModelContext::for_path(String::new(), 6).expect("model context");
+        let request = test_ocr_request(&pool, &models, &config);
+        let token = crate::cancellation::CancellationToken::new();
+        token.request_stop();
+        let tsv = two_separated_table_tsv();
+        let mut metadata = HashMap::new();
+        let detected = cacheability::with_ocr_cancellation(Some(&token), async {
+            request
+                .detect_tables(
+                    TableDetection {
+                        api: &api,
+                        tsv_data: &tsv,
+                        table_mark_symbols: &[],
+                        dimensions: (800, 800),
+                        apply_pix_preprocessing: false,
+                        #[cfg(feature = "pdf")]
+                        content: "",
+                        hocr_for_tables: None,
+                        #[cfg(feature = "pdf")]
+                        hocr_document: None,
+                        dictionary_filtered_line_count: 0,
+                        merged_first_filtered: false,
+                        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+                        leader_raster: None,
+                    },
+                    &mut metadata,
+                )
+                .expect("a stop is not an error")
+        })
+        .await;
+
+        assert!(detected.tables.is_empty(), "stopped table work must yield no table");
+        assert_eq!(metadata.get("table_count"), Some(&serde_json::json!(0)));
+        assert_eq!(
+            metadata.get(OCR_TABLE_DETECTION_STOPPED_METADATA_KEY),
+            Some(&serde_json::json!(7))
+        );
+        assert!(
+            token.result_is_partial(),
+            "a stopped table phase must keep the result out of caches"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn table_detection_stops_between_regions() {
+        use crate::core::extractor::cacheability;
+        use crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY;
+
+        let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
+        let config = TesseractConfig::default();
+        let pool = Arc::new(TesseractApiPool::new());
+        let models = ModelContext::for_path(String::new(), 6).expect("model context");
+        let request = test_ocr_request(&pool, &models, &config);
+        let tsv = two_separated_table_tsv();
+        let mut metadata = HashMap::new();
+        let checks = std::cell::Cell::new(0usize);
+        // Calls 1-4 are the words, orientation and first-region checks; call 5 is the second region.
+        let stopped = || {
+            checks.set(checks.get() + 1);
+            checks.get() > 4
+        };
+        let detected = cacheability::scope(async {
+            request
+                .detect_tables_until(
+                    TableDetection {
+                        api: &api,
+                        tsv_data: &tsv,
+                        table_mark_symbols: &[],
+                        dimensions: (800, 800),
+                        apply_pix_preprocessing: false,
+                        #[cfg(feature = "pdf")]
+                        content: "",
+                        hocr_for_tables: None,
+                        #[cfg(feature = "pdf")]
+                        hocr_document: None,
+                        dictionary_filtered_line_count: 0,
+                        merged_first_filtered: false,
+                        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+                        leader_raster: None,
+                    },
+                    &mut metadata,
+                    &stopped,
+                )
+                .expect("a stop is not an error")
+        })
+        .await;
+
+        assert_eq!(checks.get(), 5, "the second region must be the stop point");
+        assert_eq!(detected.tables.len(), 1, "the first region finished before the stop");
+        assert_eq!(metadata.get("table_count"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            metadata.get(OCR_TABLE_DETECTION_STOPPED_METADATA_KEY),
+            Some(&serde_json::json!(1))
+        );
     }
 
     fn text_element_with_font_size(text: &str, font_size: Option<f64>) -> crate::types::internal::InternalElement {

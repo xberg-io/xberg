@@ -3826,7 +3826,11 @@ impl MixedOcrContext<'_> {
                 .read()
                 .is_builtin_tesseract(backend)
                 && self.use_khmer_hint(*page_idx, whole_page_raster);
-            let config_clone = config_clone.into_owned();
+            let mut config_clone = config_clone.into_owned();
+            crate::core::config::ocr::stamp_page_number_hint(
+                &mut config_clone,
+                u32::try_from(*page_idx + 1).unwrap_or(u32::MAX),
+            );
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             let normal_page_config = self
                 .sparse_glyph_pages
@@ -4148,13 +4152,18 @@ impl MixedOcrContext<'_> {
                 detection_for_mixed_route_page(self.layout_detections_for_mixed(), *page_idx).is_some();
             #[cfg(not(feature = "layout-detection"))]
             let layout_assembly = false;
-            let config_for_page = ocr_config_with_page_rotation_hint(
+            let mut config_for_page = ocr_config_with_page_rotation_hint(
                 &self.ocr_config_owned,
                 page_rotation_degrees,
                 source_dpi,
                 whole_page_raster,
                 self.single_block_pages.contains(&(*page_idx as u32 + 1)),
                 layout_assembly,
+            )
+            .into_owned();
+            crate::core::config::ocr::stamp_page_number_hint(
+                &mut config_for_page,
+                u32::try_from(*page_idx + 1).unwrap_or(u32::MAX),
             );
             let (upright_data, upright_width, upright_height, correction_degrees) = match upright_raster_for_backend(
                 data,
@@ -4177,7 +4186,7 @@ impl MixedOcrContext<'_> {
                 let retained_bytes = retained_ocr_source_bytes(data, &upright_data, 0);
                 let (original, effective) = crate::extractors::image::reserve_retained_ocr_raster(
                     backend,
-                    (ocr_config_resolved, config_for_page.into_owned()),
+                    (ocr_config_resolved, config_for_page),
                     retained_bytes,
                 )?;
                 crate::extractors::image::process_whole_page_ocr_with_sparse_retry(

@@ -593,4 +593,24 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn route_owned_page_hints_are_not_caller_tuning() {
+        let hinted = OcrConfig {
+            language: vec!["eng".into()],
+            backend_options: Some(serde_json::json!({
+                "use_cache": false,
+                "page_number": 2,
+                "source_dpi": 150.0,
+                "page_rotation_degrees": 90,
+                "known_full_page_scan": true,
+                "automatic_segmentation_retry": true,
+            })),
+            ..Default::default()
+        };
+        let backend = Languages(&["eng"]);
+        let config = ExtractionConfig::default();
+        assert_eq!(unsupported_reason_for(&config, &hinted, &backend), None);
+        assert_eq!(standalone_unsupported_reason(&config, &hinted, &backend), None);
+    }
 }
