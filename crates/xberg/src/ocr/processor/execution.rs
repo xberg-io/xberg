@@ -4139,8 +4139,8 @@ impl OcrRequest<'_> {
     }
 }
 
-/// Merges the two reads of a poor page again once its tables are known: the rows of a single table
-/// are claimed out of the lines of both reads, and the words of a rejected table region skip the
+/// Merges the two reads of a poor page again once its tables are known: a line that the cells of a
+/// single table hold leaves the lines of both reads, and the words of a rejected table region skip the
 /// dictionary line filter, as they do on a single read. Returns whether the page took the rebuilt
 /// document.
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -4166,10 +4166,12 @@ fn rebuild_merged_page(
     ) else {
         return false;
     };
+    // A single table claimed its lines when the merge was parsed. A claim on its box here would take
+    // the lines that no cell holds. ~keep
     if table.is_none() {
         page.content = strip_control_characters(&text).into_owned();
+        filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
-    filter_elements_covered_by_tables(&mut document, &page.tables, false);
     page.hocr_document = Some(document);
     true
 }

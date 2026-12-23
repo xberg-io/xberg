@@ -635,6 +635,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -657,6 +658,7 @@ fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -732,6 +734,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -757,6 +760,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -779,6 +783,7 @@ fn seg(text: &str, x: f32, width: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -1277,6 +1282,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -1298,6 +1304,7 @@ pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -1493,6 +1500,7 @@ fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -1606,6 +1614,7 @@ fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> S
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }

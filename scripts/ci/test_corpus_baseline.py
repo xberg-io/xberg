@@ -25,7 +25,9 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
 # XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
 # once (FAKE_OK_MARK names the file that records it) and exit 1 on every later call.
-# XBERG_FAKE_STDERR is the text that a failing document writes to stderr.
+# XBERG_FAKE_STDERR is the text that a failing document writes to stderr. A file `<document>.out` replaces the text
+# that the fake reads from the document, and XBERG_FAKE_OCR makes a document whose path ends with the value read
+# through OCR, as a `.scan` document always does.
 # XBERG_FAKE_EMPTY makes such a document read ok with no words (`|` splits several paths).
 # FAKE_CALLS names a file that receives the path of every call. FAKE_DIR names a folder that holds one file for each
 # fake process that runs: XBERG_FAKE_SLOW_FOR (`suffix:seconds|...`) makes such a document read ok after that many
@@ -85,7 +87,8 @@ if once and path.endswith(once) and not os.path.exists(os.environ["FAKE_ONCE_MAR
 if (fail and any(path.endswith(s) for s in fail.split("|"))) or (os.path.basename(path).startswith("bad") and not os.path.exists(path + ".fixed")):
     sys.stderr.write(os.environ.get("XBERG_FAKE_STDERR", ""))
     sys.exit(1)
-text = open(path, encoding="utf-8").read()
+side = path + ".out"
+text = open(side if os.path.exists(side) else path, encoding="utf-8").read()
 empty = os.environ.get("XBERG_FAKE_EMPTY")
 if empty and any(path.endswith(s) for s in empty.split("|")):
     text = ""
@@ -97,8 +100,9 @@ if counter and path.endswith("noisy.txt"):
     n = int(open(counter).read()) + 1 if os.path.exists(counter) else 1
     open(counter, "w").write(str(n))
     text += f" extra{n}"
+ocr = path.endswith(".scan") or path.endswith(os.environ.get("XBERG_FAKE_OCR") or "\\0")
 mime = "image/tiff" if path.endswith(".scan") else "text/plain"
-print(json.dumps({"result": {"content": text, "mime_type": mime, "metadata": {"ocr_used": path.endswith(".scan")}}}))
+print(json.dumps({"result": {"content": text, "mime_type": mime, "metadata": {"ocr_used": ocr}}}))
 """
 
 DOCS = {
@@ -147,11 +151,13 @@ class CheckCase(unittest.TestCase):
         for rel, text in DOCS.items():
             self.put(rel, text)
         self.put("only-in-lock.txt", "fetched from the lock file")
+        # the one reading of the scanned page; no `git add` lists it, so it is no document of the corpus ~keep
+        self.put("ground_truth/scan/page.txt", DOCS["page.scan"])
         (self.root / "corpus.lock.json").write_text(json.dumps({"objects": {"only-in-lock.txt": {}}}))
         self.tooling = self.tmp / "tooling.json"
         self.tooling.write_text(json.dumps(TOOLING))
         self.config = self.tmp / "config.json"
-        self.config.write_text("{}")
+        self.config.write_text(json.dumps({"output_format": "plain"}))
         self.ledger_path = self.tmp / "ledger.tsv"
         subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", *DOCS], check=True)
@@ -172,6 +178,10 @@ class CheckCase(unittest.TestCase):
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+    def read_as(self, rel: str, text: str) -> None:
+        """The fake extractor reads the document as `text` from now on; the file stays whole and is its own reading."""
+        self.put(f"{rel}.out", text)
 
     def ledger(self, *lines: str) -> None:
         self.ledger_path.write_text("".join(f"{ln}\n" for ln in lines))
@@ -251,7 +261,7 @@ class CheckTests(CheckCase):
         assert (code, "LOST page.scan here x1" in lines) == (1, True)
 
     def test_should_fail_a_lost_copy_of_a_repeated_word_with_its_count(self) -> None:
-        self.put("a.txt", "alpha beta gamma possible")
+        self.read_as("a.txt", "alpha beta gamma possible")
         code, lines = self.check()
         assert code == 1
         assert "LOST a.txt beta x1" in lines
@@ -266,7 +276,7 @@ class CheckTests(CheckCase):
         assert (code, "GAINED empty.txt now x1" in lines) == (0, True)
 
     def test_should_fail_the_lost_word_of_a_document_that_also_gained_one(self) -> None:
-        self.put("dir/b.txt", "one two four")
+        self.read_as("dir/b.txt", "one two four")
         code, lines = self.check()
         assert (code, "LOST dir/b.txt three x1" in lines, "GAINED dir/b.txt four x1" in lines) == (1, True, True)
 
@@ -656,7 +666,7 @@ class LedgerAndListTests(CheckCase):
             assert (code, "LOST a.txt possible x1" in lines) == (1, True), line
 
     def test_should_accept_each_lost_word_only_with_its_own_ledger_line(self) -> None:
-        self.put("a.txt", "alpha beta")
+        self.read_as("a.txt", "alpha beta")
         self.ledger("a.txt\tgamma\t1\t0\tdropped on purpose")
         code, lines = self.check()
         assert (code, "LOST a.txt beta x1" in lines, "LOST a.txt possible x1" in lines) == (1, True, True)
@@ -673,7 +683,7 @@ class LedgerAndListTests(CheckCase):
         # The line stays, and the extractor still loses the word that the reference lacks.
         assert self.check(env=plant) == (0, [])
         # Night 3 loses `gamma`, one word like night 1. Nothing accepted it.
-        self.put("a.txt", "alpha beta beta")
+        self.read_as("a.txt", "alpha beta beta")
         code, lines = self.check()
         assert (code, "LOST a.txt gamma x1" in lines) == (1, True)
 
@@ -743,7 +753,7 @@ class LedgerAndListTests(CheckCase):
         assert all(f"\n{rel}\tok\t3\t" in manifest for rel in names)
         self.ref = withdocs
         assert self.check() == (0, [])
-        self.put("café.txt", "some words")
+        self.read_as("café.txt", "some words")
         code, lines = self.check()
         assert (code, "LOST café.txt here x1" in lines) == (1, True)
 
@@ -777,7 +787,7 @@ class LedgerAndListTests(CheckCase):
         assert code == 0
         self.ref = withhash
         assert self.check() == (0, [])
-        self.put("#hash.txt", "some words")
+        self.read_as("#hash.txt", "some words")
         code, lines = self.check()
         assert (code, "LOST #hash.txt here x1" in lines) == (1, True)
 
