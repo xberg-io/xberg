@@ -9,7 +9,10 @@ use crate::plugins::registry::get_ocr_backend_registry;
 
 impl PageOcrContext<'_> {
     /// Assemble the document the page batches read, dropping what the quality gates rejected.
-    pub(super) async fn finish(self) -> OcrRunResult<PageOcrOutput> {
+    pub(super) async fn finish(
+        self,
+        band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
+    ) -> OcrRunResult<PageOcrOutput> {
         let Self {
             mut content,
             mut images,
@@ -977,6 +980,7 @@ impl PageOcrContext<'_> {
                 native_ink_owned,
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
+                band_redrawn_rows,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
