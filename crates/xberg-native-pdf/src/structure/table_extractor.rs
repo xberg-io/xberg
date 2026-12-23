@@ -413,43 +413,85 @@ pub fn find_table_elements_all_pages(
 ) -> std::collections::HashMap<u32, Vec<StructElem>> {
     find_table_elements_all_pages_shared(struct_tree)
         .into_iter()
-        .map(|(page, elems)| (page, elems.iter().map(|e| StructElem::clone(e)).collect()))
+        .map(|(page, tables)| {
+            (
+                page,
+                tables.iter().map(|table| StructElem::clone(&table.elem)).collect(),
+            )
+        })
         .collect()
 }
+
+/// A `Table` element of the structure tree, shared by every page it has content on.
+#[derive(Debug, Clone)]
+pub(crate) struct DeclaredTable {
+    /// The `Table` element.
+    pub(crate) elem: std::sync::Arc<StructElem>,
+    /// The most cells a row of this table has on any page. LibreOffice Calc starts a new `Table`
+    /// on each page of a sheet, so for Calc this covers all tables of the sheet.
+    pub(crate) longest_row: usize,
+}
+
+/// The declared tables with content on each page, in the order of the structure tree.
+pub(crate) type DeclaredTablesByPage = std::collections::HashMap<u32, Vec<DeclaredTable>>;
 
 /// Like [`find_table_elements_all_pages`], but each `Table` subtree is copied
 /// once and shared by every page bucket it appears in.
 pub(crate) fn find_table_elements_all_pages_shared(
     struct_tree: &crate::structure::types::StructTreeRoot,
-) -> std::collections::HashMap<u32, Vec<std::sync::Arc<StructElem>>> {
+) -> DeclaredTablesByPage {
     let mut by_page = std::collections::HashMap::new();
     for elem in &struct_tree.root_elements {
-        collect_table_elements_all_pages(elem, &mut by_page);
+        collect_table_elements_all_pages(elem, None, &mut by_page);
     }
     by_page
 }
 
-fn collect_table_elements_all_pages(
-    elem: &StructElem,
-    by_page: &mut std::collections::HashMap<u32, Vec<std::sync::Arc<StructElem>>>,
-) {
+/// The role LibreOffice Calc gives the parent of all `Table` elements of one sheet.
+const SHEET_ROLE: &str = "Worksheet";
+
+/// The most `TH` and `TD` children of one `TR` at or below `elem`.
+fn longest_row(elem: &StructElem) -> usize {
+    let children = elem.children.iter().filter_map(|child| match child {
+        StructChild::StructElem(child) => Some(&**child),
+        _ => None,
+    });
+    if elem.struct_type == StructType::TR {
+        children
+            .filter(|cell| matches!(cell.struct_type, StructType::TH | StructType::TD))
+            .count()
+    } else {
+        children.map(longest_row).max().unwrap_or(0)
+    }
+}
+
+/// `sheet_row` is the longest row of the Calc sheet that holds `elem`, if one does.
+fn collect_table_elements_all_pages(elem: &StructElem, sheet_row: Option<usize>, by_page: &mut DeclaredTablesByPage) {
     if elem.struct_type == StructType::Table {
         // Pages this table (or any descendant) has content on — the exact set
         // for which `element_has_page_content(elem, page)` is true. ~keep
         let mut pages = std::collections::BTreeSet::new();
         collect_content_pages(elem, &mut pages);
         if !pages.is_empty() {
-            let shared = std::sync::Arc::new(elem.clone());
+            let table = DeclaredTable {
+                elem: std::sync::Arc::new(elem.clone()),
+                longest_row: sheet_row.unwrap_or_else(|| longest_row(elem)),
+            };
             for p in pages {
-                by_page.entry(p).or_default().push(std::sync::Arc::clone(&shared));
+                by_page.entry(p).or_default().push(table.clone());
             }
         }
         return; // mirror collect_table_elements: don't recurse into table children ~keep
     }
 
+    let sheet_row = if elem.source_role.as_deref() == Some(SHEET_ROLE) {
+        Some(longest_row(elem))
+    } else {
+        sheet_row
+    };
     for child in &elem.children {
         if let StructChild::StructElem(child_elem) = child {
-            collect_table_elements_all_pages(child_elem, by_page);
+            collect_table_elements_all_pages(child_elem, sheet_row, by_page);
         }
     }
 }
