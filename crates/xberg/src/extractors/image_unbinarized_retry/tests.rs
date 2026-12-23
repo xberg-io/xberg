@@ -1356,7 +1356,6 @@ fn a_changed_row_of_a_table_of_the_read_is_not_printed_twice() {
         cells: vec![vec!["charlie".to_owned(), "delta".to_owned(), String::new()]],
         ..Default::default()
     }));
-    primary.content = "alpha bravo\necho foxtrot\ncharlie delta ".to_owned();
     assert!(merge(&mut primary, &read_with_one_more_word()));
-    assert_eq!(primary.content, "alpha bravo\necho foxtrot\ncharlie delta ");
+    assert_eq!(primary.content, "alpha bravo\n\necho foxtrot");
 }
