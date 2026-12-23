@@ -130,7 +130,8 @@ impl ScriptIndex {
     ) -> Result<Self> {
         let inherited = Self {
             styles: style_scripts::StyleScripts::read(word, table, pairs, budget, warnings)?,
-            paragraphs: papx::ParagraphListIndex::build(word, table, pairs),
+            // Character styles only need the inline istd.
+            paragraphs: papx::ParagraphListIndex::build(word, table, pairs, None),
             ..Self::default()
         };
         let declared = pairs.checked_sub(2).and_then(|offset| word.get(offset..pairs));
