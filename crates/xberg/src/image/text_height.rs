@@ -391,6 +391,37 @@ mod tests {
         assert_eq!(text_heights(&rgb, 2000, 200), Some((33.0, 33.0)));
     }
 
+    /// A white 2000 x 200 raster with a row of squares for each `(size, count)`.
+    #[cfg(feature = "ocr")]
+    fn raster_of_rows(rows: &[(usize, usize)]) -> Vec<u8> {
+        let mut rgb = vec![255u8; 2000 * 200 * 3];
+        for (row, &(size, count)) in rows.iter().enumerate() {
+            for glyph in 0..count {
+                let left = 10 + glyph * size * 4;
+                for y in 10 + row * 60..10 + row * 60 + size {
+                    let start = (y * 2000 + left) * 3;
+                    rgb[start..start + size * 3].fill(0);
+                }
+            }
+        }
+        rgb
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_not_let_marks_beside_small_letters_lower_their_height() {
+        // The 7 px marks are over a fifth of the 34 px letters, but under half of the 16 px ones.
+        let rgb = raster_of_rows(&[(34, 14), (16, 6), (7, 8)]);
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((34.0, 16.0)));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_read_letters_of_half_the_tall_height_as_the_same_text() {
+        let rgb = raster_of_rows(&[(34, 14), (17, 12)]);
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((34.0, 34.0)));
+    }
+
     #[test]
     fn should_give_no_estimate_for_a_raster_without_text() {
         assert_eq!(median_glyph_height(&vec![255u8; 100 * 100 * 3], 100, 100), None);

@@ -182,8 +182,8 @@ xberg-native-pdf = { path = "./crates/xberg-native-pdf", version = "2.0.0" }
 # The native PDF engine needs no entry: it is a workspace member at crates/xberg-native-pdf
 # and resolves by path (see the note above that dependency).
 
-# Xet 1.7.1 still requires sysinfo 0.39; keep its iOS compatibility fix local
-# until that dependency chain accepts a published version with the fix. ~keep
+# Xet 1.8.2 still requires sysinfo 0.39; keep its iOS compatibility and cgroup limit
+# fixes local until that dependency chain accepts a published version with them. ~keep
 sysinfo = { path = "vendored/sysinfo" }
 
 # The five entries below are self-patches of our own workspace members, which are already

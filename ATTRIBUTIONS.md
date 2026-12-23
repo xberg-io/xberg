@@ -377,7 +377,7 @@ Patched copy of `sysinfo` used through a Cargo path override:
 - **Source**: <https://github.com/GuillaumeGomez/sysinfo> v0.39.6, commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec`
 - **License**: MIT, Copyright (c) 2015 Guillaume Gomez (`vendored/sysinfo/LICENSE`, byte-identical to `LICENSE` in the upstream repository; commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec` is "Update crate version to `0.39.6`" dated 2026-07-09, tag `v0.39.6`, `Cargo.toml` version 0.39.6; verified via the GitHub API)
 - **Location**: `vendored/sysinfo/`
-- **Modifications**: iOS network backport and `try_update` for two atomic updates; details, patch checksum and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
+- **Modifications**: iOS network backport, `try_update` for two atomic updates, and upstream cgroup memory limit fixes `ce09e951` and `515e40d8`; details, patch checksums and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
 
 ---
 
@@ -400,7 +400,8 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 - **License**: MIT
 - **Author**: Cafer Can Gündoğdu
 - **Copyright**: Copyright (c) 2024 Cafer Can Gündoğdu (`LICENSE`, identical at tags `v0.1.20` and `v0.4.0`; HEAD `e56a268e17e1a499189d31c8e6af72420c5132fd`). The upstream text is preserved at `crates/xberg-tesseract/LICENSE-tesseract-rs`; the crate's own `LICENSE` carries only "Copyright (c) 2025-2026 Kreuzberg, Inc." and is not the upstream text
-- **Forked Version**: not recorded. Upstream releases on crates.io include 0.1.13 to 0.1.20 (2024-10 to 2025-07-27), 0.2.0 (2026-03-23), 0.3.0, 0.3.1 and 0.4.0 (2026-07); the fork's base tag cannot be determined from the crate's files
+- **Forked Version**: 0.1.20 (tag `v0.1.20`, commit `335fa3c0c088ebf0e9476205089f9ba0a9688e98`), determined by comparing `src/` of the first import (commit `e7e16d306c`, then `crates/kreuzberg-tesseract`) with upstream history
+- **Ported since the fork**: from 0.4.3, `TESSDATA_PREFIX` is no longer compiled into Tesseract (commit `1e7cb95`)
 - **Location**: `crates/xberg-tesseract/`
 - **Modifications**: as listed in `crates/xberg-tesseract/README.md` (C++17 for Tesseract 5.5.1, cross-compilation CXX detection, architecture validation of cached libraries, MSVC static linking, `OUT_DIR`-based build cache, MinGW support)
 - **Related**: the bundled Tesseract and Leptonica license texts are in `crates/xberg-tesseract/licenses/`

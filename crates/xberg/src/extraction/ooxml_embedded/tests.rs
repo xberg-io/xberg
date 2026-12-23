@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::config::OutputFormat;
 use std::io::Write;
 
 /// Build a minimal ZIP in memory with one file at the given path and contents.
@@ -646,7 +647,10 @@ async fn test_forged_declared_size_still_extracts_real_small_payload() {
     let payload = b"Hello, world!";
     let zip_bytes = make_forged_zip64_entry("word/embeddings/note.txt", payload, u64::MAX);
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let (children, warnings) = extract_ooxml_embedded_objects(&zip_bytes, "word/embeddings/", "test", &config).await;
 
     assert_eq!(
@@ -671,7 +675,10 @@ async fn test_legitimate_small_embedded_object_extracts_unchanged_bytes() {
     let payload = b"Hello, world!";
     let zip_bytes = make_zip_with_file("word/embeddings/note.txt", payload);
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let (children, warnings) = extract_ooxml_embedded_objects(&zip_bytes, "word/embeddings/", "test", &config).await;
 
     assert_eq!(

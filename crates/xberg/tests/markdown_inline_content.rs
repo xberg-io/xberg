@@ -10,13 +10,23 @@ async fn extract_markdown(source: &str) -> ExtractedDocument {
         .expect("Markdown extraction should succeed")
 }
 
+async fn extract_plain_markdown(source: &str) -> ExtractedDocument {
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    extract_bytes_document(source.as_bytes(), "text/markdown", &config)
+        .await
+        .expect("Plain extraction should succeed")
+}
+
 #[tokio::test]
 async fn should_preserve_brackets_in_link_labels_without_destinations() {
     for source in [
         "their workflow[[1]](https://example.com/#fn1)[[2]](https://example.com/#fn2) next",
         r"their workflow[\[1\]](https://example.com/#fn1)[\[2\]](https://example.com/#fn2) next",
     ] {
-        let result = extract_markdown(source).await;
+        let result = extract_plain_markdown(source).await;
         assert_eq!(result.content, "their workflow[1][2] next", "source: {source}");
         let uris = result.uris.expect("Link destinations should remain available");
         assert_eq!(uris.len(), 2);
@@ -29,12 +39,12 @@ async fn should_preserve_brackets_in_link_labels_without_destinations() {
 async fn should_preserve_paragraph_boundaries_inside_list_items() {
     for source in ["- alpha\n\n  omega", "1. alpha\n\n   omega"] {
         assert_eq!(
-            extract_markdown(source).await.content,
+            extract_plain_markdown(source).await.content,
             "alpha\n\nomega",
             "source: {source}"
         );
     }
-    assert_eq!(extract_markdown("- alpha\n- omega").await.content, "alpha\nomega");
+    assert_eq!(extract_plain_markdown("- alpha\n- omega").await.content, "alpha\nomega");
 }
 
 #[tokio::test]
@@ -72,7 +82,11 @@ async fn should_preserve_literal_brackets_entities_code_and_source_spacing() {
         ("alpha  \nomega", "alpha omega"),
         ("    alpha  omega", "alpha  omega"),
     ] {
-        assert_eq!(extract_markdown(source).await.content, expected, "source: {source}");
+        assert_eq!(
+            extract_plain_markdown(source).await.content,
+            expected,
+            "source: {source}"
+        );
     }
 }
 
@@ -90,7 +104,7 @@ async fn should_keep_explicit_markdown_link_syntax() {
 
 #[tokio::test]
 async fn should_keep_genuine_wikilinks_alongside_bracketed_standard_links() {
-    let result = extract_markdown("[[guide]] [[1]](https://example.com/#fn1) [[target|label]]").await;
+    let result = extract_plain_markdown("[[guide]] [[1]](https://example.com/#fn1) [[target|label]]").await;
     assert_eq!(result.content, "guide [1] label");
     let uris = result.uris.expect("All link destinations should remain available");
     assert_eq!(
@@ -136,7 +150,10 @@ async fn should_keep_explicit_markdown_image_representation() {
 #[tokio::test]
 async fn should_keep_nested_list_paragraph_boundaries() {
     let source = "- alpha\n\n  omega\n  - child\n\n    tail";
-    assert_eq!(extract_markdown(source).await.content, "alpha\n\nomega\nchild\n\ntail");
+    assert_eq!(
+        extract_plain_markdown(source).await.content,
+        "alpha\n\nomega\nchild\n\ntail"
+    );
 }
 
 #[tokio::test]
@@ -174,7 +191,7 @@ async fn should_keep_image_projection_internal_to_the_document() {
 
 #[tokio::test]
 async fn should_attach_footnote_to_an_image_only_paragraph() {
-    let result = extract_markdown("![Logo](https://example.com/i.png)[^a]\n\n[^a]: note").await;
+    let result = extract_plain_markdown("![Logo](https://example.com/i.png)[^a]\n\n[^a]: note").await;
     assert_eq!(result.content, "Logo[^1]\n\n\n[^1]: note");
 }
 
@@ -194,7 +211,7 @@ async fn should_preserve_image_representation_outside_list_text_buffers() {
             "alpha\n[Image: Logo (https://example.com/i.png)]\n\nomega",
         ),
     ] {
-        let result = extract_markdown(source).await;
+        let result = extract_plain_markdown(source).await;
         assert_eq!(result.content, expected, "source: {source}");
         assert_eq!(result.uris.expect("The source has an image URI").len(), 1);
     }
