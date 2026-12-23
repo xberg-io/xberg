@@ -103,3 +103,12 @@ fn one_large_value_named_by_many_annotations_is_copied_a_bounded_number_of_times
     assert_eq!(parsed.iter().filter(|a| a.contents.is_some()).count(), 16);
     assert!(parsed.iter().all(|a| a.color.is_none()));
 }
+
+#[test]
+fn a_referenced_array_keeps_its_numbers_and_drops_composites() {
+    let annotations = ["<< /Type /Annot /Subtype /Square /Rect [10 10 20 20] /C 5 0 R >>".to_string()];
+    let values = ["[6 0 R 7 0 R 8 0 R]", "1", "[1 0 0]", "0.5"].map(str::to_string);
+    let doc = page_of(&annotations, &values);
+    let parsed = doc.get_annotations(0).expect("annotations");
+    assert_eq!(parsed[0].color, Some(vec![1.0, 0.5]));
+}
