@@ -503,6 +503,8 @@ pub(super) async fn prepare<'a>(
     let native_ink_owned = false;
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     let native_placed_words = std::collections::HashSet::new();
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let hidden_layer_alignment = None;
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -783,6 +785,8 @@ pub(super) async fn prepare<'a>(
         native_ink_owned,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         native_placed_words,
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        hidden_layer_alignment,
         #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         tall_source_used,
         #[cfg(feature = "pdf")]

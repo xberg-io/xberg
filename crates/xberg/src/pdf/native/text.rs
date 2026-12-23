@@ -22,7 +22,7 @@ use xberg_native_pdf::layout::column_tail::{
     ColumnLine, LINE_Y_TOLERANCE_PTS, closes_column_set, column_line_of, group_into_lines, line_type_size,
     spans_sorted_top_to_bottom,
 };
-use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
+use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region, column_layout_spans};
 use xberg_native_pdf::structure::McidScope;
 use xberg_native_pdf::text::complex_script_detector::{has_spaceless_script, starts_with_combining_mark};
 
@@ -3459,20 +3459,30 @@ fn apply_span_order(spans: &mut [xberg_native_pdf::layout::TextSpan], order: &[u
 /// sides within `LINE_Y_TOLERANCE_PTS`) can starve `detect_split_x` of the
 /// per-line evidence it needs.
 pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layout::TextSpan], page_width: f32) -> bool {
+    let final_order = {
+        let layout = column_layout_spans(spans, true);
+        let Some(order) = dense_two_column_order(&layout, page_width) else {
+            return false;
+        };
+        order
+    };
+    apply_span_order(spans, &final_order);
+    true
+}
+
+fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32) -> Option<Vec<usize>> {
     let content_left = spans.iter().map(|span| span.bbox.x).fold(f32::INFINITY, f32::min);
     let content_right = spans
         .iter()
         .map(|span| span.bbox.x + span.bbox.width)
         .fold(f32::NEG_INFINITY, f32::max);
     if spans.len() < 2 || content_right - content_left < MIN_DENSE_COLUMN_CONTENT_WIDTH_PTS {
-        return false;
+        return None;
     }
 
     let order = spans_sorted_top_to_bottom(spans);
     let lines = group_into_lines(spans, &order);
-    let Some(detected_split_x) = detect_split_x(spans, &lines, page_width) else {
-        return false;
-    };
+    let detected_split_x = detect_split_x(spans, &lines, page_width)?;
     let split_x = snap_split_left_of_hanging_labels(spans, &lines, page_width, detected_split_x);
     let split_x = redirect_split_out_of_content(spans, &lines, page_width, split_x);
     if split_separates_numeric_table_cells(spans, &lines, split_x) {
@@ -3481,13 +3491,11 @@ pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layou
             split_x,
             "dense two-column split refused between a numeric table's value cells"
         );
-        return false;
+        return None;
     }
 
     let bands = build_bands(spans, &lines, NO_WIDTH_FURNITURE, split_x);
-    let Some(mut final_order) = emit_band_order(spans, bands, split_x) else {
-        return false;
-    };
+    let mut final_order = emit_band_order(spans, bands, split_x)?;
     margin_notes::gather_interleaved_margin_notes(spans, page_width, &mut final_order);
 
     tracing::debug!(
@@ -3498,8 +3506,7 @@ pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layou
         span_count = spans.len(),
         "dense two-column page reordered"
     );
-    apply_span_order(spans, &final_order);
-    true
+    Some(final_order)
 }
 
 fn is_paired_table_cell(span: &TextSpan, first: &TextSpan) -> bool {
@@ -3892,20 +3899,23 @@ pub(crate) fn baseline_is_inside_page_margins(
 
 /// Whether a span escapes the header/footer furniture bands.
 ///
-/// Unrotated spans keep the original single-baseline test byte-for-byte: their
-/// origin y is representative of a shallow horizontal line of text. A rotated
-/// run's origin is not — a side stamp anchored in the footer band can extend
-/// most of the way up the page, and testing only its origin deleted the whole
-/// run as furniture (`rotated_text_repair.rs`). Its midpoint is the equivalent
-/// representative interior point, so a stamp genuinely confined to the band is
-/// still dropped. ~keep
+/// Unrotated horizontal spans keep the original single-baseline test
+/// byte-for-byte: their origin y is representative of a shallow horizontal line
+/// of text. A rotated run's origin is not — a side stamp anchored in the footer
+/// band can extend most of the way up the page, and testing only its origin
+/// deleted the whole run as furniture (`rotated_text_repair.rs`). An upright
+/// vertical-writing span's box starts at the lower end of its column, which is
+/// not a baseline either: testing it dropped a whole column that ran past the
+/// page bottom or ended inside the bottom margin (#4908). Both use the midpoint
+/// of their page-y extent as the representative interior point, so a run
+/// genuinely confined to the band is still dropped. ~keep
 fn span_is_inside_page_margins(
     span: &xberg_native_pdf::layout::TextSpan,
     page_bottom: f32,
     page_top: f32,
     margins: PageMarginFractions,
 ) -> bool {
-    if is_unrotated(span) {
+    if is_unrotated(span) && span.wmode == 0 {
         return baseline_is_inside_page_margins(span.bbox.y, page_bottom, page_top, margins);
     }
     let (low, high) = span.page_y_extent();
@@ -5065,6 +5075,28 @@ mod tests {
             spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
             ["side stamp"],
             "a rotated run reaching into the body must survive while one confined to the band is dropped"
+        );
+    }
+
+    /// #4908: an upright vertical-writing span's box starts at the lower end of its
+    /// column, so a column ending 3 pt past the page bottom or inside the bottom margin
+    /// must be tested at its interior midpoint; a column genuinely confined to the band
+    /// is still dropped. ~keep
+    #[test]
+    fn should_keep_a_vertical_column_that_reaches_out_of_the_bottom_band() {
+        let mut past_bottom = span_with_width("past edge", 300.0, -3.0, 20.0, 200.0, 20.0);
+        past_bottom.wmode = 1;
+        let mut in_margin = span_with_width("vertical footer column", 300.0, 1.0, 20.0, 200.0, 20.0);
+        in_margin.wmode = 1;
+        let mut confined = span_with_width("footer column", 60.0, 10.0, 20.0, 30.0, 20.0);
+        confined.wmode = 1;
+
+        let mut spans = vec![past_bottom, in_margin, confined];
+        retain_spans_inside_page_margins(&mut spans, 0.0, 792.0, PageMarginFractions { top: 0.0, bottom: 0.06 });
+
+        assert_eq!(
+            spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
+            ["past edge", "vertical footer column"]
         );
     }
 
