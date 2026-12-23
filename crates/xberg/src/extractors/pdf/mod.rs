@@ -4844,6 +4844,9 @@ impl PdfExtractor {
             }
         }
         native_finalize::account_document_text(&doc, config)?;
+        if let Some(filter) = config.content_filter.as_ref() {
+            doc.mark_retained_furniture_for_render(filter.include_headers, filter.include_footers);
+        }
 
         #[cfg(all(
             feature = "pdf",
