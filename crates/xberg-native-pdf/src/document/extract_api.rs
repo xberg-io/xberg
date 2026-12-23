@@ -1438,9 +1438,9 @@ impl PdfDocument {
             ReadingOrder::TopToBottom => {
                 crate::utils::sort_by_visual_rows(
                     &mut spans,
-                    |span| span.bbox.y,
+                    |span| span.reading_order_y(),
                     |span| span.bbox.x,
-                    |span| span.font_size.max(span.bbox.height),
+                    |span| span.font_size.max(span.reading_order_height()),
                 );
             }
             ReadingOrder::ColumnAware => {

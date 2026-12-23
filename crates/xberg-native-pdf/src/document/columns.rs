@@ -44,7 +44,12 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
     // matching it here keeps the two consistent.
     let mut src: Vec<usize> = (0..spans.len()).collect();
     src.sort_by(|&a, &b| {
-        crate::utils::row_aware_span_cmp(spans[a].bbox.y, spans[a].bbox.x, spans[b].bbox.y, spans[b].bbox.x)
+        crate::utils::row_aware_span_cmp(
+            spans[a].reading_order_y(),
+            spans[a].bbox.x,
+            spans[b].reading_order_y(),
+            spans[b].bbox.x,
+        )
     });
     let mut out: Vec<usize> = Vec::with_capacity(src.len());
     let mut col_buf: Vec<usize> = Vec::new();
@@ -54,7 +59,7 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         }
         // A full line-height, used to decide when a block sits clearly
         // *below* the opposite column rather than beside it. ~keep
-        let mut heights: Vec<f32> = buf.iter().map(|&index| spans[index].bbox.height).collect();
+        let mut heights: Vec<f32> = buf.iter().map(|&index| spans[index].reading_order_height()).collect();
         heights.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
         let line_h = heights.get(heights.len() / 2).copied().unwrap_or(10.0).max(1.0);
         let (mut left, mut right): (Vec<usize>, Vec<usize>) = std::mem::take(buf)
@@ -64,7 +69,12 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         // baseline jitter on a single visual line cannot invert the X order
         // within that line; see the pre-sort note above. ~keep
         let by_yx = |&a: &usize, &b: &usize| {
-            crate::utils::row_aware_span_cmp(spans[a].bbox.y, spans[a].bbox.x, spans[b].bbox.y, spans[b].bbox.x)
+            crate::utils::row_aware_span_cmp(
+                spans[a].reading_order_y(),
+                spans[a].bbox.x,
+                spans[b].reading_order_y(),
+                spans[b].bbox.x,
+            )
         };
         // Trailing-block peel: a block lying a full line-height BELOW the
         // entire opposite column is a bottom-spanning block (e.g. a
@@ -75,13 +85,17 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         // "below" = smaller y. Only fires when the opposite column has real
         // content (>=2 spans) and the block clears its bottom by a line, so ~keep
         // balanced 2-col bodies (columns ending at ~equal y) are untouched.
-        let bottom_y = |v: &[usize]| v.iter().map(|&index| spans[index].bbox.y).fold(f32::INFINITY, f32::min);
+        let bottom_y = |v: &[usize]| {
+            v.iter()
+                .map(|&index| spans[index].reading_order_y())
+                .fold(f32::INFINITY, f32::min)
+        };
         let right_bottom = bottom_y(&right);
         let left_bottom = bottom_y(&left);
         let mut trailing: Vec<usize> = Vec::new();
         if right.len() >= 2 {
             left.retain(|&index| {
-                let below = spans[index].bbox.y < right_bottom - line_h;
+                let below = spans[index].reading_order_y() < right_bottom - line_h;
                 if below {
                     trailing.push(index);
                 }
@@ -90,7 +104,7 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         }
         if left.len() >= 2 {
             right.retain(|&index| {
-                let below = spans[index].bbox.y < left_bottom - line_h;
+                let below = spans[index].reading_order_y() < left_bottom - line_h;
                 if below {
                     trailing.push(index);
                 }
@@ -106,9 +120,9 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
     };
     let mut i = 0;
     while i < src.len() {
-        let y0 = spans[src[i]].bbox.y;
+        let y0 = spans[src[i]].reading_order_y();
         let mut row: Vec<usize> = Vec::new();
-        while i < src.len() && (spans[src[i]].bbox.y - y0).abs() <= 3.0 {
+        while i < src.len() && (spans[src[i]].reading_order_y() - y0).abs() <= 3.0 {
             row.push(src[i]);
             i += 1;
         }

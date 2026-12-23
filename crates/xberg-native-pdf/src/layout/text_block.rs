@@ -475,6 +475,39 @@ impl TextSpan {
         self.ligature_glyph && crate::extractors::text::is_ligature_expansion(&self.text)
     }
 
+    /// The y coordinate at which the span starts in reading order.
+    ///
+    /// A horizontal span starts on its baseline (`bbox.y`). A vertical-writing span's box covers the
+    /// whole physical column, with `bbox.y` at its lower end, while its reading starts at the top
+    /// of that box. Sorting or measuring a vertical span by `bbox.y` therefore makes its position
+    /// depend on how many glyphs the column holds. ~keep
+    pub fn reading_order_y(&self) -> f32 {
+        if self.wmode == 0 {
+            self.bbox.y
+        } else {
+            self.bbox.y + self.bbox.height
+        }
+    }
+
+    /// The span's type-size analogue for reading-order and spacing decisions.
+    ///
+    /// For a horizontal span this is the box height, keeping existing upright calculations
+    /// byte-identical. For a vertical-writing span `bbox.height` is the advance length of the whole
+    /// column, not a font size, so the span's font size is used instead (with the across-line width
+    /// as a fallback when no font size was recorded). ~keep
+    pub fn reading_order_height(&self) -> f32 {
+        if self.wmode == 0 {
+            return self.bbox.height;
+        }
+        if self.font_size.is_finite() && self.font_size > 0.0 {
+            self.font_size
+        } else if self.bbox.width.is_finite() && self.bbox.width > 0.0 {
+            self.bbox.width
+        } else {
+            self.bbox.height
+        }
+    }
+
     /// Where the run physically sits on the page.
     ///
     /// [`Self::bbox`] carries the run's own extents: `width` is the advance
