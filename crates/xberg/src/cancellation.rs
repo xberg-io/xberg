@@ -76,10 +76,12 @@ pub struct CancellationToken {
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
     /// Shared with every scoped token, so that an outer timer and the reads under it see each other.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     pacing: Arc<Pacing>,
 }
 
 /// What an outer timer and the paced page reads below it tell each other.
+#[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
 #[derive(Debug, Default)]
 struct Pacing {
     /// Set when page reads are paced.
@@ -297,7 +299,7 @@ impl CancellationToken {
 
     /// The token for the work under one more outer timer. That timer sees only the reads of its own
     /// work, so a token that several documents or calls share does not give one the grace of another.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn timer_scope(&self) -> Self {
         let pacing = Pacing {
             #[cfg(all(
@@ -397,7 +399,7 @@ impl CancellationToken {
     }
 
     /// Whether page reads under this token are paced, so that an outer timer owes them the grace.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn has_paced_reads(&self) -> bool {
         #[cfg(all(
             any(feature = "ocr", feature = "ocr-pipeline"),
@@ -467,7 +469,7 @@ impl CancellationToken {
 
     /// Whether an extraction at its limit can still return a partial result: a page loop is running,
     /// or its page reads are paced, so a read may have given up and the rest of the work remains.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn keeps_partial_result(&self) -> bool {
         #[cfg(all(
             any(feature = "ocr", feature = "ocr-pipeline"),
@@ -592,6 +594,7 @@ impl<'de> Deserialize<'de> for CancellationToken {
             cancelled: Arc::new(AtomicBool::new(cancelled)),
             stop: Arc::default(),
             pdf_page_limit: None,
+            #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
             pacing: Arc::default(),
         })
     }

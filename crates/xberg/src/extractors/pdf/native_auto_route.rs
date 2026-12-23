@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::extraction_method_after_mixed_ocr;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::ink_probe;
