@@ -118,5 +118,5 @@ fn a_read_without_word_boxes_keeps_the_engine_table() {
 
     let dropped = repeated_tables(&areas, 1, &doc);
 
-    assert!(!dropped[0], "{dropped:?}");
+    assert_eq!(dropped, [false, true]);
 }

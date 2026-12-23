@@ -35,6 +35,7 @@ pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocu
     let preference = |&(first, second): &(usize, usize)| match printed_words_held(&areas[first], &words)
         .cmp(&printed_words_held(&areas[second], &words))
     {
+        _ if words.is_empty() => TableOverlapPreference::Native,
         std::cmp::Ordering::Greater => TableOverlapPreference::Native,
         std::cmp::Ordering::Less => TableOverlapPreference::Layout,
         std::cmp::Ordering::Equal => TableOverlapPreference::Content,
@@ -64,9 +65,6 @@ pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocu
                 );
             }
         }
-    }
-    if doc.ocr_word_lines.is_empty() {
-        dropped.iter_mut().take(engine).for_each(|dropped| *dropped = false);
     }
     dropped
 }
