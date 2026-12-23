@@ -171,7 +171,10 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.redaction.is_none()
-        && config.output_format == OutputFormat::Plain
+        && matches!(
+            config.output_format,
+            OutputFormat::Plain | OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot
+        )
         && !config.requests_scanned_pages()
         && !config.ocr_mode.forces_all()
         && config.requested_ocr_pages().is_none()
@@ -277,6 +280,32 @@ pub(crate) async fn process(
     super::apply_ocr_result(&mut images, &index, primary, ocr, warnings);
     let [image] = images;
     Ok((image, addition))
+}
+
+/// Recover the proven missing prose line against an OCR result the caller already read for the
+/// placed picture (the structured-output path keeps its placed-DPI, second-read and row-assembly
+/// work), returning the rewritten picture text when the retry proves a new line.
+pub(crate) async fn recover_addition(
+    primary: &crate::types::ExtractedDocument,
+    placement: &Placement,
+    backend: &super::ResolvedOcrBackend,
+    config: &ExtractionConfig,
+    native: &str,
+) -> crate::Result<Option<String>> {
+    check_cancelled(config.cancel_token.as_ref())?;
+    let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
+    let mut retry_config = ocr.clone();
+    if let Some(limits) = config.security_limits.clone() {
+        retry_config.security_limits = Some(limits);
+    }
+    retry_config.inherit_output_format(&config.output_format);
+    retry_config.element_config = Some(OcrElementConfig {
+        include_elements: true,
+        min_level: OcrElementLevel::Word,
+        ..Default::default()
+    });
+    let backend = backend.backend()?;
+    retry(placement, backend.as_ref(), retry_config, primary, native, config).await
 }
 
 async fn retry(
@@ -412,9 +441,38 @@ mod tests {
     }
 
     #[test]
+    fn addition_path_output_formats_are_eligible_for_pdf_gap() {
+        for output_format in [
+            OutputFormat::Plain,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "{output_format:?} must run the faint-line recovery");
+        }
+        for output_format in [
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("renderer".to_string()),
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(!eligible(&config), "{output_format:?} has no addition path");
+        }
+    }
+
+    #[test]
     fn omitted_and_explicit_zero_margins_are_eligible_for_pdf_gap() {
         let mut config = ExtractionConfig {
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         };
@@ -441,7 +499,7 @@ mod tests {
     fn forced_page_and_document_ocr_are_ineligible() {
         let mut config = ExtractionConfig {
             use_cache: false,
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(6),

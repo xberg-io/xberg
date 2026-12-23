@@ -390,6 +390,41 @@ fn should_preserve_layout_header_when_ocr_content_filter_includes_headers() {
     assert!(!paragraphs[0].is_page_furniture);
 }
 
+/// Issue #4947: a layout-model page footer survives the content filter when
+/// `include_footers = true`, including the retained-furniture marker that lets the
+/// assembled footer layer render, and stays out when the filter leaves it off.
+#[cfg(all(feature = "ocr", feature = "layout-detection"))]
+#[test]
+fn included_footer_layout_region_renders_through_pdf_ocr_assembly() {
+    let assemble = |include_footers: bool| {
+        let mut footer = ocr_paragraph("Example Press");
+        footer.is_page_furniture = true;
+        footer.layout_class = Some(crate::pdf::structure::types::LayoutHintClass::PageFooter);
+        let mut paragraphs = vec![ocr_paragraph("Annual Report of the Garden Council"), footer];
+        let filter = crate::core::config::ContentFilterConfig {
+            include_footers,
+            ..crate::core::config::ContentFilterConfig::default()
+        };
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            content_filter: Some(filter.clone()),
+            ..ExtractionConfig::default()
+        };
+        apply_ocr_layout_content_filter(&mut paragraphs, &config);
+        let mut doc =
+            crate::pdf::structure::assemble_internal_document(vec![paragraphs], &[], None, &[], &Default::default());
+        doc.mark_retained_furniture_for_render(filter.include_headers, filter.include_footers);
+        crate::rendering::render_markdown(&doc)
+    };
+
+    let included = assemble(true);
+    assert!(included.contains("Annual Report of the Garden Council"), "{included}");
+    assert!(included.contains("Example Press"), "{included}");
+    let excluded = assemble(false);
+    assert!(excluded.contains("Annual Report of the Garden Council"), "{excluded}");
+    assert!(!excluded.contains("Example Press"), "{excluded}");
+}
+
 /// Issue #695: on the OCR + `--layout` route, `ocr_doc_to_layout_paragraphs`
 /// only sets `is_list_item` from a high-confidence `ListItem` layout hint and
 /// never from the paragraph's own text, unlike the native-PDF assembler's

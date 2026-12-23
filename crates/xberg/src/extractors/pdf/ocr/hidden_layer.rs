@@ -27,7 +27,8 @@ mod ccitt_params;
 use ccitt_params::{decode_is_inverted, supported_group4_params};
 mod layer_judgement;
 pub(super) use layer_judgement::{
-    confident_read_replaces_layer, layer_is_transcript_of_picture, layer_judged_plausible, pages_to_probe,
+    confident_read_replaces_layer, layer_is_page_sized, layer_is_transcript_of_picture, layer_judged_plausible,
+    pages_to_probe,
 };
 mod source_audit;
 use source_audit::audited_image_name;
