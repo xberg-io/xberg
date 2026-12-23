@@ -1266,9 +1266,10 @@ const HELD_LINES: [LineSpec; 3] = [
     ),
 ];
 
-/// A second read of [`HELD_LINES`] with one more word on the middle line.
+/// A second read of [`HELD_LINES`] with one more word on the middle line, made on a smaller raster than
+/// the first read, as for a coloured page.
 fn read_with_one_more_word() -> ExtractedDocument {
-    document(&[
+    let read = document(&[
         HELD_LINES[0],
         (
             "charlie delta golf",
@@ -1280,12 +1281,18 @@ fn read_with_one_more_word() -> ExtractedDocument {
             ],
         ),
         HELD_LINES[2],
-    ])
+    ]);
+    on_raster(read, 200, 100)
+}
+
+/// A first read of [`HELD_LINES`].
+fn read_of_held_lines() -> ExtractedDocument {
+    on_raster(document(&HELD_LINES), 400, 200)
 }
 
 /// [`HELD_LINES`] as a read whose elements hold the middle line and whose text does not.
 fn read_without_its_middle_line_in_the_text() -> ExtractedDocument {
-    let mut read = document(&HELD_LINES);
+    let mut read = read_of_held_lines();
     let internal = read.ocr_internal_document.as_mut().unwrap();
     internal.elements.remove(1);
     read.content = crate::rendering::render_plain(internal);
@@ -1309,7 +1316,7 @@ fn a_changed_line_is_put_into_a_text_that_is_not_the_rendered_document() {
 
 #[test]
 fn a_changed_line_the_text_holds_across_two_lines_is_not_printed_twice() {
-    let mut primary = document(&HELD_LINES);
+    let mut primary = read_of_held_lines();
     let internal = primary.ocr_internal_document.as_mut().unwrap();
     internal.elements[1].text = "charlie\ndelta".to_owned();
     primary.content = crate::rendering::render_plain(internal);
@@ -1333,4 +1340,23 @@ fn a_changed_row_the_text_holds_in_a_table_is_not_printed_twice() {
     primary.content = "alpha bravo\n| charlie | delta |\necho foxtrot".to_owned();
     assert!(merge(&mut primary, &read_with_one_more_word()));
     assert_eq!(primary.content, "alpha bravo\n| charlie | delta |\necho foxtrot");
+}
+
+#[test]
+fn a_line_that_the_text_does_not_hold_stays_out_when_both_reads_are_on_one_raster() {
+    let mut primary = read_without_its_middle_line_in_the_text();
+    assert!(merge(&mut primary, &on_raster(read_with_one_more_word(), 400, 200)));
+    assert_eq!(primary.content, "alpha bravo\n\necho foxtrot");
+}
+
+#[test]
+fn a_changed_row_of_a_table_of_the_read_is_not_printed_twice() {
+    let mut primary = read_without_its_middle_line_in_the_text();
+    primary.tables.push(std::sync::Arc::new(crate::types::Table {
+        cells: vec![vec!["charlie".to_owned(), "delta".to_owned(), String::new()]],
+        ..Default::default()
+    }));
+    primary.content = "alpha bravo\necho foxtrot\ncharlie delta ".to_owned();
+    assert!(merge(&mut primary, &read_with_one_more_word()));
+    assert_eq!(primary.content, "alpha bravo\necho foxtrot\ncharlie delta ");
 }
