@@ -290,8 +290,10 @@ fn update_internal_document(
             element.text = lines.join("\n");
         }
     }
+    let mut unplaced = Vec::new();
     for index in remaining {
         let change = &changes[index];
+        let mut placed = false;
         for element in &mut doc.elements {
             if element
                 .text
@@ -310,11 +312,78 @@ fn update_internal_document(
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
+                placed = true;
                 break;
             }
         }
+        if !placed {
+            unplaced.push(change);
+        }
     }
+    let restored = absent_lines(&document_words(doc), primary_lines, unplaced, |index| {
+        resolve_line_anchor(doc, primary_lines, changes, index).is_some()
+    });
+    insert_internal_new_lines(doc, primary_lines, changes, &restored);
     insert_internal_new_lines(doc, primary_lines, changes, new_lines);
+}
+
+/// The words of every text and table of `doc`, in order, without the column marks of a table.
+fn document_words(doc: &InternalDocument) -> Vec<&str> {
+    doc.elements
+        .iter()
+        .map(|element| element.text.as_str())
+        .chain(
+            doc.tables
+                .iter()
+                .flat_map(|table| table.cells.iter().flatten().map(String::as_str)),
+        )
+        .flat_map(words_in)
+        .collect()
+}
+
+fn words_in(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace().filter(|word| *word != "|")
+}
+
+/// Whether `words` holds `line`, or at least half of it in one run. A text can hold a line wrapped, joined to
+/// its neighbours or with a word divided at a hyphen, and then a second copy of the line must not go in.
+fn holds_line(words: &[&str], line: &str) -> bool {
+    let line: Vec<&str> = words_in(line).collect();
+    let needed = line.len().div_ceil(2);
+    (0..line.len()).any(|start| {
+        words.iter().enumerate().any(|(at, _)| {
+            let run = words[at..]
+                .iter()
+                .zip(&line[start..])
+                .take_while(|(held, word)| held == word)
+                .count();
+            run >= needed
+        })
+    })
+}
+
+/// The changed lines that `words` does not hold, as lines to put in between the nearest neighbours that
+/// `is_present` finds. The elements of a read can hold a line that its text does not: the filter for noise
+/// takes a line out of the text only. Such a change has no line to replace.
+fn absent_lines(
+    words: &[&str],
+    primary_lines: &[TextLine],
+    mut unplaced: Vec<&LineChange>,
+    is_present: impl Fn(usize) -> bool,
+) -> Vec<NewLine> {
+    unplaced.retain(|change| !holds_line(words, &change.old_text));
+    unplaced.sort_by_key(|change| change.line_index);
+    unplaced
+        .into_iter()
+        .map(|change| NewLine {
+            candidate_index: 0,
+            text: change.new_text.clone(),
+            bounds: change.bounds,
+            words: Vec::new(),
+            after_line: (0..change.line_index).rev().find(|index| is_present(*index)),
+            before_line: (change.line_index + 1..primary_lines.len()).find(|index| is_present(*index)),
+        })
+        .collect()
 }
 
 fn updated_line_text<'a>(line_index: usize, primary_lines: &'a [TextLine], changes: &'a [LineChange]) -> &'a str {
@@ -705,6 +774,7 @@ fn update_content_text(
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
+    let mut unplaced = Vec::new();
     for change in changes {
         if let Some(index) = positions.get(change.line_index).copied().flatten() {
             lines[index] = change.new_text.clone();
@@ -713,10 +783,17 @@ fn update_content_text(
             .position(|line| line.trim_end() == change.old_text.trim_end())
         {
             lines[index] = change.new_text.clone();
+        } else {
+            unplaced.push(change);
         }
     }
+    let words: Vec<&str> = lines.iter().flat_map(|line| words_in(line)).collect();
+    let restored = absent_lines(&words, primary_lines, unplaced, |index| {
+        let expected = updated_line_text(index, primary_lines, changes).trim_end();
+        lines.iter().any(|line| line.trim_end() == expected)
+    });
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
-    for new_line in new_lines {
+    for new_line in restored.iter().chain(new_lines) {
         let after = new_line.after_line.and_then(|line_index| {
             positions
                 .get(line_index)
@@ -740,6 +817,7 @@ fn update_content_text(
         let position = after.or(before).unwrap_or(lines.len());
         insertions.push((position, new_line));
     }
+    insertions.sort_by_key(|(position, _)| *position);
     for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
         let position = (position + offset).min(lines.len());
         lines.insert(position, new_line.text.clone());
