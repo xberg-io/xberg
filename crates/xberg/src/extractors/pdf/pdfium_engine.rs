@@ -114,17 +114,18 @@ fn bind_failure_message(statically_linked: bool, directory_attempt: Option<(&str
     message
 }
 
+#[cfg(not(pdfium_use_static))]
 fn is_already_bound(error: &PdfiumError) -> bool {
     matches!(error, PdfiumError::PdfiumLibraryBindingsAlreadyInitialized)
 }
 
+/// `pdfium-render` has no way to attach to existing bindings in a static build, so a host that
+/// bound pdfium first is an error here.
 #[cfg(pdfium_use_static)]
 fn load_bindings() -> std::result::Result<Option<Box<dyn PdfiumLibraryBindings>>, String> {
-    match Pdfium::bind_to_statically_linked_library() {
-        Ok(bound) => Ok(Some(bound)),
-        Err(error) if is_already_bound(&error) => Ok(None),
-        Err(error) => Err(bind_failure_message(true, None, &error.to_string())),
-    }
+    Pdfium::bind_to_statically_linked_library()
+        .map(Some)
+        .map_err(|error| bind_failure_message(true, None, &error.to_string()))
 }
 
 /// `Ok(None)` when bindings already exist in this process.
@@ -159,7 +160,7 @@ fn load_bindings() -> std::result::Result<Option<Box<dyn PdfiumLibraryBindings>>
 
 fn bind_process_global() -> std::result::Result<Pdfium, String> {
     let bindings = load_bindings()?;
-    // With existing bindings, `default` attaches to them; a static build panics there instead.
+    // With existing bindings, `default` attaches to them; only a dynamic build gets `None` here.
     catch_unwind(AssertUnwindSafe(|| match bindings {
         Some(bindings) => Pdfium::new(bindings),
         None => Pdfium::default(),
@@ -608,6 +609,7 @@ mod tests {
         assert!(message.contains("rebuild"));
     }
 
+    #[cfg(not(pdfium_use_static))]
     #[test]
     fn should_treat_only_already_initialized_as_an_existing_binding() {
         assert!(is_already_bound(&PdfiumError::PdfiumLibraryBindingsAlreadyInitialized));
