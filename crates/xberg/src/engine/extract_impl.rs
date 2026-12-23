@@ -7,7 +7,7 @@
 
 use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
-use crate::core::extractor::cacheability;
+use crate::core::extractor::{cacheability, validate_forced_ocr};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -115,6 +115,7 @@ async fn extract_scoped(
         .validate()
         .and_then(|()| validate_input_options(std::iter::once(&input)))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_forced_ocr(std::iter::once(&input), config))
     {
         inner.progress.emit(ProgressEvent {
             stage: PROGRESS_STAGE_ERROR.to_string(),
@@ -238,6 +239,7 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
     validate_input_overrides(std::slice::from_ref(input))?;
     let mut resolved = resolve_input_config(input, config)?;
     resolved.validate()?;
+    validate_forced_ocr(&resolved)?;
     // ~keep Explicit page selection opts into layout even when the ordinary native route leaves it disabled.
     // The injected layout is not validated: the plaintext-with-layout rejection is for a caller's own `layout`,
     // and a default config must keep working with explicit page selection.
@@ -364,6 +366,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
         .validate()
         .and_then(|()| validate_input_options(inputs.iter()))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))
     {
         inner.progress.emit(ProgressEvent {
             stage: BATCH_PROGRESS_STAGE_ERROR.to_string(),
@@ -450,7 +453,8 @@ pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
         config
             .validate()
             .and_then(|()| validate_input_options(inputs.iter()))
-            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))?;
+            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+            .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))?;
         if follow_document_urls(config) && document_url_depth(config) > 0 {
             return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
         }
@@ -1512,6 +1516,17 @@ fn validate_input_overrides<'a>(inputs: impl IntoIterator<Item = &'a ExtractInpu
         if let Some(layout) = input.config.as_ref().and_then(|overrides| overrides.layout.as_ref()) {
             layout.validate_backend()?;
         }
+    }
+    Ok(())
+}
+
+fn validate_effective_forced_ocr<'a, I: BatchInputRef>(
+    inputs: impl IntoIterator<Item = &'a I>,
+    base_config: &ExtractionConfig,
+) -> Result<()> {
+    for input in inputs {
+        let resolved = effective_input_config(input, base_config)?;
+        validate_forced_ocr(&resolved)?;
     }
     Ok(())
 }
