@@ -276,8 +276,8 @@ fn an_unpainted_run_does_not_split_a_shown_word() {
 /// Some producers draw the space between two words as invisible text. It still separates them.
 #[test]
 fn an_unpainted_space_separates_the_words_beside_it() {
-    // "Mari" is 21.38 points wide and a space 3.06 points wide in 11 point Helvetica.
-    let content = "/Artifact << /Type /Layout >> BDC\nq BT /F1 11 Tf 72 700 Td (Mari) Tj 3 Tr ( ) Tj 0 Tr (gold) Tj \
+    // Word spacing narrows the space to 1.06 points, too little to separate the words by their geometry.
+    let content = "/Artifact << /Type /Layout >> BDC\nq BT /F1 11 Tf 72 700 Td -2 Tw (Mari) Tj 3 Tr ( ) Tj 0 Tr (gold) Tj \
                    ET Q\nEMC\n";
 
     assert_eq!(
