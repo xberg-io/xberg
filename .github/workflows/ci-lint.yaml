@@ -411,9 +411,9 @@ jobs:
           echo "$clang_venv/bin" >>"$GITHUB_PATH"
           "$clang_venv/bin/clang-format" --version
       - name: Install poly
-        uses: polylint/polylint@v0
+        uses: xberg-io/actions/setup-mise@v1
         with:
-          version: "0.36.1"
+          tools: github:Goldziher/poly
       # `alef verify` (aliased as `mise run alef:verify`) is a purpose-built freshness
       # check: it recomputes each generated file's expected hash from the current
       # Rust source, applies the configured formatter to the in-memory render, and
@@ -556,9 +556,9 @@ jobs:
       # formatted files. The bindings job deliberately omits them because `alef verify`
       # recomputes hashes without writing or formatting generated files. ~keep
       - name: Install poly
-        uses: polylint/polylint@v0
+        uses: xberg-io/actions/setup-mise@v1
         with:
-          version: "0.36.1"
+          tools: github:Goldziher/poly
       # `mise run e2e:verify` (`alef e2e generate` then `git diff --exit-code e2e/`)
       # was previously invoked by nothing -- it was only named in a comment on
       # the alef-bindings-freshness job above as though it ran. Wiring it here
@@ -677,9 +677,9 @@ jobs:
       # ~keep On Ubuntu 26.04 bindgen pairs the default Clang 21 headers with libclang 22.
       # The Ubuntu 24.04 image uses Clang 18 for both sides of the PHP header parse.
       runner: ubuntu-24.04
-      # poly-version is deliberately unset so the reusable workflow resolves the
-      # newest release. A pin goes stale against the tree: an alef regen reformats
-      # with the poly bundled in the alef toolchain, so `poly fmt --check` then fails
+      # poly-version is deliberately empty so the reusable workflow resolves the
+      # newest release; leaving the input out selects its pinned default. A pin goes
+      # stale against the tree: an alef regen reformats with the poly bundled in the alef toolchain, so `poly fmt --check` then fails
       # on files the regen itself just rewrote -- `c0aa8575e2` re-indented
       # docs-site/src/components/ApiSnippetGroup.astro under a newer poly while the
       # pin still enforced v0.21.0's rules. Reverting the file is not the fix; the
@@ -699,6 +699,7 @@ jobs:
       # runs the strict check scoped by `--lang` to the languages this runner can satisfy.
       # This job's own purpose is `poly fmt --check` and `poly lint .`, which the failing
       # step masked. ~keep
+      poly-version: ""
       check-fixture-snippets: false
       # poly kills a whole-project check after 1800s by default, and a cold cargo-clippy
       # build of this workspace exceeds that on a runner without a warm sccache. ~keep

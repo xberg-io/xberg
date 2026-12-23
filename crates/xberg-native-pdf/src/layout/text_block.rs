@@ -495,7 +495,10 @@ impl TextSpan {
     /// Mirrors [`crate::elements::PathContent::rendered_bbox`]: a derived accessor
     /// rather than a second stored rectangle that could drift out of sync.
     pub fn page_bbox(&self) -> Rect {
-        if self.rotation_degrees == 0.0 {
+        // A vertical-writing span is already measured in page space by the
+        // extractor (its advance runs down text y, which `rotation_degrees`
+        // does not describe), so it needs no run-frame rotation. ~keep
+        if self.rotation_degrees == 0.0 || self.wmode != 0 {
             return self.bbox;
         }
         // Conjugate the run frame by the clockwise page rotation already
@@ -743,7 +746,7 @@ pub struct TextChar {
 
     /// Full transformation matrix [a, b, c, d, e, f].
     ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
+    /// The composed text rendering matrix (Tm × CTM) that transforms this character
     /// from text space to device space. Provides complete transformation
     /// info for advanced use cases like re-rendering or precise positioning.
     ///
