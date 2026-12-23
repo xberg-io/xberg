@@ -330,18 +330,11 @@ pub(crate) fn build_context(doc: &PdfDocument, page_index: usize) -> ReadingOrde
     };
 
     // Use the all-pages traversal cache (O(1) per page) instead of re-walking
-    // the whole structure tree here (≈ O(pages²) across a tagged document).
-    // Reading-order strategies only need the bare MCID sequence (for
-    // geometric checks); they don't disambiguate by content-stream
-    // scope. Project the scoped list down to MCID-only here. ~keep
-    let mcid_order: Vec<u32> = doc
-        .cached_mcid_order_for_page(&tree, page_index as u32)
-        .into_iter()
-        .map(|(_scope, m)| m)
-        .collect();
+    // the whole structure tree here (≈ O(pages²) across a tagged document). ~keep
+    let mcid_order = doc.cached_mcid_order_for_page(&tree, page_index as u32);
 
     if !mcid_order.is_empty() {
-        ctx = ctx.with_mcid_order(mcid_order);
+        ctx = ctx.with_scoped_mcid_order(mcid_order);
     }
     // The predicate already vetted the tree as non-suspect, so the strategy's
     // own suspect guard is a no-op here. ~keep

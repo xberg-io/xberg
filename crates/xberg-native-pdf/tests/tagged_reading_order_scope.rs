@@ -1,0 +1,80 @@
+//! Tagged reading order keys marked content by the stream that draws it.
+
+mod common;
+
+use common::build_pdf_from_objects;
+use xberg_native_pdf::document::PdfDocument;
+use xberg_native_pdf::pipeline::order_page_spans;
+
+fn stream(dict: &str, data: &str) -> String {
+    format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len())
+}
+
+fn tagged(page_content: &str, form_content: &str, extra: &[(u32, String)]) -> PdfDocument {
+    let mut objects = vec![
+        (
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R /MarkInfo << /Marked true >> >>".to_string(),
+        ),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> >>"
+                .to_string(),
+        ),
+        (4, stream("", page_content)),
+        (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string()),
+        (
+            6,
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >>",
+                form_content,
+            ),
+        ),
+    ];
+    objects.extend_from_slice(extra);
+    PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF")
+}
+
+fn ordered(doc: &PdfDocument) -> Vec<String> {
+    let spans = doc.extract_spans(0).expect("spans");
+    order_page_spans(doc, 0, spans)
+        .expect("order")
+        .into_iter()
+        .map(|s| s.span.text.trim().to_string())
+        .collect()
+}
+
+fn paragraph_tree(mcids: &str) -> Vec<(u32, String)> {
+    vec![
+        (7, "<< /Type /StructTreeRoot /K [8 0 R] >>".to_string()),
+        (
+            8,
+            format!("<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K [{mcids}] >>"),
+        ),
+    ]
+}
+
+#[test]
+fn a_forms_marked_content_does_not_take_the_pages_place() {
+    let doc = tagged(
+        "BT /F1 12 Tf 1 0 0 1 60 700 Tm /P <</MCID 0>> BDC (PageFirst) Tj EMC \
+         1 0 0 1 60 680 Tm /P <</MCID 1>> BDC (PageSecond) Tj EMC ET /Fm1 Do",
+        "BT /F1 12 Tf 1 0 0 1 60 400 Tm /P <</MCID 0>> BDC (FormFirst) Tj EMC \
+         1 0 0 1 60 380 Tm /P <</MCID 1>> BDC (FormSecond) Tj EMC ET",
+        &paragraph_tree("1 0"),
+    );
+    assert_eq!(ordered(&doc), ["PageSecond", "PageFirst", "FormFirst", "FormSecond"]);
+}
+
+/// A bare id that only a form numbers still names that form's content.
+#[test]
+fn an_id_only_a_form_numbers_keeps_its_place() {
+    let doc = tagged(
+        "BT /F1 12 Tf 1 0 0 1 60 700 Tm /P <</MCID 0>> BDC (PageText) Tj EMC ET /Fm1 Do",
+        "BT /F1 12 Tf 1 0 0 1 60 400 Tm /P <</MCID 1>> BDC (FormText) Tj EMC ET",
+        &paragraph_tree("1 0"),
+    );
+    assert_eq!(ordered(&doc), ["FormText", "PageText"]);
+}

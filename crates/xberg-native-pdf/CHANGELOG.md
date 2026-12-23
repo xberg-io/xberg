@@ -36,6 +36,10 @@ and in the upstream project itself.
   `TrueTypeFont::num_glyphs()` caps larger upstream counts at 65,535; width-table work stays bounded to that range.
   Font ascenders and descenders use normalized above/below-baseline signs.
 
+### Fixed
+
+- **(pdf): Tagged reading order matches marked content by content stream and MCID.** Adds `ReadingOrderContext::mcid_scopes` and `with_scoped_mcid_order`; a struct literal of `ReadingOrderContext` must name the new field or use `..Default::default()`.
+
 ## [1.0.1] - 2026-08-20
 
 Vendoring-preparation release. Everything here is in service of moving this crate into the
