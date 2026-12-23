@@ -91,7 +91,17 @@ pub(super) async fn route_auto_fallback(
         }
         ocr::OcrGateOutcome::RunFallback => run_whole_document_fallback(route, routing, native_text, &gate).await?,
         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
-            run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            let beside = match scope {
+                GateScope::Full => {
+                    hidden_layers_beside_added_pages(route, &native_text, &pages, &hidden_layers.judged).await?
+                }
+                GateScope::ProsePictures => HiddenLayerReads::default(),
+            };
+            let routed = run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?;
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            let routed = put_hidden_layer_reads(route.boundaries, routing, routed, beside);
+            routed
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
@@ -1108,6 +1118,43 @@ async fn probe_hidden_layers(
     native_text: String,
     judged: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
+    Ok(
+        if let Some((text, reads)) = read_hidden_layers(route, &native_text, judged).await? {
+            let replacements = reads.adopt(routing);
+            let method = extraction_method_after_mixed_ocr(&replacements);
+            routing.results_map = Some(replacements);
+            (text, method)
+        } else {
+            (native_text, ExtractionMethod::Native)
+        },
+    )
+}
+
+/// Judges the other scanned pages when only added pages are selected. The checks that do not add a page select
+/// no page then, and judge every hidden layer: an added page must not take that from the other pages. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+async fn hidden_layers_beside_added_pages(
+    route: &OcrRouteInputs<'_>,
+    native_text: &str,
+    selected: &[u32],
+    judged: &[u32],
+) -> Result<HiddenLayerReads> {
+    let added = &route.outlined_ocr_pages.uncovered;
+    if !selected.iter().all(|page| added.contains(page)) {
+        return Ok(HiddenLayerReads::default());
+    }
+    let skip = [judged, selected].concat();
+    let probe = read_hidden_layers(route, native_text, &skip).await?;
+    Ok(probe.map(|(_, reads)| reads).unwrap_or_default())
+}
+
+/// The hidden-layer probe's reads of the scanned pages that `skip` does not list, and its text.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+async fn read_hidden_layers(
+    route: &OcrRouteInputs<'_>,
+    native_text: &str,
+    skip: &[u32],
+) -> Result<Option<(String, HiddenLayerReads)>> {
     let (content, config, pdf_metadata, boundaries) =
         (route.content, route.config, route.pdf_metadata, route.boundaries);
     let scanned: Vec<u32> = pdf_metadata
@@ -1117,19 +1164,11 @@ async fn probe_hidden_layers(
         .unwrap_or(&[])
         .iter()
         .copied()
-        .filter(|page| !judged.contains(page))
+        .filter(|page| !skip.contains(page))
         .collect();
     let probe =
-        ocr::probe_incomplete_hidden_layers(&native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
-    Ok(if let Some(mixed_run) = probe {
-        let (text, reads) = HiddenLayerReads::from_run(mixed_run);
-        let replacements = reads.adopt(routing);
-        let method = extraction_method_after_mixed_ocr(&replacements);
-        routing.results_map = Some(replacements);
-        (text, method)
-    } else {
-        (native_text, ExtractionMethod::Native)
-    })
+        ocr::probe_incomplete_hidden_layers(native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
+    Ok(probe.map(HiddenLayerReads::from_run))
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing

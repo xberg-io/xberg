@@ -36,6 +36,11 @@ fn page_with_rotation(media_box: &str, content: &str, xobjects: &[(&str, String)
 
 /// The document whose objects are `objects`, numbered from 1 in order, with the first as the catalog.
 fn pdf_of_objects(objects: &[String]) -> PdfDocument {
+    PdfDocument::from_bytes(bytes_of_objects(objects)).unwrap()
+}
+
+/// The file of the document that [`pdf_of_objects`] opens.
+fn bytes_of_objects(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, body) in objects.iter().enumerate() {
@@ -54,7 +59,7 @@ fn pdf_of_objects(objects: &[String]) -> PdfDocument {
         )
         .as_bytes(),
     );
-    PdfDocument::from_bytes(pdf).unwrap()
+    pdf
 }
 
 fn text_at(y: u32, text: &str) -> String {
@@ -792,4 +797,68 @@ fn the_check_render_gives_way_to_a_close_time_limit() {
     assert!(pages.uncovered.is_empty());
     assert_eq!(pages.unchecked, 1);
     assert!(token.result_is_partial());
+}
+
+#[test]
+fn a_hidden_layer_over_a_scan_that_the_measure_adds_is_left_to_the_probe() {
+    // Page 1 is added with a hidden layer over a scan, page 2 is added and paints text, page 3 is added with a
+    // hidden layer that no scan lies under, page 4 is a page of the structure checks over a scan.
+    let mut pages = OutlinedPages {
+        uncovered: vec![1, 2, 3],
+        textless: vec![2],
+        margin_only: vec![1, 4],
+        sparse_body: vec![2, 3],
+        hidden_layer: vec![1, 3, 4],
+        ..Default::default()
+    };
+    pages.leave_hidden_scans_to_the_probe(&[1, 2, 4]);
+    assert_eq!(pages.uncovered, [2, 3]);
+    assert_eq!(pages.margin_only, [4]);
+    assert_eq!(pages.sparse_body, [2, 3]);
+    assert_eq!(pages.hidden_layer, [3, 4]);
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn an_extraction_past_half_of_its_time_limit_names_the_pages_it_did_not_check() {
+    use crate::plugins::InternalDocumentExtractor;
+    use std::time::Duration;
+
+    let content = format!("{}{}", text_at(750, "Running header"), short_rows());
+    let pdf = bytes_of_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ]);
+    let token = crate::cancellation::CancellationToken::new();
+    token.set_used_deadline(Duration::from_secs(60), Duration::from_secs(30));
+    let config = ExtractionConfig {
+        ocr: Some(Default::default()),
+        use_cache: false,
+        cancel_token: Some(token),
+        ..Default::default()
+    };
+
+    let document = crate::extractors::pdf::PdfExtractor::new()
+        .extract_content(&pdf, "application/pdf", &config)
+        .await
+        .expect("the time limit is not an error");
+
+    let warnings: Vec<_> = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "pdf_time_limit")
+        .map(|warning| warning.message.to_string())
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "The check for text in pictures stopped at half of extraction_timeout_secs, so 1 pages keep their \
+          text layer."
+        ]
+    );
 }

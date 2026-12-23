@@ -5203,7 +5203,7 @@ impl MixedOcrContext<'_> {
                             // has done both. ~keep
                             let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
                             let added = merged.strip_prefix(read).filter(|_| !textless).unwrap_or_default();
-                            if let Some(document) = self.structured_ocr_pages.get_mut(&page).filter(|_| !textless) {
+                            if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
                                 for line in added.lines().map(str::trim).filter(|line| !line.is_empty()) {
                                     document.push_element(crate::types::internal::InternalElement::text(
                                         crate::types::internal::ElementKind::OcrText {

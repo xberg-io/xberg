@@ -369,6 +369,20 @@ impl CancellationToken {
         limit.is_some_and(|(armed, deadline)| armed.elapsed() >= deadline.saturating_duration_since(Instant::now()))
     }
 
+    /// A time limit that started `used` ago and ends `left` from now.
+    #[cfg(all(
+        test,
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn set_used_deadline(&self, used: std::time::Duration, left: std::time::Duration) {
+        let now = Instant::now();
+        let _ = self.stop.deadline.set(now + left);
+        let _ = self.stop.armed.set(now.checked_sub(used).expect("an earlier instant"));
+    }
+
     /// Whether the recorded deadline has passed, independently of the cooperative stop flag.
     pub(crate) fn deadline_elapsed(&self) -> bool {
         self.stop

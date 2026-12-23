@@ -145,6 +145,7 @@ async fn route_auto_or_native(
     let config = route.config;
     let scanned_pages = route.pdf_metadata.pdf_specific.scanned_pages.as_deref().unwrap_or(&[]);
     let no_text = native_auto_route::no_text_pages(config, scanned_pages, route.boundaries, &native_text);
+    route.outlined_ocr_pages.leave_hidden_scans_to_the_probe(scanned_pages);
     let scope = if near_empty_ocr_fallback_applies(config, &native_text) {
         GateScope::Full
     } else if route.outlined_ocr_pages.has_pages() {

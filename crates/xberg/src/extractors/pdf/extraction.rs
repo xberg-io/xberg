@@ -73,6 +73,26 @@ impl OutlinedPages {
     pub(crate) fn has_pages(&self) -> bool {
         !(self.sparse_body.is_empty() && self.margin_only.is_empty())
     }
+
+    /// Leaves to the hidden-layer probe each page of `scanned` that the measure of uncovered marks adds and
+    /// whose layer paints nothing. The probe reads such a page; as a selected page it is read a second time. ~keep
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) fn leave_hidden_scans_to_the_probe(&mut self, scanned: &[u32]) {
+        let left: Vec<u32> = self
+            .uncovered
+            .iter()
+            .copied()
+            .filter(|page| scanned.contains(page) && !self.textless.contains(page))
+            .collect();
+        for pages in [
+            &mut self.uncovered,
+            &mut self.sparse_body,
+            &mut self.margin_only,
+            &mut self.hidden_layer,
+        ] {
+            pages.retain(|page| !left.contains(page));
+        }
+    }
 }
 
 #[cfg(feature = "pdf")]
