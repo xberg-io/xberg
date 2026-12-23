@@ -25,16 +25,16 @@ impl PdfDocument {
         10.0
     }
 
-    fn parse_widget_rect(arr: &[Object]) -> Option<crate::geometry::Rect> {
+    fn parse_widget_rect(&self, arr: &[Object]) -> Option<crate::geometry::Rect> {
         use crate::geometry::Rect;
         if arr.len() != 4 {
             return None;
         }
         let mut coords = [0.0f32; 4];
         for (i, item) in arr.iter().enumerate() {
-            match item {
-                Object::Integer(n) => coords[i] = *n as f32,
-                Object::Real(f) => coords[i] = *f as f32,
+            match self.annotation_number(item) {
+                Object::Integer(n) => coords[i] = n as f32,
+                Object::Real(f) => coords[i] = f as f32,
                 _ => return None,
             }
         }
@@ -138,9 +138,7 @@ impl PdfDocument {
 
             // Check /F flags — skip invisible/hidden/noview annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_unviewable(dict) {
                 continue;
             }
 
@@ -152,7 +150,7 @@ impl PdfDocument {
                     let Some(arr) = rect_obj.as_array() else {
                         continue;
                     };
-                    match Self::parse_widget_rect(arr) {
+                    match self.parse_widget_rect(arr) {
                         Some(rect) => rect,
                         None => continue,
                     }
@@ -371,6 +369,7 @@ impl PdfDocument {
 
         let mut spans: Vec<TextSpan> = Vec::new();
         let base_sequence = 2_000_000usize; // sort after widget spans ~keep
+        let budget = AtomicUsize::new(crate::annotations::REFERENCED_VALUE_BUDGET);
 
         for entry in summary.entries() {
             let idx = entry.index();
@@ -388,9 +387,7 @@ impl PdfDocument {
                 continue;
             }
 
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_unviewable(dict) {
                 continue;
             }
 
@@ -406,13 +403,7 @@ impl PdfDocument {
             }
 
             let text = {
-                let from_contents = if let Some(Object::String(s)) = dict.get("Contents") {
-                    let decoded = Self::decode_pdf_text_string(s).trim().to_string();
-                    if decoded.is_empty() { None } else { Some(decoded) }
-                } else {
-                    None
-                };
-                if let Some(t) = from_contents {
+                if let Some(t) = self.annotation_contents(dict, &budget) {
                     t
                 } else {
                     match self.extract_text_from_ap_stream(dict) {
@@ -433,9 +424,9 @@ impl PdfDocument {
                     let mut coords = [0.0f32; 4];
                     let mut ok = true;
                     for (i, item) in arr.iter().enumerate() {
-                        match item {
-                            Object::Integer(n) => coords[i] = *n as f32,
-                            Object::Real(f) => coords[i] = *f as f32,
+                        match self.annotation_number(item) {
+                            Object::Integer(n) => coords[i] = n as f32,
+                            Object::Real(f) => coords[i] = f as f32,
                             _ => {
                                 ok = false;
                                 break;
@@ -606,6 +597,7 @@ impl PdfDocument {
         };
 
         let mut annot_texts: Vec<String> = Vec::new();
+        let budget = AtomicUsize::new(crate::annotations::REFERENCED_VALUE_BUDGET);
 
         for entry in summary.entries() {
             let len_before_annot = annot_texts.len();
@@ -613,9 +605,7 @@ impl PdfDocument {
 
             // Check /F flags — skip invisible/hidden annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_unviewable(dict) {
                 continue;
             }
 
@@ -632,13 +622,7 @@ impl PdfDocument {
                     continue;
                 }
                 "freetext" | "stamp" => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
+                    annot_texts.extend(self.annotation_contents(dict, &budget));
                 }
                 // Text (sticky-note) /Contents is reviewer popup comment text, not
                 // visible page content — skip to avoid injecting popup notes. ~keep
@@ -660,46 +644,24 @@ impl PdfDocument {
                 // Link /Contents is an accessibility alternate description (§12.5.6.5).
                 // Treated as supplementary text on pages with no body content. ~keep
                 "link" => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
+                    annot_texts.extend(self.annotation_contents(dict, &budget));
                 }
                 // Popup annotations — per §12.5.6.14 Table 183, the parent
                 // annotation's /Contents overrides the popup's own /Contents. ~keep
                 "popup" => {
-                    let mut got_text = false;
-                    if let Some(parent_ref) = dict.get("Parent").and_then(|o| o.as_reference())
-                        && let Ok(parent_obj) = self.load_object_shared(parent_ref)
-                        && let Some(parent_dict) = parent_obj.as_dict()
-                        && let Some(Object::String(s)) = parent_dict.get("Contents")
-                    {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                            got_text = true;
-                        }
-                    }
-                    if !got_text && let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
+                    let parent = dict
+                        .get("Parent")
+                        .and_then(|o| o.as_reference())
+                        .and_then(|parent_ref| self.load_object_shared(parent_ref).ok());
+                    let contents = parent
+                        .as_deref()
+                        .and_then(Object::as_dict)
+                        .and_then(|parent_dict| self.annotation_contents(parent_dict, &budget))
+                        .or_else(|| self.annotation_contents(dict, &budget));
+                    annot_texts.extend(contents);
                 }
                 _ => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
+                    annot_texts.extend(self.annotation_contents(dict, &budget));
                 }
             }
 

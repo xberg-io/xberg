@@ -50,7 +50,56 @@ fn annotation_entries_given_by_reference_are_read() {
     assert!(highlight.flags.is_hidden());
     assert_eq!(highlight.color, Some(vec![1.0, 0.0, 0.0]));
     assert_eq!(highlight.opacity, Some(0.5));
-    assert_eq!(highlight.quad_points.as_ref().map(Vec::len), Some(1));
+    assert_eq!(
+        highlight.quad_points,
+        Some(vec![[10.0, 40.0, 110.0, 40.0, 10.0, 20.0, 110.0, 20.0]])
+    );
     let link = &annotations[1];
     assert!(matches!(&link.action, Some(LinkAction::Uri(uri)) if uri == "https://example.com/"));
+}
+
+/// A page without body text whose annotations are objects 4 onwards, followed by `values`.
+fn page_of(annotations: &[String], values: &[String]) -> PdfDocument {
+    let annots: String = (0..annotations.len()).map(|i| format!("{} 0 R ", 4 + i)).collect();
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [{annots}] >>"),
+        ),
+    ];
+    objects.extend(
+        annotations
+            .iter()
+            .chain(values)
+            .enumerate()
+            .map(|(i, v)| (4 + i as u32, v.clone())),
+    );
+    PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF")
+}
+
+#[test]
+fn text_extraction_reads_referenced_flags_and_contents() {
+    let annotations = [
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 700 200 720] /F 6 0 R /Contents (Secret) >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 600 200 620] /Contents 7 0 R >>",
+    ]
+    .map(str::to_string);
+    let doc = page_of(&annotations, &["2".to_string(), "(Shown)".to_string()]);
+    let text = doc.extract_text(0).expect("text");
+    assert!(text.contains("Shown"), "{text:?}");
+    assert!(!text.contains("Secret"), "{text:?}");
+}
+
+#[test]
+fn one_large_value_named_by_many_annotations_is_copied_a_bounded_number_of_times() {
+    let annotation = "<< /Type /Annot /Subtype /Square /Rect [10 10 20 20] /Contents 21 0 R /C [22 0 R 22 0 R] >>";
+    let annotations = vec![annotation.to_string(); 17];
+    let large = format!("({})", "a".repeat((1 << 20) - 1024));
+    let doc = page_of(&annotations, &[large, "[1 0 0]".to_string()]);
+    let parsed = doc.get_annotations(0).expect("annotations");
+    assert_eq!(parsed.len(), 17);
+    assert_eq!(parsed.iter().filter(|a| a.contents.is_some()).count(), 16);
+    assert!(parsed.iter().all(|a| a.color.is_none()));
 }

@@ -38,7 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **(pdf): Annotation entries given by reference are resolved.**
+- **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied per page.**
 
 ## [1.0.1] - 2026-08-20
 

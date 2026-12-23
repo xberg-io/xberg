@@ -18,8 +18,10 @@ use crate::error::Result;
 use crate::object::{Object, decode_pdf_text_string};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 
 mod entries;
+pub(crate) use entries::REFERENCED_VALUE_BUDGET;
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
 
@@ -234,7 +236,9 @@ impl PdfDocument {
         let mut result = Vec::with_capacity(summary.entries().len());
 
         for entry in summary.entries() {
-            let annotation = entry.parsed().get_or_init(|| self.parse_annotation_dict(entry));
+            let annotation = entry
+                .parsed()
+                .get_or_init(|| self.parse_annotation_dict(entry, summary.referenced_budget()));
             result.push(annotation.clone());
         }
 
@@ -243,8 +247,8 @@ impl PdfDocument {
     }
 
     /// Parse one cached annotation dictionary into the public shape.
-    fn parse_annotation_dict(&self, entry: &CachedAnnotation) -> Annotation {
-        let dict = self.resolve_annotation_entries(entry.dict());
+    fn parse_annotation_dict(&self, entry: &CachedAnnotation, budget: &AtomicUsize) -> Annotation {
+        let dict = self.resolve_annotation_entries(entry.dict(), budget);
         let dict = dict.as_ref();
         let f = Self::parse_flat_annotation_fields(dict);
         let quad_points = if f.subtype_enum.is_text_markup() {
