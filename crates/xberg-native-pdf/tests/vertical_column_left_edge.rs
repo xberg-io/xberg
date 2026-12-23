@@ -175,3 +175,36 @@ fn vertical_column_horizontal_scaling_widens_only_the_across_extent() {
     let content = format!("BT /F1 20 Tf 150 Tz 50 600 Td <{}> Tj ET\n", codes());
     assert_scaled_column(&content, Rect::new(50.0, 400.0, 30.0, 200.0), -20.0);
 }
+
+/// #4944: TopToBottom reading order starts a vertical column at its top/start, not at its lower
+/// edge, so a shorter column is not read first and a column beside a paragraph does not drop to
+/// the line where it ends. ~keep
+fn vertical_columns_pdf() -> Vec<u8> {
+    let column = |x: f32, letters: usize, first: usize| {
+        let codes: String = (0..letters).map(|i| format!("{:04X}", 0x41 + first + i)).collect();
+        format!("BT /F1 20 Tf {x} {START_Y} Td <{codes}> Tj ET\n")
+    };
+    build_pdf(&[column(500.0, 12, 0), column(470.0, 6, 12), column(440.0, 9, 0)].concat())
+}
+
+#[test]
+fn top_to_bottom_orders_vertical_columns_by_start_not_lower_end() {
+    let doc = PdfDocument::from_bytes(vertical_columns_pdf()).expect("parse vertical columns PDF");
+    let spans = doc
+        .extract_spans_with_reading_order(0, xberg_native_pdf::document::ReadingOrder::TopToBottom)
+        .expect("ordered spans");
+    let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(order, ["αβγδεζηθι", "νξοπρς", "αβγδεζηθικλμ"]);
+}
+
+/// #4944: the XY-cut ordering (ColumnAware) also starts a vertical column at its top/start, so
+/// its base-case sort does not read the shorter column before the longer one to its left. ~keep
+#[test]
+fn column_aware_orders_vertical_columns_by_start_not_lower_end() {
+    let doc = PdfDocument::from_bytes(vertical_columns_pdf()).expect("parse vertical columns PDF");
+    let spans = doc
+        .extract_spans_with_reading_order(0, xberg_native_pdf::document::ReadingOrder::ColumnAware)
+        .expect("ordered spans");
+    let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(order, ["αβγδεζηθι", "νξοπρς", "αβγδεζηθικλμ"]);
+}
