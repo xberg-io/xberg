@@ -179,7 +179,16 @@ pub fn table_to_markdown(table: &Table) -> String {
 impl Table {
     /// Drop the annotations of cells whose text differs from `before`: their byte ranges no
     /// longer index it.
-    #[cfg(any(feature = "redaction", feature = "translation"))]
+    #[cfg_attr(
+        not(any(
+            feature = "redaction",
+            feature = "translation",
+            feature = "ocr",
+            feature = "ocr-wasm",
+            feature = "ocr-pipeline"
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn drop_stale_cell_annotations(&mut self, before: &[Vec<String>]) {
         fn cell<'a>(grid: &'a [Vec<String>], record: &TableCellAnnotation) -> Option<&'a String> {
             grid.get(record.row as usize)?.get(record.col as usize)

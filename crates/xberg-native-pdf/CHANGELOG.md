@@ -22,6 +22,9 @@ and in the upstream project itself.
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
 - **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
   The text reader and the painted-region check use the same threshold.
+- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`), resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
+  The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
 ### Removed
 
@@ -38,8 +41,10 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
 - **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied per page, including link addresses and values inherited from a parent.**
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
 
 ## [1.0.1] - 2026-08-20
 

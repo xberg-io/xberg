@@ -1427,6 +1427,31 @@ impl PdfDocument {
         self.order_onpage_spans(page_index, reading_order, spans)
     }
 
+    /// Top-to-bottom ordering anchor: a short sideways label standing in the outer page margin
+    /// aligns with the row it belongs to, while body text and figure labels keep their run
+    /// baseline so their existing reading order is preserved.
+    fn top_to_bottom_anchor(span: &crate::layout::TextSpan, page_width: f32) -> f32 {
+        if span.wmode != 0 {
+            return span.reading_order_y();
+        }
+        if span.rotation_degrees == 0.0 {
+            return span.bbox.y;
+        }
+        let painted = span.page_bbox();
+        let font = if span.font_size.is_finite() && span.font_size > 0.0 {
+            span.font_size
+        } else {
+            painted.height
+        };
+        let in_side_margin = painted.x <= page_width * 0.1 || painted.right() >= page_width * 0.9;
+        let short_label = painted.height <= font * 2.5 && painted.width <= font * 2.5;
+        if in_side_margin && short_label {
+            crate::layout::column_tail::page_vertical_anchor(span)
+        } else {
+            span.bbox.y
+        }
+    }
+
     /// [`Self::order_extracted_spans`] after off-page spans are dropped.
     fn order_onpage_spans(
         &self,
@@ -1436,11 +1461,15 @@ impl PdfDocument {
     ) -> Result<Vec<crate::layout::TextSpan>> {
         match reading_order {
             ReadingOrder::TopToBottom => {
+                let page_width = self
+                    .get_page_media_box(page_index)
+                    .map(|(left, _, right, _)| right - left)
+                    .unwrap_or(f32::INFINITY);
                 crate::utils::sort_by_visual_rows(
                     &mut spans,
-                    |span| span.bbox.y,
+                    |span| Self::top_to_bottom_anchor(span, page_width),
                     |span| span.bbox.x,
-                    |span| span.font_size.max(span.bbox.height),
+                    |span| span.font_size.max(span.reading_order_height()),
                 );
             }
             ReadingOrder::ColumnAware => {
@@ -1696,6 +1725,60 @@ impl PdfDocument {
             // (urx - llx, ury - lly), not the raw upper-right corner. A
             // non-zero-origin MediaBox (e.g. `[10 -100 622 692]`) previously
             // reported 622x692 instead of the true 612x792. ~keep
+            page_width: media_box.2 - media_box.0,
+            page_height: media_box.3 - media_box.1,
+        })
+    }
+
+    /// Like [`Self::extract_page_spans_with_options`] with optional-content layers excluded and
+    /// optional preserved script geometry / CMSY witnesses.
+    ///
+    /// Empty `excluded_layers` goes through the same cached read as
+    /// [`Self::extract_page_spans_with_options`] / [`Self::extract_page_spans_with_cmsy_capture`].
+    #[doc(hidden)]
+    pub fn extract_page_spans_filtered_with_options(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: HashSet<String>,
+        preserve_script_geometry: bool,
+        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
+    ) -> Result<crate::layout::PageText> {
+        let spans = if excluded_layers.is_empty() {
+            if preserve_script_geometry {
+                self.cached_page_spans(page_index, ScriptGeometry::Preserve, witnesses)?
+            } else {
+                self.cached_page_spans(page_index, ScriptGeometry::Flatten, None)?
+            }
+        } else {
+            let script_geometry = if preserve_script_geometry {
+                ScriptGeometry::Preserve
+            } else {
+                ScriptGeometry::Flatten
+            };
+            let capture_cmsy = preserve_script_geometry && witnesses.is_some();
+            let page = self.interpret_page_spans(PageInterpretation {
+                page_index,
+                config: crate::extractors::TextExtractionConfig::default(),
+                excluded_layers,
+                excluded_inks: HashSet::new(),
+                script_geometry,
+                visibility: TextVisibility::All,
+                capture_cmsy,
+                pair_geometries: false,
+                caller: "filtered_page_spans",
+            })?;
+            self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
+            if let (Some(output), Some(found)) = (witnesses, &page.cmsy) {
+                output.clone_from(found);
+            }
+            page.spans.as_ref().clone()
+        };
+        let spans = self.order_extracted_spans(page_index, reading_order, spans)?;
+        let media_box = self.get_page_media_box(page_index)?;
+        Ok(crate::layout::PageText {
+            spans,
+            chars: Vec::new(),
             page_width: media_box.2 - media_box.0,
             page_height: media_box.3 - media_box.1,
         })

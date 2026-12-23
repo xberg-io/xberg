@@ -253,6 +253,7 @@
 /// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
 /// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
 /// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
+/// Invalidate cached DOC results that kept table rows together when Word stored row ends via sprmPTableProps (#4942). ~keep
 /// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
 /// Invalidate cached OCR results of scanned tables whose unbinarized retry duplicated dot-leader rows (#4851). ~keep
 /// Invalidate cached RST results that dropped a literal `..` line below a note in a list item or field (#4888). ~keep
@@ -260,8 +261,18 @@
 /// Invalidate cached PDFs whose Form XObject `/BBox` clip judged a word after a leading `TJ` offset at the array origin instead of the moved pen (#4904). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
 /// Invalidate cached results whose forced-OCR request was served with the native text layer by a build without OCR support (#4880). ~keep
+/// Invalidate cached OCR results of scanned pages whose unbinarized retry hid a whole second-read word behind a fragmented or weaker default-read box (#4910). ~keep
+/// Invalidate cached PDFs whose hidden form-field widget values were printed or whose default-off optional-content layers rendered in Markdown, Djot, and HTML (#4924, #4940). ~keep
+/// Invalidate cached PDFs whose vertical-writing columns were read in an order or joined in plain text by the column's lower end/length rather than its top and font size (#4944, #4945). ~keep
+/// Invalidate cached spreadsheets whose final view padded or truncated sparse rows/columns by blank rendered cells or kept far-apart cells dense, and whose default view skipped tall sparse sheets (#4930, #4931, #4932). ~keep
+/// Invalidate cached OCR results of scanned pages whose unbinarized retry printed a partial table row twice or kept a misread table cell label (#4946, #4950). ~keep
+/// Invalidate cached PDFs whose hidden-layer structured output lost headings and tables or was read twice (#4926, #4933, #4934, #4935). ~keep
+/// Invalidate cached PDFs whose scanned page kept a displaced invisible junk text layer instead of its OCR read (#4961). ~keep
+/// Invalidate cached PDFs whose scanned layout-model footer was hidden when include_footers was true (#4947), and cached PDFs whose embedded-picture output dropped a faint line under Markdown, HTML or Djot (#4948). ~keep
+/// Invalidate cached PDFs whose pages with a sideways stamp or gutter line ordered rotated spans by their painted lower edge or let a gutter line split a column (#4927, #4928). ~keep
+/// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V unmapped or damaged codes printed raw characters or a made-up character (#4978). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 158;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 169;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

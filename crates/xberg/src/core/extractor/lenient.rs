@@ -51,7 +51,11 @@ fn is_parse_recoverable(mime_type: &str) -> bool {
 }
 
 fn is_limit_recoverable(mime_type: &str) -> bool {
-    is_parse_recoverable(mime_type) || CSV_MIMES.contains(&mime_type)
+    is_parse_recoverable(mime_type) || is_csv_mime(mime_type)
+}
+
+pub(super) fn is_csv_mime(mime_type: &str) -> bool {
+    CSV_MIMES.contains(&mime_type)
 }
 
 /// Why `error` from the extractor for `mime_type` may be recovered as plain text, as the
@@ -105,21 +109,32 @@ fn truncate_on_char_boundary(content: &[u8], max: usize) -> &[u8] {
 /// `security_limits.max_content_size`) in the result's warnings.
 pub(super) async fn extract_plain_text(
     content: &[u8],
+    shared: Option<&bytes::Bytes>,
     mime_type: &str,
     config: &ExtractionConfig,
     reason: &str,
 ) -> Result<ExtractedDocument> {
     let max = max_content_size(config);
-    let truncated = content.len() > max;
+    let full_len = content.len();
+    let truncated = full_len > max;
     let content = if truncated {
         truncate_on_char_boundary(content, max)
     } else {
         content
     };
 
-    let mut doc = crate::extractors::text::PlainTextExtractor::new()
-        .extract_content(content, mime_type, config)
-        .await?;
+    let extractor = crate::extractors::text::PlainTextExtractor::new();
+    let mut doc = match shared.filter(|shared| shared.len() == full_len) {
+        Some(shared) => {
+            let shared = if truncated {
+                shared.slice(..content.len())
+            } else {
+                shared.clone()
+            };
+            extractor.extract_shared(shared, mime_type, config).await?
+        }
+        None => extractor.extract_content(content, mime_type, config).await?,
+    };
     crate::core::diagnostics::push_warning(&mut doc.processing_warnings, WARNING_SOURCE, reason);
     if truncated {
         crate::core::diagnostics::push_warning(

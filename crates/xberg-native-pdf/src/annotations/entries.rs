@@ -81,13 +81,6 @@ impl PdfDocument {
         }
     }
 
-    /// Whether `/F`, direct or referenced, marks the annotation Invisible, Hidden or NoView.
-    pub(crate) fn annotation_is_unviewable(&self, dict: &HashMap<String, Object>) -> bool {
-        dict.get("F").is_some_and(
-            |flags| matches!(self.annotation_number(flags), Object::Integer(f) if f & (0x1 | 0x2 | 0x20) != 0),
-        )
-    }
-
     /// The trimmed, non-empty `/Contents` of an annotation, direct or referenced. `referenced`
     /// says that `dict` was itself reached through a reference other annotations may share. ~keep
     pub(crate) fn annotation_contents(

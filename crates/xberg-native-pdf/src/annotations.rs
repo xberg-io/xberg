@@ -251,7 +251,7 @@ impl PdfDocument {
     fn parse_annotation_dict(&self, entry: &CachedAnnotation, budget: &AtomicUsize) -> Annotation {
         let dict = self.resolve_annotation_entries(entry.dict(), budget);
         let dict = dict.as_ref();
-        let f = Self::parse_flat_annotation_fields(dict);
+        let f = self.parse_flat_annotation_fields(dict);
         let quad_points = if f.subtype_enum.is_text_markup() {
             Self::parse_quad_points(dict.get("QuadPoints"))
         } else {
