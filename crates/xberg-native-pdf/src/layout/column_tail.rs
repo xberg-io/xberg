@@ -21,6 +21,57 @@ pub const LINE_Y_TOLERANCE_PTS: f32 = 0.5;
 /// the larger type would be 2.75pt and keep the line in its column.
 pub const COLUMN_SET_TAIL_EXTRA_STEP_EM: f32 = 0.25;
 
+/// Vertical ordering anchor of a raw rotated run in page space: the baseline its painted box
+/// was rotated about, using the painted box middle rather than the flattened run origin.
+///
+/// A top-down page read of a form's margin label must align the label with the row it sits on,
+/// not with the run origin one line above. Upright spans keep their stored baseline.
+pub fn page_vertical_anchor(span: &TextSpan) -> f32 {
+    if span.wmode != 0 {
+        return span.reading_order_y();
+    }
+    if span.rotation_degrees == 0.0 {
+        return span.bbox.y;
+    }
+    let painted = span.page_bbox();
+    let font = if span.font_size.is_finite() && span.font_size > 0.0 && painted.height.is_finite() {
+        span.font_size
+    } else {
+        painted.height
+    };
+    painted.y + (painted.height - font).max(0.0) * 0.5
+}
+
+/// Horizontal extents of the upright inked spans lying wholly on each side of `split_x`, as
+/// `Some(((left_min, left_max), (right_min, right_max)))` when both sides carry such a span.
+///
+/// A span that crosses or touches `split_x` from one side (a full-width title, heading, running
+/// header or footer) is not column content: it is skipped so it cannot widen either column's
+/// extent across the gutter. Both the overlap test that holds rotated runs out of the columns and
+/// the gutter test that places them around the columns read these same extents.
+pub fn upright_column_extents(spans: &[TextSpan], split_x: f32) -> Option<((f32, f32), (f32, f32))> {
+    let mut left = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut right = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut left_ink, mut right_ink) = (0usize, 0usize);
+    for span in spans {
+        if span.rotation_degrees.abs() > f32::EPSILON || span.text.trim().is_empty() {
+            continue;
+        }
+        let bbox = span.bbox;
+        let (lo, hi) = (bbox.left(), bbox.right());
+        if hi <= split_x {
+            left.0 = left.0.min(lo);
+            left.1 = left.1.max(hi);
+            left_ink += 1;
+        } else if lo >= split_x {
+            right.0 = right.0.min(lo);
+            right.1 = right.1.max(hi);
+            right_ink += 1;
+        }
+    }
+    (left_ink > 0 && right_ink > 0).then_some((left, right))
+}
+
 /// Sort every span index top-to-bottom, then left-to-right.
 pub fn spans_sorted_top_to_bottom(spans: &[TextSpan]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
@@ -86,7 +137,7 @@ pub struct ColumnLine {
 }
 
 /// The facts of `line` for [`closes_column_set`], or `None` when the line has no inked span.
-/// A span belongs to the left column when its left edge is left of `split_x`.
+/// A span belongs to the left column when its painted left edge is left of `split_x`.
 pub fn column_line_of(spans: &[TextSpan], line: &[usize], split_x: f32) -> Option<ColumnLine> {
     let first = *line.first()?;
     let (mut left_ink, mut right_ink) = (false, false);
@@ -95,7 +146,7 @@ pub fn column_line_of(spans: &[TextSpan], line: &[usize], split_x: f32) -> Optio
         if span.text.trim().is_empty() {
             continue;
         }
-        if span.bbox.x < split_x {
+        if span.page_bbox().x < split_x {
             left_ink = true;
         } else {
             right_ink = true;
