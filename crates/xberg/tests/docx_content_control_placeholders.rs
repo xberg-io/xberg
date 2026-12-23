@@ -10,7 +10,7 @@ mod helpers;
 use helpers::extract_bytes_document_blocking;
 
 use std::io::Write;
-use xberg::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 const WORD_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -52,6 +52,7 @@ fn build_docx(body_xml: &str) -> Vec<u8> {
 fn extract(body_xml: &str) -> String {
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         ..Default::default()
     };
     extract_bytes_document_blocking(&build_docx(body_xml), WORD_MIME_TYPE, &config)

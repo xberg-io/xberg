@@ -86,12 +86,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         data = json.loads((self.checked(XBERG_PLANT_LOSS="a.txt") / "findings.json").read_text())
         (row,) = data["rows"]
         assert (row["path"], row["mime"], row["kind"]) == ("a.txt", "text/plain", "lost")
-        assert (row["real_words"], row["noise_words"], row["lost_real"], row["lost_noise"]) == (
-            [["possible", 1]],
-            [],
-            1,
-            0,
-        )
+        assert (row["real_words"], row["lost_real"]) == ([["possible", 1]], 1)
         assert data["reference"] == {"commit": "b" * 40}
         assert "a.txt" in data["ok"]
 
@@ -103,7 +98,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         titles = [i["title"] for i in filed]
         night = "bug(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
         assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
-        assert "- `a.txt`: real: beta, possible; noise: none" in filed[2]["body"]
+        assert "- `a.txt`: real: beta, possible" in filed[2]["body"]
         attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]
         number = {  # the fake gives a new issue the position of its call in the log, counted from one
             c["input"]["title"]: str(at + 1)
@@ -113,13 +108,12 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         parents = [w["argv"][3].split("/")[-2] for w in attached]
         assert parents == [number[titles[0]], number[night]], "the night joins the root, the group joins the night"
 
-    def test_should_file_a_document_that_lost_one_word(self) -> None:
+    def test_should_file_a_document_that_lost_one_word_that_its_source_holds(self) -> None:
         done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt"))
+        filed = [w["input"] for w in self.writes() if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         assert done.returncode == 0, done.stderr
-        filed = [
-            w["input"]["title"] for w in self.writes() if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")
-        ]
-        assert "bug(txt): 1 TXT document loses words" in filed
+        assert [i["title"] for i in filed][-1] == "bug(txt): 1 TXT document loses words"
+        assert "- `a.txt`: real: possible" in filed[-1]["body"]
 
     def test_should_file_nothing_for_a_run_with_no_regression(self) -> None:
         done = self.report(self.checked())
