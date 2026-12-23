@@ -404,6 +404,17 @@ fn an_empty_page_list_keeps_an_empty_selection() {
 }
 
 #[test]
+fn requests_forced_ocr_covers_non_empty_page_selections() {
+    let explicit = config(json!({"ocr_mode": {"mode": "force_pages", "pages": [2]}})).unwrap();
+    assert!(explicit.requests_forced_ocr());
+    let legacy = config(json!({"force_ocr_pages": [2]})).unwrap();
+    assert!(legacy.requests_forced_ocr());
+    let empty = config(json!({"force_ocr_pages": []})).unwrap();
+    assert!(!empty.requests_forced_ocr());
+    assert!(!config(json!({})).unwrap().requests_forced_ocr());
+}
+
+#[test]
 fn a_json_override_layers_one_switch_at_a_time() {
     let base = config(json!({"force_ocr": true, "force_ocr_pages": [2]})).unwrap();
     let merged = crate::core::config::merge::merge_config_json(&base, r#"{"force_ocr": false}"#).unwrap();
