@@ -4,7 +4,7 @@
 mod helpers;
 
 use helpers::{extract_bytes_document, extract_uri_document};
-use xberg::{ExtractionConfig, SecurityLimits, XbergError};
+use xberg::{ExtractInput, ExtractionConfig, OutputFormat, SecurityLimits, XbergError, extract};
 
 const HELM_TEMPLATE: &[u8] = b"{{- if .Values.enabled }}\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: {{ include \"chart.fullname\" . }}\n{{- end }}\n";
 
@@ -200,6 +200,39 @@ async fn should_truncate_fallback_content_on_a_char_boundary_and_warn() {
         .await
         .expect("lenient extraction must succeed");
     assert!(doc.content.len() <= 101, "len {}", doc.content.len());
+    assert!(!doc.content.contains('\u{FFFD}'), "cut inside a character");
+    assert!(
+        has_fallback_warning(&doc, "max_content_size"),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+#[tokio::test]
+async fn a_bytes_upload_truncates_shared_fallback_content_on_a_char_boundary() {
+    let body = "é: {{ x }}\n".repeat(50);
+    assert!(body.len() > 97);
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 97,
+            ..Default::default()
+        }),
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    let upload = bytes::Bytes::from(body.into_bytes());
+    let input = ExtractInput::from_bytes(upload, "application/x-yaml", None);
+    let doc = extract(input, &config)
+        .await
+        .expect("lenient extraction must succeed")
+        .results
+        .remove(0);
+    assert_eq!(
+        doc.content.len(),
+        95,
+        "the shared fallback must be truncated on a char boundary: content {:?}",
+        doc.content
+    );
     assert!(!doc.content.contains('\u{FFFD}'), "cut inside a character");
     assert!(
         has_fallback_warning(&doc, "max_content_size"),
