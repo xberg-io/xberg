@@ -38,7 +38,8 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **pdf:** in an encrypted PDF, Indexed palettes, ICC profiles, function streams and mesh shadings held in their own streams are decrypted before they are decoded, so affected images and fills no longer extract or render blank, gray or black.
+- **pdf:** in an encrypted PDF, every stream is decrypted when its object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards.
+- **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
 
 ## [1.0.1] - 2026-08-20
 

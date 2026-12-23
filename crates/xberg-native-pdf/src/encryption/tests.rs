@@ -1003,6 +1003,19 @@ mod crypt_filters {
         assert_eq!(decoded, PLAIN_METADATA);
     }
 
+    #[test]
+    fn loaded_stream_is_decrypted_once_under_its_own_object_key() {
+        let doc = PdfDocument::from_bytes(encrypted_pdf_with_metadata("StdCF", true)).unwrap();
+        let metadata_ref = ObjectRef::new(6, 0);
+        let metadata = doc.load_object(metadata_ref).unwrap();
+
+        assert_eq!(metadata.decode_stream_data().unwrap(), ENCRYPTED_XMP);
+        assert_eq!(
+            doc.decode_stream_with_encryption(&metadata, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
+    }
+
     fn decode_plain_metadata(pdf: Vec<u8>) -> Result<Vec<u8>> {
         let doc = PdfDocument::from_bytes(pdf).unwrap();
         let metadata_ref = ObjectRef::new(6, 0);

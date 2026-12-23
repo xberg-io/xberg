@@ -1114,6 +1114,8 @@ pub struct PdfDocument {
     /// lifetime here. `Some(None)` means "checked once, no usable CMYK
     /// OutputIntent" — distinct from `None` (not yet checked).
     output_intent_cmyk_profile_cache: Mutex<Option<Option<std::sync::Arc<crate::color::IccProfile>>>>,
+    /// Streams [`Self::decrypt_loaded_stream`] left encrypted. ~keep
+    undecrypted_streams: Mutex<HashSet<ObjectRef>>,
     /// Tint tables of `/Separation` images, shared by every image painted in the same colour
     /// space; see `extractors::separation_tints`.
     pub(crate) separation_tint_cache: Mutex<crate::extractors::separation_tints::TintTableCache>,

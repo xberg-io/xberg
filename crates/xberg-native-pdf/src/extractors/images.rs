@@ -2181,7 +2181,7 @@ pub(crate) fn resolve_icc_profile_from_obj(
     let reference = arr[1].as_reference();
     let profile_obj = match (&arr[1], doc) {
         (Object::Stream { .. }, _) => arr[1].clone(),
-        (Object::Reference(_), Some(d)) => match d.resolve_decrypted(&arr[1]) {
+        (Object::Reference(r), Some(d)) => match d.load_object(*r) {
             Ok(obj) => obj,
             Err(_) => return None,
         },
@@ -2471,9 +2471,14 @@ fn resolve_indexed_palette_bytes(
 ) -> Result<Option<Vec<u8>>> {
     use crate::object::Object;
 
-    let lookup_obj = match doc {
-        Some(d) => d.resolve_decrypted(&arr[3])?,
-        None => arr[3].clone(),
+    let lookup_obj = if let Some(d) = doc {
+        if let Some(r) = arr[3].as_reference() {
+            d.load_object(r)?
+        } else {
+            arr[3].clone()
+        }
+    } else {
+        arr[3].clone()
     };
     let mut palette_bytes = match &lookup_obj {
         Object::String(s) => s.clone(),

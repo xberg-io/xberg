@@ -85,7 +85,7 @@ pub(crate) fn render_mesh_shading(
     // each vertex/patch corner (or, for Type 1, the 2-D domain point) into
     // the shading colour space's components. When absent the stream carries
     // the colour-space components directly. ~keep
-    let function = shading.get("Function").and_then(|f| doc.resolve_decrypted(f).ok());
+    let function = shading.get("Function").and_then(|f| doc.resolve_object(f).ok());
 
     // Resolve a set of stream/function colour components to RGBA, routing
     // through `/Function` first when present.
@@ -890,7 +890,7 @@ fn eval_pdf_function(
         // An array of n single-output functions, one per colour component. ~keep
         let mut out = Vec::with_capacity(arr.len());
         for f in arr {
-            let resolved = doc.resolve_decrypted(f).ok()?;
+            let resolved = doc.resolve_object(f).ok()?;
             // Each element is its own function; the caller's prepared stream
             // belongs to `func`, not to these. ~keep
             let mut r = eval_pdf_function(&resolved, doc, inputs, None)?;
@@ -982,7 +982,7 @@ fn eval_type3(dict: &HashMap<String, Object>, doc: &PdfDocument, inputs: &[f32])
     } else {
         e0 + (xc - lo) * (e1 - e0) / (hi - lo)
     };
-    let sub = doc.resolve_decrypted(&funcs[k]).ok()?;
+    let sub = doc.resolve_object(&funcs[k]).ok()?;
     eval_pdf_function(&sub, doc, &[xe], None)
 }
 

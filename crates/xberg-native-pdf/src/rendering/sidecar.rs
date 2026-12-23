@@ -1270,7 +1270,7 @@ fn try_retarget_cmyk_via_embedded_profile(
     // The embedded /Process /ColorSpace [/ICCBased N 0 R] stream
     // is at index 1 of cs_arr. ~keep
     let stream_obj = cs_arr.get(1)?;
-    let resolved_stream = doc.resolve_decrypted(stream_obj).ok()?;
+    let resolved_stream = doc.resolve_object(stream_obj).ok()?;
     let src_profile = embedded_process_profile(stream_obj, &resolved_stream, doc)?;
 
     // Identity retarget — both profiles are byte-identical, so any

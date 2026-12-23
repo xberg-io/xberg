@@ -356,12 +356,15 @@ impl PdfDocument {
                 Some(p) => p.clone(),
                 None => continue,
             };
-            let profile_stream = match self.resolve_decrypted(&profile_obj) {
-                Ok(o) => o,
-                Err(error) => {
-                    crate::error::trace_recovery("load_output_intent_profile", &error);
-                    continue;
-                }
+            let profile_stream = match profile_obj {
+                Object::Reference(r) => match self.load_object(r) {
+                    Ok(o) => o,
+                    Err(error) => {
+                        crate::error::trace_recovery("load_output_intent_profile", &error);
+                        continue;
+                    }
+                },
+                other => other,
             };
 
             let Object::Stream { dict, .. } = &profile_stream else {

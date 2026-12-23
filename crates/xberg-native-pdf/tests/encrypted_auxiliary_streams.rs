@@ -115,16 +115,16 @@ enum Body {
     Stream(String, Vec<u8>),
 }
 
-/// An R5 AES-256 file with empty passwords holding `objects` as `1 0 R` onwards.
-fn encrypted_pdf(objects: &[Body]) -> Vec<u8> {
-    let mut u_entry = sha256(&[b"", &USER_VALIDATION_SALT]);
+/// An R5 AES-256 file whose user and owner passwords are `password`, holding `objects` as `1 0 R` onwards.
+fn encrypted_pdf(password: &[u8], objects: &[Body]) -> Vec<u8> {
+    let mut u_entry = sha256(&[password, &USER_VALIDATION_SALT]);
     u_entry.extend_from_slice(&USER_VALIDATION_SALT);
     u_entry.extend_from_slice(&USER_KEY_SALT);
-    let ue_entry = aes256_cbc_nopad(&sha256(&[b"", &USER_KEY_SALT]), &[0u8; 16], &FILE_KEY);
-    let mut o_entry = sha256(&[b"", &OWNER_VALIDATION_SALT, &u_entry]);
+    let ue_entry = aes256_cbc_nopad(&sha256(&[password, &USER_KEY_SALT]), &[0u8; 16], &FILE_KEY);
+    let mut o_entry = sha256(&[password, &OWNER_VALIDATION_SALT, &u_entry]);
     o_entry.extend_from_slice(&OWNER_VALIDATION_SALT);
     o_entry.extend_from_slice(&OWNER_KEY_SALT);
-    let oe_entry = aes256_cbc_nopad(&sha256(&[b"", &OWNER_KEY_SALT, &u_entry]), &[0u8; 16], &FILE_KEY);
+    let oe_entry = aes256_cbc_nopad(&sha256(&[password, &OWNER_KEY_SALT, &u_entry]), &[0u8; 16], &FILE_KEY);
     let mut perms_plain = [0u8; 16];
     perms_plain[..4].copy_from_slice(&PERMS_P.to_le_bytes());
     perms_plain[4..8].copy_from_slice(&[0xFF; 4]);
@@ -193,7 +193,7 @@ fn document(catalog_entries: &str, resources: &str, content: &str, extra: Vec<Bo
         Body::Stream(String::new(), content.as_bytes().to_vec()),
     ];
     objects.extend(extra);
-    let doc = PdfDocument::from_bytes(encrypted_pdf(&objects)).expect("parse");
+    let doc = PdfDocument::from_bytes(encrypted_pdf(b"", &objects)).expect("parse");
     assert!(
         doc.authenticate(b"").expect("authenticate"),
         "empty password opens the file"
@@ -322,4 +322,104 @@ fn icc_based_fill_profile_stream_is_decrypted() {
         vec![profile],
     );
     assert_eq!(centre_colour(&doc), [0, 0, 0]);
+}
+
+#[test]
+fn axial_shading_function_stream_is_decrypted() {
+    let shading =
+        Body::Dictionary("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function 6 0 R >>".to_string());
+    let ramp = Body::Stream(
+        "/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [2] /BitsPerSample 8".to_string(),
+        vec![255, 0, 0, 0, 0, 255],
+    );
+    let doc = document("", "/Shading << /Sh 5 0 R >>", "/Sh sh", vec![shading, ramp]);
+    let [red, green, blue] = centre_colour(&doc);
+    assert!((120..=135).contains(&red), "red {red}");
+    assert_eq!(green, 0);
+    assert!((120..=135).contains(&blue), "blue {blue}");
+}
+
+#[test]
+fn soft_mask_transfer_function_stream_is_decrypted() {
+    // The transfer function maps the white mask to zero, so the red fill is masked out.
+    let group = Body::Stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >>".to_string(),
+        b"1 g 0 0 100 100 re f".to_vec(),
+    );
+    let state = Body::Dictionary("<< /Type /ExtGState /SMask << /S /Luminosity /G 5 0 R /TR 7 0 R >> >>".to_string());
+    let transfer = Body::Stream(
+        "/FunctionType 4 /Domain [0 1] /Range [0 1]".to_string(),
+        b"{ pop 0 }".to_vec(),
+    );
+    let doc = document(
+        "",
+        "/ExtGState << /G 6 0 R >>",
+        "/G gs 1 0 0 rg 0 0 100 100 re f",
+        vec![group, state, transfer],
+    );
+    assert_eq!(centre_colour(&doc), [255, 255, 255]);
+}
+
+#[test]
+fn embedded_cid_cmap_stream_is_decrypted() {
+    let encoding = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+        /CMapName /Probe-H def /CMapType 1 def\n\
+        1 begincodespacerange <00> <FF> endcodespacerange\n\
+        1 begincidrange <41> <5A> 34 endcidrange\n\
+        endcmap CMapName currentdict /CMap defineresource pop end end";
+    let to_unicode = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+        /CMapName /U def /CMapType 2 def\n\
+        1 begincodespacerange <00> <FF> endcodespacerange\n\
+        1 beginbfrange <41> <5A> <0061> endbfrange\n\
+        endcmap CMapName currentdict /CMap defineresource pop end end";
+    let doc = document(
+        "",
+        "/Font << /F 5 0 R >>",
+        "BT /F 20 Tf 10 50 Td <414243444546> Tj ET",
+        vec![
+            Body::Dictionary(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Probe /Encoding 6 0 R /DescendantFonts [7 0 R] \
+                 /ToUnicode 9 0 R >>"
+                    .to_string(),
+            ),
+            Body::Stream("/Type /CMap /CMapName /Probe-H".to_string(), encoding.to_vec()),
+            Body::Dictionary(
+                "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Probe /FontDescriptor 8 0 R /DW 1000 \
+                 /W [34 39 100] /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> >>"
+                    .to_string(),
+            ),
+            Body::Dictionary(
+                "<< /Type /FontDescriptor /FontName /Probe /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 \
+                 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>"
+                    .to_string(),
+            ),
+            Body::Stream(String::new(), to_unicode.to_vec()),
+        ],
+    );
+    let spans = doc.extract_spans(0).expect("spans extract");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].text, "abcdef");
+    // Six glyphs of width 100 at 20 points; with the CMap unread they take /DW 1000.
+    assert!(
+        (spans[0].bbox.width - 12.0).abs() < 1.0,
+        "width {}",
+        spans[0].bbox.width
+    );
+}
+
+#[test]
+fn output_intent_looked_up_before_authentication_is_read_again() {
+    let objects = [
+        Body::Dictionary(
+            "<< /Type /Catalog /Pages 2 0 R \
+             /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /DestOutputProfile 3 0 R >>] >>"
+                .to_string(),
+        ),
+        Body::Dictionary("<< /Type /Pages /Kids [] /Count 0 >>".to_string()),
+        Body::Stream("/N 4".to_string(), build_constant_cmyk_icc(0)),
+    ];
+    let doc = PdfDocument::from_bytes(encrypted_pdf(b"secret", &objects)).expect("parse");
+    assert!(doc.output_intent_cmyk_profile().is_none());
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    assert!(doc.output_intent_cmyk_profile().is_some());
 }

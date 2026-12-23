@@ -232,7 +232,7 @@ fn eval_separation_alt_cmyk(
     }
     let func_obj_raw = arr.get(3)?;
     let func_obj_owned;
-    let func_obj: &Object = match ctx.doc.resolve_decrypted(func_obj_raw) {
+    let func_obj: &Object = match ctx.doc.resolve_object(func_obj_raw) {
         Ok(resolved) => {
             func_obj_owned = resolved;
             &func_obj_owned
