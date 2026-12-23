@@ -337,10 +337,10 @@ pub(crate) enum ByteMode {
 /// declare: one-byte codes beside longer ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacyCodespace {
-    /// Two bytes after a lead of `first_lead`-0xFE: GBK and KSCms-UHC from 0x81, HKscs-B5 from
-    /// 0x87, HKgccs-B5 from 0x8A, and GB-EUC, KSC-EUC, ETen-B5 and the other HK B5 sets from 0xA1.
+    /// Two bytes after a lead of `first_lead`-0xFE: GBK and KSCms-UHC from 0x81, HKscs-B5 and
+    /// ETHK-B5 from 0x87, HKdlb-B5 from 0x8E, HKgccs-B5 from 0x8A, and GB-EUC, KSC-EUC, ETen-B5 and the other HK B5 sets from 0xA1.
     Common { first_lead: u8 },
-    /// EUC-H/V (Japan1): 0xA1-0xFE leads, plus the 0x8E single shift before a half-width kana byte.
+    /// EUC-H/V and 78-EUC-H/V (Japan1): 0xA1-0xFE leads, plus the 0x8E single shift before a half-width kana byte.
     EucJp,
     /// GBpc-EUC, GBTpc-EUC and B5pc: 0xFD-0xFF are single bytes.
     MacChinese,
@@ -368,11 +368,13 @@ impl LegacyCodespace {
             Some(Self::Gbk2k)
         } else if name.starts_with("CNS-EUC") {
             Some(Self::CnsEuc)
-        } else if name.starts_with("EUC-") {
+        } else if name.starts_with("EUC-") || name.starts_with("78-EUC-") {
             Some(Self::EucJp)
         } else if ["EUC", "GBK", "B5", "KSCms"].iter().any(|family| name.contains(family)) {
-            let first_lead = if name.starts_with("HKscs") {
+            let first_lead = if name.starts_with("HKscs") || name.starts_with("ETHK") {
                 0x87
+            } else if name.starts_with("HKdlb") {
+                0x8E
             } else if name.starts_with("HKgccs") {
                 0x8A
             } else if name.starts_with("GBK") || name.starts_with("KSCms") {
@@ -1111,7 +1113,7 @@ mod tests {
     /// the string cuts short stays one byte.
     #[test]
     fn legacy_codespaces_split_each_family_by_its_single_and_multi_byte_ranges() {
-        let cases: [(&str, &[u8], &[usize]); 14] = [
+        let cases: [(&str, &[u8], &[usize]); 17] = [
             ("GBpc-EUC-H", &[0xFD, 0x41, 0xFE, 0x41, 0xD6, 0xD0], &[1, 1, 1, 1, 2]),
             ("GBTpc-EUC-H", &[0xFD, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
             ("B5pc-H", &[0xFD, 0x41, 0xFE, 0x41, 0xA4, 0xA4], &[1, 1, 1, 1, 2]),
@@ -1125,6 +1127,9 @@ mod tests {
             ("ETen-B5-H", &[0x87, 0x41, 0xA4, 0xA4], &[1, 1, 2]),
             ("HKscs-B5-H", &[0x86, 0x41, 0x87, 0x41], &[1, 1, 2]),
             ("KSCms-UHC-H", &[0x81, 0x41], &[2]),
+            ("78-EUC-V", &[0x8E, 0xA6, 0x41], &[2, 1]),
+            ("ETHK-B5-H", &[0x86, 0x41, 0x87, 0x41], &[1, 1, 2]),
+            ("HKdlb-B5-H", &[0x8D, 0x41, 0x8E, 0x41], &[1, 1, 2]),
             ("EUC-H", &[0x8E, 0xA6, 0x90, 0x41, 0xA4, 0xA2], &[2, 1, 1, 2]),
         ];
         for (name, bytes, expected) in cases {

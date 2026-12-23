@@ -1211,17 +1211,22 @@ impl TextRasterizer {
         (result, undecodable)
     }
 
-    /// The index into `codes` behind each decoded char: one code may decode to several chars.
-    fn source_code_per_char(&self, bytes: &[u8], codes: &[(u32, usize)], font: &crate::fonts::FontInfo) -> Vec<usize> {
+    /// Whether each decoded char takes Tw: the first space of a single-byte code 32, so a code that
+    /// decodes to several chars is counted once. ~keep
+    fn word_space_per_char(&self, bytes: &[u8], codes: &[(u32, usize)], font: &crate::fonts::FontInfo) -> Vec<bool> {
         let mut rest = bytes;
-        let mut sources = Vec::with_capacity(codes.len());
-        for (index, &(_, length)) in codes.iter().enumerate() {
+        let mut eligible = Vec::with_capacity(codes.len());
+        for &(value, length) in codes {
             let (code, tail) = rest.split_at(length.min(rest.len()));
-            let chars = self.decode_text_to_unicode(code, Some(font)).0.chars().count();
-            sources.extend(std::iter::repeat_n(index, chars));
+            let mut pending = (value, length) == (32, 1);
+            for ch in self.decode_text_to_unicode(code, Some(font)).0.chars() {
+                let takes = pending && ch == ' ';
+                pending &= !takes;
+                eligible.push(takes);
+            }
             rest = tail;
         }
-        sources
+        eligible
     }
 
     /// Measure-only: compute the horizontal advance of a Tj text string
@@ -1637,9 +1642,9 @@ impl TextRasterizer {
         let cids: Vec<u16> = type0.map_or_else(Vec::new, |info| {
             codes.iter().map(|&(code, _)| info.code_to_cid(code)).collect()
         });
-        let source_codes = type0
+        let type0_word_space = type0
             .filter(|_| gs.word_space != 0.0)
-            .map_or_else(Vec::new, |info| self.source_code_per_char(bytes, &codes, info));
+            .map_or_else(Vec::new, |info| self.word_space_per_char(bytes, &codes, info));
 
         // Build mapping from Unicode byte offset → character index for correct CID lookup.
         // Rustybuzz clusters are byte offsets into the Unicode string, but we need
@@ -1660,8 +1665,7 @@ impl TextRasterizer {
 
             // Per ISO 32000-1:2008 §9.3.3, Tw applies only to the single-byte
             // character code 32, never to a multi-byte code that decodes to a space. ~keep
-            let word_space_eligible =
-                type0.is_none() || source_codes.get(char_idx).and_then(|&idx| codes.get(idx)) == Some(&(32, 1));
+            let word_space_eligible = type0.is_none() || type0_word_space.get(char_idx) == Some(&true);
 
             // Determine how many *source* characters this glyph represents.
             // For normal 1:1 glyphs, cluster_chars == 1. For shaped
@@ -3202,6 +3206,47 @@ mod tests {
             .render_unicode_text(
                 &mut target,
                 "AB ",
+                &[0x41, 0x20],
+                Some(&font),
+                None,
+                Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                0,
+                Transform::identity(),
+                &gs,
+                "synthetic",
+                false,
+                false,
+            )
+            .unwrap();
+        assert!((advance - 82.0).abs() < 0.01, "{advance}");
+    }
+
+    /// ISO 32000-1 9.3.3 applies Tw once per code 32, even when ToUnicode expands it to two spaces.
+    #[test]
+    fn shaped_text_applies_word_spacing_once_per_expanded_code_32() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("90ms-RKSJ-H".to_string());
+        font.wmode = 0;
+        font.to_unicode = Some(crate::fonts::cmap::LazyCMap::new(
+            b"1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <41> <0041> <20> <00200020> endbfchar"
+                .to_vec(),
+        ));
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        let mut pixmap = Pixmap::new(96, 96).unwrap();
+        let mut target = GlyphTarget::Paint {
+            pixmap: &mut pixmap,
+            paint: &GlyphPaint::new(&gs, None),
+            clip: None,
+        };
+        let advance = rasterizer
+            .render_unicode_text(
+                &mut target,
+                "A  ",
                 &[0x41, 0x20],
                 Some(&font),
                 None,
