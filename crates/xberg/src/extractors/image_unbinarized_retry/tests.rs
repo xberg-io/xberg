@@ -108,6 +108,14 @@ fn words_of(document: &ExtractedDocument) -> Vec<&str> {
         .collect()
 }
 
+fn with_raster_frame(mut document: ExtractedDocument, width: u32, height: u32) -> ExtractedDocument {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    let additional = &mut document.metadata.additional;
+    additional.insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), width.into());
+    additional.insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), height.into());
+    document
+}
+
 #[test]
 fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_words() {
     let mut primary = document(&[(
@@ -138,6 +146,66 @@ fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_word
     );
     let internal = primary.ocr_internal_document.as_ref().unwrap();
     assert_eq!(internal.elements[0].text, "alpha bravo charlie delta");
+}
+
+#[test]
+fn a_second_read_at_another_raster_scale_matches_its_lines_in_place() {
+    let mut primary = with_raster_frame(
+        document(&[(
+            "alpha bravo",
+            [100, 100, 400, 140],
+            &[("alpha", [100, 100, 200, 140]), ("bravo", [250, 100, 400, 140])],
+        )]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[(
+            "alpha bravo",
+            [20, 20, 80, 28],
+            &[("alpha", [20, 20, 40, 28]), ("bravo", [50, 20, 80, 28])],
+        )]),
+        200,
+        100,
+    );
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
+}
+
+#[test]
+fn a_garbled_reread_of_existing_words_adds_no_new_line() {
+    let mut primary = with_raster_frame(
+        document(&[
+            ("alpha", [100, 100, 200, 140], &[("alpha", [100, 100, 200, 140])]),
+            (
+                "Field lights",
+                [400, 100, 600, 140],
+                &[("Field", [400, 100, 500, 140]), ("lights", [510, 100, 600, 140])],
+            ),
+        ]),
+        1000,
+        500,
+    );
+    let candidate = with_raster_frame(
+        document(&[
+            ("alpha", [100, 100, 200, 140], &[("alpha", [100, 100, 200, 140])]),
+            (
+                "Fieldilightsrertrtrrrre",
+                [400, 100, 600, 140],
+                &[("Fieldilightsrertrtrrrre", [400, 100, 600, 140])],
+            ),
+        ]),
+        1000,
+        500,
+    );
+    let original_content = primary.content.clone();
+    let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, original_content);
+    assert_eq!(words_of(&primary), original_words);
 }
 
 #[test]

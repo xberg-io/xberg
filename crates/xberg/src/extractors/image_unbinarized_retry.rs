@@ -9,6 +9,7 @@
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
+use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::collections::HashMap;
@@ -144,6 +145,37 @@ struct BoxBounds {
     top: f64,
     right: f64,
     bottom: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PageFrame {
+    width: f64,
+    height: f64,
+}
+
+/// The size of the raster that the element boxes of the read count pixels of.
+fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
+    let side = |key: &str| {
+        let pixels = read.metadata.additional.get(key)?.as_u64()?;
+        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
+    };
+    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+        .zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
+        .map(|(width, height)| PageFrame { width, height })
+}
+
+impl BoxBounds {
+    fn framed(self, frame: Option<PageFrame>) -> Self {
+        match frame {
+            Some(frame) => Self {
+                left: self.left / frame.width,
+                top: self.top / frame.height,
+                right: self.right / frame.width,
+                bottom: self.bottom / frame.height,
+            },
+            None => self,
+        }
+    }
 }
 
 impl BoxBounds {
@@ -405,6 +437,7 @@ fn line_match_score(
     candidate_line: &TextLine,
     primary_counts: &HashMap<&str, usize>,
     candidate_counts: &HashMap<&str, usize>,
+    frames: Option<(PageFrame, PageFrame)>,
 ) -> Option<f64> {
     let total: usize = candidate_counts.values().sum();
     if total == 0 {
@@ -414,18 +447,20 @@ fn line_match_score(
     if shared * MIN_LINE_TOKEN_OVERLAP_DENOMINATOR < total * MIN_LINE_TOKEN_OVERLAP_NUMERATOR {
         return None;
     }
-    let horizontal_overlap = primary_line.bounds.right.min(candidate_line.bounds.right)
-        - primary_line.bounds.left.max(candidate_line.bounds.left);
+    let primary_bounds = primary_line.bounds.framed(frames.map(|frames| frames.0));
+    let candidate_bounds = candidate_line.bounds.framed(frames.map(|frames| frames.1));
+    let horizontal_overlap =
+        primary_bounds.right.min(candidate_bounds.right) - primary_bounds.left.max(candidate_bounds.left);
     if horizontal_overlap <= 0.0 {
         return None;
     }
-    let line_height = primary_line.bounds.height().max(candidate_line.bounds.height());
-    let vertical_distance = (primary_line.bounds.center_y() - candidate_line.bounds.center_y()).abs();
+    let line_height = primary_bounds.height().max(candidate_bounds.height());
+    let vertical_distance = (primary_bounds.center_y() - candidate_bounds.center_y()).abs();
     if vertical_distance > line_height * MAX_LINE_VERTICAL_DISTANCE {
         return None;
     }
-    let line_width = primary_line.bounds.width().max(candidate_line.bounds.width()).max(1.0);
-    let horizontal_distance = (primary_line.bounds.center_x() - candidate_line.bounds.center_x()).abs();
+    let line_width = primary_bounds.width().max(candidate_bounds.width()).max(1.0);
+    let horizontal_distance = (primary_bounds.center_x() - candidate_bounds.center_x()).abs();
     let vertical_fit = 1.0 - vertical_distance / (line_height * MAX_LINE_VERTICAL_DISTANCE);
     let horizontal_fit = 1.0 - (horizontal_distance / line_width).min(1.0);
     let text_fit = shared as f64 / total as f64;
@@ -434,7 +469,11 @@ fn line_match_score(
 
 /// Pair candidate lines with default-read lines one to one, in reading order, preferring pairs
 /// whose boxes sit together. Repeated lines therefore match their own occurrence, not the first.
-fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Option<usize>> {
+fn match_candidate_lines(
+    primary: &[TextLine],
+    candidate: &[TextLine],
+    frames: Option<(PageFrame, PageFrame)>,
+) -> Vec<Option<usize>> {
     let primary_counts = line_key_counts(primary);
     let candidate_counts = line_key_counts(candidate);
     let primary_len = primary.len();
@@ -451,6 +490,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
                 &candidate[candidate_index - 1],
                 &primary_counts[primary_index - 1],
                 &candidate_counts[candidate_index - 1],
+                frames,
             ) {
                 let paired = scores[candidate_index - 1][primary_index - 1] + score;
                 if paired > best {
@@ -470,6 +510,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
             &candidate[candidate_index - 1],
             &primary_counts[primary_index - 1],
             &candidate_counts[candidate_index - 1],
+            frames,
         )
         .map(|score| scores[candidate_index - 1][primary_index - 1] + score);
         if paired.is_some_and(|paired| (paired - current).abs() <= 1e-9) {
@@ -728,12 +769,13 @@ fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bo
 }
 
 fn coincides_anywhere(primary: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
+    if candidate.key.is_empty() {
+        return false;
+    }
     primary.iter().any(|line| {
-        line.words.iter().any(|known| {
-            !candidate.key.is_empty()
-                && known.key == candidate.key
-                && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-        })
+        line.words
+            .iter()
+            .any(|known| known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
     })
 }
 
@@ -751,7 +793,8 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
     if primary_lines.is_empty() || candidate_lines.is_empty() {
         return false;
     }
-    let matches = match_candidate_lines(&primary_lines, &candidate_lines);
+    let frames = raster_size(primary).zip(raster_size(candidate));
+    let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
     let fit = estimate_fit(&primary_lines, &candidate_lines, &matches);
     let mut changes = Vec::new();
     let mut new_lines = Vec::new();
