@@ -250,7 +250,10 @@
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
 /// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 147;
+/// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
+/// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
+/// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 150;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
