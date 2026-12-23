@@ -447,6 +447,22 @@ pub(crate) fn is_table_structural_line(trimmed: &str) -> bool {
         || trimmed.starts_with("\\end{")
 }
 
+/// Splits a table row at each `&` that no backslash escapes.
+///
+/// The caller has removed the `\\` row ends, so a backslash before `&` always escapes it. ~keep
+pub(crate) fn split_table_cells(row: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (index, _) in row.match_indices('&') {
+        if !row[..index].ends_with('\\') {
+            cells.push(&row[start..index]);
+            start = index + 1;
+        }
+    }
+    cells.push(&row[start..]);
+    cells
+}
+
 /// Collects content of an environment from begin to end.
 ///
 /// Returns the content and the index of the line after \end{environment}.
