@@ -244,8 +244,9 @@
 /// Invalidate cached spreadsheets that lost their short sheets when other sheets were far over the cell limit (#4837). ~keep
 /// Invalidate cached KML and KMZ results whose structured output lacks the names of the data fields (#4835). ~keep
 /// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
+/// Invalidate cached RST and Markdown results whose table cells kept raw markup or lost links and code spans, and RST results whose comments below a list-item or field directive showed (#4850, #4858). ~keep
 /// Invalidate cached spreadsheet dates and times that were cut to the second instead of rounded to the nearest second. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 142;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 143;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
