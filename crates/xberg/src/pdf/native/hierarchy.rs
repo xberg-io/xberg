@@ -28,6 +28,8 @@ mod side_by_side_bullets;
 mod side_by_side_listings;
 mod stacked_header_band;
 #[cfg(test)]
+mod style_carry_tests;
+#[cfg(test)]
 mod test_spans;
 
 pub(crate) use reading_order_memo::ReadingOrderMemoScope;
@@ -1066,6 +1068,7 @@ fn emit_base_with_scripts(
         // normalizing the script first would discard its original font/rise evidence. ~keep
         if script.separate_numeric_note {
             normalized.text.insert(0, ' ');
+            grow_style(&mut normalized, 0, 1);
             for offset in &mut normalized.inferred_space_offsets {
                 *offset += 1;
             }
@@ -1089,7 +1092,12 @@ fn emit_base_with_scripts(
             let text = normalized.text.trim();
             let leading = &normalized.text[..normalized.text.len() - normalized.text.trim_start().len()];
             let trailing = &normalized.text[normalized.text.trim_end().len()..];
+            let leading_chars = leading.chars().count();
+            let text_chars = text.chars().count();
+            let (open_chars, close_chars) = (1, 1);
             normalized.text = format!("{leading}{open}{text}{close}{trailing}");
+            grow_style(&mut normalized, leading_chars, open_chars);
+            grow_style(&mut normalized, leading_chars + open_chars + text_chars, close_chars);
             normalized.inferred_space_offsets.clear();
             normalized.char_x_offsets.clear();
             normalized.char_widths.clear();
@@ -1112,9 +1120,27 @@ fn emit_base_with_scripts(
     }
 }
 
+/// Make room in the style runs of `span` for `count` characters put in its text at character `at`.
+/// Runs that do not fit the text are dropped, as a consumer would ignore them.
+fn grow_style(span: &mut xberg_native_pdf::layout::TextSpan, at: usize, count: usize) {
+    if span.style.as_mut().is_some_and(|runs| !runs.grow(at, count)) {
+        span.style = None;
+    }
+}
+
 fn append_span_text(target: &mut xberg_native_pdf::layout::TextSpan, suffix: &xberg_native_pdf::layout::TextSpan) {
     let offset = target.text.len();
+    let chars_before = target.text.chars().count();
     target.text.push_str(&suffix.text);
+    if let Some(runs) = target.style.as_mut() {
+        let carried = suffix
+            .style
+            .as_ref()
+            .is_some_and(|other| runs.append(chars_before, chars_before, suffix.text.chars().count(), other));
+        if !carried {
+            target.style = None;
+        }
+    }
     for &inferred in &suffix.inferred_space_offsets {
         target.mark_inferred_space(offset + inferred);
     }
@@ -1142,6 +1168,7 @@ fn split_span(
     let end_byte = start_byte + chars[start..end].iter().map(|c| c.len_utf8()).sum::<usize>();
     let mut fragment = span.clone();
     fragment.text = chars[start..end].iter().collect();
+    fragment.style = span.style.as_ref().and_then(|runs| runs.slice(start, end));
     fragment.inferred_space_offsets = span
         .inferred_space_offsets
         .iter()
@@ -1716,6 +1743,7 @@ fn project_final_span(
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
     let ink = span.ink_x_range();
+    let style = span.style.clone();
 
     let mut segment = SegmentData {
         text: span.text,
@@ -1734,6 +1762,7 @@ fn project_final_span(
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: style,
     };
     segment.set_ink_x_range(ink);
     segment
@@ -1782,7 +1811,9 @@ fn preserve_rtl_structure_boundaries(spans: &mut [xberg_native_pdf::layout::Text
         let current = &current[0];
         if current.text.chars().all(char::is_whitespace) {
             if !previous.text.ends_with(char::is_whitespace) {
+                let chars = previous.text.chars().count();
                 previous.text.push(' ');
+                grow_style(previous, chars, 1);
             }
             continue;
         }
@@ -1810,7 +1841,9 @@ fn preserve_rtl_structure_boundaries(spans: &mut [xberg_native_pdf::layout::Text
         let (previous_start, _) = upright_advance_extent(previous);
         let (_, current_end) = upright_advance_extent(current);
         if previous_start - current_end > current.font_size * 0.15 {
+            let chars = previous.text.chars().count();
             previous.text.push(' ');
+            grow_style(previous, chars, 1);
         }
     }
 }
@@ -3541,6 +3574,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }
     }

@@ -322,6 +322,13 @@ fn failed_ocr_fallback_is_total_loss(native_text: &str) -> bool {
 #[cfg(feature = "ocr-pipeline")]
 use crate::plugins::registry::automatic_ocr_backend_is_registered;
 
+/// Whether the colour and font of each text run are read. The annotations live on the document
+/// structure, so nothing is read without it and a flat extraction stays as it is.
+#[cfg(feature = "pdf")]
+fn extracts_text_style(config: &ExtractionConfig) -> bool {
+    config.include_document_structure
+}
+
 /// Whether `pdf_options.keep_white_text` keeps white text that sits on no painted content.
 #[cfg(feature = "pdf")]
 fn keeps_white_text(config: &ExtractionConfig) -> bool {
@@ -715,8 +722,12 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
+    native_document.doc.set_read_styles(extracts_text_style(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
-    source_mapping_tests::record_opened(&native_document.doc.source_bytes);
+    {
+        source_mapping_tests::record_opened(&native_document.doc.source_bytes);
+        style_reading_tests::record_read(&native_document.doc.source_bytes, native_document.doc.reads_styles());
+    }
     let OutlineAndRevisionData {
         outline_entries,
         bookmark_uris,
@@ -4296,6 +4307,8 @@ impl PdfExtractor {
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },
+                #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+                probe_layout_inputs: None,
             },
             &mut routing,
             native_text,
@@ -4736,6 +4749,8 @@ impl PdfExtractor {
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 mod source_mapping_tests;
+#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+mod style_reading_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

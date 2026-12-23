@@ -17,6 +17,9 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The `base_font` of a font dictionary that has no `/BaseFont` entry.
+pub(crate) const UNNAMED_BASE_FONT: &str = "Unknown";
+
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
@@ -870,7 +873,7 @@ impl FontInfo {
         let base_font = font_dict
             .get("BaseFont")
             .and_then(|obj| obj.as_name())
-            .unwrap_or("Unknown")
+            .unwrap_or(UNNAMED_BASE_FONT)
             .to_string();
 
         let subtype = font_dict
@@ -6958,6 +6961,10 @@ fn select_cjk_legacy_encoding(enc_name: &str, ordering: &str) -> Option<&'static
 
 fn decode_cjk_raw_charcode(char_code: u32, enc_name: &str, cid_system_info: &Option<CIDSystemInfo>) -> Option<String> {
     let ordering = cid_system_info.as_ref().map(|i| i.ordering.as_str()).unwrap_or("");
+
+    if enc_name.starts_with("CNS-EUC") {
+        return super::cns_euc::decode_cns_euc_char(char_code, enc_name.ends_with("-V")).map(String::from);
+    }
 
     // CORPUS-3: the bare Adobe predefined CMaps "H"/"V" are (overwhelmingly)
     // Adobe-Japan1-H/V and carry JIS X 0208 codes in GL form (both bytes

@@ -540,6 +540,12 @@ fn c03_td_with_leading_moves_the_pen_as_td_does() {
 }
 
 #[test]
+fn c03b_zero_leading_offset_keeps_the_pen_continuation() {
+    let spans = helvetica_seam(&QUICK_BROWN, &[O(0), S("Fox"), O(-278), S("jumps")], Seam::default());
+    assert_eq!(words(&spans), "The quick brownFox jumps", "{}", runs(&spans));
+}
+
+#[test]
 fn c04_word_offset_that_ends_the_first_array_is_a_space() {
     let first = [S("The"), O(-278), S("quick"), O(-278), S("brown"), O(-278)];
     let spans = helvetica_seam(&first, &[S("fox")], Seam::default());
@@ -991,9 +997,26 @@ fn h09g_a_hidden_layer_shown_in_one_letter_pieces_stays_whole() {
     }
 }
 
+/// `letters_font` with the code `z` reading as the two letters `base` and the one after it: a glyph that
+/// draws two characters, as a ligature does.
+pub(super) fn letters_font_with_a_two_letter_glyph(base: char) -> FontInfo {
+    let mut cmap = b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n26 beginbfchar\n".to_vec();
+    for (index, code) in (b'a'..=b'y').enumerate() {
+        let letter = u32::from(base) + index as u32;
+        cmap.extend_from_slice(format!("<{code:02X}> <{letter:04X}>\n").as_bytes());
+    }
+    let two = u32::from(base);
+    cmap.extend_from_slice(format!("<7A> <{:04X}{:04X}>\n", two, two + 1).as_bytes());
+    cmap.extend_from_slice(b"endbfchar\n");
+    FontInfo {
+        to_unicode: Some(crate::fonts::LazyCMap::new(cmap)),
+        ..std_font("Helvetica")
+    }
+}
+
 /// Helvetica whose codes `a` to `z` read as the 26 letters that start at `base`, so a content stream of
 /// ASCII shows letters of another script with the widths of the standard font.
-fn letters_font(base: char) -> FontInfo {
+pub(super) fn letters_font(base: char) -> FontInfo {
     let mut cmap = b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n26 beginbfchar\n".to_vec();
     for (index, code) in (b'a'..=b'z').enumerate() {
         let letter = u32::from(base) + index as u32;

@@ -41,6 +41,7 @@ and in the upstream project itself.
 - **(fonts): Every CMap entry on a line is read.** `bfrange`, `notdefrange`, `cidrange` and `codespacerange` sections kept only the first entry of each physical line.
 - **(fonts): Multi-unit ToUnicode destinations decode as UTF-16BE.** A sequential `bfrange` to a ligature or longer string (`<00660069>`) now maps, counting up its last character, and `bfchar`/`bfrange` destinations longer than eight digits keep their surrogate pairs. Destinations repeated by a range are limited to 512 bytes.
 - **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed sequential or `notdefrange` range maps nothing.
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 
 ## [1.0.1] - 2026-08-20
 

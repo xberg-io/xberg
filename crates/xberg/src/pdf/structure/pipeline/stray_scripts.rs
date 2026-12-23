@@ -99,12 +99,23 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) -> Vec<RowB
     rebuild(paragraphs, &moved, inserted, &touched)
 }
 
-/// Where a paragraph the move emptied stood: the last segment of the paragraph before it and the
-/// first of the one after, by position.
+/// A boundary the continuation merge keeps: the last segment of the paragraph before it and the
+/// first of the one after, by position. A paragraph a script move emptied leaves one, and so does a
+/// column join the line grouper declined.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowBreak {
     before: [u32; 4],
     after: [u32; 4],
+}
+
+impl RowBreak {
+    /// The boundary between the paragraph that ends at `last` and the one that starts at `first`.
+    pub(super) fn between(last: &SegmentData, first: &SegmentData) -> Self {
+        Self {
+            before: position_key(last),
+            after: position_key(first),
+        }
+    }
 }
 
 fn position_key(segment: &SegmentData) -> [u32; 4] {
@@ -114,10 +125,7 @@ fn position_key(segment: &SegmentData) -> [u32; 4] {
 fn row_break(previous: &PdfParagraph, next: &PdfParagraph) -> Option<RowBreak> {
     let last = previous.lines.last()?.segments.last()?;
     let first = next.lines.first()?.segments.first()?;
-    Some(RowBreak {
-        before: position_key(last),
-        after: position_key(first),
-    })
+    Some(RowBreak::between(last, first))
 }
 
 /// Whether neither paragraph is set at script size against the other: neither's dominant size,
@@ -160,7 +168,8 @@ fn dominant_size(paragraph: &PdfParagraph) -> f32 {
 ///
 /// The stray, set smaller than either neighbour, kept the continuation merge from joining them, so
 /// they stay apart: NTRS 20040081236 p. 13 would otherwise run display equation (1) into "per
-/// degree.", and NASA TP 2002-211556 p. 10 equation (1) into the paragraph after it.
+/// degree.", and NASA TP 2002-211556 p. 10 equation (1) into the paragraph after it. A column join
+/// that the line grouper declined stays apart the same way.
 pub(super) fn keeps_apart(breaks: &[RowBreak], current: &PdfParagraph, next: &PdfParagraph) -> bool {
     !breaks.is_empty() && row_break(current, next).is_some_and(|key| breaks.contains(&key))
 }
