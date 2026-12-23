@@ -112,3 +112,60 @@ fn a_referenced_array_keeps_its_numbers_and_drops_composites() {
     let parsed = doc.get_annotations(0).expect("annotations");
     assert_eq!(parsed[0].color, Some(vec![1.0, 0.5]));
 }
+
+/// A string just under 1 MiB, so the 16 MiB page budget holds 16 copies and not 17.
+fn large_string() -> String {
+    format!("({})", "a".repeat((1 << 20) - 1024))
+}
+
+#[test]
+fn a_large_address_reached_by_reference_is_copied_a_bounded_number_of_times() {
+    let cases: [(&str, Vec<String>); 7] = [
+        ("/A << /S /URI /URI 21 0 R >>", vec![large_string()]),
+        ("/A 21 0 R", vec![format!("<< /S /URI /URI {} >>", large_string())]),
+        ("/A 21 0 R", vec![format!("<< /S /GoToR /F {} >>", large_string())]),
+        ("/A 21 0 R", vec![format!("<< /S /GoTo /D {} >>", large_string())]),
+        ("/Dest 21 0 R", vec![large_string()]),
+        ("/Dest 21 0 R", vec![format!("[0 /{}]", "a".repeat((1 << 20) - 1024))]),
+        (
+            "/Dest 21 0 R",
+            vec![format!("[0 /XYZ {}]", "1 ".repeat((1 << 18) - 256))],
+        ),
+    ];
+    for (entry, values) in cases {
+        let annotation = format!("<< /Type /Annot /Subtype /Link /Rect [10 10 20 20] {entry} >>");
+        let parsed = page_of(&vec![annotation; 17], &values)
+            .get_annotations(0)
+            .expect("annotations");
+        let copied = parsed
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.action,
+                    Some(LinkAction::Uri(_) | LinkAction::GoToRemote { .. } | LinkAction::GoTo(_))
+                ) || a.destination.is_some()
+            })
+            .count();
+        assert_eq!(copied, 16, "{entry}");
+    }
+}
+
+#[test]
+fn a_field_value_inherited_from_one_parent_is_copied_a_bounded_number_of_times() {
+    let annotation = "<< /Type /Annot /Subtype /Widget /Rect [10 10 20 20] /Parent 21 0 R >>".to_string();
+    let parent = format!("<< /FT /Tx /V {} >>", large_string());
+    let parsed = page_of(&vec![annotation; 17], &[parent])
+        .get_annotations(0)
+        .expect("annotations");
+    assert_eq!(parsed.iter().filter(|a| a.field_value.is_some()).count(), 16);
+}
+
+#[test]
+fn contents_inherited_from_one_popup_parent_are_copied_a_bounded_number_of_times() {
+    let annotation = "<< /Type /Annot /Subtype /Popup /Rect [10 10 20 20] /Parent 21 0 R >>".to_string();
+    let parent = format!("<< /Contents {} >>", large_string());
+    let doc = page_of(&vec![annotation; 17], &[parent]);
+    let text = doc.extract_text(0).expect("text");
+    let copies = text.len() / ((1 << 20) - 1024);
+    assert_eq!(copies, 16);
+}

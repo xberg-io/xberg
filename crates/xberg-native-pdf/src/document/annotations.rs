@@ -403,7 +403,7 @@ impl PdfDocument {
             }
 
             let text = {
-                if let Some(t) = self.annotation_contents(dict, &budget) {
+                if let Some(t) = self.annotation_contents(dict, false, &budget) {
                     t
                 } else {
                     match self.extract_text_from_ap_stream(dict) {
@@ -622,7 +622,7 @@ impl PdfDocument {
                     continue;
                 }
                 "freetext" | "stamp" => {
-                    annot_texts.extend(self.annotation_contents(dict, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
                 }
                 // Text (sticky-note) /Contents is reviewer popup comment text, not
                 // visible page content — skip to avoid injecting popup notes. ~keep
@@ -644,7 +644,7 @@ impl PdfDocument {
                 // Link /Contents is an accessibility alternate description (§12.5.6.5).
                 // Treated as supplementary text on pages with no body content. ~keep
                 "link" => {
-                    annot_texts.extend(self.annotation_contents(dict, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
                 }
                 // Popup annotations — per §12.5.6.14 Table 183, the parent
                 // annotation's /Contents overrides the popup's own /Contents. ~keep
@@ -656,12 +656,12 @@ impl PdfDocument {
                     let contents = parent
                         .as_deref()
                         .and_then(Object::as_dict)
-                        .and_then(|parent_dict| self.annotation_contents(parent_dict, &budget))
-                        .or_else(|| self.annotation_contents(dict, &budget));
+                        .and_then(|parent_dict| self.annotation_contents(parent_dict, true, &budget))
+                        .or_else(|| self.annotation_contents(dict, false, &budget));
                     annot_texts.extend(contents);
                 }
                 _ => {
-                    annot_texts.extend(self.annotation_contents(dict, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
                 }
             }
 

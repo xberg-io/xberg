@@ -10,6 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// string or array, so without a bound a small file costs gigabytes. ~keep
 pub(crate) const REFERENCED_VALUE_BUDGET: usize = 16 * 1024 * 1024;
 
+/// Whether `bytes` of a value may be copied. Only what is reached through a reference is charged:
+/// a direct value costs no more than the file holds it. ~keep
+pub(super) fn may_copy(budget: &AtomicUsize, referenced: bool, bytes: usize) -> bool {
+    !referenced || take_budget(budget, bytes)
+}
+
 fn take_budget(budget: &AtomicUsize, bytes: usize) -> bool {
     let Some(left) = budget.load(Ordering::Relaxed).checked_sub(bytes) else {
         tracing::warn!(bytes, "annotation entry given by reference skipped: copy budget spent");
@@ -82,12 +88,18 @@ impl PdfDocument {
         )
     }
 
-    /// The trimmed, non-empty `/Contents` of an annotation, direct or referenced.
-    pub(crate) fn annotation_contents(&self, dict: &HashMap<String, Object>, budget: &AtomicUsize) -> Option<String> {
+    /// The trimmed, non-empty `/Contents` of an annotation, direct or referenced. `referenced`
+    /// says that `dict` was itself reached through a reference other annotations may share. ~keep
+    pub(crate) fn annotation_contents(
+        &self,
+        dict: &HashMap<String, Object>,
+        referenced: bool,
+        budget: &AtomicUsize,
+    ) -> Option<String> {
         let entry = dict.get("Contents")?;
         let resolved = self.resolve_borrowed(entry).ok()?;
         let bytes = resolved.as_string()?;
-        if entry.as_reference().is_some() && !take_budget(budget, bytes.len()) {
+        if !may_copy(budget, referenced || entry.as_reference().is_some(), bytes.len()) {
             return None;
         }
         let decoded = crate::object::decode_pdf_text_string(bytes);

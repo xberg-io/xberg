@@ -22,6 +22,7 @@ use std::sync::atomic::AtomicUsize;
 
 mod entries;
 pub(crate) use entries::REFERENCED_VALUE_BUDGET;
+use entries::may_copy;
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
 
@@ -256,10 +257,10 @@ impl PdfDocument {
         } else {
             None
         };
-        let (destination, action) = self.parse_link_destination_and_action(dict, f.subtype_enum);
+        let (destination, action) = self.parse_link_destination_and_action(dict, f.subtype_enum, budget);
         let (field_type, field_name, field_value, default_value, field_flags, options, appearance_state) =
             if f.subtype_enum == AnnotationSubtype::Widget {
-                self.parse_widget_fields(dict)
+                self.parse_widget_fields(dict, budget)
             } else {
                 (None, None, None, None, None, None, None)
             };
@@ -314,12 +315,15 @@ impl PdfDocument {
         &self,
         dict: &std::collections::HashMap<String, Object>,
         subtype_enum: AnnotationSubtype,
+        budget: &AtomicUsize,
     ) -> (Option<LinkDestination>, Option<LinkAction>) {
         if subtype_enum != AnnotationSubtype::Link {
             return (None, None);
         }
-        let dest = dict.get("Dest").and_then(|d| self.parse_destination(d).ok());
-        let act = dict.get("A").and_then(|a| self.parse_action(a).ok());
+        let dest = dict
+            .get("Dest")
+            .and_then(|d| self.parse_destination(d, false, budget).ok());
+        let act = dict.get("A").and_then(|a| self.parse_action(a, budget).ok());
         (dest, act)
     }
 
@@ -329,6 +333,7 @@ impl PdfDocument {
     fn parse_widget_fields(
         &self,
         dict: &std::collections::HashMap<String, Object>,
+        budget: &AtomicUsize,
     ) -> (
         Option<WidgetFieldType>,
         Option<String>,
@@ -346,7 +351,14 @@ impl PdfDocument {
         let mut field_value = Self::parse_string_value(dict.get("V"));
         let mut default_value = Self::parse_string_value(dict.get("DV"));
 
-        self.inherit_widget_parent_fields(dict, &mut ft, &mut field_flags, &mut field_value, &mut default_value);
+        self.inherit_widget_parent_fields(
+            dict,
+            &mut ft,
+            &mut field_flags,
+            &mut field_value,
+            &mut default_value,
+            budget,
+        );
 
         let field_name = Self::pdf_string_field(dict, "T");
         let appearance_state = dict.get("AS").and_then(|a| a.as_name()).map(|s| s.to_string());
@@ -374,7 +386,17 @@ impl PdfDocument {
         field_flags: &mut Option<u32>,
         field_value: &mut Option<String>,
         default_value: &mut Option<String>,
+        budget: &AtomicUsize,
     ) {
+        // Many widgets can share one parent, so what is copied out of it is charged. ~keep
+        let shared = |value: Option<&'_ Object>| -> bool {
+            let bytes = match value {
+                Some(Object::String(bytes)) => bytes.len(),
+                Some(Object::Name(name)) => name.len(),
+                _ => 0,
+            };
+            may_copy(budget, true, bytes)
+        };
         if ft.is_some() && field_flags.is_some() && field_value.is_some() && default_value.is_some() {
             return;
         }
@@ -393,7 +415,7 @@ impl PdfDocument {
             let Some(parent_dict) = parent_obj.as_dict() else {
                 break;
             };
-            if ft.is_none() {
+            if ft.is_none() && shared(parent_dict.get("FT")) {
                 *ft = parent_dict.get("FT").and_then(|f| f.as_name()).map(|s| s.to_string());
             }
             if field_flags.is_none() {
@@ -402,10 +424,10 @@ impl PdfDocument {
                     _ => None,
                 });
             }
-            if field_value.is_none() {
+            if field_value.is_none() && shared(parent_dict.get("V")) {
                 *field_value = Self::parse_string_value(parent_dict.get("V"));
             }
-            if default_value.is_none() {
+            if default_value.is_none() && shared(parent_dict.get("DV")) {
                 *default_value = Self::parse_string_value(parent_dict.get("DV"));
             }
             parent_ref = parent_dict
@@ -546,10 +568,17 @@ impl PdfDocument {
     /// Parse a destination object.
     ///
     /// PDF Spec: ISO 32000-1:2008, Section 12.3.2 - Destinations
-    fn parse_destination(&self, dest_obj: &Object) -> Result<LinkDestination> {
+    ///
+    /// `referenced` says `dest_obj` was reached through a reference, so what is copied out of it
+    /// counts against `budget`. ~keep
+    fn parse_destination(&self, dest_obj: &Object, referenced: bool, budget: &AtomicUsize) -> Result<LinkDestination> {
         match dest_obj {
-            Object::String(s) => Ok(LinkDestination::Named(String::from_utf8_lossy(s).to_string())),
-            Object::Name(n) => Ok(LinkDestination::Named(n.clone())),
+            Object::String(s) => Ok(LinkDestination::Named(Self::copy_address(s, referenced, budget)?)),
+            Object::Name(n) => Ok(LinkDestination::Named(Self::copy_address(
+                n.as_bytes(),
+                referenced,
+                budget,
+            )?)),
             Object::Array(arr) if !arr.is_empty() => {
                 let page = match &arr[0] {
                     Object::Integer(n) => *n as u32,
@@ -562,11 +591,12 @@ impl PdfDocument {
                     _ => 0,
                 };
 
-                let fit_type = if arr.len() > 1 {
-                    arr[1].as_name().unwrap_or("Fit").to_string()
-                } else {
-                    "Fit".to_string()
-                };
+                let fit_type = arr.get(1).and_then(Object::as_name).unwrap_or("Fit");
+                let copied = fit_type.len() + arr.len().saturating_sub(2) * size_of::<f32>();
+                if !may_copy(budget, referenced, copied) {
+                    return Err(Self::copy_budget_spent());
+                }
+                let fit_type = fit_type.to_string();
 
                 let params: Vec<f32> = arr
                     .iter()
@@ -582,7 +612,7 @@ impl PdfDocument {
             }
             Object::Reference(r) => {
                 let dest_loaded = self.load_object_shared(*r)?;
-                self.parse_destination(&dest_loaded)
+                self.parse_destination(&dest_loaded, true, budget)
             }
             _ => Err(crate::error::Error::InvalidPdf(
                 "Invalid destination format".to_string(),
@@ -593,7 +623,8 @@ impl PdfDocument {
     /// Parse an action dictionary.
     ///
     /// PDF Spec: ISO 32000-1:2008, Section 12.6 - Actions
-    fn parse_action(&self, action_obj: &Object) -> Result<LinkAction> {
+    fn parse_action(&self, action_obj: &Object, budget: &AtomicUsize) -> Result<LinkAction> {
+        let referenced = action_obj.as_reference().is_some();
         let loaded;
         let action = if let Object::Reference(r) = action_obj {
             loaded = self.load_object_shared(*r)?;
@@ -613,14 +644,11 @@ impl PdfDocument {
 
         match action_type {
             "URI" => {
-                let uri = dict
-                    .get("URI")
-                    .and_then(|u| self.resolve_borrowed(u).ok())
-                    .and_then(|u| match &*u {
-                        Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
-                        _ => None,
-                    })
-                    .ok_or_else(|| crate::error::Error::InvalidPdf("URI action missing /URI field".to_string()))?;
+                let missing = || crate::error::Error::InvalidPdf("URI action missing /URI field".to_string());
+                let entry = dict.get("URI").ok_or_else(missing)?;
+                let resolved = self.resolve_borrowed(entry).map_err(|_| missing())?;
+                let bytes = resolved.as_string().ok_or_else(missing)?;
+                let uri = Self::copy_address(bytes, referenced || entry.as_reference().is_some(), budget)?;
 
                 Ok(LinkAction::Uri(uri))
             }
@@ -633,7 +661,7 @@ impl PdfDocument {
                 // reference to a deleted page) invalidates the action, not
                 // the annotation: report the action type without inventing
                 // a page number. ~keep
-                match self.parse_destination(dest_obj) {
+                match self.parse_destination(dest_obj, referenced, budget) {
                     Ok(destination) => Ok(LinkAction::GoTo(destination)),
                     Err(error) => {
                         tracing::warn!(
@@ -652,23 +680,38 @@ impl PdfDocument {
                 let file = dict
                     .get("F")
                     .and_then(|f| match f {
-                        Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
+                        Object::String(s) => Some(s),
                         Object::Dictionary(d) => d.get("F").and_then(|f| match f {
-                            Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
+                            Object::String(s) => Some(s),
                             _ => None,
                         }),
                         _ => None,
                     })
                     .ok_or_else(|| crate::error::Error::InvalidPdf("GoToR action missing /F field".to_string()))?;
+                let file = Self::copy_address(file, referenced, budget)?;
 
-                let destination = dict.get("D").and_then(|d| self.parse_destination(d).ok());
+                let destination = dict
+                    .get("D")
+                    .and_then(|d| self.parse_destination(d, referenced, budget).ok());
 
                 Ok(LinkAction::GoToRemote { file, destination })
             }
             other => Ok(LinkAction::Other {
-                action_type: other.to_string(),
+                action_type: Self::copy_address(other.as_bytes(), referenced, budget)?,
             }),
         }
+    }
+
+    /// An owned copy of a link address, charged to the page budget when reached by reference.
+    fn copy_address(bytes: &[u8], referenced: bool, budget: &AtomicUsize) -> Result<String> {
+        if !may_copy(budget, referenced, bytes.len()) {
+            return Err(Self::copy_budget_spent());
+        }
+        Ok(String::from_utf8_lossy(bytes).into_owned())
+    }
+
+    fn copy_budget_spent() -> crate::error::Error {
+        crate::error::Error::InvalidPdf("annotation copy budget spent".to_string())
     }
 }
 
