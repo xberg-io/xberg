@@ -254,7 +254,8 @@
 /// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
 /// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
 /// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 151;
+/// Invalidate cached RST results that dropped a literal `..` line below a note in a list item or field (#4888). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 152;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
