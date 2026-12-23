@@ -166,6 +166,24 @@ fn test_table_cell_math_reaches_the_formula_list_and_stays_in_the_cell() {
     );
 }
 
+#[test]
+fn test_annotated_table_cell_math_still_reaches_the_formula_list() {
+    let mut b = InternalDocumentBuilder::new("rst");
+    let cells = vec![vec!["Formula".to_string(), "$$E=mc^2$$ bold".to_string()]];
+    let bold_start = cells[0][1].find("bold").expect("bold sits in the cell") as u32;
+    let annotations = vec![crate::types::TableCellAnnotation {
+        row: 0,
+        col: 1,
+        annotation: crate::types::builder::bold(bold_start, bold_start + 4),
+    }];
+    b.push_table_from_cells_with_annotations(&cells, annotations, None, None);
+
+    let doc = b.build();
+    let latex: Vec<&str> = doc.recorded_formulas.iter().map(|f| f.latex.as_str()).collect();
+    assert_eq!(latex, vec!["E=mc^2"]);
+    assert_eq!(doc.tables[0].cell_annotations.len(), 1);
+}
+
 /// A price is not mathematics, so a lone `$` must not open a formula.
 #[test]
 fn test_table_cell_currency_is_not_a_formula() {

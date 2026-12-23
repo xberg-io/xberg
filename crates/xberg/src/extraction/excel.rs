@@ -100,6 +100,7 @@ mod table_headers;
 mod unavailable_formulas;
 mod xlsx_sheet;
 
+use crate::extractors::excel::{discard_external_formula_warnings, warn_external_formulas};
 use final_view::{FinalViewBudget, SheetVisibilityHints, XlsWorkbookHints, XlsxVisibilityHints};
 use table_budget::SkippedSheets;
 pub(crate) use table_headers::{DeclaredTableHeaders, read_xlsx_table_headers};
@@ -206,11 +207,13 @@ fn process_xlsx_workbook<RS: Read + Seek>(
         // Final view filters rendered content, not workbook metadata: a hidden sheet
         // is still read so its `formulas_<sheet>` and `hyperlinks_<sheet>` survive.
         let checkpoint = reader.budget.checkpoint();
+        let warned = warnings.len();
         let (sheet, formulas) = read_xlsx_sheet(&mut reader, index, name, warnings);
         if hidden {
             // The sheet is discarded, so its rendered text must not reduce the budget
-            // available to visible sheets.
+            // available to visible sheets, and its cells are not warned about.
             reader.budget.restore(checkpoint);
+            discard_external_formula_warnings(warnings, warned);
         }
         if !hidden && let Some(sheet) = sheet {
             sheets.push(sheet);
@@ -574,6 +577,11 @@ fn process_sparse_sheet_from_cells(
         table_cells.push(write_sparse_sheet_row(&mut markdown, &cell_map, row, display_col_ids));
     }
 
+    // The table keeps only used rows and columns, listed in `rows` and `display_col_ids`.
+    warn_external_formulas(warnings, sheet_name, &table_cells, |row, col| {
+        (rows[row], display_col_ids[col])
+    });
+
     let display_counts = SparseSheetDisplayCounts {
         total_rows: rows.len(),
         total_cols: cols.len(),
@@ -729,7 +737,7 @@ where
                     if options.final_view {
                         let merged = workbook.merged_regions(name);
                         sheets.push(process_final_view_sheet(
-                            name, &range, &merged, xls_hints, index, budget,
+                            name, &range, &merged, xls_hints, index, budget, warnings,
                         )?);
                     } else {
                         sheets.push(process_sheet(name, &range, warnings));
@@ -761,6 +769,7 @@ fn process_final_view_sheet(
     xls_hints: Option<&XlsWorkbookHints>,
     index: usize,
     budget: &mut FinalViewBudget,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<ExcelSheet> {
     let default_visibility = SheetVisibilityHints::default();
     let visibility = xls_hints
@@ -778,7 +787,7 @@ fn process_final_view_sheet(
         },
         budget,
     )?;
-    Ok(final_view::process_display_grid(name, grid))
+    Ok(final_view::process_display_grid(name, grid, warnings))
 }
 
 #[inline]
@@ -800,6 +809,11 @@ fn process_sheet(name: &str, range: &Range<Data>, warnings: &mut Vec<ProcessingW
         }
     } else {
         let (markdown, table_cells) = generate_markdown_and_cells(name, range, estimated_capacity, warnings);
+        // The table starts at the range's first cell, not at A1.
+        let start = range.start().unwrap_or_default();
+        warn_external_formulas(warnings, name, &table_cells, |row, col| {
+            (start.0 + row as u32, start.1 + col as u32)
+        });
         ExcelSheet {
             name: name.to_owned(),
             markdown,
