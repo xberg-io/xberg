@@ -488,8 +488,9 @@ fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
 
 /// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.
 /// The noise filter takes a line out of the text only, so such a change has no line to replace. A line counts
-/// as missing when most of its words are, or when one of its numbers is. A line that `text` holds in another
-/// shape, such as with a wrapped word joined, stays as it is and does not print two times. A line inside a
+/// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
+/// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
+/// the table, so their words do not count. A line inside a
 /// table, or matched to a table cell, stays with its table.
 fn with_missing_lines<'a>(
     new_lines: &'a [NewLine],
@@ -500,27 +501,30 @@ fn with_missing_lines<'a>(
     holds: impl Fn(usize) -> bool,
 ) -> Cow<'a, [NewLine]> {
     let shown = word_counts(std::iter::once(text));
-    let mut short = word_counts(primary_lines.iter().map(|line| line.original_text.as_str()));
+    let outside = primary_lines.iter().filter(|line| !in_a_table(&line.bounds, tables));
+    let mut short = word_counts(outside.map(|line| line.original_text.as_str()));
     for (word, count) in &mut short {
         *count = count.saturating_sub(shown.get(word).copied().unwrap_or(0));
     }
+    let shown_run = words_in(text).concat();
     let mut lines = Cow::Borrowed(new_lines);
     for change in unplaced {
-        if change.table_cell.is_some() || in_a_table(&change.bounds, tables) {
+        if change.table_cell.is_some()
+            || in_a_table(&change.bounds, tables)
+            || shown_run.contains(&words_in(&change.old_text).concat())
+        {
             continue;
         }
         let words = words_in(&change.old_text);
         let mut left = short.clone();
         let mut missing = 0;
-        let mut number_missing = false;
         for word in &words {
             if let Some(count) = left.get_mut(word).filter(|count| **count > 0) {
                 *count -= 1;
                 missing += 1;
-                number_missing |= word.chars().any(char::is_numeric);
             }
         }
-        if missing * 2 <= words.len() && !number_missing {
+        if missing * 2 <= words.len() {
             continue;
         }
         short = left;
