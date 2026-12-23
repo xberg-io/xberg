@@ -259,7 +259,7 @@
 /// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V text was decoded as Big5 (#4890). ~keep
 /// Invalidate cached PDFs whose Form XObject `/BBox` clip judged a word after a leading `TJ` offset at the array origin instead of the moved pen (#4904). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
-/// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep ~keep
+/// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 157;
 
 /// Number of hex characters in the cache version tag.
