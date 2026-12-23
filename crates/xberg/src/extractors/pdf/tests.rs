@@ -12313,6 +12313,41 @@ mod inline_image_alpha {
         let read = images[0].ocr_result.as_ref().expect("ocr result");
         assert_eq!(read.content, SHAPED_PIXELS_FLATTENED);
     }
+
+    /// Issue #4868: a content-bearing transparent image with dark labels whose hidden pixels are
+    /// stored as black reaches OCR composited onto white, so the labels stay visible.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_content_bearing_transparent_image_reaches_ocr_on_white() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        crate::plugins::register_ocr_backend(backend).expect("register pixels OCR backend");
+        let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+        picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PIXELS_BACKEND_NAME.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage {
+            data: bytes::Bytes::from(png),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let outcome = apply_inline_image_ocr(&mut images, &config).await;
+        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
+        outcome.expect("inline image OCR");
+
+        let read = images[0].ocr_result.as_ref().expect("ocr result");
+        assert_eq!(read.content, "[10, 20, 30, 147, 152, 157, 255, 255, 255]");
+    }
 }
 
 /// #3969: pages 3 5 6 under a root `/Count 4`, with page 13 outside the tree when `orphan`.
