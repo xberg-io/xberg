@@ -296,6 +296,35 @@ fn should_keep_the_formula_metadata_of_the_kept_rows_of_a_truncated_sheet_gh3442
 }
 
 #[test]
+fn should_report_formula_metadata_at_sheet_positions() {
+    let rows = r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row>
+           <row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c><c r="C2"><f>A2+B2</f><v>7</v></c></row>
+           <row r="9"><c r="E9"><f>SUM(A1:A2)</f><v>4</v></c></row>"#;
+
+    let (workbook, _) = read(rows, ".xlsx", &test_limits(10_000));
+
+    assert_eq!(workbook.metadata["formulas_Sheet1"], "C2=A2+B2; E9=SUM(A1:A2)");
+}
+
+#[test]
+fn should_report_formula_metadata_of_a_truncated_sheet_at_sheet_positions() {
+    let limits = SecurityLimits {
+        max_table_cells: 6,
+        ..Default::default()
+    };
+    let (workbook, _) = read(
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><v>3</v></c></row>
+           <row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c><c r="C2"><f>A2+B2</f><v>7</v></c></row>
+           <row r="3"><c r="A3"><v>5</v></c><c r="B3"><v>6</v></c><c r="C3"><f>A3+B3</f><v>11</v></c></row>"#,
+        ".xlsx",
+        &limits,
+    );
+
+    assert_eq!(workbook.sheets[0].table_cells.as_ref().map(Vec::len), Some(2));
+    assert_eq!(workbook.metadata["formulas_Sheet1"], "C2=A2+B2");
+}
+
+#[test]
 fn should_leave_formula_text_out_instead_of_failing_past_the_content_limit_gh3442() {
     // One long shared formula over many uncached cells expands to far more text than the file holds.
     let template = "A1+".repeat(500) + "1";
