@@ -650,10 +650,9 @@ fn should_map_every_code_of_a_two_byte_bfrange_and_notdefrange() {
 }
 
 #[test]
-fn should_map_nothing_for_a_reversed_range() {
+fn should_map_nothing_for_a_reversed_sequential_range() {
     for data in [
         &b"beginbfrange\n<0042> <0041> <0041>\nendbfrange"[..],
-        b"beginbfrange\n<0042> <0041> [<0041>]\nendbfrange",
         b"beginnotdefrange\n<0042> <0041> <0041>\nendnotdefrange",
     ] {
         let cmap = parse_tounicode_cmap(data).unwrap();
@@ -725,4 +724,15 @@ fn should_bound_the_memory_of_multi_unit_bfrange_destinations() {
         chars > 0 && chars <= MAX_CMAP_CHAR_MAPPINGS,
         "{chars} characters stored"
     );
+}
+
+#[test]
+fn should_read_every_bfrange_and_notdefrange_entry_on_one_line() {
+    let cmap = parse_tounicode_cmap(b"beginbfrange\n<01> <01> <0041> <02> <02> <0042>\nendbfrange").unwrap();
+    assert_eq!(cmap.get(&0x01).as_deref(), Some("A"));
+    assert_eq!(cmap.get(&0x02).as_deref(), Some("B"));
+
+    let notdef = parse_tounicode_cmap(b"beginnotdefrange\n<01> <01> <0041> <02> <02> <0042>\nendnotdefrange").unwrap();
+    assert_eq!(notdef.get(&0x01).as_deref(), Some("A"));
+    assert_eq!(notdef.get(&0x02).as_deref(), Some("B"));
 }

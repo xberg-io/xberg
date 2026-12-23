@@ -250,11 +250,14 @@ pub(super) fn parse_bfrange_line(line: &str, budget: &mut usize) -> Option<Vec<(
         return RE_ARRAY.captures(line).and_then(|caps| parse_bfrange_array_form(&caps));
     }
 
-    if let Some(caps) = BFRANGE_SEQUENTIAL.captures(line) {
-        return parse_bfrange_sequential_form(&caps, budget);
+    // One physical line may hold any number of entries. ~keep
+    let mut mappings = None;
+    for caps in BFRANGE_SEQUENTIAL.captures_iter(line) {
+        if let Some(entry) = parse_bfrange_sequential_form(&caps, budget) {
+            mappings.get_or_insert_with(Vec::new).extend(entry);
+        }
     }
-
-    None
+    mappings
 }
 
 /// Parse the `<start> <end> [<dst1> <dst2> ...]` bfrange form: an explicit
@@ -286,8 +289,9 @@ fn parse_bfrange_array_form(caps: &regex::Captures) -> Option<Vec<(u32, String)>
 
     let mut result = Vec::new();
 
-    // Both ends come from the font: a reversed range maps nothing, and `end == u32::MAX` must not overflow. ~keep
-    let range_size = end.checked_sub(start)?.saturating_add(1) as usize;
+    // Both ends come from the font, so neither a reversed range nor `end == u32::MAX` may overflow. A reversed
+    // array keeps its first entry: the array is literal, so nothing is walked. ~keep
+    let range_size = end.saturating_sub(start).saturating_add(1) as usize;
 
     // SPEC VALIDATION: PDF Spec ISO 32000-1:2008, Section 9.10.3
     // The array must have exactly (end - start + 1) entries.
@@ -425,32 +429,35 @@ pub(super) fn parse_notdefrange_line(line: &str, budget: &mut usize) -> Option<V
     static RE_SEQ: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new(r"<([^>]*)>\s*<([^>]*)>\s*<([^>]*)>").unwrap());
 
-    if let Some(caps) = RE_SEQ.captures(line) {
-        let start_str = caps[1].trim().replace(char::is_whitespace, "");
-        let end_str = caps[2].trim().replace(char::is_whitespace, "");
-        let dst_str = caps[3].trim();
-
-        let start = u32::from_str_radix(&start_str, 16).ok()?;
-        let end = u32::from_str_radix(&end_str, 16).ok()?;
-
-        let dst = if let Some(escape) = parse_escape_sequence(&format!("<{}>", dst_str)) {
-            escape
-        } else {
-            let dst_hex = dst_str.replace(char::is_whitespace, "");
-            let dst_code = u32::from_str_radix(&dst_hex, 16).ok()?;
-            if dst_code > 0xFFFF {
-                decode_utf16_surrogate_pair(dst_code).or_else(|| char::from_u32(dst_code).map(|ch| ch.to_string()))?
-            } else {
-                char::from_u32(dst_code)?.to_string()
-            }
-        };
-
-        let mut result = Vec::new();
-        for i in 0..take_range_codes(start, end, 1, budget)? {
-            result.push((start + i, dst.clone()));
+    let mut mappings = None;
+    for caps in RE_SEQ.captures_iter(line) {
+        if let Some(entry) = parse_notdefrange_entry(&caps, budget) {
+            mappings.get_or_insert_with(Vec::new).extend(entry);
         }
-        return Some(result);
     }
+    mappings
+}
 
-    None
+fn parse_notdefrange_entry(caps: &regex::Captures, budget: &mut usize) -> Option<Vec<(u32, String)>> {
+    let start_str = caps[1].trim().replace(char::is_whitespace, "");
+    let end_str = caps[2].trim().replace(char::is_whitespace, "");
+    let dst_str = caps[3].trim();
+
+    let start = u32::from_str_radix(&start_str, 16).ok()?;
+    let end = u32::from_str_radix(&end_str, 16).ok()?;
+
+    let dst = if let Some(escape) = parse_escape_sequence(&format!("<{}>", dst_str)) {
+        escape
+    } else {
+        let dst_hex = dst_str.replace(char::is_whitespace, "");
+        let dst_code = u32::from_str_radix(&dst_hex, 16).ok()?;
+        if dst_code > 0xFFFF {
+            decode_utf16_surrogate_pair(dst_code).or_else(|| char::from_u32(dst_code).map(|ch| ch.to_string()))?
+        } else {
+            char::from_u32(dst_code)?.to_string()
+        }
+    };
+
+    let codes = take_range_codes(start, end, 1, budget)?;
+    Some((0..codes).map(|i| (start + i, dst.clone())).collect())
 }

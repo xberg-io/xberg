@@ -38,8 +38,9 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(fonts): Every CMap entry on a line is read.** `bfrange`, `notdefrange`, `cidrange` and `codespacerange` sections kept only the first entry of each physical line.
 - **(fonts): Multi-unit ToUnicode destinations decode as UTF-16BE.** A sequential `bfrange` to a ligature or longer string (`<00660069>`) now maps, counting up its last character, and `bfchar`/`bfrange` destinations longer than eight digits keep their surrogate pairs. Destinations repeated by a range are limited to 512 bytes.
-- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed range maps nothing.
+- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed sequential or `notdefrange` range maps nothing.
 
 ## [1.0.1] - 2026-08-20
 
