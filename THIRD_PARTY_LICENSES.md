@@ -45,7 +45,7 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine edge package `icu-libs` | `T-e55522d81edc` |
 | image processing library used by Tesseract (`leptonica`) | BSD-2-Clause | 1.87.0 — [pinned source](https://codeload.github.com/DanBloomberg/leptonica/zip/13275a278eb55b5746e33f95fbf5a2c8f604b3ab) | `T-87829abb5bbb` |
 | document import framework used by libwpd (vendored source archive) (`librevenge`) | MPL-2.0 AND BSD-3-Clause | 0.0.7 — built from the vendored source archive | `T-71b25023cdd8`, `T-fab3dd6bdab2` |
-| WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3 — built from the vendored source archive | `T-fab3dd6bdab2` |
+| WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3+git95274434 — [pinned source](https://sourceforge.net/p/libwpd/code/ci/9527443461576d59797249197fbb9f2b96888f1c/tree/) | `T-fab3dd6bdab2` |
 | Noto Emoji (embedded emoji form font) (`noto-emoji`) | OFL-1.1 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/NotoEmoji-Regular.ttf` at sha256 `415dc62903785741` | `T-5adcc08a7714`, `T-8eea8287e587` |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | 1.32.0 — [pinned source](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg) |  |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime` |  |
@@ -68,13 +68,13 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 
 - **Feature:** the `xberg-libwpd` crate, consumed by `xberg`'s `wordperfect` feature (included in
   `formats`, `full` and `windows-target`). Desktop only (Linux, macOS and Windows).
-- **License:** libwpd 0.10.3 and librevenge 0.0.7 are dual-licensed
+- **License:** libwpd 0.10.3+git95274434 and librevenge 0.0.7 are dual-licensed
   **MPL-2.0 OR LGPL-2.1+**. Xberg builds and links them under the **MPL-2.0** arm; both
   `COPYING.MPL` texts are reproduced below.
   librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
   reproduced below.
-- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
-  release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
+- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge release
+  tarball and a `git archive` snapshot of libwpd as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and
   statically links them together with a small C++ shim. MPL-2.0 is file-level (weak) copyleft and
   explicitly permits static linking into a larger, differently-licensed work; obligations are
