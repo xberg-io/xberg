@@ -362,13 +362,20 @@ impl OrientationRetry {
         let confidence = backend.capabilities().confidence_semantics;
         let tables_allowed = !recovery.prose_only() && recognition::tabled_primary(&original);
         if !(tables_allowed || recognition::plain_primary(&original))
-            || !recognition::within_certificate_limits(&original)
             || !self.noise(&original, confidence).low_confidence
         {
             return Ok(original);
         }
         let prose_only = recovery.prose_only();
         let tables_only = matches!(recovery, RecognitionRecovery::MixedPage { .. });
+        if !recognition::within_certificate_limits(&original) {
+            if prose_only {
+                return Ok(original);
+            }
+            // No recognition read can prove itself against this primary, and a sideways page often reads as
+            // more noise words than a certificate holds. The classifier route needs no such proof. ~keep
+            return Box::pin(self.implicit_fallback(backend, raster, configs, original, cancel, tables_only)).await;
+        }
         let probe = lookup_osd_directory(config.clone());
         let Some(directory) = self.prepare_recognition(cancel, probe).await? else {
             if prose_only {
