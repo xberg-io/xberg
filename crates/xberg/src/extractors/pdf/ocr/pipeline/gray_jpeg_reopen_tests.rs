@@ -80,6 +80,24 @@ fn budget_refused_run() -> FailedOcrRun {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn the_gray_jpeg_render_recovery_admits_default_settings_without_an_ocr_section() {
+    crate::plugins::ensure_ocr_backends_initialized();
+    let failed = budget_refused_run();
+    let plain = bytes::Bytes::from_static(TALL_JPEG);
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let text = try_gray_jpeg_render_recovery(Some(&plain), &config, &failed)
+        .await
+        .expect("the recovery route does not fail")
+        .expect("the default settings recover the tall scan")
+        .0;
+    assert_eq!(text.split_whitespace().count(), 440);
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn the_gray_jpeg_render_recovery_reads_a_user_password_pdf_only_with_the_configured_password() {
     crate::plugins::ensure_ocr_backends_initialized();
     let failed = budget_refused_run();
