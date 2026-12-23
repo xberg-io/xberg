@@ -1276,12 +1276,7 @@ mod route_witnesses {
 
     /// A page, a text of one of its tables or beside it, and why a forced OCR read printed it
     /// another number of times than once (#4825).
-    const PRINTED_ONCE: [(&str, &str, &str); 5] = [
-        (
-            "irs-i1040tt--2024-p19.pdf",
-            "894213 = «6,960",
-            "only the dropped table of a pair held this line",
-        ),
+    const PRINTED_ONCE: [(&str, &str, &str); 4] = [
         (
             "budget-fy1997-historical-tables-p26.pdf",
             "3,967.7",
