@@ -5,7 +5,7 @@
 
 use super::commands::process_line;
 use super::utilities::{
-    clean_text, collect_environment, extract_braced, extract_env_name, is_table_structural_line, split_table_cells,
+    clean_text, collect_environment, extract_braced, extract_env_name, find_uncommented, split_table_rows,
 };
 use crate::rendering::common::render_table_markdown;
 use crate::types::Table;
@@ -107,30 +107,15 @@ pub(crate) fn process_list(content: &str, list_type: &str, output: &mut String) 
 /// All four share the same `&`-separated cell / `\\`-terminated row grid; the
 /// column-spec argument syntax that differs between them is already stripped
 /// out by [`collect_environment`], and `longtable`'s page-break markers
-/// (`\endhead`, `\endfoot`, ...) are skipped via [`is_table_structural_line`].
+/// (`\endhead`, `\endfoot`, ...) are skipped by [`split_table_rows`].
 ///
 /// Converts LaTeX tables into markdown tables (via the crate's canonical
 /// [`render_table_markdown`]) and creates `Table` structures.
 pub(crate) fn process_table(content: &str, output: &mut String, tables: &mut Vec<Table>) {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut rows: Vec<Vec<String>> = Vec::new();
-
-    for line in lines {
-        let trimmed = line.trim();
-        if is_table_structural_line(trimmed) {
-            continue;
-        }
-
-        let row_str = trimmed.replace("\\\\", "");
-        let cells: Vec<String> = split_table_cells(&row_str)
-            .into_iter()
-            .map(|s| clean_text(s.trim()))
-            .collect();
-
-        if cells.iter().any(|cell| !cell.is_empty()) {
-            rows.push(cells);
-        }
-    }
+    let rows: Vec<Vec<String>> = split_table_rows(content)
+        .iter()
+        .map(|row| row.iter().map(|cell| clean_text(cell)).collect())
+        .collect();
 
     if !rows.is_empty() {
         let markdown = render_table_markdown(&rows);
@@ -158,12 +143,12 @@ pub(crate) fn process_table_with_caption(content: &str, output: &mut String, tab
     }
 
     let end_tag = "\\end{tabular}";
-    if content.contains("\\begin{tabular}")
-        && let Some(start) = content.find("\\begin{tabular}")
-        && let Some(end) = content.find(end_tag)
+    if let Some(start) = find_uncommented(content, "\\begin{tabular}")
+        && let Some(end) = find_uncommented(&content[start..], end_tag).map(|e| start + e)
     {
-        let tabular_content = &content[start..end + end_tag.len()];
-        process_table(tabular_content, output, tables);
+        let lines: Vec<&str> = content[start..end + end_tag.len()].lines().collect();
+        let (tabular_content, _) = collect_environment(&lines, 0, "tabular");
+        process_table(&tabular_content, output, tables);
     }
 }
 
