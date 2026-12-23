@@ -1862,7 +1862,7 @@ struct TjBuffer {
     /// Set once at buffer creation, never changes (font change flushes buffer).
     cached_font: Option<Arc<FontInfo>>,
     unmapped_type3: bool,
-    /// Pre-computed effective font size (CTM × text_matrix scaling × font_size).
+    /// Pre-computed effective font size (T_m × CTM scaling × font_size).
     /// Computed once at buffer creation to avoid matrix multiply + sqrt per flush.
     effective_font_size: f32,
     /// Pre-computed font weight from cached font reference.
@@ -1877,7 +1877,7 @@ struct TjBuffer {
     /// Avoids two transform_point calls per flush.
     user_pos_x: f32,
     user_pos_y: f32,
-    /// Pre-computed horizontal scale factor (CTM × text_matrix).
+    /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
     /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
@@ -2020,7 +2020,7 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
 
-/// Snap a run's display rotation (from the composed `CTM × T_m` rotation block,
+/// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
 /// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
 /// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
 /// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
@@ -2086,7 +2086,7 @@ impl TjBuffer {
         });
         let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
         let effective_font_size = state.font_size * size_scale;
-        let combined = state.ctm.multiply(&state.text_matrix);
+        let combined = state.text_matrix.multiply(&state.ctm);
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,

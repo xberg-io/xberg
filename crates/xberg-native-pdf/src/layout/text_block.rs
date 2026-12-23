@@ -743,7 +743,7 @@ pub struct TextChar {
 
     /// Full transformation matrix [a, b, c, d, e, f].
     ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
+    /// The composed text rendering matrix (Tm × CTM) that transforms this character
     /// from text space to device space. Provides complete transformation
     /// info for advanced use cases like re-rendering or precise positioning.
     ///
