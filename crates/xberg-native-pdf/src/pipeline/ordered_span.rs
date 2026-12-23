@@ -332,19 +332,19 @@ impl OrderedSpans {
         }
 
         let mut sorted: Vec<_> = self.spans.iter().collect();
-        sorted.sort_by(|a, b| crate::utils::safe_float_cmp(b.span.bbox.y, a.span.bbox.y));
+        sorted.sort_by(|a, b| crate::utils::safe_float_cmp(b.span.reading_order_y(), a.span.reading_order_y()));
 
         let mut lines: Vec<Vec<&OrderedTextSpan>> = Vec::new();
         let mut current_line: Vec<&OrderedTextSpan> = vec![sorted[0]];
-        let mut current_y = sorted[0].span.bbox.y;
+        let mut current_y = sorted[0].span.reading_order_y();
 
         for span in sorted.into_iter().skip(1) {
-            if (current_y - span.span.bbox.y).abs() <= tolerance {
+            if (current_y - span.span.reading_order_y()).abs() <= tolerance {
                 current_line.push(span);
             } else {
                 lines.push(std::mem::take(&mut current_line));
                 current_line = vec![span];
-                current_y = span.span.bbox.y;
+                current_y = span.span.reading_order_y();
             }
         }
 

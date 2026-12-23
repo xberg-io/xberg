@@ -205,7 +205,8 @@ pub struct TesseractConfig {
     /// regardless of which page of the source document this image actually is. Every parsed
     /// element, table, and `OcrElement` is stamped with this field's value instead of that
     /// per-call index, so a caller processing page 2 of a multi-page document must set this
-    /// to `2` for the resulting elements to report the right page. Callers that don't know
+    /// to `2` for the resulting elements to report the right page; `TesseractBackend` reads the
+    /// per-call `backend_options` page-number hint into this field. Callers that don't know
     /// (or don't need) the true page number leave it at the default, `1`.
     #[serde(default = "default_page_number")]
     pub page_number: u32,
@@ -367,10 +368,10 @@ impl From<&crate::types::TesseractConfig> for TesseractConfig {
             known_full_page_scan: false,
             automatic_segmentation_retry: false,
             // Same rationale as `source_dpi`: the public config has no notion of which page
-            // of a document this one call is for. Unlike `source_dpi`, no caller currently
-            // threads a per-call value in through `backend_options`, so this always resolves
-            // to the default; direct callers of the internal `TesseractConfig`/`perform_ocr`
-            // API can still set it explicitly.
+            // of a document this one call is for. The PDF and multi-frame TIFF routes stamp the
+            // true page into `backend_options` (`PAGE_NUMBER_BACKEND_OPTION`), which
+            // `TesseractBackend::config_to_tesseract` copies here; direct callers of the
+            // internal `TesseractConfig`/`perform_ocr` API can still set it explicitly.
             page_number: default_page_number(),
             security_limits: None,
         }

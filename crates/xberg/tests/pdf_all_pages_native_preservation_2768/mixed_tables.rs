@@ -270,7 +270,7 @@ const LABELLED_TABLES: [(u16, u8, [&str; 5]); 13] = [
     (80, 11, ["Net change for the year", "", "", "", ""]),
 ];
 
-fn scan_with_labelled_tables() -> Vec<u8> {
+fn scan_with_appended_tables(rows: &[(u16, u8, [&str; 5])]) -> Vec<u8> {
     let mut source = Document::load_mem(include_bytes!("../fixtures/ocr/shaded_table_scan.pdf")).unwrap();
     let page_id = *source.get_pages().values().next().unwrap();
     let mut page = source.get_dictionary(page_id).unwrap().clone();
@@ -282,7 +282,7 @@ fn scan_with_labelled_tables() -> Vec<u8> {
     page.set("Resources", resources);
     source.objects.insert(page_id, Object::Dictionary(page));
     let mut content = String::new();
-    for (y, size, cells) in LABELLED_TABLES {
+    for &(y, size, cells) in rows {
         for (x, text) in [72, 220, 300, 380, 460].into_iter().zip(cells) {
             if !text.is_empty() {
                 content.push_str(&format!("BT /ReviewFont {size} Tf {x} {y} Td ({text}) Tj ET\n"));
@@ -295,11 +295,34 @@ fn scan_with_labelled_tables() -> Vec<u8> {
     bytes
 }
 
+fn scan_with_labelled_tables() -> Vec<u8> {
+    scan_with_appended_tables(&LABELLED_TABLES)
+}
+
+/// Two identical tables, each under its own section label, to verify that repeated tables keep
+/// their distinct dropped captions aligned with the repeated plain rows (#4971). ~keep
+const REPEATED_LABELLED_TABLES: [(u16, u8, [&str; 5]); 13] = [
+    (360, 14, ["Fund sources by year", "", "", "", ""]),
+    (330, 11, ["", "2024", "Share", "2025", "Share"]),
+    (290, 11, ["Revenues", "", "", "", ""]),
+    (274, 11, ["Taxes", "1,200", "56.6%", "1,350", "58.1%"]),
+    (260, 11, ["Grants", "400", "18.9%", "420", "18.1%"]),
+    (246, 11, ["Fees", "320", "15.1%", "330", "14.2%"]),
+    (232, 11, ["Rents", "200", "9.4%", "225", "9.7%"]),
+    (184, 11, ["Spending", "", "", "", ""]),
+    (168, 11, ["Taxes", "1,200", "56.6%", "1,350", "58.1%"]),
+    (154, 11, ["Grants", "400", "18.9%", "420", "18.1%"]),
+    (140, 11, ["Fees", "320", "15.1%", "330", "14.2%"]),
+    (126, 11, ["Rents", "200", "9.4%", "225", "9.7%"]),
+    (80, 11, ["Net change for the year", "", "", "", ""]),
+];
+
 #[tokio::test]
 async fn selected_scan_keeps_section_labels_that_table_assembly_drops() {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
     config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
+    config.output_format = xberg::core::config::OutputFormat::Plain;
     let actual = read(&scan_with_labelled_tables(), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     let body = &actual.pages.as_ref().unwrap()[0].content;
@@ -318,6 +341,52 @@ async fn selected_scan_keeps_section_labels_that_table_assembly_drops() {
     ];
     let positions: Vec<usize> = order.into_iter().map(at).collect();
     assert!(positions.is_sorted(), "{order:?} in reading order: {body}");
+    super::plain_contract::assert_page_ranges(&actual);
+}
+
+#[tokio::test]
+async fn selected_scan_keeps_repeated_table_captions_and_plain_rows() {
+    let models = tempfile::tempdir().unwrap();
+    let mut config = super::pinned_config(models.path());
+    config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
+    config.output_format = xberg::core::config::OutputFormat::Plain;
+    let actual = read(&scan_with_appended_tables(&REPEATED_LABELLED_TABLES), &config).await;
+    assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
+    let body = &actual.pages.as_ref().unwrap()[0].content;
+    for label in ["Revenues", "Spending"] {
+        assert_eq!(body.matches(label).count(), 1, "{label} once in the page: {body}");
+    }
+    for row in [
+        "Taxes 1,200 56.6% 1,350 58.1%",
+        "Grants 400 18.9% 420 18.1%",
+        "Fees 320 15.1% 330 14.2%",
+        "Rents 200 9.4% 225 9.7%",
+    ] {
+        assert_eq!(
+            body.matches(row).count(),
+            2,
+            "{row} intact in both repeated tables: {body}"
+        );
+    }
+    let revenues = body.find("Revenues").unwrap();
+    let spending = body.find("Spending").unwrap();
+    let taxes: Vec<usize> = body
+        .match_indices("Taxes 1,200 56.6% 1,350 58.1%")
+        .map(|(index, _)| index)
+        .collect();
+    assert!(
+        revenues < taxes[0] && taxes[0] < spending && spending < taxes[1],
+        "{body}"
+    );
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let label_line = |label: &str| lines.iter().position(|line| *line == label).unwrap();
+    for label in ["Revenues", "Spending"] {
+        let next = lines[label_line(label) + 1];
+        assert!(
+            next.contains("Taxes") || next.contains("2024"),
+            "{label} directly precedes its rows: {body}"
+        );
+    }
     super::plain_contract::assert_page_ranges(&actual);
 }
 

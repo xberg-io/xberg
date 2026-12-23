@@ -20422,8 +20422,8 @@ class Table {
   /// does. Absent in JSON from earlier releases, which reads as `true`.
   final bool hasHeader;
 
-  /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
-  /// cells, for the cells that have one.
+  /// Inline equations and inline markup (emphasis, code, links, scripts, underline and
+  /// strikethrough) of individual cells, for the cells that have one.
   ///
   /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
   /// `table_to_markdown` applies these on top of it. Entries are ordered by row and
