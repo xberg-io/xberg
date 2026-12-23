@@ -589,11 +589,14 @@ impl<'doc> TextExtractor<'doc> {
     /// accumulating. ~keep
     fn apply_subthreshold_tj_offset(&mut self, offset: f32, buffer: &mut TjBuffer) -> Result<()> {
         let at_positioned_pen = self.positioned_pen == Some(self.state_stack.current().text_matrix);
-        let leading = buffer.is_empty() && buffer.char_widths.is_empty() && buffer.accumulated_width == 0.0;
+        // A glyph with no text adds width but leaves no glyph to anchor the run at: a leading
+        // offset after it still starts the run it draws at the moved pen (#4977). ~keep
+        let leading = buffer.is_empty() && buffer.char_widths.is_empty();
         self.advance_position_for_offset(offset)?;
         // A leading offset moves the pen before the first glyph: the run starts at the moved
-        // pen, not at the position where the array began (#4904). ~keep
-        if leading && offset != 0.0 {
+        // pen, not at the position where the array began (#4904). A zero offset after a textless
+        // glyph still re-anchors the run, since the textless advance moved the pen off its origin. ~keep
+        if leading && (offset != 0.0 || buffer.accumulated_width != 0.0) {
             let pen_continuation = buffer.pen_continuation;
             *buffer = TjBuffer::new_with_provenance_cache(
                 self.state_stack.current(),
@@ -601,7 +604,9 @@ impl<'doc> TextExtractor<'doc> {
                 self.cached_current_font.clone(),
                 &self.font_provenance_cache,
             );
-            buffer.pen_continuation = pen_continuation;
+            // The run starts at the pen the offset left, so its gap to the run before it is the
+            // drawn one, not a fallback-width overlap (#4977); a zero offset keeps its prior mark. ~keep
+            buffer.pen_continuation = offset != 0.0 || pen_continuation;
         }
         // A sub-threshold offset moves the pen but not the end of the run drawn last: the pen
         // stays the positioned pen until a glyph or an offset past the threshold moves it. ~keep
