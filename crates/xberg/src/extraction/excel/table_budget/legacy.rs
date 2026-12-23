@@ -473,6 +473,51 @@ mod tests {
     }
 
     #[test]
+    fn should_report_xls_formula_metadata_at_sheet_positions() {
+        let sheet = [
+            bof(0x0010),
+            number(2, 1, 5.0),
+            formula_without_result(5, 3),
+            record(BIFF_EOF, &[]),
+        ]
+        .concat();
+        let bytes = compound(&workbook(&sheet, 1));
+
+        let (result, _) =
+            crate::extraction::excel::read_excel_bytes(&bytes, ".xls", &SecurityLimits::default()).unwrap();
+
+        assert_eq!(result.metadata["formulas_00"], "D6=1");
+    }
+
+    #[tokio::test]
+    async fn should_name_the_sheet_position_of_an_external_formula_in_an_xls_sheet() {
+        use crate::plugins::InternalDocumentExtractor;
+
+        let sheet = [
+            bof(0x0010),
+            label_sst(2, 1, 0),
+            label_sst(4, 2, 1),
+            record(BIFF_EOF, &[]),
+        ]
+        .concat();
+        let strings = sst(&["label", "=cmd|' /C calc'!A0"]);
+        let bytes = compound(&workbook_with_globals(&[sheet], &strings));
+
+        let document = crate::extractors::excel::ExcelExtractor::new()
+            .extract_content(&bytes, "application/vnd.ms-excel", &Default::default())
+            .await
+            .unwrap();
+
+        let warnings: Vec<_> = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "excel_dde_scan")
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.starts_with("Cell [00!R5C3]"), "{warnings:?}");
+    }
+
+    #[test]
     fn should_reject_xls_dimensions_before_the_backend_reserves_cells_gh2296() {
         let sheet = [bof(0x0010), dimensions((0, 0), (1999, 1000)), record(BIFF_EOF, &[])].concat();
         let limits = SecurityLimits {

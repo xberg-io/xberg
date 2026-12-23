@@ -379,12 +379,9 @@ pub(super) fn validate_xlsx<R: Read + Seek>(
     limits: &SecurityLimits,
 ) -> Result<SkippedSheets> {
     let names = workbook.sheet_names();
-    match fair::validate_xlsx_fair(workbook, &names, limits) {
-        Ok(Some(skipped)) => Ok(skipped),
-        // Measurement stops at the table-cell limit, but can still spend more iterations than the
-        // sequential preflight did. Keep that preflight as the fallback for anything it rejects.
-        Ok(None) | Err(_) => validate_xlsx_sequential(workbook, &names, limits),
-    }
+    // Measurement can spend more iterations than the sequential preflight did. Keep that
+    // preflight as the fallback for anything the fair one rejects.
+    fair::validate_xlsx_fair(workbook, &names, limits).or_else(|_| validate_xlsx_sequential(workbook, &names, limits))
 }
 
 fn validate_xlsx_sequential<R: Read + Seek>(
