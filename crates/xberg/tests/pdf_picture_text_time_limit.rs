@@ -79,29 +79,31 @@ fn scan() -> String {
     hex
 }
 
-/// The content of a page: the picture of [`scan`] under `NATIVE` and then `lines` as native text.
-fn content(lines: &[&str]) -> String {
+/// The content of a page: the picture of [`scan`] under `NATIVE` and then `lines` as native text, in text
+/// render mode `mode`: 0 paints the text, 3 makes it a hidden layer over the picture.
+fn content(lines: &[&str], mode: u8) -> String {
     let body: String = lines.iter().map(|line| format!("0 -8 Td ({line}) Tj\n")).collect();
-    let text = format!("q {WIDTH} 0 0 {HEIGHT} 0 0 cm /Im0 Do Q\nBT /F1 6 Tf 20 380 Td ({NATIVE}) Tj\n{body}ET\n");
+    let text =
+        format!("q {WIDTH} 0 0 {HEIGHT} 0 0 cm /Im0 Do Q\nBT {mode} Tr /F1 6 Tf 20 380 Td ({NATIVE}) Tj\n{body}ET\n");
     format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())
 }
 
 /// `PAGES` pages over the picture of [`scan`]. The structure checks leave a page with `NATIVE` and `BODY`
 /// to its text layer, and send a page that holds `NATIVE` alone. The first `short` pages are of that kind.
-fn pdf(short: usize) -> Vec<u8> {
+fn pdf(short: usize, mode: u8) -> Vec<u8> {
     let picture = scan();
     let kids: String = (0..PAGES).map(|page| format!("{} 0 R ", 7 + page)).collect();
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>"),
-        content(&BODY),
+        content(&BODY, mode),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
         format!(
             "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} /ColorSpace /DeviceGray /BitsPerComponent 8 \
              /Filter /ASCIIHexDecode /Length {} >>\nstream\n{picture}\nendstream",
             picture.len()
         ),
-        content(&[]),
+        content(&[], mode),
     ];
     objects.extend((0..PAGES).map(|page| {
         let stream = if page < short { 6 } else { 3 };
@@ -145,7 +147,7 @@ async fn extract_within_limit(pdf: Vec<u8>) -> xberg::Result<xberg::ExtractionRe
 #[tokio::test]
 #[serial_test::serial]
 async fn reads_that_do_not_fit_in_the_time_limit_leave_the_native_text() {
-    let output = extract_within_limit(pdf(0))
+    let output = extract_within_limit(pdf(0, 0))
         .await
         .expect("the time limit is not an error for the native text");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -157,10 +159,24 @@ async fn reads_that_do_not_fit_in_the_time_limit_leave_the_native_text() {
     assert_eq!(output.results[0].content.matches(NATIVE).count(), PAGES);
 }
 
+/// The hidden-layer probe does not run with this backend, so it replaces no layer: the pages still go to it.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_hidden_layer_over_a_scan_that_the_probe_does_not_read_still_goes_to_ocr() {
+    let output = extract_within_limit(pdf(0, 3))
+        .await
+        .expect("the time limit is not an error for the native text");
+    let warnings = timeout_warnings(&output);
+    assert!(
+        warnings.iter().any(|warning| warning.contains(KEPT_PAGES)),
+        "the pages are sent to OCR: {warnings:?}"
+    );
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn a_page_the_structure_checks_send_keeps_the_time_limit() {
-    let output = extract_within_limit(pdf(1))
+    let output = extract_within_limit(pdf(1, 0))
         .await
         .expect("the extraction returns the pages it finished");
     let warnings = timeout_warnings(&output);

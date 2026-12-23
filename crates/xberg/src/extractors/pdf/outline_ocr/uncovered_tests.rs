@@ -799,25 +799,6 @@ fn the_check_render_gives_way_to_a_close_time_limit() {
     assert!(token.result_is_partial());
 }
 
-#[test]
-fn a_hidden_layer_over_a_scan_that_the_measure_adds_is_left_to_the_probe() {
-    // Page 1 is added with a hidden layer over a scan, page 2 is added and paints text, page 3 is added with a
-    // hidden layer that no scan lies under, page 4 is a page of the structure checks over a scan.
-    let mut pages = OutlinedPages {
-        uncovered: vec![1, 2, 3],
-        textless: vec![2],
-        margin_only: vec![1, 4],
-        sparse_body: vec![2, 3],
-        hidden_layer: vec![1, 3, 4],
-        ..Default::default()
-    };
-    pages.leave_hidden_scans_to_the_probe(&[1, 2, 4]);
-    assert_eq!(pages.uncovered, [2, 3]);
-    assert_eq!(pages.margin_only, [4]);
-    assert_eq!(pages.sparse_body, [2, 3]);
-    assert_eq!(pages.hidden_layer, [3, 4]);
-}
-
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn an_extraction_past_half_of_its_time_limit_names_the_pages_it_did_not_check() {

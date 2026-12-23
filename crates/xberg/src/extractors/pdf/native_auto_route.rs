@@ -103,7 +103,8 @@ pub(super) async fn route_auto_fallback(
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             let beside = match scope {
                 GateScope::Full => {
-                    hidden_layers_beside_added_pages(route, &native_text, &pages, &hidden_layers.judged).await?
+                    let judged = &hidden_layers.judged;
+                    hidden_layers_beside_added_pages(route, routing, &native_text, &pages, judged).await?
                 }
                 GateScope::ProsePictures => HiddenLayerReads::default(),
             };
@@ -1171,11 +1172,13 @@ async fn probe_hidden_layers(
     )
 }
 
-/// Judges the other scanned pages when only added pages are selected. The checks that do not add a page select
-/// no page then, and judge every hidden layer: an added page must not take that from the other pages. ~keep
+/// Judges the hidden layers of the other pages when only added pages are selected. The checks that do not add a
+/// page select no page then, and judge every hidden layer: an added page must not take that from any page. The
+/// selected pages go to OCR, so the probe does not read them. ~keep
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn hidden_layers_beside_added_pages(
     route: &OcrRouteInputs<'_>,
+    routing: &mut OcrRoutingState,
     native_text: &str,
     selected: &[u32],
     judged: &[u32],
@@ -1184,9 +1187,14 @@ async fn hidden_layers_beside_added_pages(
     if !selected.iter().all(|page| added.contains(page)) {
         return Ok(HiddenLayerReads::default());
     }
-    let skip = [judged, selected].concat();
-    let probe = read_hidden_layers(route, native_text, &skip).await?;
-    Ok(probe.map(|(_, reads)| reads).unwrap_or_default())
+    let skip: Vec<u32> = judged.iter().chain(selected).copied().collect();
+    let probe = read_hidden_layers(route, native_text, &skip);
+    Ok(
+        match read_within_limit(route.config, routing, selected.len(), probe).await {
+            Some(probe) => probe?.map(|(_, reads)| reads).unwrap_or_default(),
+            None => HiddenLayerReads::default(),
+        },
+    )
 }
 
 /// The hidden-layer probe's reads of the scanned pages that `skip` does not list, and its text.
