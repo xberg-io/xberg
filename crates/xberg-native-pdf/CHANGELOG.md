@@ -38,7 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState` is read.**
+- **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 
 ## [1.0.1] - 2026-08-20
 

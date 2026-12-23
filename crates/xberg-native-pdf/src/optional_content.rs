@@ -108,12 +108,11 @@ fn collect_ocg_name_set(arr_obj: Option<&Object>, doc: &PdfDocument) -> HashSet<
         let Ok(resolved) = doc.resolve_borrowed(item) else {
             continue;
         };
-        if let Some(d) = resolved.as_dict() {
-            if let Some(Object::Name(n)) = d.get("Name") {
+        if let Some(name_obj) = resolved.as_dict().and_then(|d| d.get("Name")) {
+            let name_obj = resolve_entry(name_obj, doc);
+            if let Object::Name(n) = &*name_obj {
                 names.insert(n.clone());
-            } else if let Some(name_obj) = d.get("Name")
-                && let Some(b) = name_obj.as_string()
-            {
+            } else if let Some(b) = name_obj.as_string() {
                 names.insert(decode_pdf_text_string(b));
             }
         }
@@ -150,6 +149,11 @@ impl OcmdPolicy {
 /// Kept here as a re-export for callers of this module; the canonical
 /// implementation lives in [`crate::object::decode_pdf_text_string`].
 pub use crate::object::decode_pdf_text_string;
+
+/// A dictionary entry's value, which like any object may be an indirect reference (ISO 32000-1 §7.3.10).
+fn resolve_entry<'a>(obj: &'a Object, doc: &PdfDocument) -> ResolvedObject<'a> {
+    doc.resolve_borrowed(obj).unwrap_or(ResolvedObject::Direct(obj))
+}
 
 /// Check if a `Name` value (which can be either a `/Name` token or a PDF string)
 /// matches any entry in `excluded`.
@@ -228,10 +232,10 @@ pub(crate) fn resolve_bdc_properties_cow<'a>(
 /// them. Each entry that resolves to a dictionary with a `/Name` contributes
 /// one name. References that fail to resolve are silently skipped.
 fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
-    let refs: Vec<&Object> = if let Some(arr) = ocgs_obj.as_array() {
-        arr.iter().collect()
-    } else {
-        vec![ocgs_obj]
+    let membership = resolve_entry(ocgs_obj, doc);
+    let refs: Vec<&Object> = match membership.as_array() {
+        Some(arr) => arr.iter().collect(),
+        None => vec![ocgs_obj],
     };
 
     let mut names = Vec::with_capacity(refs.len());
@@ -242,7 +246,7 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
         if let Some(d) = resolved.as_dict()
             && let Some(name_obj) = d.get("Name")
         {
-            names.push(name_obj.clone());
+            names.push((*resolve_entry(name_obj, doc)).clone());
         }
     }
     names
@@ -259,7 +263,10 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
 ///    `on = !excluded`. Content is excluded iff the result is "hidden".
 pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
     // An OCMD may carry a `/Name` too, so `/Type` decides which dictionary this is. ~keep
-    if props_dict.get("Type").and_then(Object::as_name) == Some("OCMD") {
+    let is_membership = props_dict
+        .get("Type")
+        .is_some_and(|kind| resolve_entry(kind, doc).as_name() == Some("OCMD"));
+    if is_membership {
         // /VE takes precedence over /P per ISO 32000-1 §8.11.2.4. ~keep
         if let Some(ve) = props_dict.get("VE") {
             return !evaluate_visibility_expression(ve, doc, excluded);
@@ -267,8 +274,7 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
 
         let policy = props_dict
             .get("P")
-            .and_then(|o| o.as_name())
-            .map(OcmdPolicy::from_name)
+            .and_then(|p| resolve_entry(p, doc).as_name().map(OcmdPolicy::from_name))
             .unwrap_or(OcmdPolicy::AnyOn);
 
         let names = match props_dict.get("OCGs") {
@@ -281,7 +287,7 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
 
     props_dict
         .get("Name")
-        .is_some_and(|name| ocg_name_is_excluded(name, excluded))
+        .is_some_and(|name| ocg_name_is_excluded(&resolve_entry(name, doc), excluded))
 }
 
 /// Evaluate an OCMD `/VE` visibility expression to a boolean visibility state.
@@ -305,7 +311,7 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
 
         if let Some(d) = resolved.as_dict() {
             if let Some(name) = d.get("Name") {
-                return !ocg_name_is_excluded(name, excluded);
+                return !ocg_name_is_excluded(&resolve_entry(name, doc), excluded);
             }
             return true;
         }

@@ -27,6 +27,12 @@ fn document(default_config: &str, properties: &str) -> PdfDocument {
         (6, "<< /Type /OCG /Name (Hidden) >>".to_string()),
         (7, properties.to_string()),
         (8, "/OFF".to_string()),
+        (9, "[6 0 R]".to_string()),
+        (10, "<< /Type /OCG /Name 11 0 R >>".to_string()),
+        (11, "(Indirect)".to_string()),
+        (12, "/OCMD".to_string()),
+        (13, "/AllOn".to_string()),
+        (14, "<< /Type /OCG /Name (Shown) >>".to_string()),
     ];
     PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF")
 }
@@ -47,4 +53,36 @@ fn a_named_membership_dictionary_follows_its_groups() {
 fn a_base_state_given_by_reference_is_read() {
     let doc = document("<< /BaseState 8 0 R >>", "6 0 R");
     assert_eq!(compute_default_off_ocgs(&doc), HashSet::from(["Hidden".to_string()]));
+}
+
+#[test]
+fn a_membership_array_given_by_reference_is_followed() {
+    let doc = document("<< /OFF [6 0 R] >>", "<< /Type /OCMD /Name (Member) /OCGs 9 0 R >>");
+    let text = text_without(&doc, compute_default_off_ocgs(&doc));
+    assert!(!text.contains("Secret"), "{text:?}");
+}
+
+#[test]
+fn a_group_name_given_by_reference_is_read() {
+    for properties in [
+        "<< /Type /OCG /Name 11 0 R >>",
+        "<< /Type /OCMD /OCGs [10 0 R] >>",
+        "<< /Type /OCMD /VE [/And 10 0 R] >>",
+    ] {
+        let doc = document("<< /OFF [10 0 R] >>", properties);
+        let excluded = compute_default_off_ocgs(&doc);
+        assert_eq!(excluded, HashSet::from(["Indirect".to_string()]), "{properties}");
+        let text = text_without(&doc, excluded);
+        assert!(!text.contains("Secret"), "{properties}: {text:?}");
+    }
+}
+
+#[test]
+fn a_membership_type_and_policy_given_by_reference_are_read() {
+    let doc = document(
+        "<< /OFF [6 0 R] >>",
+        "<< /Type 12 0 R /P 13 0 R /OCGs [6 0 R 14 0 R] >>",
+    );
+    let text = text_without(&doc, compute_default_off_ocgs(&doc));
+    assert!(!text.contains("Secret"), "{text:?}");
 }
