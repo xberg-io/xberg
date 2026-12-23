@@ -3397,7 +3397,7 @@ impl FontInfo {
     }
 
     /// [`Self::code_to_cid`], guarded for callers that read a raw
-    /// content-stream code (from `TextCharIter`/`char_codes`) without
+    /// content-stream code (from `TextCharIter`/`char_codes_with_len`) without
     /// already knowing whether this font is Type0.
     ///
     /// A non-Type0 (simple) font has no code→CID step at all — `code`

@@ -339,7 +339,7 @@ pub(crate) enum ByteMode {
 pub(crate) enum LegacyCodespace {
     /// Two bytes after a lead of 0x81-0xFE: GBK, GB-EUC, ETen-B5, HKscs-B5, KSC-EUC, KSCms-UHC, EUC.
     Common,
-    /// GBpc-EUC and B5pc: 0xFD-0xFF are single bytes.
+    /// GBpc-EUC, GBTpc-EUC and B5pc: 0xFD-0xFF are single bytes.
     MacChinese,
     /// KSCpc-EUC: 0x81-0x84 and 0xFE are single bytes.
     MacKorean,
@@ -354,7 +354,10 @@ impl LegacyCodespace {
     fn from_name(name: &str) -> Option<Self> {
         if name.contains("UCS2") || name.contains("UTF") {
             None
-        } else if name.starts_with("GBpc-EUC") || name.starts_with("B5pc") {
+        } else if ["GBpc-EUC", "GBTpc-EUC", "B5pc"]
+            .iter()
+            .any(|family| name.starts_with(family))
+        {
             Some(Self::MacChinese)
         } else if name.starts_with("KSCpc-EUC") {
             Some(Self::MacKorean)
@@ -492,8 +495,6 @@ fn byte_mode_from_standard_encoding_name(name: &str) -> ByteMode {
         ByteMode::TwoByte
     } else if name.contains("RKSJ") {
         ByteMode::ShiftJIS
-    } else if let Some(codespace) = LegacyCodespace::from_name(name) {
-        ByteMode::Legacy(codespace)
     } else if name.contains("GBpc")
         || name.contains("GB-")
         || name.contains("CNS")
@@ -571,7 +572,7 @@ impl<'a> Iterator for TextCharIter<'a> {
 
 /// Segment `bytes` into UTF-8-CMap character codes (1–4 bytes each, by
 /// lead-byte width; invalid lead bytes consume one byte so the scan can't
-/// stall). Both `decode_text_to_unicode` and `char_codes` read this same
+/// stall). Both `decode_text_to_unicode` and `char_codes_with_len` read this same
 /// segmentation, so decoded text and per-code lookups stay aligned.
 fn utf8_codes(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
     utf8_codes_with_len(bytes).map(|(code, _)| code)
@@ -603,23 +604,13 @@ fn utf8_codes_with_len(bytes: &[u8]) -> impl Iterator<Item = (u32, usize)> + '_ 
     })
 }
 
-/// The per-character codes `decode_text_to_unicode` decodes `bytes` into,
-/// in decode segmentation order. Parallel per-character arrays (the
-/// rasterizer's CID/width lookups) must be built from this rather than
-/// `TextCharIter`, or a UTF-8 CMap's variable-width segmentation
-/// desynchronises the indices. Only the rasterizer builds such arrays, so
-/// this is reachable only from a paint path.
-pub(crate) fn char_codes(bytes: &[u8], font: &FontInfo) -> Vec<u32> {
-    char_codes_with_len(bytes, font)
-        .into_iter()
-        .map(|(code, _)| code)
-        .collect()
-}
-
-/// [`char_codes`], paired with the byte count each code consumed, for the
-/// advance computation: Tw applies only to the single-byte code 32
-/// (ISO 32000-1 §9.3.3), so a 2-byte CID 0x0020 under Identity-H must not
-/// take it.
+/// The per-character codes `decode_text_to_unicode` decodes `bytes` into, in
+/// decode segmentation order, each with the byte count it consumed. Parallel
+/// per-character arrays (the rasterizer's CID/width lookups) must be built from
+/// this rather than `TextCharIter`, or a UTF-8 CMap's variable-width
+/// segmentation desynchronises the indices. Tw applies only to the single-byte
+/// code 32 (ISO 32000-1 §9.3.3), so a 2-byte CID 0x0020 under Identity-H must
+/// not take it.
 pub(crate) fn char_codes_with_len(bytes: &[u8], font: &FontInfo) -> Vec<(u32, usize)> {
     if font_has_utf8_cmap(font) {
         utf8_codes_with_len(bytes).collect()
@@ -1100,6 +1091,33 @@ mod tests {
         assert!(!crate::text::bidi::looks_rtl(&format!("{}AB", '\u{FFFD}')));
     }
 
+    /// Each predefined legacy CMap splits by its own codespace (Adobe cmap-resources), and a code
+    /// the string cuts short stays one byte.
+    #[test]
+    fn legacy_codespaces_split_each_family_by_its_single_and_multi_byte_ranges() {
+        let cases: [(&str, &[u8], &[usize]); 8] = [
+            ("GBpc-EUC-H", &[0xFD, 0x41, 0xFE, 0x41, 0xD6, 0xD0], &[1, 1, 1, 1, 2]),
+            ("GBTpc-EUC-H", &[0xFD, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
+            ("B5pc-H", &[0xFD, 0x41, 0xFE, 0x41, 0xA4, 0xA4], &[1, 1, 1, 1, 2]),
+            ("KSCpc-EUC-H", &[0x84, 0x41, 0xFE, 0x41, 0xC7, 0xD1], &[1, 1, 1, 1, 2]),
+            ("CNS-EUC-H", &[0x8E, 0xA1, 0xA1, 0xA1, 0xC4, 0xE3], &[4, 2]),
+            ("GBK2K-H", &[0x81, 0x39, 0xEE, 0x39, 0x32], &[4, 1]),
+            ("GBK-EUC-H", &[0x41, 0xD6], &[1, 1]),
+            ("CNS-EUC-V", &[0x8E, 0xA1, 0xA1], &[1, 2]),
+        ];
+        for (name, bytes, expected) in cases {
+            let codespace = LegacyCodespace::from_name(name).expect("legacy CMap name");
+            let mut index = 0;
+            let lengths: Vec<usize> = std::iter::from_fn(|| {
+                let length = (index < bytes.len()).then(|| codespace.code_length(&bytes[index..]))?;
+                index += length;
+                Some(length)
+            })
+            .collect();
+            assert_eq!(lengths, expected, "{name}");
+        }
+    }
+
     /// UTF-8-CMap codes are lead-byte-width segmented; an invalid lead byte
     /// consumes exactly one byte, and a truncated tail clamps rather than
     /// stalling the scan.
@@ -1112,17 +1130,6 @@ mod tests {
         assert_eq!(codes, vec![0x41, 0xC3A9, 0xE4B8AD, 0xF09F_9880, 0x80, 0xE4B8]);
     }
 
-    /// The rasterizer's parallel CID/width arrays must be built from the same
-    /// segmentation the decode uses: for a UTF-8 codespace CMap that is
-    /// variable-width, not `TextCharIter`'s fixed grouping.
-    #[test]
-    fn char_codes_uses_decode_segmentation_for_utf8_cmaps() {
-        let font = utf8_cmap_font();
-        assert!(font_has_utf8_cmap(&font), "fixture font must select the UTF-8 route");
-        let bytes = [0x41, 0xC3, 0xA9, 0xE4, 0xB8, 0xAD];
-        assert_eq!(char_codes(&bytes, &font), vec![0x41, 0xC3A9, 0xE4B8AD]);
-    }
-
     /// The advance path keys word spacing off the byte count, so the
     /// segmentation must report how many bytes each code consumed. A
     /// multi-byte code equal to 0x20 must be distinguishable from the
@@ -1130,6 +1137,7 @@ mod tests {
     #[test]
     fn char_codes_with_len_reports_the_bytes_each_code_consumed() {
         let font = utf8_cmap_font();
+        assert!(font_has_utf8_cmap(&font), "fixture font must select the UTF-8 route");
         let bytes = [0x41, 0xC3, 0xA9, 0xE4, 0xB8, 0xAD];
         assert_eq!(
             char_codes_with_len(&bytes, &font),

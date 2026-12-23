@@ -38,7 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **pdf:** text under a legacy CJK CMap (GB-EUC, GBpc-EUC, GBK, GBK2K, B5pc, ETen-B5, HKscs-B5, CNS-EUC, EUC, KSC-EUC, KSCms-UHC, KSCpc-EUC) is split into codes by the CMap's codespace, so ASCII mixed into it is no longer fused with the next byte and a two-byte `/ToUnicode` codespace no longer overrides it.
+- **pdf:** text under a legacy CJK CMap (GB-EUC, GBpc-EUC, GBT-EUC, GBTpc-EUC, GBK, GBK2K, B5pc, ETen-B5, HKscs-B5, EUC, KSC-EUC, KSCms-UHC, KSCpc-EUC) is split into codes by the CMap's codespace, so ASCII mixed into it is no longer fused with the next byte and a two-byte `/ToUnicode` codespace no longer overrides it.
 
 ## [1.0.1] - 2026-08-20
 

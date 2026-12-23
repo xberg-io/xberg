@@ -20,9 +20,7 @@ use crate::content::GraphicsState;
 use crate::content::operators::TextElement;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
-use crate::fonts::unicode_decode::{
-    ByteMode, DecodePolicy, GlyphDropTally, TextCharIter, char_codes, char_codes_with_len, get_byte_mode,
-};
+use crate::fonts::unicode_decode::{DecodePolicy, GlyphDropTally, TextCharIter, char_codes_with_len};
 use crate::object::Object;
 use crate::vendor::fontdb;
 use std::collections::HashMap;
@@ -1609,36 +1607,23 @@ impl TextRasterizer {
         let mut unicode_dropped = GlyphDropTally::default();
         let mut last_fallback_cluster: Option<usize> = None;
         let wmode = gs.text_wmode;
-        // Per ISO 32000-1:2008 §9.3.3, Tw applies only to the single-byte
-        // character code 32 — never to the byte value 32 inside a
-        // multi-byte code (e.g. CID 32 under Identity-H/V, always 2 bytes).
-        // `font_info` is constant for the whole call, so resolve this once. ~keep
-        let word_space_eligible = get_byte_mode(font_info) != ByteMode::TwoByte;
-
         // Pre-resolve CIDs for Type0 fonts. Must use the decode's own
-        // segmentation (`char_codes`, variable-width for UTF-8 CMaps) —
+        // segmentation (`char_codes_with_len`, variable-width for UTF-8 CMaps) —
         // `TextCharIter` would segment UTF-8 codes differently and every
         // `char_idx` lookup below would read the wrong CID/width.
         //
         // GH #1631: a Type0 font maps character codes to CIDs through a
         // CMap, and CIDs to width/glyph metrics through /W + /DW — two
-        // distinct steps. `char_codes` yields raw character codes; each one
+        // distinct steps. `char_codes_with_len` yields raw character codes; each one
         // must go through `code_to_cid` before it is a CID. Skipping that
         // step (using the raw code directly) is exactly the defect this
         // fixes: it is only coincidentally correct for Identity-H/V, where
         // CID == code by definition. ~keep
-        let cids: Vec<u16> = if let Some(info) = font_info {
-            if info.subtype == "Type0" {
-                char_codes(bytes, info)
-                    .into_iter()
-                    .map(|code| info.code_to_cid(code))
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
+        let type0 = font_info.filter(|info| info.subtype == "Type0");
+        let codes: Vec<(u32, usize)> = type0.map_or_else(Vec::new, |info| char_codes_with_len(bytes, info));
+        let cids: Vec<u16> = type0.map_or_else(Vec::new, |info| {
+            codes.iter().map(|&(code, _)| info.code_to_cid(code)).collect()
+        });
 
         // Build mapping from Unicode byte offset → character index for correct CID lookup.
         // Rustybuzz clusters are byte offsets into the Unicode string, but we need
@@ -1656,6 +1641,10 @@ impl TextRasterizer {
             let char_at_pos = text[cluster..].chars().next().unwrap_or(' ');
 
             let char_idx = cluster_to_char_idx.get(&cluster).copied().unwrap_or(0);
+
+            // Per ISO 32000-1:2008 §9.3.3, Tw applies only to the single-byte
+            // character code 32, never to a multi-byte code that decodes to a space. ~keep
+            let word_space_eligible = type0.is_none() || codes.get(char_idx) == Some(&(32, 1));
 
             // Determine how many *source* characters this glyph represents.
             // For normal 1:1 glyphs, cluster_chars == 1. For shaped
@@ -3127,6 +3116,46 @@ mod tests {
             (95, 667.0),
         ]));
         font
+    }
+
+    /// Tw follows the source code, not the decoded space: a two-byte legacy code that maps to
+    /// U+0020 takes none (ISO 32000-1 §9.3.3).
+    #[test]
+    fn shaped_text_applies_word_spacing_only_to_the_single_byte_code_32() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("GBK-EUC-H".to_string());
+        font.wmode = 0;
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        for (bytes, expected) in [(&[0x20_u8][..], 34.0_f32), (&[0xA1, 0xA1][..], 24.0)] {
+            let mut pixmap = Pixmap::new(96, 96).unwrap();
+            let mut target = GlyphTarget::Paint {
+                pixmap: &mut pixmap,
+                paint: &GlyphPaint::new(&gs, None),
+                clip: None,
+            };
+            let advance = rasterizer
+                .render_unicode_text(
+                    &mut target,
+                    " ",
+                    bytes,
+                    Some(&font),
+                    None,
+                    Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                    0,
+                    Transform::identity(),
+                    &gs,
+                    "synthetic",
+                    false,
+                    false,
+                )
+                .unwrap();
+            assert!((advance - expected).abs() < 0.01, "{bytes:02X?}: {advance}");
+        }
     }
 
     /// GH #1631 regression: the reported document's `UniCNS-UCS2-H` Type0
