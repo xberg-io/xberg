@@ -70,6 +70,34 @@ fn only_the_lines_that_the_rows_hold_leave_a_page_paragraph() {
     assert_eq!(filtered.elements[0].text, "Budget by year\nSource: the office");
 }
 
+/// The engine took the row out of the text for its table, so only the line below the table is left.
+/// The row of the same words is not the place of that line.
+#[test]
+fn a_line_below_a_table_keeps_its_own_place_when_a_removed_row_reads_the_same() {
+    let mut doc = page(&["Total 377", "", "", "", "", "", "", "", "Total 377"]);
+    doc.elements[0].text = "Total 377".to_string();
+    doc.elements[0].bbox = Some(BoundingBox {
+        x0: 0.0,
+        y0: 800.0,
+        x1: 1000.0,
+        y1: 850.0,
+    });
+    let tables = [table(0.0, 0.5, &[&["Total", "377"]])];
+
+    assert_eq!(kept(&doc, &tables), "Total 377");
+}
+
+/// One paragraph box covers the removed row and the equal line, as when the engine joins the lines
+/// that are left around its table.
+#[test]
+fn a_line_stays_when_its_paragraph_box_covers_the_removed_row_that_reads_the_same() {
+    let mut doc = page(&["Total 377", "", "", "", "", "", "", "", "Total 377"]);
+    doc.elements[0].text = "Total 377".to_string();
+    let tables = [table(0.0, 0.5, &[&["Total", "377"]])];
+
+    assert_eq!(kept(&doc, &tables), "Total 377");
+}
+
 #[test]
 fn a_line_with_one_new_word_stays_whole() {
     let doc = page(&["1967 81 377 revised"]);
@@ -269,4 +297,97 @@ fn a_line_without_word_boxes_uses_the_box_of_its_own_element() {
     let mut doc = page(&["1967 377", "1968 410"]);
     doc.ocr_word_lines.clear();
     assert_eq!(kept(&doc, &tables), "1967 377\n1968 410");
+}
+
+/// An engine that returns one read page with its word boxes and one table, and runs no model.
+#[cfg(feature = "tokio-runtime")]
+struct ReadWithTable;
+
+#[cfg(feature = "tokio-runtime")]
+const ROUTE_ENGINE: &str = "read-with-table-4825";
+
+#[cfg(feature = "tokio-runtime")]
+impl crate::plugins::Plugin for ReadWithTable {
+    fn name(&self) -> &str {
+        ROUTE_ENGINE
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[async_trait::async_trait]
+impl crate::plugins::OcrBackend for ReadWithTable {
+    fn backend_type(&self) -> crate::plugins::OcrBackendType {
+        crate::plugins::OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(
+        &self,
+        _: &[u8],
+        _: &crate::core::config::OcrConfig,
+    ) -> crate::Result<crate::ExtractedDocument> {
+        let lines = ["Budget by year", "1967 81 377", "1968 92 410"];
+        let mut read = table(0.05, 0.35, &[&["1967", "81", "377"], &["1968", "92", "410"]]);
+        if let Some(bbox) = read.bounding_box.as_mut() {
+            (bbox.x1, bbox.y0, bbox.y1) = (1000.0, 50.0, 350.0);
+        }
+        read.page_number = 1;
+        Ok(crate::ExtractedDocument {
+            content: lines.join("\n"),
+            tables: vec![read.into()],
+            ocr_internal_document: Some(page(&lines)),
+            ..Default::default()
+        })
+    }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: false,
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn the_page_route_prints_the_lines_of_a_table_only_in_the_table() {
+    crate::plugins::register_ocr_backend(std::sync::Arc::new(ReadWithTable)).unwrap();
+    let images = [image::DynamicImage::new_rgb8(IMAGE.0, IMAGE.1)];
+    let detections = [crate::layout::DetectionResult {
+        page_width: IMAGE.0,
+        page_height: IMAGE.1,
+        detections: Vec::new(),
+        deformation: None,
+    }];
+    let config = crate::core::config::ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ocr: Some(crate::core::config::OcrConfig {
+            backend: ROUTE_ENGINE.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let result = super::super::extract_with_ocr(None, Some(&images), Some(&detections), &config, None).await;
+    crate::plugins::unregister_ocr_backend(ROUTE_ENGINE).unwrap();
+
+    let (_, _, tables, _, document, ..) = result.unwrap();
+    let elements = document.expect("a Markdown request assembles a document").elements;
+    let text = elements
+        .iter()
+        .map(|element| element.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Budget by year"), "{text}");
+    assert!(!text.contains("1967 81 377"), "{text}");
+    assert_eq!(tables.len(), 1);
 }

@@ -2,13 +2,14 @@
 //! built. The overlap function of the native route decides which one stays.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::HashSet;
 
+use super::table_line_claims::{in_pixels, printed_lines, union};
 use crate::core::config::layout::TableOverlapPreference;
 use crate::pdf::hierarchy::SegmentData;
 use crate::pdf::structure::{deduplicate_overlapping_tables, printed_words_held};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-use crate::types::{BoundingBox, OcrBoundingGeometry, OcrElementLevel, Table};
+use crate::types::{BoundingBox, OcrElementLevel, Table};
 
 /// The scale that turns the fractions of a box into coordinates of the size of page points.
 const PAGE_SPAN: f64 = 1000.0;
@@ -155,28 +156,25 @@ pub(super) fn with_lines_of_dropped_tables<'a>(
         return Cow::Borrowed(doc);
     }
 
-    let mut in_text: HashMap<String, usize> = HashMap::new();
-    for line in doc.elements.iter().flat_map(|element| element.text.lines()) {
-        *in_text.entry(key(line.split_whitespace())).or_default() += 1;
-    }
-    let mut taken: Vec<(String, [f32; 4])> = Vec::new();
-    for words in &doc.ocr_word_lines {
-        if let Some(count) = in_text.get_mut(&key(words.iter().map(|word| word.text.as_ref())))
-            && *count > 0
-        {
-            *count -= 1;
+    let in_text: HashSet<usize> = printed_lines(doc, &areas[..engine.min(areas.len())], image)
+        .iter()
+        .filter_map(|line| line.words)
+        .collect();
+    let mut taken: Vec<(String, (f32, f32, f32, f32))> = Vec::new();
+    for (index, words) in doc.ocr_word_lines.iter().enumerate() {
+        if in_text.contains(&index) {
             continue;
         }
         let Some(bounds) = words
             .iter()
-            .map(|word| word.bounds)
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .map(|word| (word.bounds[0], word.bounds[1], word.bounds[2], word.bounds[3]))
+            .reduce(union)
         else {
             continue;
         };
         let (x, y) = (
-            f64::from((bounds[0] + bounds[2]) / 2.0),
-            f64::from((bounds[1] + bounds[3]) / 2.0),
+            f64::from((bounds.0 + bounds.2) / 2.0),
+            f64::from((bounds.1 + bounds.3) / 2.0),
         );
         if lost.iter().any(|a| a.x0 <= x && x <= a.x1 && a.y0 <= y && y <= a.y1) {
             let text = words
@@ -187,23 +185,11 @@ pub(super) fn with_lines_of_dropped_tables<'a>(
             taken.push((text, bounds));
         }
     }
-    if taken.is_empty() {
+    let Some(bounds) = taken.iter().map(|(_, bounds)| *bounds).reduce(union) else {
         return Cow::Borrowed(doc);
-    }
-
-    let (width, height) = (f64::from(image.0), f64::from(image.1));
-    let bounds = taken
-        .iter()
-        .map(|(_, bounds)| *bounds)
-        .fold([1.0, 1.0, 0.0, 0.0], |a: [f32; 4], b| {
-            [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
-        });
-    let bbox = BoundingBox {
-        x0: f64::from(bounds[0]) * width,
-        y0: f64::from(bounds[1]) * height,
-        x1: f64::from(bounds[2]) * width,
-        y1: f64::from(bounds[3]) * height,
     };
+
+    let (bbox, geometry) = in_pixels(bounds, image);
     let text = taken.into_iter().map(|(text, _)| text).collect::<Vec<_>>().join("\n");
     let mut element = InternalElement::text(
         ElementKind::OcrText {
@@ -214,12 +200,7 @@ pub(super) fn with_lines_of_dropped_tables<'a>(
     );
     element.page = doc.elements.iter().find_map(|element| element.page);
     element.bbox = Some(bbox);
-    element.ocr_geometry = Some(OcrBoundingGeometry::Rectangle {
-        left: bbox.x0.round() as u32,
-        top: bbox.y0.round() as u32,
-        width: (bbox.x1 - bbox.x0).round() as u32,
-        height: (bbox.y1 - bbox.y0).round() as u32,
-    });
+    element.ocr_geometry = Some(geometry);
 
     let mut restored = doc.clone();
     let below = restored
@@ -266,14 +247,6 @@ pub(super) fn remove_tables(
             table.table_id = id;
         }
     }
-}
-
-fn key<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
-    words
-        .into_iter()
-        .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
-        .collect()
 }
 
 #[cfg(test)]

@@ -43,11 +43,13 @@ fn read(lines: &[&str], text: &[&str]) -> InternalDocument {
             *line,
             0,
         );
+        // The last read line with these words: the engine took the earlier ones for its table.
+        let number = lines.iter().rposition(|read| read == line).unwrap_or(lines.len());
         element.bbox = Some(BoundingBox {
             x0: 0.0,
-            y0: 200.0,
+            y0: number as f64 * 100.0,
             x1: 1000.0,
-            y1: 250.0,
+            y1: number as f64 * 100.0 + 50.0,
         });
         doc.push_element(element);
     }
@@ -116,6 +118,34 @@ fn a_word_that_only_the_dropped_engine_table_holds_goes_back_to_the_text() {
 
     let text: Vec<&str> = restored.elements.iter().map(|element| element.text.as_str()).collect();
     assert_eq!(text, ["Year Total\n1967 377 revised", "Notes below"]);
+}
+
+/// The text holds the line below the table area, so the row of the same words in the area is missing.
+#[test]
+fn a_row_of_a_dropped_table_comes_back_when_a_line_outside_it_reads_the_same() {
+    let doc = read(&["Total 377", "", "", "", "", "", "", "", "Total 377"], &["Total 377"]);
+    let areas = [table(&[&["Total", "377"]])];
+
+    let restored = with_lines_of_dropped_tables(&doc, &areas, 1, &[true], IMAGE);
+
+    let lines: Vec<&str> = restored.elements.iter().map(|element| element.text.as_str()).collect();
+    assert_eq!(lines, ["Total 377", "Total 377"]);
+}
+
+#[test]
+fn a_row_of_a_dropped_table_comes_back_when_one_box_covers_it_and_an_equal_line() {
+    let mut doc = read(&["Total 377", "", "", "", "", "", "", "", "Total 377"], &["Total 377"]);
+    doc.elements[0].bbox = Some(BoundingBox {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 1000.0,
+        y1: 1000.0,
+    });
+    let areas = [table(&[&["Total", "377"]])];
+
+    let restored = with_lines_of_dropped_tables(&doc, &areas, 1, &[true], IMAGE);
+
+    assert_eq!(restored.elements.len(), 2);
 }
 
 #[test]

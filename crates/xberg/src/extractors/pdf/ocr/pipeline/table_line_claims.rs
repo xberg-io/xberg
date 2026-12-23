@@ -2,7 +2,7 @@
 //! one paragraph for the whole page, so the answer is given for each line, not for a paragraph.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use crate::ocr::layout_assembly::RecognizedTablesOutcome;
 use crate::pdf::structure::{LineInTables, lines_held_by_tables, rect_is_covered_by_box};
@@ -38,7 +38,7 @@ pub(super) fn unprinted_region_text(
     image: (u32, u32),
 ) -> Vec<String> {
     let (width, height) = (f64::from(region_image.0.max(1)), f64::from(region_image.1.max(1)));
-    let printed = printed_lines(doc, image);
+    let printed = printed_lines(doc, &[], image);
     recognized
         .unrecognized_table_text
         .iter()
@@ -87,12 +87,14 @@ pub(super) fn unprinted_region_text(
         .collect()
 }
 
-struct PrintedLine<'a> {
+pub(super) struct PrintedLine<'a> {
     element: usize,
     text: &'a str,
     /// The byte where the line starts in the text of its element.
     start: usize,
     place: Option<LineBox>,
+    /// The index of the word line of the read that this text line is.
+    pub(super) words: Option<usize>,
 }
 
 /// `doc` without the lines that stand inside the box of a table and that its rows hold. Each word of a
@@ -106,8 +108,13 @@ pub(super) fn without_lines_held_by_tables<'a>(
     if tables.is_empty() || image.0 == 0 || image.1 == 0 {
         return Cow::Borrowed(doc);
     }
-    let lines = printed_lines(doc, image);
-    let placed: Vec<usize> = (0..lines.len()).filter(|&index| lines[index].place.is_some()).collect();
+    let lines = printed_lines(doc, tables, image);
+    let placed: Vec<usize> = (0..lines.len())
+        .filter(|&index| {
+            let line = &lines[index];
+            line.place.is_some() && matches!(doc.elements[line.element].kind, ElementKind::OcrText { .. })
+        })
+        .collect();
     let in_tables: Vec<LineInTables<'_>> = placed
         .iter()
         .map(|&index| line_in_tables(&lines[index], tables))
@@ -176,48 +183,81 @@ fn line_in_tables<'a>(line: &PrintedLine<'a>, tables: &[Table]) -> LineInTables<
     }
 }
 
-/// The lines of the OCR text of `doc`, each with its box. A line takes the box of the printed line with
-/// the same characters; an element of one line may take its own box. ~keep
-fn printed_lines(doc: &InternalDocument, image: (u32, u32)) -> Vec<PrintedLine<'_>> {
-    let mut places: HashMap<String, VecDeque<LineBox>> = HashMap::new();
-    for words in &doc.ocr_word_lines {
+/// The text lines of `doc`, each with its box. A line takes the box of a word line with the same
+/// characters that stands inside the box of its element: an equal line elsewhere on the page, such as a
+/// row that the engine took for its table, is not its place. When the read has more equal lines than
+/// the text, the engine took some of them for a table, so the text lines take those outside `tables`
+/// first. An element of one line may take its own box. ~keep
+pub(super) fn printed_lines<'a>(
+    doc: &'a InternalDocument,
+    tables: &[Table],
+    image: (u32, u32),
+) -> Vec<PrintedLine<'a>> {
+    let mut word_lines: HashMap<String, Vec<(usize, LineBox)>> = HashMap::new();
+    for (index, words) in doc.ocr_word_lines.iter().enumerate() {
         let place = words
             .iter()
             .map(|word| (word.bounds[0], word.bounds[1], word.bounds[2], word.bounds[3]))
             .reduce(union);
         if let Some(place) = place {
             let key = line_key(words.iter().map(|word| word.text.as_ref()));
-            places.entry(key).or_default().push_back(place);
+            word_lines.entry(key).or_default().push((index, place));
         }
     }
 
+    let mut in_text: HashMap<String, usize> = HashMap::new();
+    for line in doc.elements.iter().flat_map(|element| element.text.lines()) {
+        *in_text.entry(line_key([line])).or_default() += 1;
+    }
+    let in_a_table = |place: LineBox| {
+        tables
+            .iter()
+            .filter_map(|table| table.bounding_box)
+            .any(|area| rect_is_covered_by_box(place, area))
+    };
+    for (key, same) in &mut word_lines {
+        if same.len() > in_text.get(key).copied().unwrap_or(0) {
+            same.sort_by_key(|&(_, place)| in_a_table(place));
+        }
+    }
+
+    let (width, height) = (f64::from(image.0), f64::from(image.1));
     let mut lines = Vec::new();
     for (element, item) in doc.elements.iter().enumerate() {
-        if !matches!(item.kind, ElementKind::OcrText { .. }) {
-            continue;
-        }
-        let one_line = item.text.trim().lines().count() == 1;
+        let element_box = item.bbox.map(|bbox| {
+            (
+                (bbox.x0 / width) as f32,
+                (bbox.y0 / height) as f32,
+                (bbox.x1 / width) as f32,
+                (bbox.y1 / height) as f32,
+            )
+        });
+        let own_box = element_box.filter(|_| item.text.trim().lines().count() == 1);
         for text in item.text.lines() {
             let start = text.as_ptr() as usize - item.text.as_ptr() as usize;
-            let word_line = places.get_mut(&line_key([text])).and_then(VecDeque::pop_front);
-            let own_box = item.bbox.filter(|_| one_line).map(|bbox| {
-                let (width, height) = (f64::from(image.0), f64::from(image.1));
-                (
-                    (bbox.x0 / width) as f32,
-                    (bbox.y0 / height) as f32,
-                    (bbox.x1 / width) as f32,
-                    (bbox.y1 / height) as f32,
-                )
+            let found = word_lines.get_mut(&line_key([text])).and_then(|same| {
+                let position = same
+                    .iter()
+                    .position(|&(_, place)| element_box.is_none_or(|area| holds_centre(area, place)))?;
+                Some(same.remove(position))
             });
             lines.push(PrintedLine {
                 element,
                 text,
                 start,
-                place: word_line.or(own_box),
+                place: found.map(|(_, place)| place).or(own_box),
+                words: found.map(|(index, _)| index),
             });
         }
     }
     lines
+}
+
+/// Whether the centre of `place` lies in `area`. The two come from pixels by different roundings.
+fn holds_centre(area: LineBox, place: LineBox) -> bool {
+    const ROUNDING: f32 = 0.002;
+    let (x, y) = ((place.0 + place.2) / 2.0, (place.1 + place.3) / 2.0);
+    area.0 - ROUNDING <= x && x <= area.2 + ROUNDING && area.1 - ROUNDING <= y && y <= area.3 + ROUNDING
 }
 
 fn line_key<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
@@ -228,7 +268,7 @@ fn line_key<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
         .collect()
 }
 
-fn union(a: LineBox, b: LineBox) -> LineBox {
+pub(super) fn union(a: LineBox, b: LineBox) -> LineBox {
     (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
@@ -243,24 +283,31 @@ fn keep_lines(element: &mut InternalElement, lines: &[&PrintedLine<'_>], image: 
     let Some((left, top, right, bottom)) = places.and_then(|places| places.into_iter().reduce(union)) else {
         return;
     };
-    let (width, height) = (f64::from(image.0), f64::from(image.1));
-    let bbox = BoundingBox {
-        x0: f64::from(left) * width,
-        y0: f64::from(top) * height,
-        x1: f64::from(right) * width,
-        y1: f64::from(bottom) * height,
-    };
+    let (bbox, geometry) = in_pixels((left, top, right, bottom), image);
     if element.bbox.is_some() {
         element.bbox = Some(bbox);
     }
     if matches!(element.ocr_geometry, Some(OcrBoundingGeometry::Rectangle { .. })) {
-        element.ocr_geometry = Some(OcrBoundingGeometry::Rectangle {
-            left: bbox.x0.round() as u32,
-            top: bbox.y0.round() as u32,
-            width: (bbox.x1 - bbox.x0).round() as u32,
-            height: (bbox.y1 - bbox.y0).round() as u32,
-        });
+        element.ocr_geometry = Some(geometry);
     }
+}
+
+/// A box in fractions of the read image as the box and the geometry that an element of the text holds.
+pub(super) fn in_pixels(place: LineBox, image: (u32, u32)) -> (BoundingBox, OcrBoundingGeometry) {
+    let (width, height) = (f64::from(image.0), f64::from(image.1));
+    let bbox = BoundingBox {
+        x0: f64::from(place.0) * width,
+        y0: f64::from(place.1) * height,
+        x1: f64::from(place.2) * width,
+        y1: f64::from(place.3) * height,
+    };
+    let geometry = OcrBoundingGeometry::Rectangle {
+        left: bbox.x0.round() as u32,
+        top: bbox.y0.round() as u32,
+        width: (bbox.x1 - bbox.x0).round() as u32,
+        height: (bbox.y1 - bbox.y0).round() as u32,
+    };
+    (bbox, geometry)
 }
 
 /// Move each annotation to where its words stand now. An annotation of removed lines only goes.

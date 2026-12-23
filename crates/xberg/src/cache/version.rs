@@ -239,7 +239,8 @@
 /// Invalidate cached OCR results of scanned pages whose second read lost a heading inside a table's box (#4608). ~keep
 /// Invalidate cached PDF results with document structure whose text runs lacked the colour and font annotations (#4520, #4521). ~keep
 /// Invalidate cached OCR results and PDFs whose second read repeated words of the first (#4780), and PDFs that split a word cut by a hyphen at a column break (#4821). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 136;
+/// Invalidate cached OCR results with layout detection that printed the words of a table twice (#4825). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 137;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
