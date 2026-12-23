@@ -212,12 +212,16 @@ fn a_layout_run_does_not_join_the_text_of_another_artifact() {
             ]
         );
     }
+}
+
+/// Layout text is printed like untagged text, so a word that the tag cuts in two stays whole.
+#[test]
+fn a_layout_run_joins_the_untagged_text_of_its_line() {
+    let layout = "/Type /Layout";
+
     assert_eq!(
         two_runs(Some(layout), None),
-        [
-            ("Alpha".to_string(), Some(ArtifactType::Layout)),
-            ("omega".to_string(), None)
-        ]
+        [("Alpha omega".to_string(), Some(ArtifactType::Layout))]
     );
     assert_eq!(two_runs(None, Some(layout)), [("Alpha omega".to_string(), None)]);
 }

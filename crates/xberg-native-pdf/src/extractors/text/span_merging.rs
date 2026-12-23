@@ -133,13 +133,13 @@ impl<'doc> TextExtractor<'doc> {
         folded
     }
 
-    /// ~keep Whether a run tagged `next` can join a span tagged `current`. The joined span keeps `current`, so a
-    /// join must not print the text of another artifact as layout text, or hide body text behind a layout tag. A
-    /// layout run after untagged text joins it, so a word stays whole. Pages with no layout tag join as they did.
+    /// ~keep Whether a run tagged `next` can join a span tagged `current`. The joined span keeps `current`, so layout
+    /// text does not join another artifact: that artifact's text would print, or the layout text would be lost.
+    /// Layout text is printed, so it joins untagged text and a word stays whole.
     fn tags_can_join(current: Option<&ArtifactType>, next: Option<&ArtifactType>) -> bool {
         use ArtifactType::Layout;
 
-        current == next || !(matches!(current, Some(Layout)) || (current.is_some() && matches!(next, Some(Layout))))
+        current == next || !matches!((current, next), (Some(Layout), Some(_)) | (Some(_), Some(Layout)))
     }
 
     /// Joins adjacent spans of one frame, in the order given, by the word-gap judgement. `marks`
