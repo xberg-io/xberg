@@ -1,4 +1,4 @@
-use crate::core::config::{ExtractionConfig, OutputFormat, VlmFallbackPolicy};
+use crate::core::config::{ExtractionConfig, VlmFallbackPolicy};
 use crate::ocr::processor::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
 use crate::plugins::OcrBackend;
 use image::{GrayImage, ImageBuffer, Luma, Rgb, imageops};
@@ -42,7 +42,7 @@ const MAX_PREVIEW_PIXELS: usize = 1024 * 1024;
 const MIN_TRAILING_INK_RUNS: usize = 4;
 const MIN_TRAILING_WIDTH_IN_LINE_HEIGHTS: usize = 3;
 
-// This lane replaces literal text only. Caller-selected OCR, layout and projection policies
+// This lane recovers invisible scan layers. Caller-selected OCR and projection policies
 // retain their original routes. ~keep
 pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBackend>> {
     let ocr = config.ocr.as_ref()?;
@@ -68,12 +68,7 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
 }
 
 fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
-    #[cfg(feature = "layout-types")]
-    if config.layout.is_some() {
-        return false;
-    }
-    config.output_format == OutputFormat::Plain
-        && !config.requests_scanned_pages()
+    !config.requests_scanned_pages()
         && !config.include_document_structure
         && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)
@@ -947,7 +942,7 @@ fn text_like_band(mask: &[bool], width: usize, rows: &Range<usize>) -> bool {
     lower_mode_mask_has_text_structure(mask, width, rows.len(), ink)
 }
 
-pub(super) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
+pub(in crate::extractors::pdf) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
     let native_words = bounded_words(native);
     let candidate = bounded_words(candidate);
     let (Some(native_words), Some(candidate)) = (native_words, candidate) else {

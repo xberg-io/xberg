@@ -29,6 +29,8 @@ use super::{
 };
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+use crate::core::config::OutputFormat;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
@@ -87,7 +89,14 @@ pub(super) async fn route_auto_fallback(
                 ocr_fallback = gate.fallback,
                 "Skipping OCR: pre-rendered structured doc available with substantive native text"
             );
-            (native_text, ExtractionMethod::Native)
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            {
+                probe_hidden_layers(route, routing, native_text, &hidden_layers.judged).await?
+            }
+            #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+            {
+                (native_text, ExtractionMethod::Native)
+            }
         }
         ocr::OcrGateOutcome::RunFallback => run_whole_document_fallback(route, routing, native_text, &gate).await?,
         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
@@ -1013,6 +1022,25 @@ async fn run_targeted_pages_ocr(
         .fabricated_text_pages
         .as_deref()
         .unwrap_or(&[]);
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let has_native_layout = route.layout.images.is_some() && route.layout.detections.is_some();
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let native_prepared_layout = if has_native_layout {
+        route
+            .layout
+            .images
+            .as_deref()
+            .zip(route.layout.detections.as_deref())
+            .and_then(|(images, detections)| ocr::prepare_layout_inputs_for_pages(images, detections, pages))
+    } else {
+        None
+    };
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let prepared_layout_inputs = if has_native_layout {
+        native_prepared_layout.as_ref()
+    } else {
+        route.probe_layout_inputs.as_ref()
+    };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let selected_run = ocr::extract_mixed_ocr_native_with_probe_reads(
         native_text,
@@ -1021,6 +1049,8 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+        prepared_layout_inputs,
         (
             ocr::NativeKeptPages {
                 preserve_native: outlined_ocr_pages,
@@ -1111,6 +1141,17 @@ fn selected_pages_without_boundaries(
     Ok((native_text, ExtractionMethod::Native))
 }
 
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLayerProbeLayout<'a> {
+    let images = route.layout.images.as_deref();
+    let detections = route.layout.detections.as_deref();
+    ocr::HiddenLayerProbeLayout {
+        images: images.filter(|_| detections.is_some()),
+        detections,
+        pages: route.layout_pages,
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
@@ -1166,9 +1207,17 @@ async fn read_hidden_layers(
         .copied()
         .filter(|page| !skip.contains(page))
         .collect();
-    let probe =
-        ocr::probe_incomplete_hidden_layers(native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
-    Ok(probe.map(HiddenLayerReads::from_run))
+    let probe = ocr::probe_incomplete_hidden_layers(
+        native_text,
+        boundaries.unwrap_or(&[]),
+        &scanned,
+        content,
+        config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
+    )
+    .await?;
+    Ok(probe.map(|run| HiddenLayerReads::from_run(run, config.output_format != OutputFormat::Plain)))
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
@@ -1177,6 +1226,7 @@ async fn read_hidden_layers(
 #[derive(Default)]
 struct HiddenLayerReads {
     pages: ahash::AHashMap<u32, String>,
+    structured_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     preprocessing: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
     confidence: ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
     warnings: Vec<crate::types::ProcessingWarning>,
@@ -1185,11 +1235,18 @@ struct HiddenLayerReads {
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl HiddenLayerReads {
-    /// The probe's text and its reads. The probe publishes text only, so the tables of its read are dropped.
-    fn from_run(run: ocr::MixedOcrRun) -> (String, Self) {
-        let (text, pages, _, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
+    /// The probe's text and its reads. Structured formats carry the read's structured page
+    /// documents so their renderer replaces the hidden layer with the same paragraphs as the
+    /// page content; plain text renders from the flat transcript only. ~keep
+    fn from_run(run: ocr::MixedOcrRun, structured: bool) -> (String, Self) {
+        let (text, pages, structured_pages, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
         let reads = Self {
             pages,
+            structured_pages: if structured {
+                structured_pages
+            } else {
+                Default::default()
+            },
             preprocessing,
             confidence,
             warnings,
@@ -1202,6 +1259,17 @@ impl HiddenLayerReads {
     /// and returns the kept pages' reads.
     fn adopt(self, routing: &mut OcrRoutingState) -> ahash::AHashMap<u32, String> {
         let pages = self.pages;
+        let structured_pages: ahash::AHashMap<_, _> = self
+            .structured_pages
+            .into_iter()
+            .filter(|(page, _)| pages.contains_key(page))
+            .collect();
+        if !structured_pages.is_empty() {
+            routing
+                .structured_pages
+                .get_or_insert_with(Default::default)
+                .extend(structured_pages);
+        }
         routing.preprocessing_by_page.extend(
             self.preprocessing
                 .into_iter()
@@ -1250,13 +1318,42 @@ async fn judge_hidden_layers_first(
         &judged,
         route.content,
         route.config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
     )
     .await?;
-    let reads = probe.map(|run| HiddenLayerReads::from_run(run).1).unwrap_or_default();
-    route
-        .outlined_ocr_pages
-        .margin_only
-        .retain(|page| !reads.pages.contains_key(page));
+    let reads = if let Some(run) = probe {
+        #[cfg(feature = "layout-detection")]
+        let mut run = run;
+        #[cfg(feature = "layout-detection")]
+        if let Some(inputs) = run.layout_inputs.take() {
+            route.probe_layout_inputs = Some(inputs);
+        }
+        HiddenLayerReads::from_run(run, route.config.output_format != OutputFormat::Plain).1
+    } else {
+        HiddenLayerReads::default()
+    };
+    if route.config.output_format == OutputFormat::Plain {
+        route
+            .outlined_ocr_pages
+            .margin_only
+            .retain(|page| !reads.pages.contains_key(page));
+    } else {
+        // A structured format prints the OCR read of a page whose hidden layer is a partial
+        // transcript with its headings and tables. Keep that page for the gate's read instead
+        // of replacing it with the probe's literal text; a disjoint junk layer still leaves. ~keep
+        let boundaries = route.boundaries.unwrap_or(&[]);
+        route.outlined_ocr_pages.margin_only.retain(|&page| {
+            let Some(read) = reads.pages.get(&page) else {
+                return true;
+            };
+            boundaries
+                .iter()
+                .find(|boundary| boundary.page_number == page)
+                .and_then(|boundary| native_text.get(boundary.byte_start..boundary.byte_end))
+                .is_some_and(|native| ocr::adds_text_preserving_native(native, read))
+        });
+    }
     Ok(HiddenLayerJudgement { judged, reads })
 }
 
@@ -1520,6 +1617,8 @@ mod held_inputs_tests {
                 degraded_pages: &[],
                 native_only: &mut native_only,
             },
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+            probe_layout_inputs: None,
         };
         let gate = AutoGate {
             failing_pages: Vec::new(),

@@ -694,7 +694,6 @@ mod build_tesseract {
         let leptonica_include_dir = leptonica_install_dir.join("include");
         let leptonica_lib_dir = leptonica_install_dir.join("lib");
         let tesseract_install_dir = out_dir.join("tesseract");
-        let tessdata_prefix = project_dir.clone();
 
         let leptonica_install_dir_cmake = normalize_cmake_path(&leptonica_install_dir);
         let leptonica_cmake_dir = leptonica_install_dir.join("lib/cmake/leptonica");
@@ -702,7 +701,6 @@ mod build_tesseract {
         let leptonica_include_dir_cmake = normalize_cmake_path(&leptonica_include_dir);
         let leptonica_lib_dir_cmake = normalize_cmake_path(&leptonica_lib_dir);
         let tesseract_install_dir_cmake = normalize_cmake_path(&tesseract_install_dir);
-        let tessdata_prefix_cmake = normalize_cmake_path(&tessdata_prefix);
 
         let tesseract_link_name = build_static_library("tesseract", &tesseract_install_dir, || {
             let cmakelists_path = tesseract_dir.join("CMakeLists.txt");
@@ -772,6 +770,9 @@ mod build_tesseract {
             skip_legacy_tables_in_lstm_only_init(&tesseract_dir);
             drop_dropout_exception(&tesseract_dir);
 
+            // ~keep TESSDATA_PREFIX stays undefined: Tesseract would compile it in as its
+            // fallback data directory, putting a build-machine path into every binary. The data
+            // path comes from `init()` or from the environment variable at run time.
             let mut tesseract_config = Config::new(
                 cmake_source_path(&tesseract_dir)
                     .expect("CMake source path must preserve Tesseract directory identity"),
@@ -808,7 +809,6 @@ mod build_tesseract {
                 .define("LEPTONICA_LIBRARY", &leptonica_lib_dir_cmake)
                 .define("CMAKE_PREFIX_PATH", &leptonica_install_dir_cmake)
                 .define("CMAKE_INSTALL_PREFIX", &tesseract_install_dir_cmake)
-                .define("TESSDATA_PREFIX", &tessdata_prefix_cmake)
                 .define("DISABLE_TIFF", "ON")
                 .define("DISABLE_PNG", "ON")
                 .define("DISABLE_JPEG", "ON")
@@ -888,7 +888,6 @@ mod build_tesseract {
         eprintln!("Leptonica include dir: {:?}", leptonica_include_dir);
         eprintln!("Leptonica lib dir: {:?}", leptonica_lib_dir);
         eprintln!("Tesseract install dir: {:?}", tesseract_install_dir);
-        eprintln!("Tessdata dir: {:?}", tessdata_prefix);
     }
 
     fn get_os_specific_config() -> (String, String, Vec<(String, String)>) {
@@ -1024,7 +1023,10 @@ mod build_tesseract {
         if target_macos {
             println!("cargo:rustc-link-lib=c++");
         } else if is_android_target(&target) {
+            // `libc++_static.a` does not contain the ABI library. `.cargo/config.toml` sets
+            // `CXXSTDLIB` so `cc` does not add `libc++_shared.so`, which no artifact ships. ~keep
             println!("cargo:rustc-link-lib=c++_static");
+            println!("cargo:rustc-link-lib=c++abi");
             println!("cargo:rustc-link-lib=log");
         } else if target_linux {
             if target_musl {

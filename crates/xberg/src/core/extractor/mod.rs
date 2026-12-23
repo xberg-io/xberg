@@ -22,6 +22,43 @@ pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages, extract_s
 #[allow(unused_imports)]
 pub(crate) use file::extract_file;
 
+/// Whether any OCR feature is compiled into this build.
+///
+/// The PDF OCR routes compile only with `ocr` or `ocr-pipeline`; `ocr-wasm` also provides
+/// image OCR. Without any of them, a forced-OCR request has no route to run.
+pub(crate) const OCR_SUPPORT_COMPILED: bool =
+    cfg!(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"));
+
+/// Validation error for a forced-OCR request in a build without OCR support.
+pub(crate) const OCR_SUPPORT_UNAVAILABLE_MESSAGE: &str = concat!(
+    "ocr_mode forces OCR, but this build was compiled without OCR support ",
+    "(enable the `ocr` or `ocr-pipeline` feature)"
+);
+
+/// Reject a forced-OCR request that contradicts a disabled OCR configuration or cannot run in a
+/// build without OCR support.
+pub(crate) fn validate_forced_ocr(config: &crate::core::config::ExtractionConfig) -> crate::Result<()> {
+    if config.requests_forced_ocr() && config.effective_disable_ocr() {
+        return Err(crate::XbergError::Validation {
+            message: "ocr_mode forces OCR, but OCR is disabled".to_string(),
+            source: None,
+        });
+    }
+    if config.requests_forced_ocr() && !OCR_SUPPORT_COMPILED {
+        return Err(crate::XbergError::Validation {
+            message: OCR_SUPPORT_UNAVAILABLE_MESSAGE.to_string(),
+            source: None,
+        });
+    }
+    if config.requests_scanned_pages() && config.effective_disable_ocr() {
+        return Err(crate::XbergError::Validation {
+            message: "ocr_mode selects scanned pages for OCR, but OCR is disabled".to_string(),
+            source: None,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(all(
     test,
     feature = "pdf",
@@ -77,6 +114,54 @@ mod tests {
         assert!(result.is_ok());
         let result = result.unwrap();
         assert_eq!(result.mime_type, "text/plain");
+    }
+
+    #[cfg(not(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
+    #[tokio::test]
+    async fn forced_ocr_without_ocr_support_is_rejected() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("scan.pdf");
+        std::fs::write(&path, b"not a pdf").unwrap();
+        let configs = [
+            (
+                "force",
+                ExtractionConfig {
+                    ocr_mode: crate::core::config::OcrMode::Force,
+                    ..Default::default()
+                },
+            ),
+            (
+                "force_pages",
+                ExtractionConfig {
+                    ocr_mode: crate::core::config::OcrMode::ForcePages { pages: vec![1] },
+                    ..Default::default()
+                },
+            ),
+            (
+                "legacy force_ocr_pages",
+                serde_json::from_value(serde_json::json!({"force_ocr_pages": [1]})).unwrap(),
+            ),
+        ];
+
+        for (name, config) in configs {
+            let file_error = extract_file(&path, Some("application/pdf"), &config)
+                .await
+                .expect_err("a build without OCR must reject forced OCR on a file");
+            assert!(
+                matches!(file_error, crate::XbergError::Validation { ref message, .. }
+                    if message == super::OCR_SUPPORT_UNAVAILABLE_MESSAGE),
+                "{name}: got: {file_error:?}"
+            );
+
+            let bytes_error = extract_bytes(b"not a pdf", "application/pdf", &config)
+                .await
+                .expect_err("a build without OCR must reject forced OCR on bytes");
+            assert!(
+                matches!(bytes_error, crate::XbergError::Validation { ref message, .. }
+                    if message == super::OCR_SUPPORT_UNAVAILABLE_MESSAGE),
+                "{name}: got: {bytes_error:?}"
+            );
+        }
     }
 
     #[tokio::test]

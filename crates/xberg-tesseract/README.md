@@ -108,7 +108,7 @@ The following environment variables affect the build and test process:
 
 ### Test Variables
 
-- `TESSDATA_PREFIX` (Optional): Path to override the default tessdata directory. If not set, the crate will use its default cache directory.
+- `TESSDATA_PREFIX` (Optional): Path to override the default tessdata directory. If it is not set and the caller passes an empty path, Tesseract looks in the working directory. On Windows, a `tessdata` folder beside the executable comes first.
 
 ## Cache and Data Directories
 
