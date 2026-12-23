@@ -23,6 +23,7 @@ pin_file="$root/scripts/pdfium-version"
 default_checksums="$root/scripts/pdfium-runtime-checksums.sha256"
 checksums="${PDFIUM_CHECKSUMS_FILE:-$default_checksums}"
 verify_archive="$root/scripts/ci/actions/setup-onnx-runtime/verify-archive.sh"
+manifest="$root/Cargo.toml"
 upstream="bblanchon/pdfium-binaries"
 
 die() {
@@ -80,6 +81,11 @@ cache_root() {
 }
 
 install_dir() { printf '%s/%s/%s' "$(cache_root)" "$version" "$platform"; }
+
+# Succeeds when the workspace's pdfium-render dependency selects the bindings for build $1.
+bindings_selected() {
+  grep -q "^pdfium-render = .*\"pdfium_$1\"" "$manifest"
+}
 
 lib_subdir() {
   case "$platform" in win-*) printf 'bin' ;; *) printf 'lib' ;; esac
@@ -226,10 +232,9 @@ cmd_bump() {
   } >"$candidate"
   [ "$(grep -vc '^#' "$candidate")" -eq 8 ] || die "expected 8 asset digests for $build"
 
-  local bindings="$root/crates/xberg-pdfium-render/src/bindgen/pdfium_${build}.rs"
-  if [ ! -f "$bindings" ] && [ "$allow" != true ]; then
-    printf 'pdfium: no checked-in bindings for %s (%s); the pin must move together with regenerated bindings.\n' \
-      "$build" "${bindings#"$root"/}" >&2
+  if ! bindings_selected "$build" && [ "$allow" != true ]; then
+    printf 'pdfium: Cargo.toml does not select the pdfium_%s bindings of pdfium-render; the pin must move together with that feature.\n' \
+      "$build" >&2
     if [ "$apply" = true ]; then die "refusing to apply; pass --allow-binding-mismatch to override"; fi
   fi
 
@@ -246,7 +251,7 @@ cmd_bump() {
   cp "$candidate" "$default_checksums"
   printf '%s\n' "$build" >"$pin_file"
   printf 'Wrote %s and %s.\n' "${pin_file#"$root"/}" "${default_checksums#"$root"/}"
-  printf 'Still to update by hand (see: pdfium.sh check): Dockerfile ARG defaults and the bindgen include.\n'
+  printf 'Still to update by hand (see: pdfium.sh check): Dockerfile ARG defaults and the pdfium-render feature in Cargo.toml.\n'
 }
 
 cmd_check() {
@@ -264,9 +269,9 @@ cmd_check() {
       printf 'MISMATCH checksums file has no %s entries\n' "$pin" >&2
       rc=1
     }
-  [ -f "$root/crates/xberg-pdfium-render/src/bindgen/pdfium_${pin}.rs" ] ||
+  bindings_selected "$pin" ||
     {
-      printf 'MISMATCH no bindgen/pdfium_%s.rs for the pin\n' "$pin" >&2
+      printf 'MISMATCH Cargo.toml does not select pdfium_%s for pdfium-render\n' "$pin" >&2
       rc=1
     }
   [ "$rc" -eq 0 ] && printf 'pdfium pin %s is consistent\n' "$pin"

@@ -139,17 +139,17 @@ summary = "PDF rendering engine"
 
 [[component.texts]]
 name = "LICENSE"
-path = "crates/xberg-pdfium-render/include/LICENSE.pdfium"
+path = "scripts/ci/notices/vendored/pdfium/LICENSE"
 sha256 = "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
 
 [[component.pin]]
-version = "7678"
-url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7678/pdfium-linux-arm64.tgz"
-sha256 = "2e8a639a3c80e19d61b193177d588069f05c8d91724f5ca53b8a3abd12dea11a"
+version = "7763"
+url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7763/pdfium-linux-arm64.tgz"
+sha256 = "1518d09bbf09a1bef27a6f93656d95b55bd22bcaecda597679e05f4e82c5fbfa"
 
 [[component.pin.texts]]
 name = "LICENSE"
-path = "crates/xberg-pdfium-render/include/LICENSE.pdfium"
+path = "scripts/ci/notices/vendored/pdfium/LICENSE"
 sha256 = "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
 
 [[component]]

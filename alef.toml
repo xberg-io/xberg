@@ -498,9 +498,6 @@ exclude = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  # Vendored PDFium SDK headers must remain byte-identical to the packaged upstream
-  # release; clang-format rewrites them and obscures provenance without adding coverage. ~keep
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   # Lint coverage on the ~354 generated e2e files is deliberately zero, not accidentally
   # zero: they are per-language Alef output and cannot be made to satisfy hand-written-code
   # lint rules (docstring/annotation/complexity checks fire on generator structure, not
@@ -983,20 +980,6 @@ traineddata = "traineddata"
 "crates/xberg-native-pdf/src/structure/traversal.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg-native-pdf/src/xref.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 "crates/xberg-paddle-ocr/src/ocr_lite.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/bindgen/pdfium_7678.rs" = ["file-too-long"]
-"crates/xberg-pdfium-render/src/bindings.rs" = ["file-too-long", "too-many-parameters", "type-too-long"]
-"crates/xberg-pdfium-render/src/bindings/dynamic_bindings.rs" = [
-  "file-too-long",
-  "function-too-long",
-  "too-many-parameters",
-  "type-too-long",
-]
-"crates/xberg-pdfium-render/src/bindings/static_bindings.rs" = ["file-too-long", "too-many-parameters"]
-"crates/xberg-pdfium-render/src/font_provider.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page/object/path.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page/objects/common.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/quad_points.rs" = ["too-many-parameters"]
 "crates/xberg-tesseract/build.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg-tesseract/src/api.rs" = ["file-too-long"]
 "crates/xberg/src/api/handlers.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
@@ -1599,9 +1582,8 @@ features = [
   # good error message was being paid for with an API surface that advertises a value no
   # published wheel, addon or gem can honour. The install guide now names
   # PDFIUM_DYNAMIC_LIB_PATH, which is what made the MissingDependency path actionable enough
-  # to accept. The feature compiles xberg-pdfium-render in and links nothing
-  # (crates/xberg-pdfium-render/build.rs is a no-op without PDFIUM_STATIC_LIB_PATH /
-  # PDFIUM_DYNAMIC_LIB_PATH); reported cost is +182 KB on an abi3 wheel. It does NOT reach
+  # to accept. The feature compiles the pdfium-render crate in and links
+  # nothing; reported cost is +182 KB on an abi3 wheel. It does NOT reach
   # the Windows artifacts, which build from the `windows-target` aggregate, nor wasm/android/ios, which cannot dlopen at all. ~keep
   "pdf-pdfium",
   "ocr",

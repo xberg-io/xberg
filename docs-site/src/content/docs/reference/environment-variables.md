@@ -1047,10 +1047,21 @@ export PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib
 set PDFIUM_DYNAMIC_LIB_PATH=C:\path\to\pdfium\bin
 ```
 
-Use pdfium release **7678**, the release Xberg's bindings were generated against. Symbols
+Use pdfium release **7763**, the release Xberg's `pdfium-render` bindings target. Symbols
 are resolved at `dlopen` time, so a mismatched library can abort the process rather than
-raise an error. `PDFIUM_STATIC_LIB_PATH` is the build-time alternative: set it when
-building from source to link pdfium statically instead of loading it at run time.
+raise an error.
+
+`PDFIUM_STATIC_LIB_PATH` is the build-time alternative: a Rust project building from source
+can link pdfium statically instead of loading it at run time. Set it to the directory holding
+`libpdfium.a` and enable the `static` feature of `pdfium-render` from your own manifest:
+
+```toml title="Cargo.toml"
+xberg = { version = "2", features = ["pdf", "pdf-pdfium"] }
+pdfium-render = { version = "0.9.8", default-features = false, features = ["static"] }
+```
+
+Both are required; with only one of them the build fails to compile. Xberg links the C++
+runtime. On musl targets the directory must also hold `libstdc++.a`.
 
 See [Pdfium PDF backend](/getting-started/installation/#pdfium-pdf-backend) for the full
 setup and the platforms it is unavailable on.

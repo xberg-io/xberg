@@ -2,8 +2,9 @@ name: CI Pdfium Scheduled
 
 # Weekly drift watch for the pdfium backend. The pin lives in scripts/pdfium-version; every leg
 # provisions through the same `mise run pdfium:*` tasks a developer runs locally. A newer upstream
-# build is tested here against the checked-in bindings and, on failure, reported as one issue. It is
-# never auto-bumped: a new pin needs regenerated bindings (`mise run pdfium:bump <build>`).
+# build is tested here against the selected `pdfium-render` bindings and, on failure, reported as one
+# issue. It is never auto-bumped: a new pin moves with the `pdfium_<build>` feature in Cargo.toml
+# (`mise run pdfium:bump <build>`).
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -159,12 +160,12 @@ jobs:
           if [ "$RESULT" = success ]; then
             {
               echo "pdfium build $BUILD passes the real-pdfium tests on every leg."
-              echo "Candidate bump (needs regenerated bindings first): \`mise run pdfium:bump $BUILD\`"
+              echo "Candidate bump (needs a matching pdfium-render feature in Cargo.toml first): \`mise run pdfium:bump $BUILD\`"
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           title="pdfium drift: build $BUILD breaks tests"
-          body="The scheduled pdfium run found build $BUILD failing the real-pdfium tests while the pinned build ($PINNED) is the one the bindings target. Logs: $RUN_URL"
+          body="The scheduled pdfium run found build $BUILD failing the real-pdfium tests while the pinned build ($PINNED) is the one the selected bindings target. Logs: $RUN_URL"
           gh label create pdfium-drift --color D93F0B --description "Upstream pdfium build breaks tests" 2>/dev/null || true
           existing="$(gh issue list --state open --label pdfium-drift --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then

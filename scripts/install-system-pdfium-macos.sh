@@ -4,11 +4,8 @@
 
 set -euo pipefail
 
-# The version must equal the binding set compiled into xberg-pdfium-render
-# (`crates/xberg-pdfium-render/src/lib.rs` includes `bindgen/pdfium_7678.rs`, the only one in
-# the tree). Bump it only together with a regenerated binding set at the same version, and
-# verify by loading the library and resolving symbols -- never by the download alone, which
-# succeeds regardless. ~keep
+# The version must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml.
+# Verify a bump by loading the library (`mise run pdfium:test`), never by the download alone. ~keep
 SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly SCRIPT_DIR
 readonly PDFIUM_VERSION="${PDFIUM_VERSION:-$(tr -d '[:space:]' <"$SCRIPT_DIR/pdfium-version")}"

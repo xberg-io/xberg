@@ -4054,7 +4054,7 @@ impl PdfExtractor {
 
     /// Dispatch target for `PdfBackend::Pdfium`.
     ///
-    /// Without the `pdf-pdfium` Cargo feature, `crates/xberg-pdfium-render` is not
+    /// Without the `pdf-pdfium` Cargo feature, `pdfium-render` is not
     /// even compiled in, so this fails loudly rather than falling back to
     /// `extract_core_native`: silently reusing `xberg_native_pdf` output under a caller's
     /// `PdfBackend::Pdfium` selection would produce a document the caller believes

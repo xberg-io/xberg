@@ -33,12 +33,11 @@ RUN apt-get update && \
 COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh /opt/xberg-ocr/
 RUN OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" bash /opt/xberg-ocr/build-ocr-linux.sh
 
-# Must equal the binding set compiled into xberg-pdfium-render
-# (`src/lib.rs` includes `bindgen/pdfium_7678.rs`, the only one in the tree). The engine
+# Must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml. The engine
 # dlopen()s this library at run time, so a mismatch is not a build error: a missing symbol
-# surfaces as MissingDependency via the 446-symbol probe, but a symbol whose signature or
-# struct layout changed is undetected (build.rs sets layout_tests(false)). ~keep
-ARG PDFIUM_VERSION=7678
+# surfaces as MissingDependency at bind time, but a symbol whose signature or struct layout
+# changed is undetected. ~keep
+ARG PDFIUM_VERSION=7763
 ARG ONNXRUNTIME_VERSION=1.32.0
 ARG TARGETARCH
 ENV PDFIUM_VERSION=${PDFIUM_VERSION}
@@ -84,7 +83,6 @@ COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 COPY crates/xberg-tesseract/ crates/xberg-tesseract/
 COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
-COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
 
 RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-node/d; /xberg-ffi/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml

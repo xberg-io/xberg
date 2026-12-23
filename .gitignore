@@ -236,9 +236,6 @@ packages/csharp/test_html_debug.cs
 # CI renders this from runtime.json.template at publish time; template is the source of truth.
 packages/csharp/Xberg/runtime.json
 
-# Pdfium test artifacts
-crates/xberg-pdfium-render/*.jpg
-
 # AI / MCP / Agent config
 .claude/
 .codex/

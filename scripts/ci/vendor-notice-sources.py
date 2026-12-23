@@ -84,7 +84,7 @@ SPECS = (
         "pdfium",
         "BSD-3-Clause",
         "PDF rendering engine",
-        repo_texts=(("crates/xberg-pdfium-render/include/LICENSE.pdfium", "LICENSE"),),
+        repo_texts=(("scripts/ci/notices/vendored/pdfium/LICENSE", "LICENSE"),),
     ),
     Spec(
         "onnxruntime",

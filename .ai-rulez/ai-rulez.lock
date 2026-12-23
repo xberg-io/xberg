@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.19.0'
+ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:7cad3e296c24990726a7ffcb0f63e3f2bdc1a4a6f89bf46852a75c11c92c6526'
+tree = 'sha256:87b76bdfc7b20be60e43a36c5a54ec2a4a6c8a71801d2cf66b9df8fbc5de68a4'
 
 [[include]]
 name = 'xberg-bindings'
@@ -179,7 +179,7 @@ digest = 'sha256:f65064543a03d13e672c1ee7847b75da17791a999eda2ac7dfe0e3ca47a4f2e
 name = 'crate-structure'
 source = '.ai-rulez/skills/crate-structure/SKILL.md'
 commit = ''
-digest = 'sha256:ac4981cdc365997c4fd89533b0b6baea6feb52d4bcfee4669bc70f54ad40ee17'
+digest = 'sha256:d7ba8336a7e33a29c06bb4cb1b3652de5cfbbd6a04e0e9c2554e51c1b12eb77d'
 
 [[served]]
 name = 'dependency-awareness'
@@ -221,7 +221,7 @@ digest = 'sha256:a9ff2075f19a12fca4be8784437640a077ac14ace44ae85562105f78d9c2943
 name = 'feature-flag-conventions'
 source = '.ai-rulez/skills/feature-flag-conventions/SKILL.md'
 commit = ''
-digest = 'sha256:69ef5d3fe1b4d0816beea34421ad6f8adb3c254a3ec6a03d990fa5b5b4cd0aed'
+digest = 'sha256:946518eea0434b3fde20ce42aaaf23f87d8c2ab7d3f1debf4ee15e3005e1c930'
 
 [[served]]
 name = 'ffi-and-language-interop'
@@ -299,7 +299,7 @@ digest = 'sha256:2700d984ba10baa2e16ed19b48cc8fd5f7351776f2ce03f6712394d3912f91c
 name = 'pdf-backends'
 source = '.ai-rulez/skills/pdf-backends/SKILL.md'
 commit = ''
-digest = 'sha256:68716aa862d47f62ce19823b9ff1e3bbc71862af029629da114d0192b4323225'
+digest = 'sha256:e0f4853a49a9d4ba5742571533ba082a112bdc3e39f23245eb43dc09fe6502c4'
 
 [[served]]
 name = 'plugin-architecture-patterns'
@@ -700,7 +700,7 @@ digest = 'sha256:b86575c65e6c3146242b9f013506e67bbf5822774d0ddcb83e7593680f35357
 kind = 'skill'
 id = 'crate-structure'
 path = 'skills/crate-structure'
-digest = 'sha256:2726714e822af3505536fc3cf980f6de2b149982e3484b6518685ab7f81a5694'
+digest = 'sha256:567ae9b2be3532ac5dd6dbb42563a07c5e0e5e1196d6702c7a360617c514247e'
 
 [[item]]
 kind = 'skill'
@@ -718,7 +718,7 @@ digest = 'sha256:6db441b9d9ae074e3e1716089b95a74658ae60d1025f7416fa9567ac406d637
 kind = 'skill'
 id = 'feature-flag-conventions'
 path = 'skills/feature-flag-conventions'
-digest = 'sha256:fafdc174e9036c981116d0921eaf9ce284f67e4b9ec21d169dc6a38776f8ef71'
+digest = 'sha256:dc6866c01736575ff21588a14c202aa3a8cdd0845640054eb1c587aa7565c860'
 
 [[item]]
 kind = 'skill'
@@ -742,7 +742,7 @@ digest = 'sha256:6a5d03ad2edecbf91cdd1385aced54d55736e97d3146bbd0c2f34ab595b3a20
 kind = 'skill'
 id = 'pdf-backends'
 path = 'skills/pdf-backends'
-digest = 'sha256:28556882cb4c6a5a373207b9ffdcb824b0f54274dfb4e4b647c8b51fa20c9b0e'
+digest = 'sha256:359aabffe4e0d84e9b4bb451b4368d4febc0f56a1499701855a82422bd8513c3'
 
 [[item]]
 kind = 'skill'
