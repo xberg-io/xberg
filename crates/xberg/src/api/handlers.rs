@@ -2964,9 +2964,10 @@ mod tests {
             "Contents" => content,
         });
         let kids = vec![Object::Reference(page)];
-        document
-            .objects
-            .insert(pages, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 1 }));
+        document.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 1 }),
+        );
         let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
         document.trailer.set("Root", root);
         let mut bytes = Vec::new();

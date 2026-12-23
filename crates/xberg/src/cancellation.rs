@@ -405,10 +405,18 @@ impl CancellationToken {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if self.pacing.paced.load(Ordering::Relaxed) {
-            return true;
+        {
+            self.pacing.paced.load(Ordering::Relaxed)
         }
-        false
+        #[cfg(not(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        )))]
+        {
+            false
+        }
     }
 
     /// Give the page reads of a server job its end, which one timer sets for all its documents.
@@ -831,7 +839,10 @@ mod tests {
         reads.pace_page_reads();
 
         assert!(first.has_paced_reads());
-        assert!(job.has_paced_reads(), "the timer around the document owes the grace too");
+        assert!(
+            job.has_paced_reads(),
+            "the timer around the document owes the grace too"
+        );
         assert!(!second.has_paced_reads(), "another document must not get the grace");
         assert!(!job.timer_scope().has_paced_reads(), "a later document must not get it");
         job.cancel();
