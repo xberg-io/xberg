@@ -249,7 +249,8 @@
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
 /// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 146;
+/// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 147;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
