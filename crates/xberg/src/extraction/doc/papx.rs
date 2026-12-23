@@ -250,11 +250,16 @@ fn style_and_grpprl_at(page: &[u8], b_offset: u8) -> Option<(u16, &[u8])> {
 
 /// [MS-DOC] 2.6.2: an indirect GrpPrlAndIstd has style zero and a single sprmPHugePapx.
 fn huge_papx_offset(istd: u16, grpprl: &[u8]) -> Option<u32> {
-    if istd != 0 {
+    if istd != 0 || grpprl.len() != 6 {
         return None;
     }
+    leading_huge_papx(grpprl)
+}
+
+// In PrcData a leading sprmPHugePapx supersedes any following properties.
+fn leading_huge_papx(grpprl: &[u8]) -> Option<u32> {
     let operand = grpprl.strip_prefix(&SPRM_P_HUGE_PAPX.to_le_bytes())?;
-    Some(u32::from_le_bytes(operand.try_into().ok()?))
+    Some(u32::from_le_bytes(*operand.first_chunk()?))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -271,25 +276,59 @@ impl ParagraphProperties {
         }
     }
 
-    fn read(stream: &mut DataStream<'_>, offset: u32, budget: &mut SecurityBudget) -> Result<Self> {
-        let validation = |error: SecurityError| XbergError::validation(error.to_string());
-        let mut cb = [0; 2];
-        budget.account_text(cb.len()).map_err(validation)?;
-        if stream.seek(SeekFrom::Start(u64::from(offset))).is_err() || stream.read_exact(&mut cb).is_err() {
-            return Ok(Self::default());
+    fn resolve(
+        stream: &mut DataStream<'_>,
+        mut offset: u32,
+        resolved: &mut AHashMap<u32, Self>,
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
+        let mut chain = Vec::new();
+        let properties = loop {
+            budget
+                .step()
+                .map_err(|error| XbergError::validation(error.to_string()))?;
+            let entry = match resolved.entry(offset) {
+                Entry::Occupied(entry) => break *entry.get(),
+                Entry::Vacant(entry) => entry,
+            };
+            let bytes = read_prc_data(stream, offset, budget)?;
+            let Some(next) = leading_huge_papx(&bytes) else {
+                break *entry.insert(Self::parse(&bytes));
+            };
+            // A cycle hits this empty result. A successful walk replaces it for every hop.
+            entry.insert(Self::default());
+            chain.push(offset);
+            offset = next;
+        };
+        for offset in chain {
+            resolved.insert(offset, properties);
         }
-        let len = i16::from_le_bytes(cb);
-        if !(10..=MAX_GROUP_BYTES).contains(&len) {
-            return Ok(Self::default());
-        }
-        let len = len as usize;
-        budget.account_text(len).map_err(validation)?;
-        let mut properties = vec![0; len];
-        if stream.read_exact(&mut properties).is_err() {
-            return Ok(Self::default());
-        }
-        Ok(Self::parse(&properties))
+        Ok(properties)
     }
+}
+
+fn read_prc_data(stream: &mut DataStream<'_>, offset: u32, budget: &mut SecurityBudget) -> Result<Vec<u8>> {
+    let validation = |error: SecurityError| XbergError::validation(error.to_string());
+    let offset = u64::from(offset);
+    let mut cb = [0; 2];
+    if offset + 2 > stream.len() {
+        return Ok(Vec::new());
+    }
+    budget.account_text(cb.len()).map_err(validation)?;
+    if stream.seek(SeekFrom::Start(offset)).is_err() || stream.read_exact(&mut cb).is_err() {
+        return Ok(Vec::new());
+    }
+    let len = i16::from_le_bytes(cb);
+    if !(10..=MAX_GROUP_BYTES).contains(&len) || offset + 2 + len as u64 > stream.len() {
+        return Ok(Vec::new());
+    }
+    let len = len as usize;
+    budget.account_text(len).map_err(validation)?;
+    let mut properties = vec![0; len];
+    if stream.read_exact(&mut properties).is_err() {
+        return Ok(Vec::new());
+    }
+    Ok(properties)
 }
 
 /// Read one `FibRgFcLcb97` pair, rejecting an absent or empty structure.
@@ -492,13 +531,7 @@ impl ParagraphListIndex {
             let properties = if let Some(stream) = data.as_deref_mut()
                 && let Some(offset) = huge_papx_offset(istd, grpprl)
             {
-                budget
-                    .step()
-                    .map_err(|error| XbergError::validation(error.to_string()))?;
-                match resolved.entry(offset) {
-                    Entry::Occupied(entry) => *entry.get(),
-                    Entry::Vacant(entry) => *entry.insert(ParagraphProperties::read(stream, offset, budget)?),
-                }
+                ParagraphProperties::resolve(stream, offset, resolved, budget)?
             } else {
                 ParagraphProperties::parse(grpprl)
             };
@@ -828,6 +861,14 @@ mod tests {
     fn huge_papx_requires_the_right_opcode() {
         // sprmPItap has the same operand width.
         assert_eq!(huge_papx_offset(0, &[0x49, 0x66, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn inline_huge_papx_must_be_the_only_property() {
+        let mixed = [0x46, 0x66, 3, 0, 0, 0, 0x17, 0x24, 1];
+        assert_eq!(huge_papx_offset(0, &mixed), None);
+        assert_eq!(leading_huge_papx(&mixed), Some(3));
+        assert_eq!(leading_huge_papx(&[0x17, 0x24, 1, 0x46, 0x66, 3, 0, 0, 0]), None);
     }
 
     #[test]

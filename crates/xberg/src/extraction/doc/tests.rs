@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 
 #[test]
 fn test_cp1252_to_char_ascii() {
@@ -771,19 +772,48 @@ fn should_keep_the_paragraphs_after_an_unterminated_field_begin() {
 /// `PapxFkp` page giving each run of characters (`start..end`, char indices,
 /// together covering `text`) the paragraph-property grpprl beside it.
 pub(crate) fn build_utf16_doc_with_papx(text: &str, runs: &[(std::ops::Range<usize>, &[u8])]) -> Vec<u8> {
+    build_papx_pages(text, &[runs])
+}
+
+type PapxRun<'a> = (std::ops::Range<usize>, &'a [u8]);
+
+fn build_papx_pages(text: &str, pages: &[&[PapxRun<'_>]]) -> Vec<u8> {
     const TEXT_OFFSET: usize = 900;
     let units: Vec<u16> = text.encode_utf16().collect();
     let fc = |char_index: usize| (TEXT_OFFSET + char_index * 2) as u32;
     let page_offset = (TEXT_OFFSET + units.len() * 2).div_ceil(512) * 512;
 
-    let mut word_doc = build_fib(page_offset + 512, units.len() as u32, 0, 0, 0);
+    let mut word_doc = build_fib(page_offset + 512 * pages.len(), units.len() as u32, 0, 0, 0);
     for (i, unit) in units.iter().enumerate() {
         write_u16(&mut word_doc, TEXT_OFFSET + i * 2, *unit);
     }
 
+    let plc_pcd = build_plc_pcd(&[TestPiece {
+        cp_start: 0,
+        cp_end: units.len() as u32,
+        fc_raw: TEXT_OFFSET as u32,
+    }]);
+    let mut table_stream = build_table_stream(&mut word_doc, &plc_pcd);
+    // PlcfBtePapx contains one more FC than page numbers.
+    let plcf_at = table_stream.len();
+    table_stream.extend_from_slice(&fc(0).to_le_bytes());
+    for (page, runs) in word_doc[page_offset..].chunks_exact_mut(512).zip(pages) {
+        write_papx_page(page, runs, fc);
+        table_stream.extend_from_slice(&fc(runs.last().expect("nonempty FKP").0.end).to_le_bytes());
+    }
+    for i in 0..pages.len() {
+        table_stream.extend_from_slice(&((page_offset / 512 + i) as u32).to_le_bytes());
+    }
+    let pair = test_rg_fc_lcb_offset() + 13 * 8;
+    write_u32(&mut word_doc, pair, plcf_at as u32);
+    write_u32(&mut word_doc, pair + 4, (table_stream.len() - plcf_at) as u32);
+
+    build_doc_ole(&word_doc, &table_stream)
+}
+
+fn write_papx_page(page: &mut [u8], runs: &[PapxRun<'_>], fc: impl Fn(usize) -> u32) {
     // PapxFkp: crun+1 FCs, crun 13-byte BxPap entries, then the PAPXs, each ~keep
     // with an istd (0) and grpprl; crun in the last byte. ~keep
-    let page = &mut word_doc[page_offset..page_offset + 512];
     let crun = runs.len();
     let mut papx_at = 256usize;
     for (i, (range, grpprl)) in runs.iter().enumerate() {
@@ -799,23 +829,6 @@ pub(crate) fn build_utf16_doc_with_papx(text: &str, runs: &[(std::ops::Range<usi
         papx_at = start + grpprl.len();
     }
     page[511] = crun as u8;
-
-    let plc_pcd = build_plc_pcd(&[TestPiece {
-        cp_start: 0,
-        cp_end: units.len() as u32,
-        fc_raw: TEXT_OFFSET as u32,
-    }]);
-    let mut table_stream = build_table_stream(&mut word_doc, &plc_pcd);
-    // PlcfBtePapx: the FCs the one page covers, then its page number. ~keep
-    let plcf_at = table_stream.len();
-    table_stream.extend_from_slice(&fc(0).to_le_bytes());
-    table_stream.extend_from_slice(&fc(units.len()).to_le_bytes());
-    table_stream.extend_from_slice(&((page_offset / 512) as u32).to_le_bytes());
-    let pair = test_rg_fc_lcb_offset() + 13 * 8;
-    write_u32(&mut word_doc, pair, plcf_at as u32);
-    write_u32(&mut word_doc, pair + 4, 12);
-
-    build_doc_ole(&word_doc, &table_stream)
 }
 
 const IN_TABLE: &[u8] = &[0x16, 0x24, 0x01];
@@ -900,22 +913,91 @@ fn should_read_row_ends_from_huge_papx() {
     );
 }
 
+fn papx_index(bytes: &[u8], budget: &mut SecurityBudget) -> papx::ParagraphListIndex {
+    let mut comp = cfb::CompoundFile::open(Cursor::new(bytes)).expect("open CFB");
+    let word = read_stream(&mut comp, "/WordDocument").expect("WordDocument");
+    let table = read_stream(&mut comp, "/1Table").expect("1Table");
+    papx::ParagraphListIndex::build(
+        &word,
+        &table,
+        test_rg_fc_lcb_offset(),
+        comp.open_stream("/Data").ok(),
+        budget,
+    )
+    .expect("paragraph index")
+}
+
+#[test]
+fn should_share_huge_papx_chains_across_fkp_pages() {
+    // A leading reference overrides any list properties that follow it.
+    let data = [
+        0, 0, 0, // padding
+        10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 1, 0, // 3 -> 15
+        10, 0, 0x46, 0x66, 27, 0, 0, 0, 0x0b, 0x46, 2, 0, // 15 -> 27
+        10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0, // 27: list 7, level 2
+    ];
+    let middle = &[0x46, 0x66, 15, 0, 0, 0];
+    let bytes = build_papx_pages(
+        "A\rB\rC\r",
+        &[&[(0..2, HUGE_PAPX)], &[(2..4, HUGE_PAPX), (4..6, middle)]],
+    );
+    let mut budget = SecurityBudget::from_limits(&SecurityLimits {
+        max_content_size: 3 * (2 + 10),
+        ..Default::default()
+    });
+    let index = papx_index(&with_data(bytes, &data), &mut budget);
+    // Each two-character paragraph occupies four bytes starting at FC 900.
+    for end in [904, 908, 912] {
+        assert_eq!(
+            index.binding_for_paragraph_end(end),
+            Some(papx::ListBinding { ilfo: 7, ilvl: 2 })
+        );
+    }
+    assert!(budget.account_text(1).is_err(), "each record charged exactly once");
+}
+
+#[test]
+fn should_resolve_huge_papx_row_ends_and_stop_at_cycles() {
+    // Two records at offsets 3 and 15. The second either ends a row or points back.
+    for (property, expected) in [(ROW_END, 2), (HUGE_PAPX, 0)] {
+        let mut data = vec![0, 0, 0, 10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 0, 0, 10, 0];
+        data.extend_from_slice(property);
+        data.extend_from_slice(&[0x0b, 0x46, 0, 0]);
+        let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+        let marks = table_marks(&result);
+        assert_eq!(
+            marks.iter().filter(|(_, mark)| *mark == Some((false, true))).count(),
+            expected
+        );
+        assert_eq!(marks.iter().filter(|(_, mark)| *mark == Some((true, false))).count(), 4);
+    }
+}
+
+#[test]
+fn should_skip_truncated_huge_papx_before_charging_its_payload() {
+    let limits = SecurityLimits {
+        max_content_size: 13,
+        ..Default::default()
+    };
+    let mut data = vec![0, 0, 0, 12, 0];
+    data.extend_from_slice(ROW_END);
+    let extract = |data: &[u8]| extract_doc_with_limits(&doc_with_huge_papx(data), None, &limits, true);
+    let result = extract(&data).expect("truncated record leaves room for the text");
+    let cell = Some((true, false));
+    assert_eq!(
+        table_marks(&result.text),
+        [("A", cell), ("", cell), ("B", cell), ("C", cell)]
+    );
+    data.extend_from_slice(&[0x49, 0x66, 1, 0, 0, 0]);
+    assert!(matches!(extract(&data), Err(XbergError::Validation { .. })));
+}
+
 #[test]
 fn should_read_list_binding_from_huge_papx() {
     // sprmPIlfo = 7 and sprmPIlvl = 2 occur only in /Data.
     let data = [0, 0, 0, 10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0];
     let bytes = with_data(build_utf16_doc_with_papx("A\r", &[(0..2, HUGE_PAPX)]), &data);
-    let mut comp = cfb::CompoundFile::open(Cursor::new(bytes.as_slice())).expect("open CFB");
-    let word = read_stream(&mut comp, "/WordDocument").expect("WordDocument");
-    let table = read_stream(&mut comp, "/1Table").expect("1Table");
-    let index = papx::ParagraphListIndex::build(
-        &word,
-        &table,
-        test_rg_fc_lcb_offset(),
-        comp.open_stream("/Data").ok(),
-        &mut crate::extractors::security::SecurityBudget::with_defaults(),
-    )
-    .expect("paragraph index");
+    let index = papx_index(&bytes, &mut SecurityBudget::with_defaults());
     // Text starts at FC 900 and contains two UTF-16 code units.
     assert_eq!(
         index.binding_for_paragraph_end(904),
@@ -927,7 +1009,7 @@ fn should_read_list_binding_from_huge_papx() {
 fn should_charge_each_huge_papx_offset_once_even_when_records_overlap() {
     // Two 10-byte property groups at offsets 0 and 3. Only one record plus text fits.
     let data = [10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = SecurityLimits {
         max_content_size: 16,
         ..Default::default()
     };
