@@ -371,7 +371,8 @@ fn two_overlapping_halves_of_a_scan_print_each_line_once() {
     }
 }
 
-/// The page paints the same picture three times at one place, and once at another.
+/// The page paints the same picture three times at one place, and once at another. Each place holds
+/// a line of the layer.
 #[test]
 fn a_picture_painted_again_at_its_place_prints_its_new_words_once() {
     let words = "Gate code 4711 for deliveries";
@@ -380,7 +381,7 @@ fn a_picture_painted_again_at_its_place_prints_its_new_words_once() {
         place: [0, 250, PAGE_WIDTH, PAGE_HEIGHT - 600],
         ..here.clone()
     };
-    let lines = [&UPPER[..], &LOWER[..]].concat();
+    let lines = [&UPPER[..], &[MIDDLE], &LOWER[..]].concat();
     for (backend, pictures, count) in [
         ("over-layer-painted-again", vec![here.clone(); 3], 1),
         ("over-layer-painted-elsewhere", vec![here.clone(), here, elsewhere], 2),
@@ -589,6 +590,25 @@ fn a_read_without_word_boxes_loses_only_whole_lines_of_the_layer() {
     assert_printed(&document, "The Harbor Company", 1);
     assert_printed(&document, UPPER[0].1, 1);
     assert_printed(&document, UPPER[1].1, 1);
+}
+
+/// Without word boxes too, a line of the layer counts only under the picture.
+#[test]
+fn a_read_without_word_boxes_keeps_a_line_that_the_layer_holds_elsewhere() {
+    let document = extract(
+        "over-layer-no-boxes-elsewhere",
+        &[Page {
+            lines: [&UPPER[..], &LOWER[..]].concat(),
+            pictures: vec![Picture {
+                boxed: false,
+                ..lower_part(300, vec![UPPER[0], LOWER[0]])
+            }],
+            ..Default::default()
+        }],
+    );
+
+    assert_printed(&document, UPPER[0].1, 2);
+    assert_printed(&document, LOWER[0].1, 1);
 }
 
 /// An accounting negative in the picture and a positive amount in the layer are two values.

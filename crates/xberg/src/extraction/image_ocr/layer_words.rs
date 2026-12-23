@@ -667,6 +667,7 @@ fn key_of(token: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
     use crate::types::{OcrBoundingGeometry, OcrConfidence};
 
     const LINE_HEIGHT: f64 = 0.1;
@@ -722,13 +723,22 @@ mod tests {
     }
 
     fn new_text(text: &str, elements: &[OcrElement], layer: &LayerWords, printed: &[Printed]) -> String {
+        new_text_of(&ExtractedDocument::default(), text, elements, layer, printed)
+    }
+
+    fn new_text_of(
+        read: &ExtractedDocument,
+        text: &str,
+        elements: &[OcrElement],
+        layer: &LayerWords,
+        printed: &[Printed],
+    ) -> String {
         let image = ExtractedImage {
             width: Some(1000),
             height: Some(1000),
             ..Default::default()
         };
-        let read = ExtractedDocument::default();
-        text_new_to_layer(text, |_| false, &image, &read, elements, layer, printed).into_owned()
+        text_new_to_layer(text, |_| false, &image, read, elements, layer, printed).into_owned()
     }
 
     /// What `text`, read with word boxes, adds to a layer that holds `lines`.
@@ -781,6 +791,51 @@ mod tests {
         let read = "Gate open\nGate shut\nLate shift";
         assert_eq!(new_text(read, &boxes(read), &layer, &printed), "Gate open\nGate shut");
         assert_eq!(new_text(read, &[], &layer, &printed), "Gate open\nGate shut");
+    }
+
+    /// The read holds "Gate" beside both copies of unknown output, so this one is new.
+    #[test]
+    fn a_word_away_from_the_copies_of_unknown_output_is_new() {
+        let (layer, _) = layer(&["Gate open", "Gate shut", "Late shift"]);
+        let printed = without_boxes(&layer.on_page, "open Gate shut Late shift");
+        let read = "\n\nLate Gate";
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), "Gate");
+    }
+
+    /// Three rows of three copies, and a block around the middle one whose text holds two.
+    #[test]
+    fn a_block_prints_only_the_words_that_lie_in_it() {
+        let (layer, _) = layer(&["Gate Gate Gate"; 3]);
+        let middle = BoundingBox {
+            x0: 10.0,
+            y0: 80.0,
+            x1: 20.0,
+            y1: 90.0,
+        };
+        let block = (Some(middle), word_counts(std::iter::once("Gate Gate")));
+        let mut expected = [Printed::Unknown; 9];
+        expected[4] = Printed::Yes;
+        assert_eq!(printed_in_blocks(&layer.on_page, vec![block]), expected);
+    }
+
+    #[test]
+    fn an_element_without_a_page_prints_on_every_page() {
+        use crate::types::internal::{ElementKind, InternalElement};
+
+        let (layer, _) = layer(&["Gate open"]);
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Gate open", 0));
+        for image_index in [0, 1] {
+            doc.images.push(ExtractedImage {
+                image_index,
+                page_number: Some(image_index + 1),
+                ..Default::default()
+            });
+        }
+        let printed = printed_words(&doc, &HashMap::from([(0, layer.clone()), (1, layer)]));
+        for page in [1, 2] {
+            assert_eq!(printed[&page], [Printed::Yes, Printed::Yes], "page {page}");
+        }
     }
 
     /// The header "Harbor notes" and the body "Gate Harbor", each with its box where `with_boxes`.
@@ -909,6 +964,57 @@ mod tests {
         assert!(near(turned_back(first_word, Some(90)), [0.9, 0.0, 1.0, 0.2]));
         assert!(near(turned_back(first_word, Some(180)), [0.8, 0.9, 1.0, 1.0]));
         assert!(near(turned_back(first_word, Some(270)), [0.0, 0.8, 0.1, 1.0]));
+    }
+
+    #[test]
+    fn the_cells_of_a_table_print_their_words() {
+        let (layer, _) = layer(&["Gate open", "Late shift"]);
+        let mut doc = InternalDocument::new("pdf");
+        doc.tables.push(crate::types::Table {
+            cells: vec![vec!["Gate".into(), "open".into()]],
+            page_number: 1,
+            ..Default::default()
+        });
+        doc.images.push(ExtractedImage {
+            page_number: Some(1),
+            ..Default::default()
+        });
+        let printed = printed_words(&doc, &HashMap::from([(0, layer)]));
+        assert_eq!(printed[&1], [Printed::Yes, Printed::Yes, Printed::No, Printed::No]);
+    }
+
+    /// A word on the edge of the picture lies under it when half of its box does.
+    #[test]
+    fn a_word_on_the_edge_lies_under_the_picture_by_half() {
+        assert!(lies_in_raster(&[-0.04, 0.4, 0.06, 0.5]));
+        assert!(!lies_in_raster(&[-0.06, 0.4, 0.04, 0.5]));
+        assert!(lies_in_raster(&[0.4, 0.94, 0.5, 1.04]));
+        assert!(!lies_in_raster(&[0.4, 0.96, 0.5, 1.06]));
+    }
+
+    /// The engine turned the raster by half a turn, so its boxes start at the opposite corner.
+    #[test]
+    fn a_turned_read_loses_the_words_that_the_layer_holds() {
+        let (layer, printed) = layer(&["Gate open"]);
+        let text = "Gate open late";
+        let mut elements = boxes(text);
+        for element in &mut elements {
+            if let OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            } = &mut element.geometry
+            {
+                *left = 1000 - *left - *width;
+                *top = 1000 - *top - *height;
+            }
+        }
+        let mut read = ExtractedDocument::default();
+        let facts = &mut read.metadata.additional;
+        facts.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+        facts.insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 180.into());
+        assert_eq!(new_text_of(&read, text, &elements, &layer, &printed), "late");
     }
 
     /// A picture painted with a quarter turn holds the top of the page at one side of its raster.
