@@ -500,13 +500,13 @@ fn is_extractor_fallback_eligible(error: &XbergError) -> bool {
 }
 
 /// Reads the head of `path` for plain-text recovery, bounded by the content budget.
-fn read_for_recovery(path: &Path, config: &ExtractionConfig) -> Option<Vec<u8>> {
+fn read_for_recovery(path: &Path, config: &ExtractionConfig) -> Option<bytes::Bytes> {
     use std::io::Read;
     let mut content = Vec::new();
     File::open(path)
         .and_then(|file| file.take(super::lenient::read_budget(config)).read_to_end(&mut content))
         .ok()?;
-    Some(content)
+    Some(content.into())
 }
 
 /// Extract without caching logic.
@@ -638,7 +638,8 @@ pub(crate) async fn extract_with_candidates(
                 if let Some(reason) = super::lenient::recovery_reason(&e, mime_type, config)
                     && let Some(content) = read_for_recovery(path, config)
                 {
-                    return super::lenient::extract_plain_text(&content, mime_type, config, &reason).await;
+                    return super::lenient::extract_plain_text(&content, Some(&content), mime_type, config, &reason)
+                        .await;
                 }
                 return Err(e);
             }
@@ -1103,6 +1104,18 @@ fn get_extraction_cache() -> Option<&'static crate::cache::GenericCache> {
         .as_ref()
 }
 
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn borrowed_csv_offloads(content: &[u8], mime_type: &str) -> bool {
+    super::lenient::is_csv_mime(mime_type)
+        && crate::extractors::csv::offloads_borrowed(content.len())
+        && crate::core::runtime::current_global_runtime().is_some()
+}
+
+#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+fn borrowed_csv_offloads(_content: &[u8], _mime_type: &str) -> bool {
+    false
+}
+
 pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_pages(
     content: &[u8],
     shared: Option<&bytes::Bytes>,
@@ -1118,6 +1131,15 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     crate::extractors::ensure_initialized()?;
 
     let (extractor, is_builtin) = super::helpers::get_extractor_with_layout_pages(mime_type, pages)?;
+
+    // CSV copies a large borrowed payload for its blocking task; hold that one copy as the shared
+    // handle so plain-text recovery reuses it instead of copying the payload a second time.
+    let materialized_shared = if shared.is_none() && borrowed_csv_offloads(content, mime_type) {
+        Some(crate::core::io::owned_or_copy(None, content))
+    } else {
+        None
+    };
+    let shared = shared.or(materialized_shared.as_ref());
 
     let run_extractor = || async {
         match shared {
@@ -1160,7 +1182,7 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
         Ok(doc) => doc,
         Err(e) => {
             return match super::lenient::recovery_reason(&e, mime_type, config) {
-                Some(reason) => super::lenient::extract_plain_text(content, mime_type, config, &reason).await,
+                Some(reason) => super::lenient::extract_plain_text(content, shared, mime_type, config, &reason).await,
                 None => Err(e),
             };
         }
